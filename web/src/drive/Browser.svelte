@@ -622,7 +622,7 @@
 		{/if}
 	</div>
 	{#if selecting}
-		<section class="bulk" aria-label={zh ? '多选管理' : 'Selection'}>
+		<section class={['bulk', { reviewing: !!batch }]} aria-label={zh ? '多选管理' : 'Selection'}>
 			<div class="count">
 				<button class="action" disabled={!idle || !eligible.length} aria-pressed={all} onclick={allFiles}>
 					{#if all}<SquareCheck size={18} />{:else}<Square size={18} />{/if}{all
@@ -1077,6 +1077,9 @@
 		padding: 6px clamp(10px, 2.4cqw, 32px);
 		flex-wrap: wrap;
 		flex-shrink: 0;
+	}
+	.bulk.reviewing {
+		visibility: hidden;
 	}
 	.bulk .issue {
 		flex-basis: 100%;

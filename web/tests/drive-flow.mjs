@@ -361,7 +361,8 @@ async function browse(owner) {
 }
 
 async function selectPage(page) {
-	await button(page, legacy ? 'Select files' : 'Select').click()
+	const enter = button(page, legacy ? 'Select files' : 'Select')
+	if (await enter.isVisible()) await enter.click()
 	await button(page, legacy ? 'Select current page' : 'Select page').click()
 }
 
@@ -452,6 +453,184 @@ async function batch(owner) {
 		version,
 		'same-name originals recycle and restore independently; final page result remains before page correction',
 	)
+}
+
+async function batchfields(owner) {
+	const { page } = owner
+	const review = modal(page)
+	const batchRows = review.locator(legacy ? '.drive-batch-review__files > li' : 'ul > li')
+	const from = (item) => batchRows.filter({ hasText: item.file.name })
+	const confirm = (action, count) =>
+		command(page, legacy ? 'Apply to eligible files' : `Confirm ${action} · ${count}`)
+	const status = (done, total) =>
+		legacy
+			? review.locator('.drive-batch-review[data-stage=results]')
+			: review.getByRole('status').filter({ hasText: `Done ${done} / ${total}` })
+	async function finish(done, total = done) {
+		await expect(status(done, total)).toBeVisible()
+		const completed = legacy
+			? batchRows.filter({ hasText: 'Completed' })
+			: batchRows.locator('[data-status=ok]')
+		await expect(completed).toHaveCount(done)
+	}
+	async function closeResult() {
+		await command(page, legacy ? 'Close' : 'Done')
+			.last()
+			.click()
+		await expect(review).toHaveCount(0)
+	}
+	async function filter(prefix, count) {
+		const field = search(page)
+		if ((await field.inputValue()) !== prefix) {
+			const request = page.waitForResponse((response) => {
+				const url = new URL(response.url())
+				return (
+					url.pathname === '/api/v2/drive/files' && url.searchParams.get('search') === prefix && response.ok()
+				)
+			})
+			await field.fill(prefix)
+			await request
+		}
+		await expect(cards(page)).toHaveCount(count)
+		await expect(cards(page).filter({ hasText: prefix })).toHaveCount(count)
+	}
+	async function run(action, previous, count, configure) {
+		await selectPage(page)
+		await button(page, legacy ? previous : action).click()
+		if (configure) await configure()
+		await confirm(action, count).click()
+		await finish(count)
+		await closeResult()
+	}
+	for (const width of [1440, 390]) {
+		const prefix = `batch-${width}-`
+		const originals = ['field-a.txt', 'field-b.txt'].map((name) => fixture(prefix + name))
+		const registered = []
+		for (const original of originals) registered.push(await owner.upload(original))
+		const names = originals.map((file) => file.name).sort()
+		const ids = registered.map((file) => file.file_id).sort()
+		const verify = async (categories, pinned, inTrash = false) => {
+			const { total, files } = await owner.list(prefix, inTrash)
+			assert.equal(total, 2)
+			assert.deepEqual(files.map((item) => item.file_id).sort(), ids)
+			assert.deepEqual(files.map((item) => item.file.name).sort(), names)
+			assert.deepEqual(files.map((item) => item.category).sort(), categories)
+			assert.ok(files.every((item) => item.pinned === pinned))
+		}
+		await page.setViewportSize({ width, height: 900 })
+		await visit(page, '/drive')
+		await filter(prefix, 2)
+		await page.evaluate(() => {
+			window.batchFieldsDocument = true
+		})
+		await selectPage(page)
+		await expect(drive(page).getByText(legacy ? '2 selected' : /Selected\s+2 \/ 2/)).toBeVisible()
+		await shot(page, `batch-selection-${width}`)
+		await button(page, legacy ? 'Pin selected' : 'Pin').click()
+		await confirm('Pin', 2).click()
+		await finish(2)
+		await closeResult()
+		await verify(['', ''], true)
+		await run('Set category', 'Set category', 2, () =>
+			review.getByLabel(legacy ? 'Category' : 'New category', { exact: true }).fill('Research'),
+		)
+		await verify(['Research', 'Research'], true)
+		await run('Unpin', 'Unpin selected', 2)
+		await verify(['Research', 'Research'], false)
+		await selectPage(page)
+		await button(page, legacy ? 'Move selected to recycle bin' : 'Move to trash').click()
+		await expect(confirm('Move to trash', 2)).toBeDisabled()
+		await review.getByRole('checkbox').check()
+		await shot(page, `batch-confirmation-${width}`)
+		await confirm('Move to trash', 2).click()
+		await finish(2)
+		await closeResult()
+		await verify(['Research', 'Research'], false, true)
+		assert.equal((await owner.list(prefix)).total, 0)
+		await trash(page).click()
+		await filter(prefix, 2)
+		await run('Restore', 'Restore selected', 2)
+		await verify(['Research', 'Research'], false)
+		assert.equal((await owner.list(prefix, true)).total, 0)
+		for (const [index, original] of originals.entries()) {
+			const download = await owner.request(`/drive/files/${registered[index].file_id}/download`)
+			assert.deepEqual(await download.body(), original.buffer)
+		}
+		assert.equal(await page.evaluate(() => window.batchFieldsDocument), true)
+		console.log(
+			version,
+			width,
+			'batch pin, category, unpin, recycle and restore preserve names, identity, untouched fields and original bytes',
+		)
+	}
+	const changed = await owner.upload(fixture('batch-conflict-changed.txt'))
+	const unchanged = await owner.upload(fixture('batch-conflict-unchanged.txt'))
+	await visit(page, '/drive')
+	await filter('batch-conflict-', 2)
+	await selectPage(page)
+	await button(page, legacy ? 'Pin selected' : 'Pin').click()
+	await expect(confirm('Pin', 2)).toBeEnabled()
+	const rename = 'batch-conflict-renamed.txt'
+	await owner.mutate(changed, 'edit', { name: rename, category: 'Other tab', pinned: false })
+	await confirm('Pin', 2).click()
+	await finish(1, 2)
+	await expect(from(changed)).toContainText(
+		legacy ? /file changed after selection/i : /file changed\. refresh/i,
+	)
+	await shot(page, 'batch-revision-conflict-390')
+	await closeResult()
+	const after = (await owner.list('batch-conflict-')).files
+	const revised = after.find((item) => item.file_id === changed.file_id)
+	assert.equal(revised.file.name, rename)
+	assert.equal(revised.category, 'Other tab')
+	assert.equal(revised.pinned, false)
+	assert.equal(after.find((item) => item.file_id === unchanged.file_id).pinned, true)
+	console.log(version, 'one stale revision preserves the concurrent edit while the other write succeeds')
+
+	const original = fixture('batch-mixed-referenced.txt')
+	const referenced = await owner.upload(original)
+	const eligible = await owner.upload(fixture('batch-mixed-unused.txt'))
+	const project = await owner.call('/projects', { title: 'Mixed batch inventory' }, 'POST', [200, 201])
+	const task = await owner.call(
+		'/projects/' + project.id + '/tasks',
+		{ title: 'Protected batch attachment' },
+		'POST',
+		[200, 201],
+	)
+	await owner.call(`/drive/files/${referenced.file_id}/attach`, {
+		task_id: task.id,
+		revision: referenced.revision,
+	})
+	await filter('batch-mixed-', 2)
+	await selectPage(page)
+	await recycleSelection(page, 1)
+	await finish(1, 2)
+	const protectedRow = from(referenced)
+	await expect(protectedRow).toContainText('Protected')
+	if (!legacy) await expect(drive(page).locator('.bulk')).toBeHidden()
+	await shot(page, 'batch-partial-recycle-390')
+	if (legacy) {
+		await expect(protectedRow.locator('details')).toContainText(task.title)
+		await closeResult()
+	} else {
+		await button(protectedRow, 'Details').click()
+		await expect(review.getByRole('link', { name: /Protected batch attachment/ })).toBeVisible()
+		await button(review, 'Close').last().click()
+	}
+	await expect(row(page, referenced.file.name)).toBeVisible()
+	assert.deepEqual(
+		(await owner.list('batch-mixed-')).files.map((item) => item.file_id),
+		[referenced.file_id],
+	)
+	assert.deepEqual(
+		(await owner.list('batch-mixed-', true)).files.map((item) => item.file_id),
+		[eligible.file_id],
+	)
+	const download = await owner.request(`/drive/files/${referenced.file_id}/download`)
+	assert.deepEqual(await download.body(), original.buffer)
+	const retained = await owner.call('/tasks/' + task.id)
+	assert.ok(retained.attachments.some((item) => item.file.id === referenced.file_id))
+	console.log(version, 'mixed batch recycles only the unused original and preserves the named task reference')
 }
 
 async function categories(owner) {
@@ -595,6 +774,7 @@ async function taskcache(owner) {
 
 async function storage(owner) {
 	const { page } = owner
+	const width = Number(process.env.DRIVE_STORAGE_WIDTH ?? 320)
 	const protectedItem = await attachedTask(owner)
 	const disposable = fixture('disposable-survey-copy.txt', Buffer.from('Temporary survey notes'))
 	const removable = await owner.upload(disposable)
@@ -608,21 +788,21 @@ async function storage(owner) {
 	const review = () => button(page, legacy ? 'Review cleanup' : 'Review').click()
 	const expectTrash = async (item) =>
 		assert.equal((await owner.list(item.file.name, true)).files[0]?.file_id, item.file_id)
-	await page.setViewportSize({ width: 320, height: 760 })
+	await page.setViewportSize({ width, height: width === 320 ? 760 : 900 })
 	await visit(page, '/user/settings/storage')
 	await expect(page.getByRole('heading', { name: 'Storage', exact: true })).toBeVisible()
 	await page.evaluate(() => {
 		window.driveFlowDocument = true
 	})
 	await expect(check(disposable.name)).toBeEnabled()
-	await shot(page, 'storage-inventory-320')
-	if (!legacy) {
+	await shot(page, 'storage-inventory-' + width)
+	if (!legacy && width <= 390) {
 		const breakdown = button(page, 'Breakdown')
 		await expect(breakdown).toHaveAttribute('aria-expanded', 'false')
 		await breakdown.click()
 		await expect(breakdown).toHaveAttribute('aria-expanded', 'true')
 		await expect(page.getByText('Share of measured usage')).toBeVisible()
-		await shot(page, 'storage-breakdown-320')
+		await shot(page, 'storage-breakdown-' + width)
 		await breakdown.click()
 		await expect(page.getByText('Share of measured usage')).toBeHidden()
 	}
@@ -652,7 +832,7 @@ async function storage(owner) {
 			.getByRole(legacy ? 'link' : 'button', { name: new RegExp(protectedItem.title) })
 			.first(),
 	).toBeVisible()
-	await shot(page, 'storage-protected-review-320')
+	await shot(page, 'storage-protected-review-' + width)
 	await command(page, legacy ? 'Continue to confirmation' : 'Review deletion · 1').click()
 	const erase = command(page, legacy ? 'Delete permanently' : 'Delete permanently · 1')
 	const confirmation = modal(page).getByRole('checkbox')
@@ -667,7 +847,7 @@ async function storage(owner) {
 	await expect(confirmation).not.toBeChecked()
 	await expect(typed).toHaveValue('')
 	await expect(erase).toBeDisabled()
-	await shot(page, 'storage-confirm-deletion-320')
+	await shot(page, 'storage-confirm-deletion-' + width)
 	await confirmation.check()
 	await typed.fill('DELETE')
 	await erase.click()
@@ -694,9 +874,10 @@ async function storage(owner) {
 	await idle(page, legacy ? '[data-cy=storage-files]' : '.storage-ui')
 	console.log(
 		version,
+		width,
 		'storage retains referenced trash, prevents accidental purge, and reclaims only verified bytes',
 	)
-	if (!legacy) await storageAcknowledgement(owner)
+	if (!legacy && width === 320) await storageAcknowledgement(owner)
 }
 
 async function storageAcknowledgement(owner) {
@@ -730,6 +911,94 @@ async function storageAcknowledgement(owner) {
 		version,
 		'storage stopped after the first lost purge receipt without claiming freed space or replaying',
 	)
+}
+
+async function storagechat(owner) {
+	const { page } = owner
+	const retained = await attachedTask(owner)
+	const title = 'Conversation with a retained task photograph'
+	const chat = await owner.call('/ai/conversations', { title }, 'POST', [200, 201])
+	const chatPath = '/ai/conversations/' + chat.id
+	await owner.request(
+		chatPath + '/attachments/from-drive',
+		{ file_id: retained.file.file_id },
+		'POST',
+		[200, 201],
+	)
+	await page.setViewportSize({ width: 390, height: 900 })
+	await visit(page, '/user/settings/storage')
+	await button(page, legacy ? 'Conversations' : 'Chats').click()
+	await page.getByRole('checkbox', { name: legacy ? 'Select ' + title : title, exact: true }).check()
+	await button(page, legacy ? 'Review cleanup' : 'Review').click()
+	const review = modal(page)
+	const explanation = legacy
+		? /keeps Drive originals and images already attached to tasks/
+		: /Drive originals, task attachments and connection settings stay/
+	await expect(review).toContainText(explanation)
+	await command(page, legacy ? 'Continue to confirmation' : 'Review deletion · 1').click()
+	await expect(review).toContainText(explanation)
+	const deletion = command(page, legacy ? 'Delete permanently' : 'Delete permanently · 1')
+	await expect(deletion).toBeDisabled()
+	await shot(page, 'storage-chat-confirmation-390')
+	await review.getByRole('checkbox').check()
+	await review.getByLabel('Type DELETE to confirm').fill('DELETE')
+	await deletion.click()
+	await expect(
+		review.getByText(legacy ? /Processed 1 of 1 requests/ : /^Completed$/, { exact: !legacy }),
+	).toBeVisible()
+	await command(page, legacy ? 'Close' : 'Done')
+		.last()
+		.click()
+	await owner.request(chatPath, undefined, 'GET', 404)
+	assert.deepEqual(await (await owner.request(retained.sharedFile)).body(), picture.buffer)
+	assert.deepEqual(await (await owner.request(retained.original + '/download')).body(), picture.buffer)
+	await visit(page, retained.taskPath)
+	const description = page
+		.locator(legacy ? '.tiptap__task-description' : '.task-body')
+		.filter({ hasText: retained.bodyText })
+	if (!legacy) await description.locator('.task-image').scrollIntoViewIfNeeded()
+	await decoded(description.locator('img'))
+	await shot(page, 'storage-chat-retained-task-image-390')
+	const editing = legacy ? description : page.locator('section.description')
+	if (legacy) await editing.locator('button.done-edit').click()
+	else await button(editing, 'Edit description').click()
+	await editing.locator('[contenteditable=true]').fill(retained.bodyText)
+	const saved = page.waitForResponse(
+		(response) =>
+			response.url() === origin + '/api/v2' + retained.taskPath &&
+			response.request().method() === 'PATCH' &&
+			response.ok(),
+	)
+	await button(editing, legacy ? 'Save' : 'Save description').click()
+	await saved
+	const final = await owner.call(retained.taskPath)
+	assert.ok(final.description.includes(retained.bodyText))
+	assert.doesNotMatch(final.description, /<img/)
+	assert.equal(final.attachments.length, 1)
+	assert.equal(final.attachments[0].file.id, retained.file.file_id)
+	assert.deepEqual(await (await owner.request(retained.sharedFile)).body(), picture.buffer)
+	assert.deepEqual(await (await owner.request(retained.original + '/download')).body(), picture.buffer)
+	console.log(
+		version,
+		'chat cleanup and removal from the description both preserve the task attachment and Drive original bytes',
+	)
+
+	await owner.request('/user/settings/general', { language: 'zh-CN' }, 'PATCH', [200, 204], {
+		'content-type': 'application/merge-patch+json',
+	})
+	await page.setViewportSize({ width: 320, height: 844 })
+	await visit(page, '/user/settings/storage')
+	await expect(page.getByRole('heading', { name: '存储空间', exact: true })).toBeVisible()
+	if (!legacy) {
+		await button(page, '筛选与排序').click()
+		await expect(button(page, '筛选与排序')).toHaveAttribute('aria-expanded', 'true')
+	}
+	await expect(page.getByLabel('文件类型', { exact: true })).toBeVisible()
+	const action = page.getByLabel(legacy ? '要进行什么清理' : '清理方式', { exact: true })
+	await action.selectOption('clear_previews')
+	await expect(action).toHaveValue('clear_previews')
+	await shot(page, 'storage-chinese-filter-320')
+	console.log(version, '320px Chinese file filter and preview cleanup action remain accessible')
 }
 
 async function lifecycle(owner) {
@@ -954,7 +1223,18 @@ async function network(owner) {
 	}
 }
 
-const scenarios = { cache, taskcache, browser: browse, batch, categories, lifecycle, storage, network }
+const scenarios = {
+	cache,
+	taskcache,
+	browser: browse,
+	batch,
+	batchfields,
+	categories,
+	lifecycle,
+	storage,
+	storagechat,
+	network,
+}
 try {
 	const owner = await actor('mapper')
 	await scenarios[suite](owner)

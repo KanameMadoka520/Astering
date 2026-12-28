@@ -52,6 +52,8 @@ def run_version(version, args, evidence, lab):
             env.update(LAB_ORIGIN=origin, LAB_DATABASE=db, ENGINE=args.engine, DRIVE_VERSION=version,
                        DRIVE_EVIDENCE=str(output), SYNTHETIC_LAB_LOGIN=os.environ["LAB_LOGIN"],
                        DRIVE_SUITE=args.suite)
+            if args.width:
+                env["DRIVE_STORAGE_WIDTH"] = str(args.width)
             command = ["node", "tests/drive-flow.mjs"]
             if args.headed:
                 env["DRIVE_HEADED"] = "1"
@@ -68,11 +70,14 @@ if __name__ == "__main__":
     parser.add_argument("evidence")
     parser.add_argument("engine", choices=("chromium", "firefox", "webkit"))
     parser.add_argument("suite", choices=(
-        "cache", "taskcache", "browser", "batch", "categories", "lifecycle", "storage", "network",
+        "cache", "taskcache", "browser", "batch", "batchfields", "categories", "lifecycle", "storage", "storagechat", "network",
     ))
     parser.add_argument("--version", choices=("both", "legacy", "candidate"), default="both")
+    parser.add_argument("--width", type=int, choices=(320, 390, 1440), help="storage cleanup viewport")
     parser.add_argument("--headed", action="store_true", help="use a real Xvfb window for browser focus evidence")
     args = parser.parse_args()
+    if args.width and args.suite != "storage":
+        parser.error("--width is only available for the storage suite")
     verify_lab()
     assert re.fullmatch(r"drive-flow-[a-z0-9][a-z0-9-]{0,40}", args.evidence)
     lab_dir = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True)
