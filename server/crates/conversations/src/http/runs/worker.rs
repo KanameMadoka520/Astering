@@ -506,12 +506,7 @@ impl Worker {
         let r = self.lease.api.directory.clone();
         // Already admitted work must wait for a disk worker, never lose a
         // receipt merely because an unrelated request is writing a file.
-        let permit =
-            r.0.writers
-                .clone()
-                .acquire_owned()
-                .await
-                .map_err(|_| Error::Cancelled)?;
+        let permit = r.0.writers.reserve().await.map_err(|_| Error::Cancelled)?;
         r.dispatch(permit, move |inner, cancel| {
             let (owner, id) = (self.lease.owner, self.lease.id);
             let access = self.lease.api.access(self.lease.actor.clone());

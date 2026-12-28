@@ -17,6 +17,35 @@ const SECRET: &str = "synthetic-conversation-compatibility";
 
 struct Lab(tempfile::TempDir, Directory);
 
+#[tokio::test]
+async fn reader_and_writer_bursts_wait_before_dispatch_without_replaying_work() {
+    let Lab(_tmp, dir) = Lab::new();
+    for slots in [&dir.0.readers, &dir.0.writers] {
+        let all = 3;
+        let mut held = Vec::new();
+        for _ in 0..all {
+            held.push(slots.try_now().unwrap());
+        }
+        let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = count.clone();
+        let mut queued = std::pin::pin!(dir.job(slots, move |_, _| {
+            Ok(seen.fetch_add(1, Ordering::SeqCst))
+        }));
+        tokio::select! {
+            biased;
+            result = &mut queued => panic!("burst rejected before I/O admission: {result:?}"),
+            _ = std::future::ready(()) => (),
+        }
+        drop(held);
+        assert_eq!(queued.await.unwrap(), 0);
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+        let mut held_again = Vec::new();
+        for _ in 0..all {
+            held_again.push(slots.try_now().unwrap());
+        }
+    }
+}
+
 impl Lab {
     fn new() -> Self {
         let path = tempfile::Builder::new()

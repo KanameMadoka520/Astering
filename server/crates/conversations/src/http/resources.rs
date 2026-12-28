@@ -347,9 +347,10 @@ async fn insert_record(
     principal: Principal,
     origin: Origin,
 ) -> Result<Conversation> {
+    let permit = api.directory.0.writers.for_actor(&principal).await?;
     let access = api.access(principal);
     api.directory
-        .job(&api.directory.0.writers, move |inner, cancel| {
+        .dispatch(permit, move |inner, cancel| {
             let account = inner.account(owner);
             account.load(|| inner.files(owner), false, cancel)?;
             let _shared = account.lifecycle.read();

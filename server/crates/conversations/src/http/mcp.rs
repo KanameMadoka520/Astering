@@ -96,7 +96,7 @@ impl astering_agent_runtime::mcp::Authorization for Guard {
         let Ok(owner) = Owner::new(self.actor.user_id.get()) else {
             return false;
         };
-        let Ok(data) = load(&self.api, owner).await else {
+        let Ok(data) = load(&self.api, owner, &self.actor).await else {
             return false;
         };
         if let Some(revision) = self.draft {
@@ -236,11 +236,10 @@ impl Settings {
         Ok(self)
     }
 }
-async fn load(api: &Api, owner: Owner) -> Result<Settings> {
+async fn load(api: &Api, owner: Owner, actor: &Principal) -> Result<Settings> {
+    let permit = api.directory.0.readers.for_actor(actor).await?;
     api.directory
-        .job(&api.directory.0.readers, move |inner, _| {
-            Settings::read(inner, owner)
-        })
+        .dispatch(permit, move |inner, _| Settings::read(inner, owner))
         .await
 }
 fn status(api: &Api, error: Error) -> Response {
@@ -253,8 +252,8 @@ fn status(api: &Api, error: Error) -> Response {
         other => api.error(other),
     }
 }
-async fn show(State(api): State<Api>, Extension((owner, _)): Actor) -> Response {
-    match load(&api, owner).await {
+async fn show(State(api): State<Api>, Extension((owner, actor)): Actor) -> Response {
+    match load(&api, owner, &actor).await {
         Ok(data) => api.success("MCPSettings", data.redacted()),
         Err(e) => status(&api, e),
     }
@@ -282,7 +281,7 @@ async fn patch(
     actor: Actor,
     astering_partial::Document(patch): astering_partial::Document<128>,
 ) -> Response {
-    let old = match load(&api, actor.0.0).await {
+    let old = match load(&api, actor.0.0, &actor.0.1).await {
         Ok(v) => v.redacted(),
         Err(e) => return status(&api, e),
     };
@@ -356,7 +355,7 @@ async fn test(
         return api.invalid();
     };
     let run = async {
-        let old = load(&api, owner).await?;
+        let old = load(&api, owner, &actor).await?;
         c.reconcile(&old)?;
         // An authorization guard can stop a paged catalog while the user
         // changes their settings in a second tab. Recheck on failure, too, so
@@ -375,7 +374,7 @@ async fn test(
             result
         }
         .await;
-        let revision = load(&api, owner).await?.revision;
+        let revision = load(&api, owner, &actor).await?.revision;
         api.identity
             .begin_authorized(&actor)
             .await
@@ -403,7 +402,7 @@ pub(super) async fn selected(
         return Ok(BTreeMap::new());
     }
     let owner = Owner::new(actor.user_id.get())?;
-    let list = load(api, owner)
+    let list = load(api, owner, actor)
         .await?
         .connections
         .into_iter()

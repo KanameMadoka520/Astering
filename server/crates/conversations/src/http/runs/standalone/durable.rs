@@ -75,13 +75,7 @@ pub(super) async fn finish(
     let access = api.access(actor);
     // Admission has already been published. Don't drop a known response
     // just because all blocking slots happen to be busy this instant.
-    let slot = dir
-        .0
-        .writers
-        .clone()
-        .acquire_owned()
-        .await
-        .map_err(|_| Error::Unknown)?;
+    let slot = dir.0.writers.reserve().await.map_err(|_| Error::Unknown)?;
     dir.dispatch(slot, move |inner, cancel| {
         let account = inner.account(owner);
         let _shared = account.lifecycle.read();

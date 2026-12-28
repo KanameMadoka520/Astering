@@ -10,13 +10,7 @@ pub(super) const FOLDER: &str = ".tcymc-bark";
 
 impl Directory {
     pub async fn push_owners(&self) -> Result<Vec<i64>> {
-        let slot = self
-            .0
-            .readers
-            .clone()
-            .acquire_owned()
-            .await
-            .map_err(|_| Error::Busy)?;
+        let slot = self.0.readers.reserve().await.map_err(|_| Error::Busy)?;
         self.dispatch(slot, |inner, cancel| {
             let base = fs::open(&inner.base, DIR_FLAGS, Mode::empty())?;
             let dir = match fs::openat(&base, FOLDER, DIR_FLAGS, Mode::empty()) {
@@ -70,11 +64,7 @@ impl Directory {
         } else {
             &self.0.readers
         };
-        let slot = pool
-            .clone()
-            .acquire_owned()
-            .await
-            .map_err(|_| Error::Busy)?;
+        let slot = pool.reserve().await.map_err(|_| Error::Busy)?;
         self.dispatch(slot,move |inner,cancel|{
             let account=inner.account(owner);
             let _life=account.lifecycle.read();

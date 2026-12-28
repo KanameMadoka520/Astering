@@ -329,7 +329,7 @@ async fn upload(
     let Ok(form) = form else {
         return api.failure(StatusCode::BAD_REQUEST, "multipart file required");
     };
-    let Ok(_slot) = api.directory.0.uploads.clone().try_acquire_owned() else {
+    let Ok(_slot) = api.directory.0.uploads.try_now() else {
         return api.error(Error::Busy);
     };
     let input = match tokio::time::timeout(Duration::from_secs(120), parse(form)).await {

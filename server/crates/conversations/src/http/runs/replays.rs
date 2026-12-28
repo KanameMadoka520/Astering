@@ -74,7 +74,7 @@ async fn maintain(weak: Weak<Inner>, queue: Queue) {
         if scan <= Instant::now() && stale.is_empty() {
             let Some(inner) = weak.upgrade() else { return };
             let dir = Directory(inner);
-            if let Ok(permit) = dir.0.readers.clone().try_acquire_owned() {
+            if let Ok(permit) = dir.0.readers.try_now() {
                 let previous = cursor.take();
                 match dir
                     .dispatch(permit, move |inner, cancel| {

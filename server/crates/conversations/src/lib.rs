@@ -1,6 +1,7 @@
 //! Private conversation storage and per-account, disposable history indexes.
 #![forbid(unsafe_code)]
 
+mod admission;
 mod index;
 mod record;
 mod storage;
@@ -24,6 +25,7 @@ pub use http::settings::service::{ModelSession, SpeechModel, TextModel, TextRepl
 #[cfg(feature = "http")]
 pub use http::tools::{ChatImage, HistoricalResult, Tools};
 
+use admission::Lane;
 use index::{Account, Cancellation};
 use parking_lot::Mutex;
 use record::Record;
@@ -37,7 +39,6 @@ use std::{
     },
 };
 use storage::{Files, Key};
-use tokio::sync::Semaphore;
 
 #[cfg(feature = "http")]
 pub use detail::drive::DriveUsage;
@@ -186,10 +187,10 @@ struct Inner {
     push_key: Key,
     max_page: usize,
     accounts: Mutex<VecDeque<(Owner, Arc<Account>)>>,
-    readers: Arc<Semaphore>,
-    writers: Arc<Semaphore>,
+    readers: Lane,
+    writers: Lane,
     #[cfg(feature = "http")]
-    uploads: Arc<Semaphore>,
+    uploads: Lane,
 }
 
 impl Inner {
@@ -254,21 +255,19 @@ impl Directory {
             push_key: Key::domain(b"tcymc-bark-v1:", service_secret)?,
             max_page: max_items_per_page,
             accounts: Mutex::default(),
-            readers: Arc::new(Semaphore::new(3)),
-            writers: Arc::new(Semaphore::new(3)),
+            readers: Lane::new(3, 12),
+            writers: Lane::new(3, 12),
             #[cfg(feature = "http")]
-            uploads: Arc::new(Semaphore::new(2)),
+            uploads: Lane::new(2, 0),
         })))
     }
 
     async fn job<T: Send + 'static>(
         &self,
-        slots: &Arc<Semaphore>,
+        slots: &Lane,
         action: impl FnOnce(&Inner, &Cancellation) -> Result<T> + Send + 'static,
     ) -> Result<T> {
-        let permit = Arc::clone(slots)
-            .try_acquire_owned()
-            .map_err(|_| Error::Busy)?;
+        let permit = slots.enter().await?;
         self.dispatch(permit, action).await
     }
 

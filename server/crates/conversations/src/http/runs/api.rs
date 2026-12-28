@@ -171,10 +171,14 @@ async fn dispatch(
     }
     let access = api.access(actor.clone());
 
+    let permit = match api.directory.0.writers.for_actor(&actor).await {
+        Ok(p) => p,
+        Err(e) => return api.error(e),
+    };
     let copy = api.clone();
     let result = api
         .directory
-        .job(&api.directory.0.writers, move |inner, cancel| {
+        .dispatch(permit, move |inner, cancel| {
             let account = inner.account(owner);
             let _shared = account.lifecycle.read();
             let writer = account.writer(id);

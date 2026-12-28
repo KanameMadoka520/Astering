@@ -582,9 +582,10 @@ impl Api {
     ) -> Result<(Selection, T)> {
         let owner = Owner::new(principal.user_id.get())?;
         let trusted = self.operators.clone();
+        let permit = self.directory.0.readers.for_actor(&principal).await?;
         let access = self.access(principal);
         self.directory
-            .job(&self.directory.0.readers, move |inner, cancel| {
+            .dispatch(permit, move |inner, cancel| {
                 cancel.check()?;
                 let extra = {
                     let mut tx = access.guard()?;

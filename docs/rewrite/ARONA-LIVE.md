@@ -1,6 +1,6 @@
 # 阿罗娜隔离模型联测
 
-实验使用普通 gate123 Rust 进程、独立临时 PostgreSQL 库和文件目录。合成 OpenAI Chat 服务仅在隔离网络监听。正常的私网模型路由将临时账户、模型连接、HTTPS 路径和证书绑定到该服务。工具发现、审核、调用、状态变化及 SSE 走应用原有入口。
+实验使用普通 Rust 进程、独立临时 PostgreSQL 库和文件目录。早期场景使用 gate123，后续复验标注对应构建。合成 OpenAI Chat 服务仅在隔离网络监听。正常的私网模型路由将临时账户、模型连接、HTTPS 路径和证书绑定到该服务。工具发现、审核、调用、状态变化及 SSE 走应用原有入口。
 
 ## 审核、后台回执和未读
 
@@ -42,6 +42,10 @@ Chromium 1440 和 320 像素各用正常上传入口把合成 PNG 发送到独�
 
 Chromium 1440 像素在自动化页点击立即运行，确认服务端已开始后离开页面。释放隔离模型后，正常 Rust 作业执行通过真实工具发现与 `create_task`，只在已保存范围的项目创建一个任务。回看运行历史可跳到实际会话，任务编号与同一工具回执一致。另一次运行以相同的写入配置尝试另一个本人可管理的项目，工具返回 `TOOL_PERMISSION_DENIED`，没有增加任务。另一合成账户也无法查看自动化。此场景使用手动触发真正的后台作业。到期调度和重复触发独立见 [自动化契约](AUTOMATION-CHECKS.md)。日志为 `${ASTERING_LAB_DIR}/arona-live-automation-chromium-1.log`，同名目录内有运行状态和执行回执截图。
 
+gate126 的同一流程在自动化详情可操作后立即点击运行。真实服务已接受请求，但第一个或第二个运行可能在模型收到任何请求前结束。已观察到 `interrupted`（分配了会话，尚未保存回合）和 `failed`（回合错误为 `CONNECTION_UNAVAILABLE`）。前者出现在自动化列表、详情和两种回执读取重叠时，也可在从自动化回执进入会话、再打开另一计划时复现。仅在实验对照中等待页面正在发出的读取结束后点击，两个运行均完成。纯 API 依次运行两个计划也通过。浏览器记录为 `${ASTERING_LAB_DIR}/arona-live-126-automation-pressure{2,4}.log`、`${ASTERING_LAB_DIR}/arona-live-126-automation-diagnostic.log` 和 `${ASTERING_LAB_DIR}/arona-automation-settle4.log`，纯 API 对照为 `${ASTERING_LAB_DIR}/arona-automation-api2-both.log`。
+
+普通 gate127 修复后沿用相同的前端构建，连续三次在详情可操作时立即点击，每次建立独立数据库。六次点击均观察到四个自动化读取重叠。每次授权运行离开页面后恰好创建一个任务，另一运行保存 `TOOL_PERMISSION_DENIED` 回执，范围外项目仍为空。三次模型调用记录均完整。见 `${ASTERING_LAB_DIR}/arona-live-127-automation-three.log` 及 `arona-live-127-automation-chromium-{1,2,3}.log`。复跑此压力场景使用 gate127 或更新候选。
+
 ## 复跑
 
 使用实验室里包含对话改动的预构建 Svelte 文件。脚本自行建立并清理数据库、文件和隔离服务，浏览器只访问回环站点。
@@ -80,4 +84,4 @@ flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu
 | E065 | `arona-profiles-chromium-1.log` 核对默认项、设置 503、新旧版本竞争和同名精确目标。`conversations-browser-{chromium-display1,webkit-display2}.log` 验证设备外观偏好更新与恢复。 | 普通模型链路里显式无人值守持久化后实际写入、并行子任务与分段暂停组合仍待跑。 |
 | E134 | `arona-profiles-chromium-1.log` 在两个宽度用实际服务与原编号更新同名模板，重载后读到保存值，拒绝旧版本覆盖。 | .81 设置页入口由共享设置专项维护。此证据从对话入口发起编辑。 |
 | E135 | `arona-steering-chromium-4.log` 验证双故障的同 ID 重试及浏览器内存政策。`arona-live-steer-chromium-2.log` 使用普通服务和隔离模型确认顺序及幂等。`arona-live-steer-recover-chromium-1.log` 验证真实停止、核对失败与手动取回。 | .81 两条未送达指令在整页重载后仍可继续重试。3.0 保持只在本页内存存放未确认项，重载仅恢复服务端已接收记录。 |
-| E136 | [自动化契约](AUTOMATION-CHECKS.md) Gate92 两轮各 15 组、计划与回执跨代复读、租约与强停。`arona-live-automation-chromium-1.log` 验证离开运行页面后真实作业调用 `create_task`，并拒绝向保存范围之外的项目写入。 | 真模型写入使用手动触发的后台作业。到期调度使用已验的独立场景。 |
+| E136 | [自动化契约](AUTOMATION-CHECKS.md) Gate92 两轮各 15 组、计划与回执跨代复读、租约与强停。`arona-live-127-automation-chromium-{1,2,3}.log` 验证页面读取重叠时手动触发，离开运行页后真实作业调用 `create_task`，另一计划拒绝向保存范围之外的项目写入。 | 写入工具使用手动触发的后台作业。到期调度使用已验的独立场景。 |

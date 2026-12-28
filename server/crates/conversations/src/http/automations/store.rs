@@ -33,11 +33,7 @@ pub(super) async fn access<T: Send + 'static>(
     } else {
         &dir.0.readers
     };
-    let slot = permits
-        .clone()
-        .acquire_owned()
-        .await
-        .map_err(|_| Fault::Busy)?;
+    let slot = permits.reserve().await.map_err(|_| Fault::Busy)?;
     dir.dispatch(slot, move |inner, cancel| {
         let account = inner.account(user);
         let _lifetime = account.lifecycle.read();

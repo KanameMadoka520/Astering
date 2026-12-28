@@ -171,8 +171,7 @@ impl Job {
         let permit = dir
             .0
             .writers
-            .clone()
-            .acquire_owned()
+            .reserve()
             .await
             .map_err(|_| Error::Cancelled)?;
         dir.dispatch(permit, move |inner, cancel| {
