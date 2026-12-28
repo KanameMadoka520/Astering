@@ -71,6 +71,7 @@ if __name__ == "__main__":
     parser.add_argument("engine", choices=("chromium", "firefox", "webkit"))
     parser.add_argument("suite", choices=(
         "cache", "taskcache", "browser", "batch", "batchfields", "categories", "lifecycle", "storage", "storagechat", "network",
+        "bulknetwork",
     ))
     parser.add_argument("--version", choices=("both", "legacy", "candidate"), default="both")
     parser.add_argument("--width", type=int, choices=(320, 390, 1440), help="storage cleanup viewport")
@@ -78,6 +79,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.width and args.suite != "storage":
         parser.error("--width is only available for the storage suite")
+    if args.suite == "bulknetwork" and args.engine != "chromium":
+        parser.error("The bulknetwork suite uses Chromium network emulation")
     verify_lab()
     assert re.fullmatch(r"drive-flow-[a-z0-9][a-z0-9-]{0,40}", args.evidence)
     lab_dir = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True)

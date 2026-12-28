@@ -1223,6 +1223,125 @@ async function network(owner) {
 	}
 }
 
+async function bulknetwork(owner) {
+	const { page, context } = owner
+	const prefix = 'Weather archive report '
+	const files = []
+	for (let i = 0; i < 61; i++) {
+		files.push(await owner.upload(fixture(prefix + String(i).padStart(2, '0') + '.txt')))
+	}
+	await visit(page, '/drive')
+	const searched = page.waitForResponse(
+		(response) => new URL(response.url()).searchParams.get('search') === prefix.trim() && response.ok(),
+	)
+	await search(page).fill(prefix.trim())
+	await searched
+	await expect(cards(page)).toHaveCount(60)
+	const outside = files[0]
+	const lost = files[60]
+	const rejected = files[59]
+	const revised = files[58]
+	await expect(row(page, outside.file.name)).toHaveCount(0)
+	await selectPage(page)
+	await expect(drive(page).getByText(legacy ? '60 selected' : /Selected\s+60 \/ 60/)).toBeVisible()
+	await button(page, legacy ? 'Move selected to recycle bin' : 'Move to trash').click()
+	const confirm = (count) =>
+		command(page, legacy ? 'Apply to eligible files' : 'Confirm Move to trash · ' + count)
+	const review = modal(page)
+	const selected = review.locator(legacy ? '.drive-batch-review__files > li' : 'ul > li')
+	await expect(selected).toHaveCount(60)
+	await expect(confirm(60)).toBeDisabled()
+	await review.getByRole('checkbox').check()
+	await expect(confirm(60)).toBeEnabled()
+	await shot(page, 'bulk-60-confirmation-390')
+	const renamed = prefix + '58 revised.txt'
+	await owner.mutate(revised, 'edit', { name: renamed, category: 'Concurrent archive label', pinned: false })
+	const attempts = new Map()
+	await page.route('**/api/v2/drive/files/*', async (route) => {
+		const request = route.request()
+		if (request.method() !== 'PATCH') return route.continue()
+		const id = Number(new URL(request.url()).pathname.split('/').at(-1))
+		attempts.set(id, (attempts.get(id) ?? 0) + 1)
+		if (attempts.get(id) !== 1) return route.continue()
+		if (id === rejected.file_id) {
+			return route.fulfill({ status: 429, contentType: 'application/json', body: '{}' })
+		}
+		if (id === lost.file_id) {
+			const response = await route.fetch({ maxRetries: 0 })
+			assert.equal(response.status(), 200)
+			return route.abort('connectionreset')
+		}
+		return route.continue()
+	})
+	await page.evaluate(() => (window.driveBulkDocument = true))
+	const cdp = await context.newCDPSession(page)
+	await cdp.send('Network.emulateNetworkConditions', {
+		offline: false,
+		latency: 70,
+		downloadThroughput: 96_000,
+		uploadThroughput: 48_000,
+	})
+	const started = performance.now()
+	await confirm(60).click()
+	await expect(review.getByRole('status').filter({ hasText: legacy ? /^Processed/ : /^Done/ })).toContainText(
+		legacy ? 'Processed 60 of 60 files · 57 completed' : 'Done 57 / 60',
+		{ timeout: 36_000 },
+	)
+	assert.equal(attempts.size, 60)
+	assert.ok([...attempts.values()].every((count) => count === 1))
+	await expect(selected.filter({ hasText: lost.file.name })).toContainText(
+		legacy ? 'Result unknown' : 'Unconfirmed',
+	)
+	await expect(selected.filter({ hasText: revised.file.name })).toContainText(/file changed/i)
+	await shot(page, 'bulk-60-results-390')
+	const elapsed = Math.round(performance.now() - started)
+	await command(page, legacy ? 'Close' : 'Done')
+		.last()
+		.click()
+	await expect(cards(page)).toHaveCount(3)
+	await expect(row(page, lost.file.name)).toHaveCount(0)
+	await expect(row(page, outside.file.name)).toBeVisible()
+	await expect(row(page, rejected.file.name)).toBeVisible()
+	await expect(row(page, renamed)).toBeVisible()
+	const locate = (name) => {
+		const record = row(page, name)
+		return legacy ? record.locator('.drive-preview') : record
+	}
+	const enter = button(page, legacy ? 'Select files' : 'Select')
+	if (await enter.isVisible()) await enter.click()
+	await locate(rejected.file.name).click()
+	await locate(renamed).click()
+	await recycleSelection(page, 2)
+	await expect(review.getByRole('status').filter({ hasText: legacy ? /^Processed/ : /^Done/ })).toContainText(
+		legacy ? '2 completed' : 'Done 2 / 2',
+	)
+	await command(page, legacy ? 'Close' : 'Done')
+		.last()
+		.click()
+	await expect(cards(page)).toHaveCount(1)
+	await shot(page, 'bulk-retried-two-remaining-390')
+	assert.equal(await page.evaluate(() => window.driveBulkDocument), true)
+	assert.equal(attempts.get(outside.file_id), undefined)
+	assert.equal(attempts.get(lost.file_id), 1)
+	assert.equal(attempts.get(rejected.file_id), 2)
+	assert.equal(attempts.get(revised.file_id), 2)
+	const bin = await owner.call(
+		'/drive/files?' + new URLSearchParams({ search: prefix.trim(), trash: 'true', per_page: '60' }),
+	)
+	assert.equal(bin.total, 60)
+	assert.equal(new Set(bin.files.map((file) => file.file_id)).size, 60)
+	assert.equal(
+		bin.files.find((file) => file.file_id === revised.file_id).category,
+		'Concurrent archive label',
+	)
+	console.log(
+		version,
+		'60-file batch completed in',
+		elapsed,
+		'ms, explicit retry wrote only two remaining files',
+	)
+}
+
 const scenarios = {
 	cache,
 	taskcache,
@@ -1234,6 +1353,7 @@ const scenarios = {
 	storage,
 	storagechat,
 	network,
+	bulknetwork,
 }
 try {
 	const owner = await actor('mapper')

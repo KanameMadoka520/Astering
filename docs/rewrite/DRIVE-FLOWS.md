@@ -32,6 +32,7 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/drive_flow.py \
 | `storage` | 320 px 折叠清单、空格选择、确认取消和确认重置、引用阻止永久删除、核实释放空间、失去回执时停止后续清理。加 `--width 390` 或 `--width 1440` 可跑对应尺寸的清理流程 |
 | `storagechat` | 390 px 从个人存储删除会话、从任务正文移除图片，两次操作后任务附件和网盘原件的字节保持一致。320 px 验证中文筛选和缩略图清理方式 |
 | `network` | 真实提交后模拟断线、批量与上传各写入一次、拒绝离开时继续展示回执、可重试的上传行只发送一次重试 |
+| `bulknetwork` | 390 px 下选择满页 60 项，模拟限流、回执丢失和并发修订，刷新后只重选剩余两项。该场景使用 Chromium |
 
 浏览器的 HTTP 缓存使用原生 Vary 规则。同一个应用会话从网盘到存储再返回会销毁预览组件并保留当前授权，适合测量 304。完整导航后如果会话换发授权，浏览器按新的授权重新下载并验证权限。任务场景先关闭任务正文，再在同一会话重开。
 
@@ -45,6 +46,7 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/drive_flow.py \
 | `drive-flow-taskcache-headed`、`drive-flow-taskcache-foreground` | Xvfb 中分别尝试自然切换标签页和取消 CDP 焦点模拟后切换。原标签页均持续报告 `visible`，未观测到真实的前后台切换 |
 | `drive-flow-taskcache-visible`、`drive-flow-storage-g` | Xvfb 派发 `visibilitychange` 后，候选仍在原页面，实际服务器返回撤权状态，正文和图片消失，旧对象 URL 无法读取。最终版的 320 px 存储清理流程已复验 |
 | `drive-flow-network-d`、`drive-flow-storage-d` | 已写入但回执丢失时没有自动重放。永久删除只解除确认过的无引用项，未知回执停止后续项 |
+| `drive-flow-bulknetwork-c` | .81 和 gate138 的首轮均发出 60 次回收请求且没有自动重放，57 项收到成功回执。另有一项已写入但回执断开、一项收到 HTTP 429、一项遇到并发修订。关闭报告后只重选仍在目录的失败项和已更新项。最终回收站恰有 60 个唯一文件编号，未触及第二页的文件，保留并发更新的分类和当前文档。两版各附确认、结果和复选后的截图。 |
 | `drive-flow-batch-review`、`drive-flow-lifecycle-f` | 双版的同名原件拥有独立文件编号。恢复、末页回执和任务材料全程通过。任务附件重复复用仍只有一条，移除后正文和评论保留文字，原件可下载 |
 | `drive-flow-batch-fields-e`、`drive-flow-batch-fields-f` | 两版的置顶、分类和回收循环在 1440/390 px 通过。另一请求并发修改文件后原名称变化、分类与置顶状态都按新修订保留，另一项正常写入。混合回收保留带任务引用的原件。候选 f 对照修订后回执，背景无旧多选计数 |
 | `drive-flow-storage-390-a`、`drive-flow-storage-1440-a`、`drive-flow-storage-chat-b` | 两版在移动与桌面通过清理及字节核验。删除会话前两次确认说明保留网盘与任务图片，真删除后会话返回 404，任务图仍可解码。移除正文图并保存后，任务附件和网盘原件仍可原字节下载。320 px 中文筛选可见并能操作 |
@@ -55,8 +57,10 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/drive_flow.py \
 | 旧版矩阵 | 可复验证据 | 本轮边界 |
 | --- | --- | --- |
 | E039 | `drive-flow-cache-d` 双版验证网盘 304、换账号拒绝及元数据策略。任务正文用 `drive-flow-taskcache-b` 验证成员授权、304 与撤权拒绝，`drive-flow-taskcache-visible` 验证前台处理程序收到事件后清理已载入的正文图 | HTTP 缓存细节用 Chromium CDP 采集。Xvfb 的 `visibilitychange` 由测试派发，操作系统触发的切换未验证 |
-| E066 | `drive-flow-browser-d`、`drive-flow-batch-review`、`drive-flow-network-d` 与 `drive-flow-categories-d` 验证上传、筛选、末页、弱网和分类。候选有另外两引擎证据 | 手机为浏览器模拟视口，物理设备和 Android WebView 未测 |
+| E066 | `drive-flow-browser-d`、`drive-flow-batch-review`、`drive-flow-network-d` 与 `drive-flow-categories-d` 验证上传、筛选、末页、弱网和分类。`drive-flow-bulknetwork-c` 双版验证满页回收及失回执、限流、冲突后的局部重试。候选有另外两引擎证据 | 手机为浏览器模拟视口，物理设备和 Android WebView 未测 |
 | E067 | `drive-flow-lifecycle-f`、`drive-flow-batch-review`、`drive-flow-storage-d` 验证材料复用、账号原件归属、同名原件、引用保护与回收 | 以任务材料与个人存储作为代表路径 |
 | E102 | `drive-flow-lifecycle-f` 验证移除封面仍保正文图、移除附件清理正文和评论中的对应图、原件仍可下载 | 未逐项重放旧版所有附件失败与编辑器组合 |
 | E142 | `drive-flow-batch-fields-f`、`drive-flow-batch-review`、`drive-flow-network-d` 和[密集网盘](DRIVE-DENSE.md)覆盖桌面、手机、字段保留、并发修订、引用保护、分页筛选、末页结果和丢失回执 | Chromium 逐项对照，触控由浏览器模拟 |
 | E175 / W014 | `drive-flow-storage-390-a`、`drive-flow-storage-1440-a`、`drive-flow-storage-chat-b`、`drive-flow-storage-g` 对照清理、文件引用、会话原件保留和中文小屏。跨页/混合清理及另外两个引擎参见[存储清单](STORAGE-UX.md) | 实验服务使用本机文件目录，物理手机、真实云存储和磁盘故障未测 |
+
+满页回收对照使用 390 × 844 的英文视口。确认后通过 CDP 加入 70 毫秒延迟，限下行 96,000 B/s、上行 48,000 B/s。同一轮从点击确认到显示 60 项结果，.81 为 6,558 毫秒，3.0 为 6,280 毫秒。这两个单次测量用于校验此操作能在模拟弱网完成。候选用独立的行状态区分未知回执、限流拒绝和版本更新提示。合法的手动重试以前一步服务器列表为准，已回收的文件在列表中消失。
