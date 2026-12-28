@@ -279,10 +279,12 @@
 		const page = nav.url
 		pending = task.id
 		warning = ''
+		const owner = session
 		try {
-			await boardSource(session, project, view).actions.onupdate(task, { done: true })
+			const updated = await boardSource(owner, project, view).actions.onupdate(task, { done: true })
+			if (owner === session && !owner.signal.aborted) owner.feedback.confirm(task.id, updated)
 		} catch (error) {
-			if (session.signal.aborted || nav.url !== page) return
+			if (owner !== session || owner.signal.aborted || nav.url !== page) return
 			if (scopeDenied(error)) {
 				session.cache.removeQueries({ queryKey: ['upcoming', 'home'], type: 'inactive' })
 				void session.cache.invalidateQueries({ queryKey: ['projects'] })

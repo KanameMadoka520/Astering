@@ -47,3 +47,11 @@ flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 tools/rewrite/lab run \
 ```
 
 将 `comment` 换为 `inbox`、`replay`、`accounts`、`mail` 或 `bark`。每次指定新的证据目录。`accounts` 通过回环 HTTPS 验证真实安全会话及账号切换。脚本使用的缓存、用户、链接及凭据均来自本次临时环境。
+
+## E048 临时完成提示
+
+同文的两条站内通知仍然独立保留。工作台的临时完成回执按浏览器会话归并，保持一条短提示并显示本轮次数，重复任务单独计数。仅在回传任务标识及结果相符时通知，不在提示中带出任务名。空闲 4.5 秒后关闭，关闭按钮持有焦点或鼠标指针时暂停。换账号、退出和隐藏页面内容会清除临时提示，不写磁盘。
+
+`tools/rewrite/lab run python3 -B tools/rewrite/browser_apps.py feedback pw142 dual-feedback-repeat chromium --version both`。引擎还可指定 `firefox` 或 `webkit`，每次换用全新的证据目录。旧版测试等待工作台装载完毕后，重放原 Vue 用例的两次同文通知，验证只有一条并计数两次。新版使用全新合成项目，实际点击两个任务的完成按钮并从数据库接口读回，校验同一提示计数两次、手动关闭、第三次重新计数、超时关闭和第四次故障。最后一次仅在浏览器拦下该 PATCH 并返回 503，确认没有成功提示、没有重发且任务未完成。
+
+`dual-feed142b` 三组均退出 0。Chromium 1366 中文、WebKit 390 中文、Firefox 320 英文。桌面还持续聚焦关闭按钮超过 4.5 秒，移开后正常关闭。首次 `dual-feed142a-chromium` 的旧版仅等插件注册，组件尚未就绪，记录为失败。新增 2 项单测覆盖会话隔离、错误回执与重复任务计数。通知、会话和工作台共 21 项单测通过。

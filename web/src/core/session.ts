@@ -1,5 +1,6 @@
 import { observeErrors } from './diagnostics'
 import { Transfers, resource } from './transfers'
+import { CompletionFeedback } from '../notifications/feedback'
 import { firstProfile } from './firstProfile'
 import { PendingNavigation } from './pendingNavigation'
 import { exclusive, loginNotice, watchLogin, type LoginGuard, type LoginNotice } from './accountChanges'
@@ -293,6 +294,7 @@ export class Session {
 		return !this.guest && !this.signal.aborted && !!sid && this.key === String(this.user?.id) + '/' + sid
 	}
 	readonly transfers = new Transfers()
+	readonly feedback = new CompletionFeedback()
 	readonly navigation = new PendingNavigation()
 	readonly client = transport()
 	readonly cache = new QueryClient({
@@ -724,6 +726,7 @@ export class Session {
 	}
 	close() {
 		this.controller.abort()
+		this.feedback.clear()
 		this.device = undefined
 		this.subscribe = undefined
 		this.announce = undefined

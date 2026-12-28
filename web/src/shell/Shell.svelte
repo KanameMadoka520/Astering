@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { openView } from '../core/viewLoader'
 	import Activity from '../instruments/Activity.svelte'
+	import Confirmation from '../notifications/Confirmation.svelte'
 	import PendingRead from './PendingRead.svelte'
 	import { projectsRead } from '@sdk/sdk.gen'
 	import { scheduled } from '../management/access'
@@ -1066,6 +1067,7 @@
 </div>
 {#if !session.guest && !masked}
 	<Activity source={session.transfers} {zh} {online} />
+	{#key session}<Confirmation source={session.feedback} {zh} />{/key}
 	{#key session}<Companion {session} {lang} {nav} {dockHost} />{/key}
 {/if}
 <dialog

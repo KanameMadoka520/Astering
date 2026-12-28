@@ -19,6 +19,7 @@ from restore import ROOT, database, dump, restore, verify_lab
 from traffic_http import sql
 
 FLOWS = {
+    "feedback": "completion-feedback.mjs",
     "guide": "guided-journey.mjs",
     "missing": "unknown-route.mjs",
     "export": "account-export.mjs",
