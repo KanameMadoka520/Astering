@@ -10,7 +10,7 @@
 	import ProjectView from '../workspace/Project.svelte'
 	import SignOutAll from './SignOutAll.svelte'
 	import { loadProgress, progressKey, saveProgress } from '../search/progress'
-	import { onMount, untrack, flushSync } from 'svelte'
+	import { onMount, untrack, flushSync, tick } from 'svelte'
 	import { MediaQuery } from 'svelte/reactivity'
 	import RailProjects from './RailProjects.svelte'
 	import RailSize from './RailSize.svelte'
@@ -286,6 +286,7 @@
 		document.title = masked
 			? 'Astering'
 			: (project?.title ||
+					(route.name === 'missing' && (zh ? '找不到这个页面' : 'Page not found')) ||
 					(route.name === 'filters' && labels.filters) ||
 					(route.name === 'teams' && labels.teams) ||
 					(route.name === 'labels' && labels.tags) ||
@@ -379,8 +380,28 @@
 		welcome = false
 		saveProgress(guideKey, loadProgress(guideKey).completed)
 	}
-	function launch(which: 'search' | 'guide') {
+	let opener: HTMLElement | undefined
+	function closePopup() {
+		const last = opener
+		opener = undefined
+		popup = undefined
+		if (!last) return
+		void tick().then(() => {
+			if (
+				!popup &&
+				last.isConnected &&
+				document.activeElement === document.body &&
+				!document.querySelector('dialog[open]')
+			)
+				last.focus({ preventScroll: true })
+		})
+	}
+	function launch(which: 'search' | 'guide', source?: EventTarget | null) {
 		if (masked || session.guest) return
+		if (!popup) {
+			const control = source ?? document.activeElement
+			opener = control instanceof HTMLElement && control !== document.body ? control : undefined
+		}
 		menu?.close()
 		account?.close()
 		if (which === 'guide') hideWelcome()
@@ -426,7 +447,7 @@
 			data-global-search
 			aria-label={zh ? '搜索与快速操作' : 'Search and actions'}
 			aria-keyshortcuts="Control+k Meta+k"
-			onclick={() => launch('search')}
+			onclick={(e) => launch('search', e.currentTarget)}
 		>
 			<Search size={16} />{zh ? '搜索' : 'Search'}<kbd>Ctrl K</kbd>
 		</button>
@@ -435,7 +456,7 @@
 			data-global-guide
 			title={zh ? '使用指南' : 'Guides'}
 			aria-label={zh ? '使用指南' : 'Guides'}
-			onclick={() => launch('guide')}
+			onclick={(e) => launch('guide', e.currentTarget)}
 		>
 			<CircleHelp size={18} />
 		</button>
@@ -674,7 +695,18 @@
 		<RailSize {session} {zh} visible={expanded && !mobile.current && !masked} bind:width={railWidth} />
 	{/if}
 	<main>
-		{#if route.name === 'ai'}
+		{#if route.name === 'missing' && !session.guest}
+			{#await openView('shell/NotFound', () => import('./NotFound.svelte'))}
+				<div role="status" class="stage">{zh ? '找不到这个页面' : 'Page not found'}</div>
+			{:then page}
+				<page.default {zh} {go} search={(e) => launch('search', e.currentTarget)} />
+			{:catch}
+				<div class="stage">
+					<p>{zh ? '找不到这个页面' : 'Page not found'}</p>
+					<a class="action solid" href="/" onclick={(e) => go(e, '/')}>{labels.home}</a>
+				</div>
+			{/await}
+		{:else if route.name === 'ai'}
 			{#await openView('conversations/Conversations', () => import('../conversations/Conversations.svelte'))}
 				<div role="status" class="stage">{zh ? '正在打开阿罗娜…' : 'Opening Arona…'}</div>
 			{:then page}
@@ -1151,7 +1183,7 @@
 {#if !session.guest && !masked && popup}
 	{#if popup === 'search'}
 		{#await openView('search/Palette', () => import('../search/Palette.svelte'))}
-			<button class="action" onclick={() => (popup = undefined)}>
+			<button class="action" onclick={closePopup}>
 				{zh ? '正在打开搜索，点击取消' : 'Opening search · Cancel'}
 			</button>
 		{:then module}
@@ -1160,23 +1192,23 @@
 				{lang}
 				{nav}
 				projects={records}
-				close={() => (popup = undefined)}
+				close={closePopup}
 				help={() => launch('guide')}
 			/>
 		{:catch}
-			<button class="action" onclick={() => (popup = undefined)}>
+			<button class="action" onclick={closePopup}>
 				{zh ? '搜索加载失败，关闭' : 'Could not load search · Close'}
 			</button>
 		{/await}
 	{:else}
 		{#await openView('search/Guides', () => import('../search/Guides.svelte'))}
-			<button class="action" onclick={() => (popup = undefined)}>
+			<button class="action" onclick={closePopup}>
 				{zh ? '正在打开指南，点击取消' : 'Opening guide · Cancel'}
 			</button>
 		{:then module}
-			<module.default {zh} {nav} {menu} storageKey={guideKey} close={() => (popup = undefined)} />
+			<module.default {zh} {nav} {menu} storageKey={guideKey} close={closePopup} />
 		{:catch}
-			<button class="action" onclick={() => (popup = undefined)}>
+			<button class="action" onclick={closePopup}>
 				{zh ? '指南加载失败，关闭' : 'Could not load guide · Close'}
 			</button>
 		{/await}
