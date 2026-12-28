@@ -4,7 +4,7 @@ import csv
 import json
 from pathlib import Path
 import re
-from observe import CATALOG, frozen_catalog, SUITES, check_run, digest, report
+from observe import CATALOG, frozen_catalog, SUITES, check_run, digest, report, integration_evidence
 
 HERE = Path(__file__).resolve().parent
 
@@ -22,6 +22,7 @@ def build(folder, reviewed=False):
     expected = set(SUITES)
     if set(run['suites']) != expected or len(run['suites']) != len(expected):
         raise SystemExit('A full combined run is required')
+    separate = integration_evidence(folder,run)
     for name in expected:
         raw = json.loads((folder/(name+'.json')).read_text())
         if raw['suite'] != name or raw['catalog'] != digest(ledger):
@@ -41,7 +42,8 @@ def build(folder, reviewed=False):
         # and redacted result index. Never include log contents or raw URLs.
         key,name,verb,path,_,state,code,effect,access,limits,_,remaining = case
         old,new,positive,other = observations[3:]
-        if reviewed and state=='已验证' and not positive:
+        integration=' '.join(map(str,sorted(separate.get(key,()))))
+        if reviewed and state=='已验证' and not (positive or integration):
             raise SystemExit('Review and positive observations disagree: '+key)
         if not set((positive+' '+other).split()) <= expected:
             raise SystemExit('Unknown suite')
@@ -49,10 +51,12 @@ def build(folder, reviewed=False):
             raise SystemExit('Bad HTTP metadata')
         rows.append(dict(key=key,name=name,verb=verb,path=path,state=state,code=code,effect=effect,
                          access=access,limits=limits,remaining=remaining,old=old,new=new,
-                         positive=positive,other=other,group='ok' if positive else 'only' if new else 'none'))
+                         positive=positive,other=other,integration=integration,
+                         group='ok' if positive else 'host' if integration else 'pending'))
     if len(rows) != 369:
         raise SystemExit('Incomplete baseline')
-    data = json.dumps(dict(rows=rows,sha=run['binary_sha256'],count=len(expected),reviewed=reviewed,notes=digest(annotations)),ensure_ascii=False)
+    data = json.dumps(dict(rows=rows,sha=run['binary_sha256'],host=run['integration']['contract_host'],
+                           count=len(expected),reviewed=reviewed,notes=digest(annotations)),ensure_ascii=False)
     template = (HERE/'witness_report.html').read_text()
     out = folder/('reviewed.html' if reviewed else 'report.html')
     out.write_text(template.replace('/*EVIDENCE*/',data.replace('<',r'\u003c')),encoding='utf-8')

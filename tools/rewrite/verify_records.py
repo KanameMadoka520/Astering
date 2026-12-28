@@ -77,7 +77,7 @@ def verify(folder, extended=False, identity=False, records=False, access=False, 
         require(suite,cases,status,engines=('rust',))
 
     # Each positive observation comes from tests with state assertions.
-    groups = {
+    record_groups = {
         'shared_records': {
             200:[101,104,105,106,162,163,164,264,266],
             201:[102,265],204:[103,267],
@@ -85,9 +85,9 @@ def verify(folder, extended=False, identity=False, records=False, access=False, 
         'discussion': {200:[257,260,261,262,367,369],201:[258,368],204:[259]},
         'webhooks': {200:[214,217,352,354,356,366],201:[215,353]},
     }
-    groups['shared_records'][204].extend([216,355])
+    record_groups['shared_records'][204].extend([216,355])
     positive = added.positive
-    for suite,statuses in groups.items():
+    for suite,statuses in record_groups.items():
         for status,ids in statuses.items():
             require(suite,ids,status)
             positive.update(ids)
