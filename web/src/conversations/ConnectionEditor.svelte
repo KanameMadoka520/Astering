@@ -55,9 +55,36 @@
 	let current = $derived(form.id === source?.id)
 	let copying = $derived(!!form.copy_key_from)
 	let models = $derived(list.flatMap((p) => (p.models ?? []).map((model) => ({ model, provider: p }))))
+	const endpointOf = (value?: string) => value?.trim().replace(/\/+$/, '') ?? ''
+	function aliyunRegions(base?: string) {
+		const beijing = endpointOf(base)
+		const singapore = beijing.replace(
+			/^(wss|https):\/\/dashscope\.aliyuncs\.com\//,
+			'$1://dashscope-intl.aliyuncs.com/',
+		)
+		return beijing !== singapore ? { beijing, singapore } : undefined
+	}
+	let regional = $derived(
+		aliyunRegions(
+			models.find(({ provider, model }) => provider.id === 'aliyun' && model.protocol === form.protocol)
+				?.model.base_url,
+		),
+	)
+	let endpoint = $derived(endpointOf(form.base_url))
+	let region = $derived(
+		endpoint === regional?.beijing ? 'beijing' : endpoint === regional?.singapore ? 'singapore' : 'custom',
+	)
+	let endpointInput = $state<HTMLInputElement>()
+	const keyTarget = () =>
+		JSON.stringify([form.protocol, endpointOf(form.base_url), speech.workspace_id ?? '', speech.app_id ?? ''])
+	let currentKeyTarget = $derived(keyTarget())
+	let typedKeyTarget = untrack(keyTarget)
+	$effect(() => {
+		if (voice && form.api_key && typedKeyTarget !== currentKeyTarget) forgetKey()
+	})
 	let changedKeyRoute = $derived(
 		source &&
-			(source.base_url !== form.base_url?.trim().replace(/\/+$/, '') ||
+			(source.base_url !== endpoint ||
 				(voice &&
 					(source.protocol !== form.protocol ||
 						(speech.workspace_id ?? '') !== (source.speech?.workspace_id ?? '') ||
@@ -71,6 +98,22 @@
 	let blocked = $derived(busy || saveBlocked || (reviewKey && reviewedRevision !== approvedRevision))
 	const snapshot = () => connectionDraft(form, speech, words, input)
 	const initial = untrack(snapshot)
+	function forgetKey() {
+		form.api_key = ''
+		approvedRevision = undefined
+	}
+	function selectRegion(event: Event & { currentTarget: HTMLSelectElement }) {
+		const choice = event.currentTarget.value
+		if (choice === 'custom') {
+			event.currentTarget.value = region
+			endpointInput?.focus()
+			endpointInput?.select()
+			return
+		}
+		if (!regional || (choice !== 'beijing' && choice !== 'singapore')) return
+		if (regional[choice] !== endpoint) forgetKey()
+		form.base_url = regional[choice]
+	}
 	function leave(physical: boolean) {
 		return !busy && canDiscardConnection(snapshot() !== initial, zh, physical)
 	}
@@ -90,11 +133,25 @@
 		if (!active) return
 		const { model, provider } = active
 		if (!channel('transcription').includes(model.protocol as Entry['protocol'])) return
-		// Avoid accidentally carrying a typed secret into another preset.
-		form.api_key = ''
-		approvedRevision = undefined
+		const defaults = aliyunRegions(model.base_url)
+		const sameEndpoint =
+			!!endpoint &&
+			(endpoint === endpointOf(model.base_url) ||
+				(provider.id === 'aliyun' && endpoint === defaults?.singapore))
+		if (sameEndpoint && form.protocol === model.protocol && speech.provider === provider.id) {
+			const previous = models.find(
+				({ model: item, provider: source }) => source.id === provider.id && item.id === form.model,
+			)
+			if (previous?.model.name === form.name) form.name = model.name
+			form.model = model.id
+			return
+		}
+		forgetKey()
 		form.model = model.id
-		form.base_url = model.base_url
+		form.base_url =
+			provider.id === 'aliyun' && speech.provider === 'aliyun' && region === 'singapore' && defaults
+				? defaults.singapore
+				: model.base_url
 		form.protocol = model.protocol as Entry['protocol']
 		form.name = model.name
 		speech = { provider: provider.id }
@@ -103,6 +160,7 @@
 	function submit(e: SubmitEvent) {
 		e.preventDefault()
 		if (blocked || !form.id) return
+		if (voice && form.api_key && typedKeyTarget !== currentKeyTarget) forgetKey()
 		const body: Entry = { ...form, name: form.name?.trim(), model: form.model?.trim() }
 		if (voice) {
 			body.speech = {
@@ -169,8 +227,8 @@
 									? '预设暂时无法读取，可以手动填写。'
 									: 'Presets unavailable. Enter the connection manually.'
 								: zh
-									? '选择预设会重填识别选项并清空尚未保存的密钥。'
-									: 'Changing a preset resets speech options and clears any unsaved key.'}
+									? '在同一服务地址和协议下切换模型会保留识别选项。'
+									: 'Changing models at the same endpoint and protocol keeps your recognition options.'}
 						</small>
 					</label>
 				{/if}
@@ -188,6 +246,17 @@
 						{#each channel(form.kind!) as protocol}<option value={protocol}>{protocol}</option>{/each}
 					</select>
 				</label>
+				{#if voice && regional && (speech.provider === 'aliyun' || region !== 'custom')}
+					<label class="ar-wide">
+						{zh ? '阿里云服务地域' : 'Alibaba Cloud region'}
+						<select data-aliyun-region value={region} onchange={selectRegion}>
+							<option value="beijing">{zh ? '中国内地（北京）' : 'China (Beijing)'}</option>
+							<option value="singapore">{zh ? '国际（新加坡）' : 'International (Singapore)'}</option>
+							<option value="custom">{zh ? '自定义地址' : 'Custom endpoint'}</option>
+						</select>
+						<small>{zh ? '不同地域使用各自的 API 密钥。' : 'Use the API key for the selected region.'}</small>
+					</label>
+				{/if}
 				<label class="ar-wide">
 					{zh ? '接口基础地址' : 'API base URL'}
 					<input
@@ -196,6 +265,7 @@
 						placeholder={voice ? 'wss://…' : 'https://…/v1'}
 						autocapitalize="off"
 						spellcheck="false"
+						bind:this={endpointInput}
 						bind:value={form.base_url}
 					/>
 				</label>
@@ -216,8 +286,12 @@
 						placeholder={preserve ? (zh ? '留空保留现有密钥' : 'Blank keeps saved key') : ''}
 						required={!!needsKey}
 						autocomplete="new-password"
-						oninput={() => (approvedRevision = undefined)}
-						bind:value={form.api_key}
+						value={form.api_key ?? ''}
+						oninput={(e) => {
+							typedKeyTarget = keyTarget()
+							form.api_key = e.currentTarget.value
+							approvedRevision = undefined
+						}}
 					/>
 				</label>
 				{#if !voice || ['openai-transcription', 'openai-audio', 'gemini'].includes(form.protocol ?? '')}
