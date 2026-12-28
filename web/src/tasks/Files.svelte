@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { openView } from '../core/viewLoader'
 	import { shortcut } from '../board/shortcut'
 	import { refreshTaskLists } from '../filters/access'
 	import { onDestroy } from 'svelte'
@@ -304,13 +305,13 @@
 			</button>{/snippet}
 	</Modal>
 {:else if picker}
-	{#await import('../drive/DrivePicker.svelte') then source}
+	{#await openView('drive/DrivePicker', () => import('../drive/DrivePicker.svelte')) then source}
 		<source.default {lang} {session} multiple onpick={fromDrive} onclose={() => (picker = false)} />
 	{:catch}<button class="action" onclick={() => (picker = false)}>
 			{zh ? '网盘暂时不可用，关闭' : 'Drive unavailable. Close'}
 		</button>{/await}
 {:else if files}
-	{#await import('../drive/Uploader.svelte') then uploader}
+	{#await openView('drive/Uploader', () => import('../drive/Uploader.svelte')) then uploader}
 		<uploader.default
 			{lang}
 			{session}

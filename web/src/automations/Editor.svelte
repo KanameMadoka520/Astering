@@ -1,4 +1,6 @@
 <script lang="ts">
+	import Deferred from '../shell/Deferred.svelte'
+	import { openView } from '../core/viewLoader'
 	import { onMount, untrack } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import type { Automation, Project } from '@sdk/types.gen'
@@ -8,7 +10,6 @@
 	import { settings } from '../conversations/api'
 	import { edit } from '../conversations/preferences'
 	import { mcpQuery } from '../conversations/mcp'
-	import ScenarioEditor from '../conversations/ScenarioEditor.svelte'
 	import McpPicker from '../conversations/McpPicker.svelte'
 	import Modal from '../drive/Modal.svelte'
 	import { resolveCalendarWallTime, calendarTimeLabel } from '../calendar/calendar'
@@ -382,19 +383,27 @@
 	{/snippet}
 </Modal>
 {#if profiles}
-	<ScenarioEditor
-		{session}
-		{zh}
-		{nav}
-		automation
-		active={{ id: 'ask', options: { ...o, mcp_server_ids: [] } }}
-		onapply={(p) => {
-			const ids = [...o.mcp_server_ids]
-			d.scenario = edit(p)
-			d.scenario.options.mcp_server_ids = ids
-		}}
-		onclose={() => (profiles = false)}
-	/>
+	<Deferred
+		{lang}
+		title={zh ? '场景与偏好' : 'Scenarios and preferences'}
+		load={() =>
+			openView('conversations/ScenarioEditor', () => import('../conversations/ScenarioEditor.svelte'))}
+		close={() => (profiles = false)}
+	>
+		{#snippet children(dialog)}<dialog.default
+				{session}
+				{zh}
+				{nav}
+				automation
+				active={{ id: 'ask', options: { ...o, mcp_server_ids: [] } }}
+				onapply={(p) => {
+					const ids = [...o.mcp_server_ids]
+					d.scenario = edit(p)
+					d.scenario.options.mcp_server_ids = ids
+				}}
+				onclose={() => (profiles = false)}
+			/>{/snippet}
+	</Deferred>
 {/if}
 
 <style>

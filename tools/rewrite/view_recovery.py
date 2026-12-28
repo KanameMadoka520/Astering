@@ -51,23 +51,33 @@ def main():
     assert engine in ("chromium", "firefox", "webkit")
     print("Rust", candidate_binary().parent.name)
     print("Web", sha256((web / ".vite/manifest.json").read_bytes()).hexdigest())
-    with TemporaryDirectory() as work, database("a") as db:
-        root = Path(work)
-        pg = root / "dump"
-        restore(db, pg, dump("reference", pg))
-        files = root / "files"
-        files.mkdir()
-        with new(db, files, web_root=web) as api:
-            origin = api.removesuffix("/api")
-            assert origin.startswith("http://127.0.0.1:")
-            env = dict(os.environ, LAB_ORIGIN=origin, VIEW_TEST_ORIGIN=origin)
-            if engine == "webkit" and (lab / "wk-browser").is_file():
-                env["BROWSER_PATH"] = str(lab / "wk-browser")
-            result = sp.run(
-                ["node", "tests/view-recovery.mjs"], env=env, cwd=ROOT / "web", timeout=175
-            )
-            if result.returncode:
-                raise SystemExit("Resource recovery test failed")
+    scripts = {
+        "routes": "view-recovery.mjs",
+        "dialogs": "subview-recovery.mjs",
+    }
+    suite = os.environ.get("A3_RECOVERY_CASE", "all")
+    if suite != "all" and suite not in scripts:
+        raise SystemExit("Unknown resource recovery suite")
+    for name, script in scripts.items():
+        if suite not in ("all", name):
+            continue
+        # Every browser context signs in with its own single-use session.
+        # Keep each suite below the normal 10 sign-ins/minute per source.
+        with TemporaryDirectory() as work, database("a") as db:
+            root = Path(work)
+            pg = root / "dump"
+            restore(db, pg, dump("reference", pg))
+            files = root / "files"
+            files.mkdir()
+            with new(db, files, web_root=web) as api:
+                origin = api.removesuffix("/api")
+                assert origin.startswith("http://127.0.0.1:")
+                env = dict(os.environ, LAB_ORIGIN=origin, VIEW_TEST_ORIGIN=origin)
+                if engine == "webkit" and (lab / "wk-browser").is_file():
+                    env["BROWSER_PATH"] = str(lab / "wk-browser")
+                result = sp.run(["node", "tests/" + script], env=env, cwd=ROOT / "web", timeout=175)
+                if result.returncode:
+                    raise SystemExit("Resource recovery test failed: " + name)
 
 
 if __name__ == "__main__":

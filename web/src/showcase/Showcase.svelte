@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { openView } from '../core/viewLoader'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { settings, errorText } from './service'
 	import type { Context } from './model'
@@ -16,7 +17,7 @@
 	</div>
 {:else if query.data}
 	{#key session}
-		{#await import('./Editor.svelte')}
+		{#await openView('showcase/Editor', () => import('./Editor.svelte'))}
 			<p role="status" class="stage">{zh ? '正在载入编辑器…' : 'Loading editor…'}</p>
 		{:then edit}
 			<edit.default {session} {lang} {nav} {projects} initial={query.data} />

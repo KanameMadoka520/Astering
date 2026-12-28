@@ -1,12 +1,11 @@
 <script lang="ts">
+	import Deferred from '../shell/Deferred.svelte'
+	import { openView } from '../core/viewLoader'
 	import { untrack, onDestroy } from 'svelte'
 	import { ImagePlus, FolderOpen, Trash2, RefreshCw, Check } from '@lucide/svelte'
 	import type { Editor as Tiptap } from '@tiptap/core'
 	import type { DriveFile } from '@sdk/types.gen'
 	import { NodeSelection } from '@tiptap/pm/state'
-	import Editor from '../editor/Editor.svelte'
-	import Uploader from '../drive/Uploader.svelte'
-	import DrivePicker from '../drive/DrivePicker.svelte'
 	import { imageExtension, picture } from './photos'
 	import { readImage, dimensions } from './media'
 	import { id, type Context } from './model'
@@ -168,7 +167,7 @@
 				type="file"
 				multiple
 				accept="image/jpeg,image/png,image/webp,image/gif"
-				disabled={disabled || working}
+				disabled={disabled || working || !editor}
 				onchange={(e) => {
 					choose(Array.from(e.currentTarget.files ?? []))
 					e.currentTarget.value = ''
@@ -178,7 +177,7 @@
 		<button
 			class="action frame"
 			aria-label={zh ? '从网盘选择' : 'Choose from Drive'}
-			disabled={disabled || working}
+			disabled={disabled || working || !editor}
 			onclick={() => drive()}
 		>
 			<FolderOpen size={16} />{zh ? '网盘图片' : 'Drive images'}
@@ -217,32 +216,52 @@
 			</button>
 		</div>
 	{/if}
-	<Editor
+	<Deferred
 		{lang}
-		{extension}
-		initial={content}
-		label={zh ? '正文' : 'Content'}
-		{change}
-		disabled={disabled || loading}
-	/>
+		title={zh ? '正文编辑器' : 'Text editor'}
+		load={() => openView('editor/Editor', () => import('../editor/Editor.svelte'))}
+	>
+		{#snippet children(dialog)}<dialog.default
+				{lang}
+				{extension}
+				initial={content}
+				label={zh ? '正文' : 'Content'}
+				{change}
+				disabled={disabled || loading}
+			/>{/snippet}
+	</Deferred>
 </div>
-{#if picker}<DrivePicker
+{#if picker}<Deferred
 		{lang}
-		{session}
-		images
-		multiple={!replacing}
-		onpick={insert}
-		onclose={() => (picker = false)}
-	/>{/if}
-{#if files.length}<Uploader
-		{session}
+		title={zh ? '从网盘选择' : 'Choose from Drive'}
+		load={() => openView('drive/DrivePicker', () => import('../drive/DrivePicker.svelte'))}
+		close={() => (picker = false)}
+	>
+		{#snippet children(dialog)}<dialog.default
+				{lang}
+				{session}
+				images
+				multiple={!replacing}
+				onpick={insert}
+				onclose={() => (picker = false)}
+			/>{/snippet}
+	</Deferred>{/if}
+{#if files.length}<Deferred
 		{lang}
-		{files}
-		onclose={(items) => {
-			files = []
-			void insert(items)
-		}}
-	/>{/if}
+		title={zh ? '上传文件' : 'Upload files'}
+		load={() => openView('drive/Uploader', () => import('../drive/Uploader.svelte'))}
+		close={() => (files = [])}
+	>
+		{#snippet children(dialog)}<dialog.default
+				{session}
+				{lang}
+				{files}
+				onclose={(items) => {
+					files = []
+					void insert(items)
+				}}
+			/>{/snippet}
+	</Deferred>{/if}
 
 <style>
 	.tray {

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { openView } from '../core/viewLoader'
 	import { tick, onMount } from 'svelte'
 	import { recover, selectChat } from './memory'
 	import type { Session } from '../core/session'
@@ -59,7 +60,7 @@
 		}
 	})
 	function show() {
-		panel = import('./Dock.svelte')
+		panel = openView('conversations/Dock', () => import('./Dock.svelte'))
 		open = true
 	}
 	function minimize() {

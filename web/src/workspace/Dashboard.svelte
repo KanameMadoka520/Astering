@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { openView } from '../core/viewLoader'
 	import { onMount, untrack, tick } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { tasksList } from '@sdk/sdk.gen'
@@ -147,7 +148,9 @@
 	let capturedLink = $state<HTMLAnchorElement>()
 	let receipts = $derived(invalid || denied ? [] : captured.filter((task) => index.has(task.project_id)))
 	let receipt = $derived(receipts[0])
-	let filtered = $derived(current.view !== 'current' || !!current.project || !!saved || current.labels.length > 0)
+	let filtered = $derived(
+		current.view !== 'current' || !!current.project || !!saved || current.labels.length > 0,
+	)
 	let outside = $derived(
 		!!data && !locked && receipts.some((task) => !tasks.some(({ id }) => id === task.id)),
 	)
@@ -162,7 +165,9 @@
 			return data.items?.length === 0
 		},
 	}))
-	let showImport = $derived(checkForImport && importCheck.isSuccess && !importCheck.isFetching && importCheck.data)
+	let showImport = $derived(
+		checkForImport && importCheck.isSuccess && !importCheck.isFetching && importCheck.data,
+	)
 	let pending = $state<number>()
 	let warning = $state('')
 	let desk = $state<HTMLElement>()
@@ -562,10 +567,17 @@
 								? 'Added 1 task'
 								: `Added ${number.format(receipts.length)} tasks`}
 						{#if outside && filtered}
-							<span>{zh ? '新增任务未全部显示在当前结果中。' : 'New tasks are outside the current results.'}</span>
+							<span>
+								{zh ? '新增任务未全部显示在当前结果中。' : 'New tasks are outside the current results.'}
+							</span>
 						{/if}
 					</div>
-					<a class="action" href={detail(receipt)} onclick={(event) => link(event, detail(receipt))} bind:this={capturedLink}>
+					<a
+						class="action"
+						href={detail(receipt)}
+						onclick={(event) => link(event, detail(receipt))}
+						bind:this={capturedLink}
+					>
 						{receipt.title}<ArrowUpRight size={15} />
 					</a>
 					{#if outside && filtered}
@@ -662,7 +674,11 @@
 							</a>
 						{/if}
 						{#if showImport}
-							<a class="action" href="/user/settings/migrate" onclick={(e) => link(e, '/user/settings/migrate')}>
+							<a
+								class="action"
+								href="/user/settings/migrate"
+								onclick={(e) => link(e, '/user/settings/migrate')}
+							>
 								{zh ? '导入项目' : 'Import projects'}<ArrowUpRight size={15} />
 							</a>
 						{/if}
@@ -700,7 +716,7 @@
 </div>
 
 {#if composing}
-	{#await import('../search/Palette.svelte')}
+	{#await openView('search/Palette', () => import('../search/Palette.svelte'))}
 		<button class="action" onclick={closeComposer}>{zh ? '正在打开，点击取消' : 'Opening · Cancel'}</button>
 	{:then module}
 		<module.default

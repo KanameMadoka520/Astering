@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { openView } from '../core/viewLoader'
 	import { onMount, tick } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { ArrowLeft, Check, HardDrive, RefreshCw, Trash2, Upload, X } from '@lucide/svelte'
@@ -410,7 +411,7 @@
 	</div>
 </section>
 {#if picker}
-	{#await import('../drive/DrivePicker.svelte') then modal}
+	{#await openView('drive/DrivePicker', () => import('../drive/DrivePicker.svelte')) then modal}
 		<modal.default {session} {lang} images onpick={fromDrive} onclose={() => (picker = false)} />
 	{:catch}
 		<Modal

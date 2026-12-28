@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { openView } from '../core/viewLoader'
 	import ReadOnlyDraft from './ReadOnlyDraft.svelte'
 	import { shortcut } from '../board/shortcut'
 	import { tick, untrack, onDestroy } from 'svelte'
@@ -384,7 +385,7 @@
 					{zh ? '任务正在更新，请稍后点击保存。' : 'A task update is pending. Save again when it finishes.'}
 				</p>{/if}
 			{#key editId}
-				{#await import('./AttachmentEditor.svelte')}
+				{#await openView('tasks/AttachmentEditor', () => import('./AttachmentEditor.svelte'))}
 					<span role="status">{board.t('loading')}</span>
 				{:then editor}
 					<div>

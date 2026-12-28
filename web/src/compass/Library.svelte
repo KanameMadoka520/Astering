@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { openView } from '../core/viewLoader'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { tick, onDestroy, untrack } from 'svelte'
 	import {
@@ -180,7 +181,7 @@
 				expanded={atlas}
 			/>
 			{#if atlas}
-				{#await import('./StarLens.svelte')}<div class="stage">
+				{#await openView('compass/StarLens', () => import('./StarLens.svelte'))}<div class="stage">
 						{zh ? '正在准备星图仪…' : 'Opening atlas…'}
 					</div>
 				{:then lens}<lens.default
@@ -420,7 +421,7 @@
 	</Modal>
 {/if}
 {#if exporting}
-	{#await import('./Export.svelte') then modal}
+	{#await openView('compass/Export', () => import('./Export.svelte')) then modal}
 		<modal.default {session} {lang} {space} close={() => (exporting = false)} />
 	{/await}
 {/if}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { openView } from '../core/viewLoader'
 	import { onMount, tick } from 'svelte'
 	import { ArrowRight, Plus, Eye, EyeOff, KeyRound, X } from '@lucide/svelte'
 	import { info } from '@sdk/sdk.gen'
@@ -277,7 +278,7 @@
 					</button>
 				</div>
 			{:else}
-				{#await import('../access/Account.svelte')}
+				{#await openView('access/Account', () => import('../access/Account.svelte'))}
 					<p role="status">{zh ? '正在打开账号页面…' : 'Opening account page…'}</p>
 				{:then account}
 					{#key access}<account.default

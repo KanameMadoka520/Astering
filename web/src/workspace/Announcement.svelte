@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { openView } from '../core/viewLoader'
 	import { tick, untrack } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { Megaphone, X, Pencil, Trash2, ArrowRight, ChevronDown, ChevronUp } from '@lucide/svelte'
@@ -9,7 +10,11 @@
 	import Document from '../editor/Document.svelte'
 	import { safeMarkup } from '../editor/clean'
 	let {
-		session, lang, project, inline = false, emptyOnly = false,
+		session,
+		lang,
+		project,
+		inline = false,
+		emptyOnly = false,
 	}: { session: Session; lang: Lang; project: Project; inline?: boolean; emptyOnly?: boolean } = $props()
 	let zh = $derived(lang === 'zh-CN')
 	let title = $state(''),
@@ -30,13 +35,15 @@
 	const preference = untrack(() =>
 		session.guest ? '' : 'astering.ui.person.' + session.user.id + '.announcement.' + project.id,
 	)
-	let folded = $state(untrack(() => {
-		try {
-			return preference ? Number(localStorage.getItem(preference)) : 0
-		} catch {
-			return 0
-		}
-	}))
+	let folded = $state(
+		untrack(() => {
+			try {
+				return preference ? Number(localStorage.getItem(preference)) : 0
+			} catch {
+				return 0
+			}
+		}),
+	)
 	const announcement = createQuery(() => ({
 		queryKey: key,
 		staleTime: 15000,
@@ -55,7 +62,11 @@
 	function firstLine(html: string) {
 		const phrase = document.createElement('template')
 		phrase.innerHTML = safeMarkup(html)
-		return (phrase.content.querySelector('p,h1,h2,h3,li,blockquote')?.textContent ?? phrase.content.textContent)?.trim().split('\n')[0]
+		return (
+			phrase.content.querySelector('p,h1,h2,h3,li,blockquote')?.textContent ?? phrase.content.textContent
+		)
+			?.trim()
+			.split('\n')[0]
 	}
 	function toggle() {
 		folded = collapsed ? 0 : (doc?.revision ?? 0)
@@ -168,21 +179,33 @@
 				data-announcement-open={project.id}
 				title={zh ? '打开公告' : 'Open announcement'}
 				onclick={() => open()}
-			><ArrowRight size={17} /></button>
+			>
+				<ArrowRight size={17} />
+			</button>
 			{#if canEdit}
 				<button
 					class="icon-key"
 					aria-label={zh ? '编辑公告' : 'Edit announcement'}
 					title={zh ? '编辑公告' : 'Edit announcement'}
 					onclick={() => open(true)}
-				><Pencil size={17} /></button>
+				>
+					<Pencil size={17} />
+				</button>
 			{/if}
 			<button
 				class="icon-key"
-				aria-label={collapsed ? (zh ? '展开公告' : 'Expand announcement') : (zh ? '收起公告' : 'Collapse announcement')}
+				aria-label={collapsed
+					? zh
+						? '展开公告'
+						: 'Expand announcement'
+					: zh
+						? '收起公告'
+						: 'Collapse announcement'}
 				aria-expanded={!collapsed}
 				onclick={toggle}
-			>{#if collapsed}<ChevronDown size={18} />{:else}<ChevronUp size={18} />{/if}</button>
+			>
+				{#if collapsed}<ChevronDown size={18} />{:else}<ChevronUp size={18} />{/if}
+			</button>
 		</div>
 		{#if !collapsed}
 			<div class="announcement-preview"><Document html={doc?.content ?? ''} /></div>
@@ -225,7 +248,7 @@
 				disabled={busy}
 			/>
 		</label>
-		{#await import('../editor/Editor.svelte')}
+		{#await openView('editor/Editor', () => import('../editor/Editor.svelte'))}
 			<p role="status">{zh ? '正在打开编辑器…' : 'Loading editor…'}</p>
 		{:then page}
 			{#key editorVersion}

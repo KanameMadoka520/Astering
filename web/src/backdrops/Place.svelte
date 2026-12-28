@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { openView } from '../core/viewLoader'
 	import type { Snippet } from 'svelte'
 	import type { Session } from '../core/session'
 	import type { Project } from '@sdk/types.gen'
@@ -18,7 +19,7 @@
 	{#if shown}
 		<div class="backdrop-picture" aria-hidden="true">
 			{#key project.id}
-				{#await import('./Picture.svelte') then picture}
+				{#await openView('backdrops/Picture', () => import('./Picture.svelte')) then picture}
 					<picture.default
 						{session}
 						{project}

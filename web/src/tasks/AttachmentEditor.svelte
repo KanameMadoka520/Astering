@@ -1,4 +1,6 @@
 <script lang="ts">
+	import Deferred from '../shell/Deferred.svelte'
+	import { openView } from '../core/viewLoader'
 	import Mention from './Mention.svelte'
 	import { possibleAssignees } from './reader'
 	import { mentionContent } from '../editor/suggestions'
@@ -7,7 +9,6 @@
 	import { onDestroy, tick, untrack } from 'svelte'
 	import { Node, type Editor } from '@tiptap/core'
 	import { ImagePlus, ImageOff, Upload } from '@lucide/svelte'
-	import TextEditor from '../editor/Editor.svelte'
 	import type { Session } from '../core/session'
 	import type { Lang } from '../board/types'
 	import type { Card } from '../board/hierarchy'
@@ -251,14 +252,20 @@
 			: 'This text is read-only to preserve embedded media and special formatting.'}
 	</p>
 {:else}
-	<TextEditor
+	<Deferred
 		{lang}
-		{initial}
-		{label}
-		{disabled}
-		change={(html) => change(html.replaceAll('<img data-task-source="', '<img src="'))}
-		{extension}
-	/>
+		title={zh ? '正文编辑器' : 'Text editor'}
+		load={() => openView('editor/Editor', () => import('../editor/Editor.svelte'))}
+	>
+		{#snippet children(dialog)}<dialog.default
+				{lang}
+				{initial}
+				{label}
+				{disabled}
+				change={(html) => change(html.replaceAll('<img data-task-source="', '<img src="'))}
+				{extension}
+			/>{/snippet}
+	</Deferred>
 	<div class="picker">
 		<button type="button" class="action" disabled={disabled || !editor} onclick={insertStages}>
 			{zh ? '插入阶段模板' : 'Insert phases'}
@@ -309,19 +316,23 @@
 					uploads = [file]
 				}}
 			/>
-			<button class="action" type="button" disabled={disabled || !editor || !!uploads || reviewingUpload}
-				onclick={() => uploadInput?.click()}>
+			<button
+				class="action"
+				type="button"
+				disabled={disabled || !editor || !!uploads || reviewingUpload}
+				onclick={() => uploadInput?.click()}
+			>
 				<Upload size={16} />{zh ? '上传图片并插入' : 'Upload and insert image'}
 			</button>
 			{#if uploadIssue}<small role="status">
-				{zh
-					? '图片已上传。请重新读取任务，再从附件选择插入。'
-					: 'Image uploaded. Refresh the task, then insert it from the attachment picker.'}
-			</small>{/if}
+					{zh
+						? '图片已上传。请重新读取任务，再从附件选择插入。'
+						: 'Image uploaded. Refresh the task, then insert it from the attachment picker.'}
+				</small>{/if}
 		</div>
 	{/if}
 	{#if session && uploads}
-		{#await import('../drive/Uploader.svelte') then uploader}
+		{#await openView('drive/Uploader', () => import('../drive/Uploader.svelte')) then uploader}
 			<uploader.default
 				{lang}
 				{session}

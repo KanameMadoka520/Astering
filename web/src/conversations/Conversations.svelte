@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { openView } from '../core/viewLoader'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { onMount, tick, untrack } from 'svelte'
 	import {
@@ -312,7 +313,10 @@
 		if (working || choosing) return
 		choosing = true
 		try {
-			const { default: Picker } = await import('../drive/DrivePicker.svelte')
+			const { default: Picker } = await openView(
+				'drive/DrivePicker',
+				() => import('../drive/DrivePicker.svelte'),
+			)
 			if (choosing && key === id && !session.signal.aborted) picker = Picker
 		} catch (e) {
 			if (key === id) {
@@ -837,7 +841,7 @@
 </div>
 
 {#if manager}
-	{#await import('./ScenarioEditor.svelte')}
+	{#await openView('conversations/ScenarioEditor', () => import('./ScenarioEditor.svelte'))}
 		<p role="status">{zh ? '正在读取模板…' : 'Loading scenarios…'}</p>
 	{:then module}
 		<module.default {session} {zh} {nav} onclose={() => preferences(false)} />

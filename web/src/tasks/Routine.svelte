@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { openView } from '../core/viewLoader'
 	import { onNextPeriod } from './periods'
 	import { Repeat, Activity } from '@lucide/svelte'
 	import type { Session } from '../core/session'
@@ -53,7 +54,7 @@
 		{/if}
 	</div>
 	{#if open}
-		{#await import('./RoutinePanel.svelte')}
+		{#await openView('tasks/RoutinePanel', () => import('./RoutinePanel.svelte'))}
 			<span role="status">{zh ? '正在读取周期…' : 'Loading routine…'}</span>
 		{:then part}
 			<part.default {task} {session} {board} {writable} close={() => (open = false)} />

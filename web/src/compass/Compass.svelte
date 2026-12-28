@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { openView } from '../core/viewLoader'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { untrack } from 'svelte'
 	import {
@@ -205,7 +206,7 @@
 				/>
 			{:else}
 				{#key attempt}
-					{#await import('./Section.svelte')}
+					{#await openView('compass/Section', () => import('./Section.svelte'))}
 						<div class="stage" role="status">{zh ? '正在准备工作区…' : 'Opening…'}</div>
 					{:then page}
 						<page.default {session} {lang} {nav} {space} {item} screen={current.screen} />

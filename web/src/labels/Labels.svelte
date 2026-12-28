@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { openView } from '../core/viewLoader'
 	import { Search, Plus, ChevronLeft, ChevronRight, Tag, ArrowUpRight, Trash2, X } from '@lucide/svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import * as api from '@sdk/sdk.gen'
@@ -247,7 +248,7 @@
 		</label>
 		<Palette {lang} bind:color name={zh ? '颜色' : 'Color'} />
 		<p>{zh ? '描述' : 'Description'}</p>
-		{#await import('../editor/Editor.svelte')}
+		{#await openView('editor/Editor', () => import('../editor/Editor.svelte'))}
 			<p role="status">{zh ? '正在准备编辑器…' : 'Loading editor…'}</p>
 		{:then page}
 			<page.default

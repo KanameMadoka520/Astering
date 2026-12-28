@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { openView } from './core/viewLoader'
 	import { onMount } from 'svelte'
 	import { accountChanges, loginNotice, type LoginNotice } from './core/accountChanges'
 	import { forgetDevice } from './native/bridge'
@@ -234,7 +235,7 @@
 
 {#if publicPath}
 	{#if slug}
-		{#await import('./showcase/Public.svelte')}
+		{#await openView('showcase/Public', () => import('./showcase/Public.svelte'))}
 			<div class="stage" role="status">
 				<Brand />{lang === 'zh-CN' ? '正在打开公开主页…' : 'Opening public profile…'}
 			</div>
@@ -251,7 +252,7 @@
 		</div>
 	{/if}
 {:else if invite}
-	{#await import('./guest/Entry.svelte')}
+	{#await openView('guest/Entry', () => import('./guest/Entry.svelte'))}
 		<div class="stage" role="status">
 			<Brand />{lang === 'zh-CN' ? '正在打开分享链接…' : 'Opening shared link…'}
 		</div>
@@ -267,7 +268,7 @@
 		<Brand /><span>{lang === 'zh-CN' ? '正在恢复登录…' : 'Restoring session…'}</span>
 	</div>
 {:else if session && entry?.kind === 'authorize'}
-	{#await import('./access/Authorize.svelte')}
+	{#await openView('access/Authorize', () => import('./access/Authorize.svelte'))}
 		<div class="stage" role="status">
 			<Brand />
 			{lang === 'zh-CN' ? '正在核对授权…' : 'Checking authorization…'}

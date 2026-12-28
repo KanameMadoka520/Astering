@@ -1,16 +1,17 @@
 <script lang="ts">
+	import { openView } from '../core/viewLoader'
 	import type { Context, Space, Entry } from './model'
 	let { lang, session, nav, space, item, screen }: Context & { space?: Space; item?: Entry; screen: string } =
 		$props()
 	let zh = $derived(lang === 'zh-CN')
 	const open = (name: string) =>
 		name === 'settings' || name === 'new'
-			? import('./Settings.svelte')
+			? openView('compass/Settings', () => import('./Settings.svelte'))
 			: name === 'reader'
-				? import('./Reader.svelte')
+				? openView('compass/Reader', () => import('./Reader.svelte'))
 				: name === 'history'
-					? import('./History.svelte')
-					: import('./Writer.svelte')
+					? openView('compass/History', () => import('./History.svelte'))
+					: openView('compass/Writer', () => import('./Writer.svelte'))
 	let attempt = $state(0)
 </script>
 

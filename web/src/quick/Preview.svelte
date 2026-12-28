@@ -1,9 +1,10 @@
 <script lang="ts">
+	import { openView } from '../core/viewLoader'
 	import type { ComponentProps } from 'svelte'
 	import type ReviewPanel from './Review.svelte'
 	import Modal from '../drive/Modal.svelte'
 	let props: ComponentProps<typeof ReviewPanel> = $props()
-	const panel = import('./Review.svelte')
+	const panel = openView('quick/Review', () => import('./Review.svelte'))
 	let zh = $derived(props.lang === 'zh-CN')
 </script>
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { openView } from '../core/viewLoader'
 	import Subscribe from '../notifications/Subscribe.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { info } from '@sdk/sdk.gen'
@@ -205,7 +206,7 @@
 {/if}
 
 {#if copying}
-	{#await import('../workspace/CopyProject.svelte')}
+	{#await openView('workspace/CopyProject', () => import('../workspace/CopyProject.svelte'))}
 		<Modal
 			title={zh ? '复制项目' : 'Duplicate project'}
 			kicker="AST / COPY"
@@ -228,7 +229,7 @@
 	{/await}
 {/if}
 {#if deleting && project.id}
-	{#await import('./RemoveProject.svelte')}
+	{#await openView('shell/RemoveProject', () => import('./RemoveProject.svelte'))}
 		<Modal
 			title={zh ? '删除项目' : 'Delete project'}
 			kicker="PROJECT"

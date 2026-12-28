@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { openView } from '../core/viewLoader'
 	import ReadOnlyDraft from './ReadOnlyDraft.svelte'
 	import { taskDraft } from './drafts'
 	import { toggleItem } from './checklist'
@@ -363,7 +364,7 @@
 				</p>{/if}
 			<strong>{zh ? '你的草稿' : 'Your draft'}</strong>
 		{/if}
-		{#await import('./AttachmentEditor.svelte')}
+		{#await openView('tasks/AttachmentEditor', () => import('./AttachmentEditor.svelte'))}
 			<span role="status">{zh ? '正在加载编辑器…' : 'Loading editor…'}</span>
 		{:then editor}
 			<editor.default

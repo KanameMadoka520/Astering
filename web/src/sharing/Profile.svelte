@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { openView } from '../core/viewLoader'
 	import type { TeamReadBody } from '@sdk/types.gen'
 	import { untrack } from 'svelte'
 	import { Check } from '@lucide/svelte'
@@ -59,7 +60,7 @@
 			busy = false
 		}
 	}
-	const editor = import('../editor/Editor.svelte').catch(() => {
+	const editor = openView('editor/Editor', () => import('../editor/Editor.svelte')).catch(() => {
 		editorFailed = true
 	})
 </script>

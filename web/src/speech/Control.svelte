@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { openView } from '../core/viewLoader'
 	import { onDestroy } from 'svelte'
 	import { HoldButton, type Hold } from './hold.svelte'
 	import { Mic, RotateCw } from '@lucide/svelte'
@@ -26,7 +27,7 @@
 	let promptOnly = $state(false)
 	function load() {
 		condition = 'loading'
-		const request = import('./Panel.svelte')
+		const request = openView('speech/Panel', () => import('./Panel.svelte'))
 		panel = request
 		void request.then(
 			() => {

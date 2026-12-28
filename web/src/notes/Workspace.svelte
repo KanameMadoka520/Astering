@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { openView } from '../core/viewLoader'
 	import { onDestroy, onMount, tick, untrack } from 'svelte'
 	import {
 		ArrowLeft,
@@ -447,7 +448,7 @@
 		<div class={['panels', { source: tab === 'transcript' }]}>
 			<div class="article" id={panelID + '-article'}>
 				{#if preview}
-					{#key retryRead}{#await import('./Read.svelte')}<div class="stage">
+					{#key retryRead}{#await openView('notes/Read', () => import('./Read.svelte'))}<div class="stage">
 								{zh ? '正在排版…' : 'Formatting…'}
 							</div>{:then p}<p.default {lang} {nav} text={form.content} />{:catch}{@render offline(
 								() => retryRead++,
@@ -474,7 +475,9 @@
 					tabindex="-1"
 					bind:this={transcriptPanel}
 				>
-					{#key retryTranscript}{#await import('./Transcript.svelte')}<div class="stage">
+					{#key retryTranscript}{#await openView('notes/Transcript', () => import('./Transcript.svelte'))}<div
+								class="stage"
+							>
 								{zh ? '正在读取分段…' : 'Loading transcript…'}
 							</div>{:then panel}
 							<panel.default
@@ -608,7 +611,7 @@
 	</Modal>
 {/if}
 {#if organizing}
-	{#await import('./Organize.svelte')}
+	{#await openView('notes/Organize', () => import('./Organize.svelte'))}
 		<Modal {lang} title={zh ? '正在打开整理…' : 'Opening…'} kicker="NOTES" close={() => (organizing = false)}>
 			<div class="tape"></div>
 		</Modal>

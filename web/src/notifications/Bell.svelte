@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { openView } from '../core/viewLoader'
 	import { onMount } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { Bell } from '@lucide/svelte'
@@ -58,7 +59,7 @@
 		</b>{/if}
 </button>
 {#if open}
-	{#await import('./Panel.svelte')}
+	{#await openView('notifications/Panel', () => import('./Panel.svelte'))}
 		<span class="loading" role="status">{zh ? '正在打开通知…' : 'Opening notifications…'}</span>
 	{:then part}<part.default {session} {lang} {nav} close={() => (open = false)} />
 	{:catch}<button

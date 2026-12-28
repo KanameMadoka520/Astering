@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { openView } from '../core/viewLoader'
 	import type { Property } from '../board/shortcut'
 	import { onMount, tick, untrack } from 'svelte'
 	import { BellPlus, Trash2, Star, CalendarDays, Repeat, FileText, SlidersHorizontal } from '@lucide/svelte'
@@ -136,7 +137,7 @@
 			</div>
 			<Palette bind:color={form.color} name={zh ? '任务颜色' : 'Task color'} {lang} />
 			<h3><FileText size={17} />{zh ? '任务描述' : 'Description'}</h3>
-			{#await import('./AttachmentEditor.svelte')}
+			{#await openView('tasks/AttachmentEditor', () => import('./AttachmentEditor.svelte'))}
 				<p class="hint" role="status">{zh ? '正在打开编辑器…' : 'Loading editor…'}</p>
 			{:then editor}
 				<editor.default

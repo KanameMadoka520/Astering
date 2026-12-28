@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { openView } from '../core/viewLoader'
 	import { chooseRemotes, precondition } from './precondition'
 	import { continuation, scopeFailure } from './recovery'
 	import ReportButton from './ReportButton.svelte'
@@ -1107,7 +1108,7 @@
 </dialog>
 
 {#if manager}
-	{#await import('./ScenarioEditor.svelte')}
+	{#await openView('conversations/ScenarioEditor', () => import('./ScenarioEditor.svelte'))}
 		<p class="ar-meta" role="status">{zh ? '正在读取模板…' : 'Loading scenarios…'}</p>
 	{:then module}
 		<module.default

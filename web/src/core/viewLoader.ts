@@ -3,6 +3,7 @@
 // without reloading the document or repeating any business operation.
 const recent: number[] = []
 const rebound = new Map<string, Promise<unknown>>()
+const attempts = new Map<string, number>()
 const failed = new Set<string>()
 let watching = false
 
@@ -49,6 +50,13 @@ function again() {
 	return true
 }
 
+// A prior retry URL may itself be cached as a failed module. Reserve a
+// bounded set of import identities for later *user* attempts. Never loop.
+export function retrySuffix(attempt: number, webkit: boolean) {
+	if (!Number.isInteger(attempt) || attempt < 1 || attempt > 3) return
+	return webkit ? '?resume=' + attempt : '#resume' + attempt
+}
+
 function watch() {
 	if (watching) return
 	watching = true
@@ -90,13 +98,16 @@ export function openView<T>(id: string, load: () => Promise<T>): Promise<T> {
 		if (path && !transient(location.origin + path)) throw error
 		const direct = path && failed.has(location.origin + path)
 		if (!direct && kind !== 'style') throw error
+		const attempt = (attempts.get(id) ?? 0) + 1
+		const alternate = retrySuffix(attempt, error.message === 'Importing a module script failed.')
+		if (direct && !alternate) throw error
 		if (!again()) throw error
 		const next = new Promise<void>((ready) => setTimeout(ready, 160)).then(() => {
 			if (!navigator.onLine) throw error
 			// The fragment reuses the immutable request URL. WebKit also caches
 			// the failed preload without its fragment, so it needs a fixed query.
 			if (direct) {
-				const alternate = error.message === 'Importing a module script failed.' ? '?resume=1' : '#resume'
+				attempts.set(id, attempt)
 				return import(/* @vite-ignore */ path + alternate) as Promise<T>
 			}
 			return load()

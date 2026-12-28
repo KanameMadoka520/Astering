@@ -597,13 +597,23 @@ async function media(owner) {
 	const intake = page.locator(
 		legacy ? '.compass-desk__media input[type=file]' : '.cs-writing input[type=file]',
 	)
-	await intake.setInputFiles(
-		samples.map((bytes, i) => ({
-			name: `breakwater-${i + 1}.png`,
-			mimeType: 'image/png',
-			buffer: Buffer.from(bytes, 'base64'),
-		})),
-	)
+	const filesToUpload = samples.map((bytes, i) => ({
+		name: `breakwater-${i + 1}.png`,
+		mimeType: 'image/png',
+		buffer: Buffer.from(bytes, 'base64'),
+	}))
+	if (legacy) await intake.setInputFiles(filesToUpload)
+	else {
+		// A real user can open the OS picker only when the editor has a
+		// selection to insert into. setInputFiles alone bypasses disabled.
+		await expect(intake).toBeEnabled()
+		const [picker] = await Promise.all([
+			page.waitForEvent('filechooser'),
+			page.locator('.cs-writing label:has(input[type=file])').first().click(),
+		])
+		assert.ok(picker.isMultiple())
+		await picker.setFiles(filesToUpload)
+	}
 	const upload = page.getByRole('dialog', {
 		name: legacy ? 'Choose how to upload images' : 'Upload to Drive',
 	})

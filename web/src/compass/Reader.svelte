@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { openView } from '../core/viewLoader'
 	import { untrack, onDestroy, tick } from 'svelte'
 	import {
 		PenLine,
@@ -373,7 +374,7 @@
 		</Modal>
 	{/if}
 	{#if exporting}
-		{#await import('./Export.svelte') then modal}
+		{#await openView('compass/Export', () => import('./Export.svelte')) then modal}
 			<modal.default {session} {lang} space={space!} item={row} close={() => (exporting = false)} />
 		{/await}
 	{/if}

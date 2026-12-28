@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { openView } from '../core/viewLoader'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { ArrowLeft, ShieldCheck, LockKeyhole } from '@lucide/svelte'
 	import { access, destinations, pageAt, type Page, type Props } from './access'
@@ -116,7 +117,7 @@
 					{denied}
 				/>
 			{:else if page}
-				{#await import('./admin/Directory.svelte')}
+				{#await openView('management/admin/Directory', () => import('./admin/Directory.svelte'))}
 					<p role="status">{zh ? '正在读取站点管理界面…' : 'Loading site controls…'}</p>
 				{:then panel}
 					<panel.default {page} {session} {nav} {lang} />

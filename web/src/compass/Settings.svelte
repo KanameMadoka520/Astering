@@ -1,11 +1,10 @@
 <script lang="ts">
+	import Deferred from '../shell/Deferred.svelte'
+	import { openView } from '../core/viewLoader'
 	import { reserveLauncher } from '../conversations/launcher'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { onMount, onDestroy, untrack } from 'svelte'
 	import { ImagePlus, FolderOpen, Save, X } from '@lucide/svelte'
-	import Editor from '../editor/Editor.svelte'
-	import Uploader from '../drive/Uploader.svelte'
-	import DrivePicker from '../drive/DrivePicker.svelte'
 	import { can, id, library, problem, spaceForm, themes, type Context, type Space, type Entry } from './model'
 	import { teams, saveBook } from './api'
 	import { attachPhoto } from './media'
@@ -165,13 +164,19 @@
 					</label>
 					<div>{zh ? '序言' : 'Preface'}</div>
 					{#key key}
-						<Editor
+						<Deferred
 							{lang}
-							initial={fields.introduction}
-							label={zh ? '序言' : 'Preface'}
-							disabled={busy}
-							change={(html) => (fields.introduction = html)}
-						/>
+							title={zh ? '正文编辑器' : 'Text editor'}
+							load={() => openView('editor/Editor', () => import('../editor/Editor.svelte'))}
+						>
+							{#snippet children(dialog)}<dialog.default
+									{lang}
+									initial={fields.introduction}
+									label={zh ? '序言' : 'Preface'}
+									disabled={busy}
+									change={(html) => (fields.introduction = html)}
+								/>{/snippet}
+						</Deferred>
 					{/key}
 					{#if !initial}
 						<label class="line">
@@ -358,22 +363,36 @@
 			</p>{/if}
 	</div>
 </div>
-{#if picker}<DrivePicker
+{#if picker}<Deferred
 		{lang}
-		{session}
-		images
-		onpick={async (items) => pick(items)}
-		onclose={() => (picker = false)}
-	/>{/if}
-{#if files.length}<Uploader
+		title={zh ? '从网盘选择' : 'Choose from Drive'}
+		load={() => openView('drive/DrivePicker', () => import('../drive/DrivePicker.svelte'))}
+		close={() => (picker = false)}
+	>
+		{#snippet children(dialog)}<dialog.default
+				{lang}
+				{session}
+				images
+				onpick={async (items) => pick(items)}
+				onclose={() => (picker = false)}
+			/>{/snippet}
+	</Deferred>{/if}
+{#if files.length}<Deferred
 		{lang}
-		{session}
-		{files}
-		onclose={(items) => {
-			files = []
-			pick(items)
-		}}
-	/>{/if}
+		title={zh ? '上传文件' : 'Upload files'}
+		load={() => openView('drive/Uploader', () => import('../drive/Uploader.svelte'))}
+		close={() => (files = [])}
+	>
+		{#snippet children(dialog)}<dialog.default
+				{lang}
+				{session}
+				{files}
+				onclose={(items) => {
+					files = []
+					pick(items)
+				}}
+			/>{/snippet}
+	</Deferred>{/if}
 
 <style>
 	.editor-page {

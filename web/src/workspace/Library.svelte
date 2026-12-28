@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { openView } from '../core/viewLoader'
 	import { onMount, untrack } from 'svelte'
 	import { catalogPlace, saveCatalog, catalogRows, sectionSize } from './catalog'
 
@@ -302,7 +303,7 @@
 			<div class="preview">
 				{#if hasImage(p) && !session.guest}
 					<div class="cover">
-						{#await import('../backdrops/Picture.svelte') then picture}
+						{#await openView('backdrops/Picture', () => import('../backdrops/Picture.svelte')) then picture}
 							<picture.default {session} project={p} alt={zh ? '项目背景' : 'Project background'} />
 						{:catch}
 							<p role="status">{zh ? '背景预览暂时不可用。' : 'Background preview unavailable.'}</p>

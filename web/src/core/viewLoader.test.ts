@@ -1,9 +1,16 @@
 import { describe, expect, it, vi } from 'vitest'
-import { openView, retryKind, viewPath } from './viewLoader'
+import { openView, retryKind, retrySuffix, viewPath } from './viewLoader'
 
 const key = 'calendar/Calendar'
 const index = 'calendar/Calendar=Calendar-XZDa4_00.js access/Login=Login-ddY8M_zA.js'
 describe('page module recovery', () => {
+	it('bounds manual retry identities to three without introducing other request parameters', () => {
+		for (const bad of [0, -1, 1.5, 4, Infinity, NaN]) expect(retrySuffix(bad, true)).toBeUndefined()
+		for (const attempt of [1, 2, 3]) {
+			expect(retrySuffix(attempt, true)).toBe('?resume=' + attempt)
+			expect(retrySuffix(attempt, false)).toBe('#resume' + attempt)
+		}
+	})
 	it('permits a single generated entry on the current origin', () => {
 		expect(viewPath(key, index)).toBe('/assets/Calendar-XZDa4_00.js')
 		expect(viewPath(key, index + ' ' + index)).toBeUndefined()

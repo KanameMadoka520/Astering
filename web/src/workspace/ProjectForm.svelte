@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { openView } from '../core/viewLoader'
 	import { onMount, untrack } from 'svelte'
 	import { Archive, X, Star, CornerDownRight, ArchiveRestore, CircleCheckBig } from '@lucide/svelte'
 	import type { Lang, Project } from '../board/types'
@@ -255,7 +256,7 @@
 							disabled={busy}
 							bind:value={description}></textarea>
 					{:else}
-						{#await import('../editor/Editor.svelte')}
+						{#await openView('editor/Editor', () => import('../editor/Editor.svelte'))}
 							<span role="status">{zh ? '正在打开编辑器…' : 'Loading editor…'}</span>
 						{:then module}
 							<module.default

@@ -1,4 +1,6 @@
 <script lang="ts">
+	import Deferred from '../shell/Deferred.svelte'
+	import { openView } from '../core/viewLoader'
 	import { onDestroy, onMount, tick } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import {
@@ -57,7 +59,6 @@
 	import Thumb from './Thumb.svelte'
 	import Inspector from './Inspector.svelte'
 	import Selection from './Selection.svelte'
-	import Uploader from './Uploader.svelte'
 	import './controls.css'
 
 	let {
@@ -711,17 +712,24 @@
 				{categories}
 				onclose={closeBatch}
 			/>{/if}
-		{#if files}<Uploader
-				{nav}
-				{session}
+		{#if files}<Deferred
 				{lang}
-				{files}
-				onclose={(uploaded) => {
-					files = undefined
-					if (uploaded.length) clear()
-					else if (q !== filter.search) change({ search: q })
-				}}
-			/>{/if}
+				title={zh ? '上传文件' : 'Upload files'}
+				load={() => openView('drive/Uploader', () => import('./Uploader.svelte'))}
+				close={() => (files = undefined)}
+			>
+				{#snippet children(dialog)}<dialog.default
+						{nav}
+						{session}
+						{lang}
+						files={files!}
+						onclose={(uploaded) => {
+							files = undefined
+							if (uploaded.length) clear()
+							else if (q !== filter.search) change({ search: q })
+						}}
+					/>{/snippet}
+			</Deferred>{/if}
 	{/key}
 </div>
 

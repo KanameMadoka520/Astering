@@ -23,6 +23,7 @@
 </script>
 
 <script lang="ts">
+	import { openView } from '../core/viewLoader'
 	import Subscribe from '../notifications/Subscribe.svelte'
 	import { tracking } from '../time/gate'
 	import { shortcut, type Property } from './shortcut'
@@ -302,7 +303,7 @@
 								<CalendarDays size={15} />{zh ? '截止日期' : 'Due date'}
 							</button>
 							{#if pickingDate === current.id}
-								{#await import('../tasks/DueDate.svelte')}
+								{#await openView('tasks/DueDate', () => import('../tasks/DueDate.svelte'))}
 									<span role="status">{t('loading')}</span>
 								{:then picker}
 									<picker.default {board} task={current} close={closeDate} />
@@ -313,7 +314,7 @@
 							{/if}
 						{/if}
 						{#if editingFields === current.id}
-							{#await import('../tasks/Properties.svelte')}
+							{#await openView('tasks/Properties', () => import('../tasks/Properties.svelte'))}
 								<span role="status">{t('loading')}</span>
 							{:then panel}
 								<panel.default {board} {startAt} task={current} close={() => (editingFields = undefined)} />

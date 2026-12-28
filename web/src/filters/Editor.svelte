@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { openView } from '../core/viewLoader'
 	import { onMount, untrack } from 'svelte'
 	import { ArrowLeft, Plus, Trash2, ArrowRight, Star, Check } from '@lucide/svelte'
 	import { tasksList } from '@sdk/sdk.gen'
@@ -262,7 +263,7 @@
 								<Plus size={15} />{zh ? '增加排序字段' : 'Add sort field'}
 							</button>
 							{#if loadDescription}
-								{#await import('../editor/Editor.svelte') then page}
+								{#await openView('editor/Editor', () => import('../editor/Editor.svelte')) then page}
 									<page.default
 										{lang}
 										label={zh ? '说明' : 'Description'}

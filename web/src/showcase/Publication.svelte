@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { openView } from '../core/viewLoader'
 	import { Globe2, Clock3, Layers3, CalendarDays } from '@lucide/svelte'
 	import Brand from '../shell/Brand.svelte'
 	import Orbit from './Orbit.svelte'
@@ -51,7 +52,7 @@
 	</div>
 	{#if page.content}
 		{#key page.slug + '\0' + page.content}
-			{#await import('./Custom.svelte')}
+			{#await openView('showcase/Custom', () => import('./Custom.svelte'))}
 				<p role="status">{zh ? '正在排版…' : 'Formatting…'}</p>
 			{:then pane}
 				<pane.default {lang} {page} custom={!!page.custom_layout} />

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { openView } from '../core/viewLoader'
 	import { untrack } from 'svelte'
 	import { ArrowUpRight, ArrowLeft, Pencil, CornerDownRight, Archive, ArchiveRestore } from '@lucide/svelte'
 	import type { Session } from '../core/session'
@@ -147,11 +148,11 @@
 			{close}
 		/>
 	{:else if project && action === 'duplicate'}
-		{#await import('./CopyProject.svelte') then copy}
+		{#await openView('workspace/CopyProject', () => import('./CopyProject.svelte')) then copy}
 			<copy.default {session} {lang} {nav} {project} {close} />
 		{:catch error}<Issue {lang} {error} />{/await}
 	{:else if project?.id && action === 'delete'}
-		{#await import('../shell/RemoveProject.svelte') then remove}
+		{#await openView('shell/RemoveProject', () => import('../shell/RemoveProject.svelte')) then remove}
 			<remove.default {session} {lang} {nav} id={project.id} {close} />
 		{:catch error}<Issue {lang} {error} />{/await}
 	{/if}
