@@ -10,6 +10,7 @@ import { transcriptPages } from './notebook-parity-pages.mjs'
 import { transcriptClock } from './notebook-parity-clock.mjs'
 import { transcriptJob } from './notebook-parity-transcript-job.mjs'
 import { articleReceipt, createReceipt } from './notebook-parity-receipts.mjs'
+import { articleViewport, recordingPreferences } from './notebook-parity-recording-prefs.mjs'
 
 const { password, version, suite, peer } = JSON.parse(readFileSync(0, 'utf8'))
 const legacy = version === 'legacy'
@@ -800,6 +801,10 @@ try {
 		await articleReceipt({ actor, legacy, picture, output })
 	} else if (suite === 'create-receipt') {
 		await createReceipt({ actor, legacy, picture, output })
+	} else if (suite === 'recording-prefs') {
+		await recordingPreferences({ actor, add, legacy, picture, transcript, output })
+	} else if (suite === 'article-viewport') {
+		await articleViewport({ actor, legacy, picture, output })
 	} else if (suite === 'checkpoint') {
 		await checkpoint(await actor('mapper', 390))
 	} else if (suite === 'apply-receipt') {

@@ -163,7 +163,7 @@ if __name__ == "__main__":
     parser.add_argument("suite", choices=(
         "capture", "capture-tail", "catchup", "append", "jobs", "diagnostics", "handoff", "editing", "pages",
         "shared-job", "checkpoint", "apply-receipt", "clock-zones", "transcript-job", "article-receipt",
-        "create-receipt",
+        "create-receipt", "recording-prefs", "article-viewport",
     ))
     parser.add_argument("--version", choices=("both", "legacy", "candidate"), default="both")
     parser.add_argument("--migrate-creation-receipts", action="store_true")

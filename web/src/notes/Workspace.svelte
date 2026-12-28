@@ -83,6 +83,7 @@
 		comparing = $state(false),
 		organizing = $state(false)
 	let area = $state<HTMLTextAreaElement>()
+	let moreButton = $state<HTMLButtonElement>()
 	let touch = $state(false)
 	let sectionBar = $state<HTMLElement>()
 	let transcriptPanel = $state<HTMLElement>()
@@ -291,6 +292,20 @@
 			if (!document.querySelector('dialog[open]')) void write()
 		}
 	}
+	async function focusMore() {
+		await tick()
+		if (!more && !confirming && !missing && !life.signal.aborted && !session.signal.aborted) {
+			moreButton?.focus({ preventScroll: true })
+		}
+	}
+	function closeMore() {
+		more = false
+		void focusMore()
+	}
+	function closeDelete() {
+		confirming = false
+		void focusMore()
+	}
 	function download(ext: 'txt' | 'md') {
 		const title = form.title.replace(/[\r\n]/g, ' ')
 		const heading = (ext === 'md' ? '# ' : '') + title + '\n\n'
@@ -300,7 +315,7 @@
 		const name =
 			(deleted && !draftTitle ? '' : form.title.trim().slice(0, 120)) || (deleted ? 'draft' : 'note')
 		downloadBlob(session, new Blob([body], { type: 'text/plain;charset=utf-8' }), name + '.' + ext)
-		more = false
+		closeMore()
 	}
 	let removal = $state.raw<Article>()
 	function ask() {
@@ -474,7 +489,13 @@
 			>
 				<Save size={16} /><span>{zh ? '保存' : 'Save'}</span>
 			</button>
-			<button class="icon-key" aria-label={zh ? '更多操作' : 'More actions'} onclick={() => (more = true)}>
+			<button
+				class="icon-key"
+				bind:this={moreButton}
+				aria-label={zh ? '更多操作' : 'More actions'}
+				aria-haspopup="dialog"
+				onclick={() => (more = true)}
+			>
 				<Ellipsis size={18} />
 			</button>
 		</header>
@@ -613,12 +634,7 @@
 	{/if}
 </div>
 {#if more && !missing}
-	<Modal
-		{lang}
-		title={zh ? '笔记信息' : 'Note information'}
-		kicker={'NOTES / ' + note.id}
-		close={() => (more = false)}
-	>
+	<Modal {lang} title={zh ? '笔记信息' : 'Note information'} kicker={'NOTES / ' + note.id} close={closeMore}>
 		<p>{note.title}</p>
 		<p class="hint">
 			{zh ? '正文' : 'Article'} · {size(note.content_bytes)}<br />{zh ? '原始转录' : 'Original transcript'} · {note.segment_count}
@@ -652,7 +668,7 @@
 		title={zh ? '永久删除笔记？' : 'Permanently delete note?'}
 		kicker={'NOTES / ' + removal.id}
 		locked={deleting}
-		close={() => (confirming = false)}
+		close={closeDelete}
 	>
 		<p>{removal.title}</p>
 		<p>
@@ -671,7 +687,7 @@
 			>
 				{zh ? '笔记已更新，请重新检查。' : 'Note changed. Review it again.'}
 			</p>{/if}
-		{#snippet footer()}<button class="action" disabled={deleting} onclick={() => (confirming = false)}>
+		{#snippet footer()}<button class="action" disabled={deleting} onclick={closeDelete}>
 				{zh ? '取消' : 'Cancel'}
 			</button>
 			<button
@@ -918,7 +934,7 @@
 		background: var(--surface);
 		margin-top: 8px;
 	}
-	@container note-panels (min-width:48rem) {
+	@container note-panels (min-width:44rem) {
 		.panels.source .article {
 			display: flex;
 			flex: 1.17;

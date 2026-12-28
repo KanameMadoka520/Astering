@@ -146,3 +146,23 @@ flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run \
 ```
 
 `notes-receipts-b` 在独立 gate221 复验限流和超时，类型检查为 0 错误 0 警告。W004 补验实际 201 已写入后浏览器丢回执，第一次明确重试收到模拟网关 429，再点一次由服务器返回 201，三个请求的提交键相同，目录仍只有一个 ID。`notebook-parity-create-receipt-b` 退出 0，截图 `candidate/320-create-still-unconfirmed-after-rate-limit.png` 保留核对目录和重试两个操作。E061 正文从实际保存 200 改为丢回执并向浏览器返回非 JSON 408，两版均只发出一个 PUT。候选再次点保存先读一次正文，内容及修订匹配后显示已保存。证据为 `notebook-parity-article-receipt-b.log`、`.exit`（0）及双版 `320-article-gateway-{unconfirmed,resolved}.png`。新版复跑将前述构建名改成 `notes-receipts-b`，候选 `ASTERING_TEST_PROFILE=gate221`，两项均带上 `--migrate-creation-receipts`，只迁移实验库。
+
+### 默认原话、跨重载偏好与短屏
+
+`notebook-parity-recording-prefs-c` 在 .81 和 gate221 核对原 E060 的 1440 英文与 320 中文路径。浏览器实际发送 16 kHz DashScope 和 24 kHz OpenAI 夹具的 PCM；切换后能读到另一个连接的相应识别地址，重载恢复账户默认连接。两版各在录音中读到第一段，停止时再收到第二段；原文写到隔离服务，正文和修订无变化。应用在录音期间零正文 GET/PUT、零附件上传。后台与常亮偏好开启和关闭均写到服务端并经浏览器重载验明，后续没有自动申请麦克风。320 录音中点回正文，使用录音状态入口回原文并实际停止。新版在转录分区显示状态标记并提供可访问说明。合成音源与语音协议只在本机，真实设备的常亮锁、后台策略和服务商识别另行验收。
+
+B 轮两版录音路径均通过，旧版第三次登录限流，候选追加的 E061.04 键盘关闭时焦点回位失败，整组退出 1。C 复用合成账号的同一手机上下文，旧版通过 E061.04；候选以键盘实际打开后按 Esc 仍把焦点丢到页面，合计退出 1。C 首次旧版有一次容器网络变化，安全重读后继续，无重复写入。
+
+`notebook-parity-recording-prefs-d.log` 在 `pw222` 的四条 E060 路径通过，录音中的每个原文首段和停止后的第二段各仅一条，录中正文请求均为零。该轮末尾另外验证 E061.04，320 候选已通过 Enter 打开后用 Esc 或取消删除返回操作按钮，1120 原文区已获焦点。附带布局旧断言误用候选未设置的标题，整体退出 1。由于旧版和新版录音主路径已有完整记录，后续只复验独立 `article-viewport`。
+
+E061.04 的 `notebook-parity-article-viewport-g` 双版均通过，退出 0。320×640 默认可见至少 27% 的编辑框。候选按向左进入只读预览、按 Home 回正文编辑，More actions 从 Esc 关闭与取消删除都恢复原按钮焦点，全程零写入。1120 实测版芯 717 像素，旧候选早期把正文隐藏，F 轮将双栏阈值降到 720 像素仍未出现正文。G 在版芯 704 像素即可并排，本场实测正文宽 386、原文宽 330，两栏不横溢、录音按钮可见且可用，转录区焦点与正文均保留。使用同一份本机语音连接夹具，无音频上行。两版截图为 `320x640-article-first-viewport.png` 及 `1120-recording-in-reach-while-article-kept.png`。G 使用正式本机构建 `notes-article-viewport-g`，编译退出 0。
+
+```sh
+export ASTERING_TEST_PROFILE=gate221
+flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run \
+  python3 -Bu tools/rewrite/notebook_parity.py pw222 notebook-parity-recording-prefs-local \
+  recording-prefs --migrate-creation-receipts
+flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run \
+  python3 -Bu tools/rewrite/notebook_parity.py notes-article-viewport-g notebook-parity-article-viewport-local \
+  article-viewport --migrate-creation-receipts
+```
