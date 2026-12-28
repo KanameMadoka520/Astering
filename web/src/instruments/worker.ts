@@ -87,3 +87,34 @@ export function workerVersion(worker: ServiceWorker, signal: AbortSignal) {
 		}
 	})
 }
+
+// The old document must remain usable while the browser promotes the
+// waiting worker. A successful postMessage alone says nothing about which
+// worker will serve the next navigation.
+export function activateWorker(worker: ServiceWorker, signal: AbortSignal) {
+	return new Promise<boolean>((resolve) => {
+		if (signal.aborted || worker.state !== 'installed') return resolve(false)
+		const sw = navigator.serviceWorker
+		const changed = () => {
+			if (worker.state === 'redundant') finish(false)
+			else if (sw.controller === worker) finish(true)
+		}
+		const stop = () => finish(false)
+		const timer = setTimeout(stop, 6000)
+		function finish(success: boolean) {
+			clearTimeout(timer)
+			signal.removeEventListener('abort', stop)
+			sw.removeEventListener('controllerchange', changed)
+			worker.removeEventListener('statechange', changed)
+			resolve(success)
+		}
+		signal.addEventListener('abort', stop, { once: true })
+		sw.addEventListener('controllerchange', changed)
+		worker.addEventListener('statechange', changed)
+		try {
+			worker.postMessage('skipWaiting')
+		} catch {
+			stop()
+		}
+	})
+}

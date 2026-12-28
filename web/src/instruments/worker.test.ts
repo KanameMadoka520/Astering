@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { waitingWorker, workerVersion } from './worker'
+import { activateWorker, waitingWorker, workerVersion } from './worker'
 
 const origin = 'https://app.example.test'
 function registration(worker: Partial<ServiceWorker>) {
@@ -15,6 +15,45 @@ afterEach(() => {
 })
 
 describe('waiting web app', () => {
+	it('requires the requested controller, not an unrelated tab taking control', async () => {
+		vi.useFakeTimers()
+		const sw = Object.assign(new EventTarget(), { controller: new EventTarget() })
+		vi.stubGlobal('navigator', { serviceWorker: sw })
+		const send = vi.fn()
+		const worker = Object.assign(new EventTarget(), { state: 'installed', postMessage: send })
+		const signal = new AbortController().signal
+		const activation = activateWorker(worker as unknown as ServiceWorker, signal)
+		expect(send).toHaveBeenCalledExactlyOnceWith('skipWaiting')
+		sw.dispatchEvent(new Event('controllerchange'))
+		await vi.advanceTimersByTimeAsync(500)
+		expect(vi.getTimerCount()).toBe(1)
+		sw.controller = worker
+		sw.dispatchEvent(new Event('controllerchange'))
+		expect(await activation).toBe(true)
+		expect(vi.getTimerCount()).toBe(0)
+	})
+	it('does not reload on timeout, revoked permission, cancelled work or a replaced worker', async () => {
+		vi.useFakeTimers()
+		vi.stubGlobal('navigator', { serviceWorker: new EventTarget() })
+		for (const reason of ['timeout', 'denied', 'cancel', 'replaced']) {
+			const worker = Object.assign(new EventTarget(), {
+				state: 'installed',
+				postMessage() {
+					if (reason === 'denied') throw new DOMException('Unavailable')
+				},
+			})
+			const controller = new AbortController()
+			const pending = activateWorker(worker as unknown as ServiceWorker, controller.signal)
+			if (reason === 'replaced') {
+				worker.state = 'redundant'
+				worker.dispatchEvent(new Event('statechange'))
+			}
+			if (reason === 'cancel') controller.abort()
+			if (reason === 'timeout') await vi.advanceTimersByTimeAsync(6001)
+			expect(await pending).toBe(false)
+			expect(vi.getTimerCount()).toBe(0)
+		}
+	})
 	it('accepts only the installed first-party script for the app', async () => {
 		const worker: Partial<ServiceWorker> = { state: 'installed', scriptURL: origin + '/sw.js' }
 		registration(worker)

@@ -3,22 +3,28 @@
 	import type { Snippet } from 'svelte'
 	import { version } from '../../package.json'
 	import type { Navigation } from '../core/navigation.svelte'
-	import { waitingWorker, workerVersion } from './worker'
+	import { activateWorker, waitingWorker, workerVersion } from './worker'
 	import { newer, published } from './release'
 	let { zh, nav, enabled, children }: { zh: boolean; nav: Navigation; enabled: boolean; children?: Snippet } =
 		$props()
 	let available = $state<string>(),
 		ignored = $state<string>(),
 		dirty = $state(false),
+		unverified = $state(false),
 		applying = $state(false)
 	let checking: AbortController | undefined
 	let stop: AbortSignal | undefined
+	let fromWorker = false
+	function offer(release?: string, worker = false) {
+		fromWorker = worker
+		available = release
+		dirty = unverified = false
+	}
 	$effect(() => {
 		if (!enabled) return
 		const active = new AbortController()
 		stop = active.signal
 		const watch = { signal: active.signal }
-		let fromWorker = false
 		async function inspect(includeMarker: boolean) {
 			checking?.abort()
 			const request = (checking = new AbortController())
@@ -29,17 +35,13 @@
 				if (waiting) {
 					const reported = await workerVersion(waiting, signal)
 					if (signal.aborted || waiting.state !== 'installed') return
-					if (reported) {
-						fromWorker = true
-						available = newer(version, reported) ? reported : undefined
-						return
-					}
+					offer(newer(version, reported) ? reported : undefined, true)
+					return
 				}
-				if (fromWorker) available = undefined
-				fromWorker = false
+				if (fromWorker) offer()
 				if (includeMarker && !signal.aborted) {
 					const value = await published(version, signal)
-					if (!signal.aborted) available = value
+					if (!signal.aborted) offer(value)
 				}
 			} catch {
 				/* Keep the current client usable on intermittent connections. */
@@ -76,32 +78,47 @@
 		return () => {
 			active.abort()
 			checking?.abort()
-			available = undefined
+			offer()
 			clearTimeout(timer)
 		}
 	})
 	async function refresh() {
-		if (applying || !available || !stop || stop.aborted) return
+		if (applying || !available || !stop || stop.aborted || !navigator.onLine) return
+		unverified = false
 		dirty = !nav.canReload()
 		if (dirty) return
 		const address = location.href,
 			expected = available,
+			requiresWorker = fromWorker,
 			signal = stop
+		const active = () =>
+			!signal.aborted &&
+			location.href === address &&
+			ignored !== expected &&
+			navigator.onLine &&
+			!document.hidden
 		applying = true
 		try {
 			const worker = await waitingWorker()
-			const matching = worker && (await workerVersion(worker, signal)) === expected
+			const checked = worker
+				? await workerVersion(worker, signal)
+				: !requiresWorker
+					? await published(version, signal)
+					: undefined
+			if (!active() || available !== expected) return
 			dirty = !nav.canReload()
-			if (
-				dirty ||
-				signal.aborted ||
-				available !== expected ||
-				ignored === expected ||
-				location.href !== address
-			)
+			if (dirty) return
+			if (checked !== expected || (worker && !(await activateWorker(worker, signal)))) {
+				if (active() && available === expected) unverified = true
 				return
-			if (worker && matching && worker.state === 'installed') worker.postMessage('skipWaiting')
-			location.reload()
+			}
+			// A controllerchange may already have cleared the prompt. Never
+			// discard work started while the service worker was being activated.
+			if (!active() || (available && available !== expected)) return
+			dirty = !nav.canReload()
+			if (!dirty) location.reload()
+		} catch {
+			if (active() && available === expected) unverified = true
 		} finally {
 			applying = false
 		}
@@ -116,7 +133,14 @@
 					{zh
 						? '请先处理未发送的消息、保存修改或结束录音。'
 						: 'Check unsent messages, save edits or finish recording before reloading.'}
-				</small>{/if}
+				</small>
+			{:else if unverified}
+				<small>
+					{zh
+						? '暂时无法确认更新，当前页面已保留。请稍后再试。'
+						: 'Could not verify the update. This page is unchanged. Try again later.'}
+				</small>
+			{/if}
 		</span>
 		<button class="action" onclick={refresh} disabled={applying}>
 			<RefreshCw size={15} />{zh ? '刷新' : 'Reload'}

@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { chromium, firefox, webkit, expect as baseExpect } from '@playwright/test'
 import { viewOrigin } from './view-origin.mjs'
 import { workerVersion } from './worker-version.mjs'
+import { instrument, versionReplies, olderReplies, silentRefresh } from './update-fences.mjs'
 const {
 	LAB_ORIGIN: target,
 	LAB_DATABASE: db,
@@ -105,6 +106,7 @@ async function account() {
 	if (legacy) {
 		await expect(page.locator(update)).toContainText(next)
 		await shot('signed-in')
+		await olderReplies(page, expect, update, (await (await fetch(target + '/api/v2/info')).json()).version)
 		await finish('old prompt + update delayed until login')
 		return
 	}
@@ -158,7 +160,7 @@ async function silent() {
 async function applications() {
 	const { context, page, login, enter, shot, finish } = await start(390, true)
 	await login()
-	const script = await (await fetch(target + '/sw.js')).text()
+	const script = instrument(await (await fetch(target + '/sw.js')).text())
 	const marker = await (await fetch(target + '/web-version.json')).json()
 	const version = marker.version
 	assert.ok(typeof version === 'string' && version !== next && script.includes(JSON.stringify(version)))
@@ -183,6 +185,12 @@ async function applications() {
 		)
 		assert.equal(await page.evaluate(workerVersion, 'waiting'), value)
 	}
+	// Acquire a second controller while there is no waiting worker. Firefox
+	// may otherwise promote a worker naturally when the last tab unloads.
+	const second = await context.newPage()
+	await second.goto(base + '/login')
+	await expect.poll(() => second.evaluate(workerVersion).catch(() => undefined)).toBe(version)
+	await page.bringToFront()
 	await replace(next)
 	await expect(page.locator(update)).toHaveCount(0)
 	await enter()
@@ -193,24 +201,25 @@ async function applications() {
 	await expect(page.locator(update)).toHaveCount(0)
 	await expect(page.locator(chip)).toBeVisible()
 	assert.equal(await page.evaluate(workerVersion), version)
-	await replace(next)
-	await expect(page.locator(update)).toContainText(next)
-	// A second tab keeps its document and input through activation.
-	const second = await context.newPage()
-	await second.goto(base + '/login')
 	await second.evaluate(() => {
 		const draft = document.createElement('textarea')
 		draft.id = 'peer-draft'
 		draft.value = 'unsent on second page'
 		document.body.append(draft)
 	})
+	await page.bringToFront()
+	await versionReplies(page, expect, update)
+	await expect(second.locator('#peer-draft')).toHaveValue('unsent on second page')
+	await replace(next)
+	await expect(page.locator(update)).toContainText(next)
+	await silentRefresh(page, expect, update)
 	await expect(page.locator(update)).toContainText(next)
 	await Promise.all([page.waitForEvent('load'), page.locator('.release .action').click()])
 	await expect.poll(async () => await second.evaluate(workerVersion).catch(() => undefined)).toBe(next)
 	await expect(second.locator('#peer-draft')).toHaveValue('unsent on second page')
 	await expect(page.locator('.identity')).toBeVisible()
 	await expect(page.locator(update)).toHaveCount(0)
-	await finish('real waiting worker, same-version cancellation, manual activation and peer document', 2)
+	await finish('real waiting worker, silent/late replies, guarded activation and peer document', 3)
 	build.worker = undefined
 }
 try {
