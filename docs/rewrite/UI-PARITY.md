@@ -75,3 +75,11 @@ tools/rewrite/lab run flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 python3 -Bu
 | position3-ff | Firefox | −0.167 | −0.050 | 0 |
 
 `types3` 的单 worker Vitest 在编辑器、路由、任务和筛选共 8 个文件中通过 45 项，worker 类型检查及 svelte-check 为 0 错误 0 警告，退出 0。
+
+## E032、E033 可保存的筛选表达式
+
+[表达式输入](../../web/src/filters/Expression.svelte)复用当前账号可见且未归档的普通项目。输入 `project =` 或 `project in` 触发名称建议，方向键或点按确认，Escape 保留已输入的部分。保存与预览仍使用项目编号。重新打开时展示当前项目名。重名、数字名、表达式分隔符和不可见编号保留编号。项目名替换不会改动带引号的查询文字、列表中其他项或前后逻辑条件。[转换单测](../../web/src/filters/expression.test.ts)覆盖这些边界。
+
+点按日期或将光标放入日期并按 Alt + ↓ 可调整对应值。日期输入在表达式下方，跟随当前字段切换，按 Escape 或移到外部关闭。旧版 `dueDate`、`startDate` 等字段在送给接口前转为下划线格式。只处理形如 `2024-01-01` 的绝对日期，相对日期和时间仍在原文编辑。旧套件实际访问新建及编辑个人筛选，W070 关联项目视图用于保存后查看。没有把表达式放入看板的临时筛选面板。
+
+使用上文启动器的 `filters` 参数，参见[浏览器脚本](../../web/tests/ui-parity-filters.mjs)。前端清单为 `27ee7da41c884070b90e478f11c9423e09527dc3fc435b6f165b319673d78400`。首次 `filters1` 测试对 CSS 默认行高取数失败，日期点击坐标无效。加入默认行高换算和有限值检查后再测，未改前端。`filters2`、`filters2-wk`、`filters2-ff` 分别为 Chromium、WebKit、Firefox，三组退出码均为 0。三种宽度均验证单词和多词项目替换、逻辑条件、Escape、多个项目的实际任务预览、创建和读回编号、重新打开时的名称与末尾空格、先后点按两个日期、外部关闭、快捷键、PATCH 保存和重新打开。日期控件使用浏览器原生输入，未操作系统弹出的日历面板。

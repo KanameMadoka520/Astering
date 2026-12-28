@@ -8,6 +8,7 @@
 	import type { Lang } from '../board/types'
 	import { draft, presets, replacements, sorts, titleLength } from './model'
 	import { save } from './api'
+	import Expression from './Expression.svelte'
 	let {
 		session,
 		lang,
@@ -176,13 +177,12 @@
 								bind:value={d.term}
 							/>
 						</label>
-						<label>
-							{zh ? '匹配条件' : 'Expression'}<textarea
-								name="rule"
-								rows="3"
-								spellcheck="false"
-								bind:value={d.filter}></textarea>
-						</label>
+						<Expression {zh} projects={options} bind:value={d.filter} />
+						<p>
+							{zh
+								? '输入 project = 后选择项目。点按日期或在日期上按 Alt + ↓ 可调整日期。'
+								: 'Type project = to find a project. Click a date or press Alt + ↓ on it to change it.'}
+						</p>
 						<p>
 							{zh
 								? '点击下方模板替换条件。用 && 表示同时满足，用 || 表示任一满足，留空匹配所有任务。'
