@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tick } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { Megaphone, X, Pencil, Trash2, ArrowRight } from '@lucide/svelte'
 	import * as api from '@sdk/sdk.gen'
@@ -19,6 +20,8 @@
 		discard = $state(false),
 		dirty = $state(false)
 	let dialog: HTMLDialogElement
+	let titleInput = $state<HTMLInputElement>()
+	let editorVersion = $state(0)
 	let path = $derived({ project: project.id! })
 	let key = $derived(['announcement', project.id])
 	const announcement = createQuery(() => ({
@@ -40,6 +43,17 @@
 		conflict = false
 		clear = false
 		discard = false
+		editorVersion += 1
+	}
+	async function resolveConflict(useLatest: boolean) {
+		if (busy || !doc || doc.revision === revision) return
+		if (useLatest) edit()
+		else {
+			revision = doc.revision ?? 0
+			conflict = false
+		}
+		await tick()
+		titleInput?.focus()
 	}
 	function close() {
 		if (busy) return
@@ -56,7 +70,7 @@
 		dialog.close()
 	}
 	async function publish() {
-		if (!canEdit || busy) return
+		if (!canEdit || busy || conflict || (!clear && !dirty)) return
 		if (!clear && !title.trim() && !content) {
 			if (shown) clear = true
 			return
@@ -81,9 +95,13 @@
 			if (!data.title && !data.content) dialog.close()
 		} catch (err) {
 			if (err instanceof Failure && err.status === 409) {
-				conflict = true
+				conflict = editing
 				clear = false
 				await announcement.refetch()
+				if (!editing)
+					problem = zh
+						? '公告已更新，请先查看最新版本。'
+						: 'The announcement changed. Review the latest version first.'
 			} else if (err instanceof Failure && err.status === 422)
 				problem = zh ? '内容过长或格式有误，请检查后再试。' : 'Check the length and formatting.'
 			else
@@ -125,6 +143,7 @@
 	{:else if editing}
 		<label>
 			{zh ? '标题' : 'Title'}<input
+				bind:this={titleInput}
 				type="text"
 				maxlength="160"
 				bind:value={title}
@@ -135,16 +154,18 @@
 		{#await import('../editor/Editor.svelte')}
 			<p role="status">{zh ? '正在打开编辑器…' : 'Loading editor…'}</p>
 		{:then page}
-			<page.default
-				{lang}
-				label={zh ? '公告正文' : 'Announcement text'}
-				initial={content}
-				disabled={busy}
-				change={(html) => {
-					content = html
-					dirty = true
-				}}
-			/>
+			{#key editorVersion}
+				<page.default
+					{lang}
+					label={zh ? '公告正文' : 'Announcement text'}
+					initial={content}
+					disabled={busy}
+					change={(html) => {
+						content = html
+						dirty = true
+					}}
+				/>
+			{/key}
 		{:catch}
 			<p class="issue">{zh ? '编辑器未能加载，请检查网络。' : 'Check your connection to load the editor.'}</p>
 		{/await}
@@ -156,15 +177,22 @@
 						: 'The announcement changed. Compare the latest version below with your draft above.'}
 				</p>
 				<strong>{doc.title}</strong><Document html={doc.content ?? ''} />
-				<button
-					class="action"
-					onclick={() => {
-						revision = doc?.revision ?? 0
-						conflict = false
-					}}
-				>
-					{zh ? '已对照，继续修改草稿' : 'Keep editing my draft'}
-				</button>
+				<div class="review-actions">
+					<button
+						class="action"
+						disabled={busy || doc.revision === revision}
+						onclick={() => resolveConflict(false)}
+					>
+						{zh ? '已对照，继续修改草稿' : 'Keep editing my draft'}
+					</button>
+					<button
+						class="action"
+						disabled={busy || doc.revision === revision}
+						onclick={() => resolveConflict(true)}
+					>
+						{zh ? '用最新版本替换草稿' : 'Replace my draft with the latest version'}
+					</button>
+				</div>
 			</div>
 		{/if}
 	{:else if shown}
@@ -213,7 +241,7 @@
 				<button class="action" disabled={busy} onclick={close}>{zh ? '取消' : 'Cancel'}</button>
 				<button
 					class="action primary"
-					disabled={busy || conflict || (!shown && !title.trim() && !content)}
+					disabled={busy || conflict || !dirty || (!shown && !title.trim() && !content)}
 					onclick={publish}
 				>
 					{busy ? (zh ? '发布中…' : 'Publishing…') : zh ? '发布公告' : 'Publish'}
@@ -312,6 +340,11 @@
 		padding: 6px 12px;
 		background: var(--dim);
 		margin-top: 12px;
+	}
+	.review-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
 	}
 	.meta {
 		color: var(--muted);

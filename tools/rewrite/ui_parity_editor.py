@@ -16,6 +16,7 @@ def main():
         "editor", "position", "filters", "sidebar", "move", "views", "rail",
         "comments", "dates", "properties", "sorting", "columns", "assignees",
         "batch", "relations", "hierarchy", "schedule", "privacy", "projection", "versions", "history",
+        "announcement",
     )
     parser.add_argument("case", nargs="?", default="editor",
                         choices=[c for c in cases if (ROOT / f"web/tests/ui-parity-{c}.mjs").is_file()])
