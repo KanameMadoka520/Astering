@@ -75,6 +75,10 @@ CHECKPOINTS = {
         "ready", "declined library discovered", "declined library empty", "declined creation discovered", "declined review refused",
         "accepted library discovered", "accepted library empty", "accepted creation discovered", "accepted creation verified",
     ],
+    "parallel": [
+        "ready", "waiting to write in the first conversation", "independent conversation streaming",
+        "separate project write refused", "only the first project received a verified task write",
+    ],
     "delivery": ["ready", "original model stream held for steering"],
     "pending-draft": ["ready", "original model stream held for steering"],
     "landscape": ["ready", "finished profile", "finished drive", "finished rename", "finished export", "finished image"],
@@ -147,7 +151,7 @@ def main(suite):
         secret = secrets.token_hex(32)
         documents = {"token": secret.encode()}
         program = PEER.read_text()
-        if suite in ("files", "landscape", "scope", "sources", "dock", "aloud", "shared-chat", "compass-edit", "note-create", "note-delete"):
+        if suite in ("files", "landscape", "scope", "sources", "dock", "aloud", "shared-chat", "compass-edit", "note-create", "note-delete", "parallel"):
             documents["common"] = program.encode()
             program = Path(__file__).with_name(f"arona_{suite.replace('-', '_')}_peer.py").read_text()
         with private_peer(work, DOMAIN, program, documents) as (
