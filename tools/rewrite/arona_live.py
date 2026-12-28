@@ -79,6 +79,9 @@ CHECKPOINTS = {
         "ready", "waiting to write in the first conversation", "independent conversation streaming",
         "separate project write refused", "only the first project received a verified task write",
     ],
+    "board-background": [
+        "ready", "full-page run waits for the board to open", "background project task change verified",
+    ],
     "parallel-compact": [
         "ready", "first checkpoint", "second checkpoint reused the first turn",
         "source conversation summary started", "separate conversation still able to generate",
@@ -159,7 +162,11 @@ def main(suite):
         secret = secrets.token_hex(32)
         documents = {"token": secret.encode()}
         program = PEER.read_text()
-        if suite in ("files", "landscape", "scope", "sources", "dock", "aloud", "shared-chat", "compass-edit", "note-create", "note-delete", "parallel", "web-background", "parallel-compact"):
+        if suite in (
+            "files", "landscape", "scope", "sources", "dock", "aloud", "shared-chat",
+            "compass-edit", "note-create", "note-delete", "parallel", "web-background",
+            "parallel-compact", "board-background",
+        ):
             documents["common"] = program.encode()
             program = Path(__file__).with_name(f"arona_{suite.replace('-', '_')}_peer.py").read_text()
         with private_peer(work, DOMAIN, program, documents) as (
