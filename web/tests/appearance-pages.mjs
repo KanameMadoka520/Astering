@@ -972,6 +972,15 @@ try {
 		await largeType()
 	} else if (mode === 'driveAccess') {
 		for (const width of [320, 390, 1440]) await driveAccess(width)
+	} else if (mode === 'driveWait') {
+		assert.equal(engine, 'chromium')
+		const { transferJourney } = await import('./transfer-journey.mjs')
+		for (const width of [1440, 390]) {
+			const zh = width === 390
+			const actors = await signedIn(width, 900, zh)
+			await transferJourney({ ...actors, base, width, zh, legacy, expect, inside })
+			await actors.finish('directory wait, editable search, private download in dialog and verified bytes')
+		}
 	} else if (mode === 'dayBoard') {
 		await dayBoard()
 	} else throw new Error('Unknown appearance journey')

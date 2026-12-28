@@ -32,7 +32,13 @@
 		const place = () => {
 			const focused = document.activeElement?.closest('dialog[open]')
 			const dialog = focused ?? Array.from(document.querySelectorAll('dialog[open]')).at(-1)
-			const destination = dialog?.querySelector(':scope > [data-network-slot]') ?? dialog ?? parent
+			// A full-page file browser keeps its toolbar and bulk actions
+			// reachable even while the list request is still in flight.
+			const destination =
+				dialog?.querySelector(':scope > [data-network-slot]') ??
+				dialog ??
+				document.getElementById('page-network-slot') ??
+				parent
 			if (destination !== node.parentElement) destination.append(node)
 		}
 		$effect(() => {
@@ -258,6 +264,12 @@
 	:global([data-network-slot]) > .network-scope li {
 		border: none;
 		border-top: 1px solid var(--line);
+	}
+	:global([data-network-slot='main']) > .network-scope {
+		border-block: 1px solid var(--line);
+	}
+	:global([data-network-slot='main']) > .network-scope ol {
+		max-height: min(19dvh, 156px);
 	}
 	@media (prefers-reduced-motion: reduce) {
 		.network-scope {

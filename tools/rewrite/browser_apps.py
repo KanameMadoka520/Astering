@@ -33,6 +33,7 @@ FLOWS = {
     "dayBoard": "appearance-pages.mjs",
     "largeType": "appearance-pages.mjs",
     "driveAccess": "appearance-pages.mjs",
+    "driveWait": "appearance-pages.mjs",
     "navigation": "weak-navigation.mjs",
     "draft-reload": "weak-navigation.mjs",
     "start-reload": "weak-navigation.mjs",

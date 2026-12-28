@@ -87,3 +87,9 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/browser_apps.py start-reload pw1
 tools/rewrite/lab run python3 -Bu tools/rewrite/browser_apps.py start-reload pw185 dual-opening-touch webkit --version candidate
 A3_WEB="$ASTERING_LAB_DIR/pw185-web" ENGINE=firefox A3_RECOVERY_CASE=all tools/rewrite/lab run python3 -Bu tools/rewrite/view_recovery.py
 ```
+
+## 网盘加载提示与实际触点
+
+在 opt158 上以 `browser_apps.py activity pw192 dual-activity192a-chromium chromium --version both` 运行。旧版和新版各用桌面英文 1440 及手机中文 390。先让真实目录请求在途，再检查搜索框中心命中、获得焦点、输入和回车。旧版两个尺寸触点均命中提示层，原有脚本直接填值仍可继续，不能据此判定可点击。改前候选 `dual-activity191before-chromium` 也在 390 复现触点被挡。
+
+独立网盘把网络状态放在列表和多选栏之间，详情最多占 19dvh 或 156px，弹窗继续优先使用弹窗内的状态位。修复后两个尺寸都能通过实际指针激活输入框。目录等待只显示资源及耗时。进入对话框后，96 KiB 合成文件限速下显示接收量，并核对下载内容一致。双版测试退出 0。另一组 `network192b` 在 768/512 Kibit/s、180 ms 往返下覆盖 1366、390、320，等待、收起、下载和字节校验全部通过。

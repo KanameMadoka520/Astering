@@ -636,6 +636,9 @@
 			</ul>
 		{/if}
 	</div>
+	{#if !picker && nav}
+		<div id="page-network-slot" data-network-slot="main"></div>
+	{/if}
 	{#if selecting}
 		<section class={['bulk', { reviewing: !!batch }]} aria-label={zh ? '多选管理' : 'Selection'}>
 			<div class="count">
