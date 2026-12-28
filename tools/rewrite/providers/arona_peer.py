@@ -24,6 +24,9 @@ STEER = "Start the steerable survey briefing."
 STEER_FIRST = "Use the north trail for the survey."
 STEER_SECOND = "Keep the original timing and budget."
 STEER_FINAL = "The final survey keeps the timing and budget and uses the north trail."
+AUTOMATION_TASK = "Created by the unattended fixture automation"
+AUTOMATION_DONE = "The stored approval scope allowed the task to be created."
+AUTOMATION_REFUSED = "The automation could not write outside its saved project scope."
 
 
 def tool_call(call_id, name, arguments):
@@ -89,7 +92,11 @@ class Peer(BaseHTTPRequestHandler):
             return
         messages = request["messages"]
         prompt = next((msg["content"] for msg in reversed(messages) if msg["role"] == "user"), "")
-        if self.branch_request(request, messages, prompt) or self.steering_request(request, messages, prompt):
+        if (
+            self.branch_request(request, messages, prompt)
+            or self.steering_request(request, messages, prompt)
+            or self.automation_request(request, messages, prompt)
+        ):
             return
         match = re.search(r"Update fixture note (\d+) from revision (\d+)\.", prompt)
         if not match:
@@ -212,6 +219,41 @@ class Peer(BaseHTTPRequestHandler):
             return True
         print("ordered instructions each reached the model once", flush=True)
         self.reply(request, STEER_FINAL)
+        return True
+
+    def automation_request(self, request, messages, prompt):
+        match = re.fullmatch(r"(Create|Decline) an automated fixture task in project (\d+)\.", prompt)
+        if not match:
+            return False
+        kind, project = match.groups()
+        allowed = kind == "Create"
+        last = messages[-1]
+        if last["role"] != "tool":
+            print("automation discovered task creation", flush=True)
+            if allowed and not await_mode("release-automation", "finish-automation"):
+                self.send_error(504)
+                return True
+            self.reply(request, "", tool_call("auto-find", "find_tools", {"query": "create_task"}))
+            return True
+        receipt = json.loads(last["content"])
+        if last.get("tool_call_id") == "auto-find":
+            if [tool["name"] for tool in receipt.get("tools", [])] != ["create_task"]:
+                self.send_error(400)
+                return True
+            print("automation invoked task creation", flush=True)
+            args = dict(project_id=int(project), title=AUTOMATION_TASK)
+            self.reply(request, "", tool_call("auto-write", "invoke_tool", {"name": "create_task", "arguments": args}))
+            return True
+        if last.get("tool_call_id") != "auto-write":
+            self.send_error(400)
+        elif allowed and receipt.get("verified") is True and receipt.get("project_id") == int(project):
+            print("automation received stored task receipt", flush=True)
+            self.reply(request, AUTOMATION_DONE)
+        elif not allowed and receipt.get("error_code") == "TOOL_PERMISSION_DENIED":
+            print("automation scope denied the write", flush=True)
+            self.reply(request, AUTOMATION_REFUSED)
+        else:
+            self.send_error(400)
         return True
 
     def open_stream(self):

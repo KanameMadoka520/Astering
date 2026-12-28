@@ -17,6 +17,23 @@ from traffic_http import candidate
 
 PEER = Path(__file__).with_name("providers") / "arona_peer.py"
 CONNECTION = "arona-fixture"
+CHECKPOINTS = {
+    "tools": ["ready", "note discovery", "proposal", "verified note receipt"],
+    "branch": [
+        "ready", "first checkpoint", "second checkpoint reused the first turn",
+        "summary produced from stored turns", "compacted checkpoint reused",
+        "recoverable model interruption", "branch streamed after retry",
+    ],
+    "steer": [
+        "ready", "original model stream held for steering",
+        "ordered instructions each reached the model once",
+    ],
+    "automation": [
+        "ready", "automation discovered task creation", "automation invoked task creation",
+        "automation received stored task receipt", "automation discovered task creation",
+        "automation invoked task creation", "automation scope denied the write",
+    ],
+}
 
 
 def main(suite):
@@ -26,7 +43,7 @@ def main(suite):
     web = Path(os.environ["A3_WEB"]).resolve(strict=True)
     evidence = Path(os.environ["ARONA_EVIDENCE"]).resolve()
     engine = os.environ.get("ENGINE", "chromium")
-    assert suite in ("tools", "branch", "steer")
+    assert suite in CHECKPOINTS
     assert engine in ("chromium", "firefox", "webkit")
     assert web != lab and web.is_relative_to(lab) and (web / ".vite/manifest.json").is_file()
     assert not any(path.is_symlink() for path in web.rglob("*"))
@@ -66,7 +83,10 @@ def main(suite):
                 protocol=connection["protocol"], base_url=BASE, address=host,
                 ca_pem=(work / "ca.crt").read_text(),
             )
-            with candidate(db, files, **settings, MODEL_PRIVATE_UPSTREAMS=json.dumps([permitted])) as base:
+            runtime = dict(MODEL_PRIVATE_UPSTREAMS=json.dumps([permitted]))
+            if suite == "automation":
+                runtime["JOBS_AUTOMATIONS"] = "1"
+            with candidate(db, files, **settings, **runtime) as base:
                 credentials = {field: users[0][field] for field in ("username", "password")}
                 token = call(base + "/api", "/login", data=credentials)["token"]
                 call(base + "/api", "/ai/settings", token=token,
@@ -83,22 +103,8 @@ def main(suite):
                     print("Isolated provider checkpoints:", ", ".join(events()), flush=True)
                     raise
                 trace = events()
-                if suite == "tools":
-                    assert trace == ["ready", "note discovery", "proposal", "verified note receipt"], trace
-                    print("PASS private TLS request binding, note proposal and returned tool receipt", flush=True)
-                elif suite == "branch":
-                    assert trace == [
-                        "ready", "first checkpoint", "second checkpoint reused the first turn",
-                        "summary produced from stored turns", "compacted checkpoint reused",
-                        "recoverable model interruption", "branch streamed after retry",
-                    ], trace
-                    print("PASS provider observed summary reuse and only the allowed history on the branch", flush=True)
-                else:
-                    assert trace == [
-                        "ready", "original model stream held for steering",
-                        "ordered instructions each reached the model once",
-                    ], trace
-                    print("PASS provider received ordered steering exactly once", flush=True)
+                assert trace == CHECKPOINTS[suite], trace
+                print("PASS private TLS provider checkpoints:", ", ".join(trace[1:]), flush=True)
 
 
 if __name__ == "__main__":

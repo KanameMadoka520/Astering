@@ -20,6 +20,10 @@ Chromium 390 像素在普通服务的活动回合中连续输入两条补充。�
 
 释放第一段模型响应后，实际模型请求按原顺序收到两条补充，每条仅出现一次。同一回合保存两条已应用记录，另一会话的未发送草稿仍可编辑。见 `${ASTERING_LAB_DIR}/arona-live-steer-chromium-2.log` 和同名截图目录。
 
+## 后台自动化遵守保存的写入范围
+
+Chromium 1440 像素在自动化页点击立即运行，确认服务端已开始后离开页面。释放隔离模型后，正常 Rust 作业执行通过真实工具发现与 `create_task`，只在已保存范围的项目创建一个任务。回看运行历史可跳到实际会话，任务编号与同一工具回执一致。另一次运行以相同的写入配置尝试另一个本人可管理的项目，工具返回 `TOOL_PERMISSION_DENIED`，没有增加任务。另一合成账户也无法查看自动化。此场景使用手动触发真正的后台作业。到期调度和重复触发独立见 [自动化契约](AUTOMATION-CHECKS.md)。日志为 `${ASTERING_LAB_DIR}/arona-live-automation-chromium-1.log`，同名目录内有运行状态和执行回执截图。
+
 ## 复跑
 
 使用实验室里包含对话改动的预构建 Svelte 文件。脚本自行建立并清理数据库、文件和隔离服务，浏览器只访问回环站点。
@@ -33,7 +37,7 @@ export ARONA_EVIDENCE="$ASTERING_LAB_DIR/arona-live-recheck" ENGINE=chromium
 flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu tools/rewrite/arona_live.py tools
 ```
 
-将 `tools` 换为 `branch` 可复跑压缩、分支与长回复。使用 `steer` 可复跑插话。
+将 `tools` 换为 `branch` 可复跑压缩、分支与长回复。使用 `steer` 可复跑插话，`automation` 可复跑后台写工具。
 
 ## .81 浏览器用例覆盖核对
 
@@ -58,4 +62,4 @@ flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu
 | E065 | `arona-profiles-chromium-1.log` 核对默认项、设置 503、新旧版本竞争和同名精确目标。`conversations-browser-{chromium-display1,webkit-display2}.log` 验证设备外观偏好更新与恢复。 | 普通模型链路里显式无人值守持久化后实际写入、并行子任务与分段暂停组合仍待跑。 |
 | E134 | `arona-profiles-chromium-1.log` 在两个宽度用实际服务与原编号更新同名模板，重载后读到保存值，拒绝旧版本覆盖。 | .81 设置页入口由共享设置专项维护。此证据从对话入口发起编辑。 |
 | E135 | `arona-steering-chromium-4.log` 验证双故障的同 ID 重试及浏览器内存政策。`arona-live-steer-chromium-2.log` 使用普通服务和隔离模型确认顺序及幂等。 | .81 两条未送达指令在整页重载后仍可继续重试。3.0 保持只在本页内存存放未确认项，重载仅恢复服务端已接收记录。 |
-| E136 | [自动化契约](AUTOMATION-CHECKS.md) Gate92 两轮各 15 组、计划与回执跨代复读、租约与强停。`automations.mjs` 浏览器场景走真实提醒。 | .81 专项要求后台执行实际模型写工具。现有正常浏览器与跨代调度证据尚缺这一组合。 |
+| E136 | [自动化契约](AUTOMATION-CHECKS.md) Gate92 两轮各 15 组、计划与回执跨代复读、租约与强停。`arona-live-automation-chromium-1.log` 验证离开运行页面后真实作业调用 `create_task`，并拒绝向保存范围之外的项目写入。 | 真模型写入使用手动触发的后台作业。到期调度使用已验的独立场景。 |
