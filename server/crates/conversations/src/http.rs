@@ -1,5 +1,6 @@
 pub(crate) mod automations;
 pub(crate) mod mcp;
+mod query;
 mod resources;
 pub(crate) mod runs;
 pub(crate) mod settings;
@@ -11,8 +12,8 @@ use astering_partial::object::NamedJson;
 use axum::{
     Extension, Json, Router,
     extract::{
-        DefaultBodyLimit, Path, Query, Request, State,
-        rejection::{JsonRejection, PathRejection, QueryRejection},
+        DefaultBodyLimit, Path, RawQuery, Request, State,
+        rejection::{JsonRejection, PathRejection},
     },
     http::{HeaderValue, StatusCode, header},
     middleware::{self, Next},
@@ -192,9 +193,11 @@ async fn human_only(State(api): State<Api>, mut request: Request, next: Next) ->
 async fn list(
     State(api): State<Api>,
     Extension((owner, _)): Extension<(Owner, Principal)>,
-    query: Result<Query<ListQuery>, QueryRejection>,
+    RawQuery(raw): RawQuery,
 ) -> Response {
-    let Ok(Query(query)) = query else {
+    let Some(query) =
+        query::conversations(raw.as_deref().unwrap_or_default(), api.directory.0.max_page)
+    else {
         return api.error(Error::InvalidPage);
     };
     match api.directory.list(owner, query).await {

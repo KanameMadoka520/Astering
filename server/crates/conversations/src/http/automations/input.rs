@@ -1,6 +1,7 @@
 //! The .81 automation endpoints use the normal page parameters, not the
 //! conversation scope filter. Keep schema failures private and structured.
 use super::*;
+use crate::http::query::page;
 use axum::extract::FromRequest;
 
 pub(super) struct AutomationPath<const N: usize>(pub [Uuid; N]);
@@ -43,31 +44,6 @@ impl FromRequestParts<Api> for PageQuery {
         .map(Self)
         .ok_or_else(|| api.invalid())
     }
-}
-
-fn page(raw: &str, max: usize) -> Option<ListQuery> {
-    let first = |key: &str| {
-        url::form_urlencoded::parse(raw.as_bytes())
-            .find(|(k, _)| k == key)
-            .map(|(_, v)| v)
-            .unwrap_or_default()
-    };
-    let positive = |key, default| {
-        let v = first(key);
-        if v.is_empty() {
-            return Some(default);
-        }
-        v.parse::<i64>()
-            .ok()
-            .filter(|n| *n > 0)
-            .and_then(|n| usize::try_from(n).ok())
-    };
-    Some(ListQuery {
-        page: positive("page", 1)?,
-        per_page: positive("per_page", max)?.min(max),
-        q: first("q").into_owned(),
-        ..Default::default()
-    })
 }
 
 pub(super) struct Input<T>(pub T);

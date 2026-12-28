@@ -6,7 +6,7 @@ use super::{
 use crate::{detail::wire::Conversation, record::Record};
 use axum::{
     Extension,
-    extract::{Query, State, rejection::QueryRejection},
+    extract::{RawQuery, State},
     response::Response,
 };
 use chrono::{DateTime, FixedOffset};
@@ -25,12 +25,6 @@ enum Format {
     Md,
     #[default]
     Zip,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-pub(super) struct Export {
-    format: Format,
 }
 
 impl Format {
@@ -226,9 +220,11 @@ pub(super) async fn download(
     State(api): State<Api>,
     Extension((user, principal)): Actor,
     path: ChatPath,
-    query: std::result::Result<Query<Export>, QueryRejection>,
+    RawQuery(raw): RawQuery,
 ) -> Response {
-    let (Some(id), Ok(Query(Export { format }))) = (id_of(path), query) else {
+    let format =
+        crate::http::query::choice(raw.as_deref().unwrap_or_default(), "format", Format::Zip);
+    let (Some(id), Some(format)) = (id_of(path), format) else {
         return api.invalid();
     };
     let access = api.access(principal);

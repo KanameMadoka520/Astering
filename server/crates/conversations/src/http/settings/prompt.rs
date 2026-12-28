@@ -1,40 +1,50 @@
 use super::{Actor, Api, read};
-use crate::{Error, Result};
+use crate::{
+    Error,
+    http::query::{choice, first},
+};
 use astering_agent_runtime::{Mode, Modules, Options, State as Runtime, ToolError, prompt};
 use axum::{
     Extension,
-    extract::{Query, State, rejection::QueryRejection},
+    extract::{RawQuery, State},
     response::Response,
 };
-use serde::Deserialize;
 use serde_json::{Value, json};
 
-#[derive(Deserialize, Default)]
-#[serde(default, deny_unknown_fields)]
-pub(super) struct Scope {
-    project_id: i64,
-    mode: Mode,
-    allow_delete: bool,
-    project_tasks: Option<Mode>,
-    compass: Option<Mode>,
-    notes: Option<Mode>,
-}
-
-impl Scope {
-    fn options(self) -> Result<Options> {
-        let options = Options {
-            project_id: self.project_id,
-            mode: self.mode,
-            allow_delete: self.allow_delete && self.mode == Mode::Write,
-            tool_modules: Modules {
-                project_tasks: self.project_tasks.unwrap_or(Mode::Write),
-                compass: self.compass.unwrap_or(Mode::Off),
-                notes: self.notes.unwrap_or(Mode::Off),
-            },
-            ..Default::default()
-        };
-        options.normalized().map_err(|_| Error::InvalidPage)
+fn preview_options(raw: &str) -> Option<Options> {
+    // A misspelt or nested module selector would display a default tool
+    // grant. The permission preview must never imply that we honored it.
+    if url::form_urlencoded::parse(raw.as_bytes()).any(|(key, _)| {
+        !matches!(
+            key.as_ref(),
+            "mode" | "project_id" | "allow_delete" | "project_tasks" | "compass" | "notes"
+        )
+    }) {
+        return None;
     }
+    let mode = choice(raw, "mode", Mode::Read)?;
+    let project_id = match first(raw, "project_id").as_ref() {
+        "" => 0,
+        v => v.parse().ok()?,
+    };
+    let delete = match first(raw, "allow_delete").as_ref() {
+        "1" | "t" | "T" | "true" | "TRUE" | "True" => true,
+        "" | "0" | "f" | "F" | "false" | "FALSE" | "False" => false,
+        _ => return None,
+    };
+    Options {
+        project_id,
+        mode,
+        allow_delete: delete && mode == Mode::Write,
+        tool_modules: Modules {
+            project_tasks: choice(raw, "project_tasks", Mode::Write)?,
+            compass: choice(raw, "compass", Mode::Off)?,
+            notes: choice(raw, "notes", Mode::Off)?,
+        },
+        ..Default::default()
+    }
+    .normalized()
+    .ok()
 }
 
 /// Display the actual system instructions and the complete discoverable
@@ -43,12 +53,9 @@ impl Scope {
 pub(super) async fn preview(
     State(api): State<Api>,
     Extension((owner, principal)): Actor,
-    input: std::result::Result<Query<Scope>, QueryRejection>,
+    RawQuery(raw): RawQuery,
 ) -> Response {
-    let Ok(Query(scope)) = input else {
-        return api.invalid();
-    };
-    let Ok(options) = scope.options() else {
+    let Some(options) = preview_options(raw.as_deref().unwrap_or_default()) else {
         return api.invalid();
     };
     let persona = api
@@ -76,5 +83,31 @@ pub(super) async fn preview(
             json!({"system_prompt":prompt(persona),"tool_schema":tool_schema}),
         ),
         Err(_) => api.error(Error::Storage),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn preview_defaults_and_tool_ceiling() {
+        let options = preview_options(
+            "mode=&mode=write&project_id=&project_tasks=read&notes=&allow_delete=True",
+        )
+        .unwrap();
+        assert!(matches!(options.mode, Mode::Read));
+        assert!(!options.allow_delete);
+        assert!(matches!(options.tool_modules.project_tasks, Mode::Read));
+        assert!(matches!(options.tool_modules.notes, Mode::Off));
+        for bad in [
+            "mode=off",
+            "project_id=-1",
+            "allow_delete=ok",
+            "notes=full",
+            "tool_modules=all",
+            "project_task=off",
+        ] {
+            assert!(preview_options(bad).is_none());
+        }
     }
 }

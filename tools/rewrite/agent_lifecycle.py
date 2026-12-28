@@ -5,6 +5,7 @@ outbound network, test provider, HTTP stubs, signature overrides or edited
 conversation data. Use a reserved but non-listening loopback port to exercise
 local provider refusal. Both applications keep their ordinary egress rules.
 """
+import hashlib
 import os
 from pathlib import Path
 import secrets
@@ -13,7 +14,7 @@ import tempfile
 import time
 from uuid import uuid4
 
-from restore import database, dump, new, old, out, psql, restore, verify_lab
+from restore import ROOT, database, dump, new, old, out, psql, restore, verify_lab
 from roundtrip import clients
 
 CHATS = '/ai/conversations'
@@ -96,6 +97,7 @@ class API:
 
     def setup(self, port):
         model = {'id': 'local', 'kind': 'chat', 'name': '本地拒绝测试', 'model': 'synthetic',
+                 'input_types': ['text', 'image'],
                  'base_url': f'https://127.0.0.1:{port}/v1', 'api_key': KEY}
         self.request('/ai/settings', {'connections': [model], 'assistant': 'local'})
 
@@ -131,6 +133,18 @@ class API:
         assert 'contexts' not in item and 'state' not in turn
         return turn
 
+    def image(self, chat, source, media):
+        # Exercise real image preparation before the refused inference call.
+        # The credited scene, image fixture and public logo contain no account data.
+        data = (ROOT / source).read_bytes()
+        reply = self.owner.post(self.base + '/v2' + chat + '/attachments',
+                                files={'file': (Path(source).name, data, media)},
+                                timeout=12, allow_redirects=False)
+        assert reply.status_code == 201, reply.status_code
+        item = reply.json()
+        assert item['size'] == len(data) and item['id'] == hashlib.sha256(data).hexdigest()
+        return item['id']
+
     def lifecycle(self, port):
         chat = CHATS + '/' + self.request(CHATS, {'title': '离线调用'}, status=201)['id']
         self.check_peer(chat, uid())
@@ -140,6 +154,19 @@ class API:
         self.request(chat + '/compact', {}, status=400)
         self.request(chat + '/messages', {**command(), 'connection_id': 'not-configured'}, status=400)
         request = command('review', 'write')
+        text = self.turn(chat, request)
+        self.cancel()
+        chat = CHATS + '/' + self.request(CHATS, {'title': '离线图文'}, status=201)['id']
+        request = command('review', 'write')
+        request['attachment_ids'] = [
+            self.image(chat, 'web/src/art/scene-01.webp', 'image/webp'),
+            self.image(chat, 'frontend/tests/fixtures/image.jpg', 'image/jpeg'),
+            self.image(chat, 'frontend/originalMedia/brand/astering-rift-generated.png', 'image/png'),
+        ]
+        media = self.turn(chat, request)
+        return text, media
+
+    def turn(self, chat, request):
         self.request(chat + '/messages', command('unsupported'), status=422)
         receipt = self.request(chat + '/messages', request, status=201)['turns'][-1]
         assert receipt['request_id'] == request['request_id']
@@ -168,7 +195,6 @@ class API:
         assert compact.get('compact_error') and not compact.get('compactions')
         self.verify_failed(chat, receipt)
         self.request(chat + '/stop', {}, status=201)
-        self.cancel()
         print('Local failure, stale previews, replay, stop and policies verified. Steering HTTP', code, flush=True)
         return chat, receipt, message if rows else None
 
@@ -194,7 +220,11 @@ class API:
         assert not turn['result'].get('actions') and not turn['result'].get('operations')
         print('Cancel outcome', turn['status'], flush=True)
 
-    def resume(self, saved, retry):
+    def resume(self, items, retry):
+        for saved in items:
+            self.resume_item(saved, retry)
+
+    def resume_item(self, saved, retry):
         chat, receipt, steering = saved
         self.check_peer(chat, receipt['id'])
         state = self.verify_failed(chat, receipt)
@@ -233,6 +263,9 @@ def main():
         with old(db, files) as base:
             API(base, 'mapper', 'visitor').resume(legacy, False)
             API(base, 'reader', 'editor').resume(candidate, False)
+        # A refusal can legitimately finish a turn before a second HTTP call.
+        # Require a positive receipt and its cross-version replay in this run.
+        assert any(saved[-1] for saved in (*legacy, *candidate)), 'no in-flight steering receipt'
         assert initial == out(*psql, db, '-c', counts)
         private = files / '.tcymc-ai'
         assert private.is_dir()
