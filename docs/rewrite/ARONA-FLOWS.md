@@ -32,6 +32,12 @@
 
 `arona_flow.py receipts` 在 Chromium 1440 与 390 像素实测笔记，在 390 像素实测星图。使用合成会话、审批和 SSE 响应模拟阿罗娜工具，审批通过后由独立测试客户端经真实资源 API 保存，对照账户的写入被真实 API 拒绝。打开旧回合未触发资源重读，新回执只更新一次，整页未重载，也未请求无关任务或看板。笔记验证 503 后的未保存文本和后到修订都能比较，星图验证两个修订及保留草稿，重新开浮窗核对回执指向实际资源。日志为 `${ASTERING_LAB_DIR}/arona-receipts-chromium-3.log`，同名目录内有合成截图。回执单元测试 7 项通过，覆盖不匹配的操作编号、笔记编号、版本和星图归属。测试未执行实际模型或工具运行器。
 
+## E014、E065、E134 在对话中应用工具权限和模板
+
+Chromium 1440 与 390 像素从对话打开模板面板，检查默认笔记与星图关闭、同名模板按原有编号编辑、选定无人值守时的说明及切回逐项审核。模拟一次 503 后仍保留编辑，另一客户端实际更新模板后，原窗口得到真实 409。明确同意重新读取后仍选中正确模板，重新应用能力设置不会覆盖其他客户端的修改。
+
+设置默认并重载后，工具目录只包含获准的读写能力。真实发出的请求使用同一模板预算、审核方式和模块选项。普通 gate116 的本机准入规则拒绝了合成模型地址，最终没有工具动作。另一账户只读到自己的空模板。见 `${ASTERING_LAB_DIR}/arona-profiles-chromium-1.log` 和同名截图目录。此批没有改动共享模型和设置页，也未覆盖真实后台无人值守写入。
+
 ## 复跑
 
 在仓库根使用已启动的合成实验室、预构建 Svelte 静态文件和本机浏览器。`A3_WEB` 与 `ARONA_EVIDENCE` 均指向实验目录中的子路径，脚本只部署到随机回环端口。测试结束后回收临时数据库和文件。
@@ -45,4 +51,4 @@ export ARONA_EVIDENCE="$ASTERING_LAB_DIR/arona-files-recheck" ENGINE=chromium
 flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu tools/rewrite/arona_flow.py files
 ```
 
-将最后一个参数换成 `review`、`reading` 或 `receipts` 可执行对应场景。使用包含相应改动的构建，例如 `arona-flow-build-3` 对应审核，`arona-flow-build-5` 对应会话阅读、压缩与手机布局，`arona-flow-build-6` 对应笔记与星图回执。每次复跑可使用新的证据目录。
+将最后一个参数换成 `review`、`reading`、`receipts` 或 `profiles` 可执行对应场景。使用包含相应改动的构建，例如 `arona-flow-build-3` 对应审核，`arona-flow-build-5` 对应会话阅读、压缩与手机布局，`arona-flow-build-6` 对应笔记、星图回执与对话模板。每次复跑可使用新的证据目录。

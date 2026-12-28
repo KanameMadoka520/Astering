@@ -76,7 +76,7 @@ def main(suite):
     web = Path(os.environ["A3_WEB"]).resolve(strict=True)
     evidence = Path(os.environ["ARONA_EVIDENCE"]).resolve()
     engine = os.environ.get("ENGINE", "chromium")
-    assert suite in ("files", "reading", "receipts", "review")
+    assert suite in ("files", "profiles", "reading", "receipts", "review")
     assert engine in ("chromium", "firefox", "webkit")
     assert web != lab and web.is_relative_to(lab) and (web / ".vite/manifest.json").is_file()
     assert not any(path.is_symlink() for path in web.rglob("*"))
