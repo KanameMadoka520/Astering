@@ -14,6 +14,7 @@ use std::{
     },
 };
 use uuid::Uuid;
+mod faults;
 
 const ETAG: &str = "x-astering-background-etag";
 const PATH: &str = "/backgrounds/unsplash";

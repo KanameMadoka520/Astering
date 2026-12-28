@@ -156,6 +156,7 @@ fn query(raw: &str) -> Result<String> {
 // v2 handler, so a client cannot set a creator, issuer, member list or key.
 fn writable(pattern: &str) -> Option<&'static [&'static str]> {
     Some(match pattern {
+        "/projects/:project/backgrounds/unsplash" => &["id", "url", "thumb", "blur_hash", "info"],
         "/projects" | "/projects/:project" => &[
             "title",
             "identifier",
@@ -185,7 +186,27 @@ async fn dispatch(
 ) -> Result<Response> {
     let (parts, mut body) = request.into_parts();
     let path = path_for(pattern, parts.uri.path())?;
-    let query = query(parts.uri.query().unwrap_or(""))?;
+    let raw = parts.uri.query().unwrap_or("");
+    let query = if pattern == "/backgrounds/unsplash/search" {
+        // Echo handled this route separately from standard paginated lists.
+        if raw.len() > 32768 {
+            return Err(BAD);
+        }
+        let mut params = form_urlencoded::Serializer::new(String::new());
+        for (key, value) in form_urlencoded::parse(raw.as_bytes()) {
+            match key.as_ref() {
+                "s" => params.append_pair("q", &value),
+                "p" if value.is_empty() || value.parse::<i64>().is_ok() => {
+                    params.append_pair("page", &value)
+                }
+                "p" => return Err(BAD),
+                _ => continue,
+            };
+        }
+        params.finish()
+    } else {
+        query(raw)?
+    };
     let reaction_page =
         if pattern == "/:entitykind/:entityid/reactions" && parts.method == Method::GET {
             Some(

@@ -126,6 +126,12 @@ pub(super) async fn validate(store: &Store, item: &File) -> Result<()> {
     dimensions(store, item).await.map(|_| ())
 }
 
+// Bytes shares the gateway's bounded payload and retains its permit even if
+// the request is cancelled while the decoder is running.
+pub(super) async fn validate_proxy(store: &Store, bytes: Bytes) -> Result<()> {
+    process(store, Cursor::new(bytes), |_| Ok(())).await
+}
+
 pub(super) async fn validate_pending(store: &Store, item: &File) -> Result<()> {
     if item.size > MAX_SOURCE {
         return Err(LARGE);

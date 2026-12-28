@@ -1,7 +1,7 @@
 //! Unsplash search, first-party image proxy and project background assignment.
 use super::*;
 use crate::object::NamedJson;
-use axum::{body::Bytes, response::IntoResponse, routing::put};
+use axum::{body::Bytes, extract::RawQuery, response::IntoResponse, routing::put};
 use sha2::{Digest, Sha256};
 mod photos;
 mod source;
@@ -20,11 +20,23 @@ pub(super) fn routes() -> Router<Application> {
 fn provider(app: &Application) -> Result<&Provider> {
     app.0.drive.unsplash.as_ref().ok_or(source::NOT_FOUND)
 }
-#[derive(Deserialize)]
-struct Search {
-    #[serde(default)]
-    q: String,
-    page: Option<i64>,
+fn search_terms(raw: Option<&str>) -> Result<(String, i64)> {
+    let mut term = None;
+    let mut page = None;
+    for (key, value) in url::form_urlencoded::parse(raw.unwrap_or_default().as_bytes()) {
+        match key.as_ref() {
+            "q" if term.is_none() => term = Some(value.into_owned()),
+            "page" if page.is_none() => {
+                page = Some(if value.is_empty() {
+                    1
+                } else {
+                    value.parse().map_err(|_| Problem::invalid())?
+                });
+            }
+            _ => (),
+        }
+    }
+    Ok((term.unwrap_or_default(), page.unwrap_or(1)))
 }
 
 async fn recheck(app: &Application, actor: &Actor) -> Result<()> {
@@ -39,10 +51,10 @@ async fn recheck(app: &Application, actor: &Actor) -> Result<()> {
 async fn search(
     State(app): State<Application>,
     actor: Actor,
-    Query(query): Query<Search>,
+    RawQuery(query): RawQuery,
 ) -> Result<Response> {
-    let page = query.page.unwrap_or(1);
-    let list = provider(&app)?.search(&query.q, page).await?;
+    let (term, page) = search_terms(query.as_deref())?;
+    let list = provider(&app)?.search(&term, page).await?;
     recheck(&app, &actor).await?;
     let count = list.items.len();
     let items: Vec<_> = list.items.iter().map(Photo::response).collect();
@@ -85,7 +97,10 @@ async fn proxy(
     } else {
         32 * MIB
     };
-    let body = service.jpeg(&photo, kind, limit).await?;
+    let body = Bytes::from_owner(service.jpeg(&photo, kind, limit).await?);
+    images::validate_proxy(&app.0.drive, body.clone())
+        .await
+        .map_err(image_error)?;
     recheck(app, actor).await?;
     service.viewed(id);
     let tag = format!("{:x}", Sha256::digest(body.as_ref()));
@@ -93,30 +108,65 @@ async fn proxy(
         &headers,
         &tag,
         "image/jpg",
-        Bytes::from_owner(body).into_response(),
+        body.into_response(),
     ))
+}
+
+fn image_error(error: Problem) -> Problem {
+    match error {
+        Problem::Request(_, 4032 | 4038, _) => source::UPSTREAM,
+        other => other,
+    }
 }
 
 // Trust only the submitted photo identifier. All attribution, image URLs and
 // placeholder metadata are re-resolved by the provider on the server.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Selection {
-    id: String,
+    id: Option<String>,
+    #[serde(rename = "url")]
+    _url: Option<String>,
+    #[serde(rename = "thumb")]
+    _thumb: Option<String>,
+    #[serde(rename = "blur_hash")]
+    _blur: Option<String>,
+    #[serde(rename = "info")]
+    _info: Option<serde::de::IgnoredAny>,
+    #[serde(rename = "$schema")]
+    _schema: Option<serde::de::IgnoredAny>,
 }
+
+async fn check_selection(
+    app: &Application,
+    actor: &Actor,
+    project: ProjectId,
+    headers: &HeaderMap,
+) -> Result<()> {
+    let mut tx = app.write(actor, project).await?;
+    app.0
+        .drive
+        .check_background(&mut tx, project, headers)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 async fn choose(
     State(app): State<Application>,
     actor: Actor,
-    Path(project): Path<ProjectId>,
+    path: std::result::Result<Path<ProjectId>, axum::extract::rejection::PathRejection>,
     headers: HeaderMap,
     NamedJson(input): NamedJson<Selection>,
 ) -> Result<Response> {
+    let Path(project) = path.map_err(|_| Problem::invalid())?;
     let store = &app.0.drive;
     let service = provider(&app)?;
-    let mut tx = app.write(&actor, project).await?;
-    store.check_background(&mut tx, project, &headers).await?;
-    tx.commit().await?;
+    check_selection(&app, &actor, project, &headers).await?;
     // No checked-out database connection or project lock during HTTP or JPEG decoding.
-    let photo = service.lookup(&input.id, true).await?;
+    let photo = service
+        .lookup(input.id.as_deref().unwrap_or_default(), true)
+        .await?;
     let notice = photo.download.clone().ok_or(source::UPSTREAM)?;
     let _slot = store
         .upload_slots
@@ -140,8 +190,14 @@ async fn choose(
         size,
         created: Some(Utc::now().naive_utc()),
     };
-    images::validate_pending(store, &file).await?;
+    images::validate_pending(store, &file)
+        .await
+        .map_err(image_error)?;
     pending.publish(store).await?;
+    // The image request and validation can outlive a session or ACL. Don't
+    // report a selection already rejected locally. Keep the final check too:
+    // the provider's receipt cannot run inside a transaction or be undone.
+    check_selection(&app, &actor, project, &headers).await?;
     service.gateway.get(notice, 0).await?;
     let mut tx = app.write(&actor, project).await?;
     store.check_background(&mut tx, project, &headers).await?;
