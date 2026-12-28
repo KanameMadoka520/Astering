@@ -44,7 +44,8 @@ CROSS = '''assignee_contention automations_clock legacy_grants project_keys webh
            notification_contract drive_inputs bot_retention bark_contract recovery_contract export_contract
            storage_legacy_refs storage_receipts retirement_contract public_contract drive_transport
            storage_queries push_settings subscription_contract filters_contract handshake_contract compass_contract
-           empty_pagination shares_contract showcase_contract automation_contract notes_contract system_contract'''.split()
+           empty_pagination shares_contract showcase_contract automation_contract notes_contract system_contract
+           accounts_contract routine_contract mcp_contract versions_contract board_contract'''.split()
 # Existing identity fixture. No destructive tests, external services or licence overrides.
 MODULES = '''admin client_notifications collaboration compass dav drive notes notifications
              realtime retirement shares showcase system time_entries tokens versions'''.split()
