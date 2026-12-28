@@ -212,8 +212,10 @@
 		review = $state<HTMLDialogElement>(),
 		box = $state<HTMLTextAreaElement>()
 	let lock = $derived(pending || busy)
+	const earlier = $derived(draft.keepEarlier && draft.attempt && draft.text !== draft.attempt.text)
 	let allow = $derived(
 		!lock &&
+			!earlier &&
 			stored !== undefined &&
 			(draft.text.trim().length > 0 || (!running && fileIds.length > 0)) &&
 			(running
@@ -410,11 +412,14 @@
 	function confirmMessage(request: string | undefined) {
 		const attempt = draft.attempt
 		if (!attempt || request !== attempt.token) return
-		if (draft.text === attempt.text) {
-			draft.text = ''
-			if (alive && box) box.style.height = 'auto'
+		if (!draft.editedAfterSend && draft.text === attempt.text) {
+			draft.text = draft.parked ?? ''
+			draft.parked = undefined
+			if (alive) void tick().then(fit)
 		}
 		draft.attempt = undefined
+		draft.editedAfterSend = false
+		draft.keepEarlier = false
 		draft.failure = ''
 		draft.nextSearch = undefined
 		draft.nextGroup = undefined
@@ -424,7 +429,9 @@
 		const owner = session
 		if (lock || owner.signal.aborted) return
 		let active = id
+		const sending = 'send' in command
 		draft.pending = true
+		draft.sending = sending
 		draft.failure = ''
 		try {
 			if (!active) {
@@ -457,8 +464,40 @@
 			}
 			if (active) void refreshDraft(session, active)
 		} finally {
+			if (sending && draft.attempt && !owner.signal.aborted) {
+				draft.keepEarlier = draft.text !== draft.attempt.text
+			}
+			draft.sending = false
 			draft.pending = false
 		}
+	}
+	function restoreEarlier() {
+		if (lock || !earlier || !draft.attempt) return
+		draft.parked = draft.text
+		draft.text = draft.attempt.text
+		draft.editedAfterSend = false
+		draft.keepEarlier = false
+		tidy.reset()
+		void tick().then(() => {
+			fit()
+			box?.focus()
+		})
+	}
+	function keepNewer() {
+		if (lock) return
+		if (draft.parked !== undefined) {
+			draft.text = draft.parked
+			draft.parked = undefined
+		}
+		draft.attempt = undefined
+		draft.editedAfterSend = false
+		draft.keepEarlier = false
+		draft.failure = ''
+		tidy.reset()
+		void tick().then(() => {
+			fit()
+			box?.focus()
+		})
 	}
 	function choose(value: Start) {
 		if (lock || draft.text || chat.turns?.length || !list.length) return
@@ -501,6 +540,12 @@
 		const request = JSON.stringify(body)
 		const token = draft.attempt?.request === request ? draft.attempt.token : crypto.randomUUID()
 		draft.attempt = { request, token, text: draft.text }
+		draft.editedAfterSend = draft.parked !== undefined
+		if (draft.parked !== undefined) {
+			draft.text = draft.parked
+			draft.parked = undefined
+			void tick().then(fit)
+		}
 		const payload = { ...body, request_id: token }
 		void perform({ send: payload, headers })
 	}
@@ -667,6 +712,27 @@
 			</button>
 		</div>
 	{/if}
+	{#if earlier || draft.parked !== undefined}
+		<div class="ar-send-recovery">
+			<small role="status">
+				{earlier
+					? zh
+						? '上一条消息尚未确认。新草稿已保留。'
+						: 'The earlier message is unconfirmed. Your newer draft is still here.'
+					: zh
+						? '正在编辑上一条消息，新草稿已暂存。'
+						: 'Editing the earlier message. Your newer draft is saved here.'}
+			</small>
+			{#if earlier}
+				<button class="action" disabled={lock} onclick={restoreEarlier}>
+					{zh ? '恢复上一条消息' : 'Restore earlier message'}
+				</button>
+			{/if}
+			<button class="action" disabled={lock} onclick={keepNewer}>
+				{zh ? '放弃上一份本机草稿' : 'Discard earlier local draft'}
+			</button>
+		</div>
+	{/if}
 	{#if lost}
 		<div role="status" class="ar-meta">
 			{zh ? '正在重新连接，后台任务继续执行。' : 'Reconnecting. The run continues in the background.'}
@@ -819,8 +885,9 @@
 					bind:this={box}
 					bind:value={draft.text}
 					maxlength={running ? 64000 : 12000}
-					readonly={pending}
+					readonly={pending && !draft.sending}
 					oninput={() => {
+						if (draft.sending) draft.editedAfterSend = true
 						tidy.edited()
 						fit()
 					}}
@@ -1227,3 +1294,16 @@
 		</button>
 	{/await}
 {/if}
+
+<style>
+	.ar-send-recovery {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 4px 8px;
+		padding: 6px 12px;
+	}
+	.ar-send-recovery small {
+		flex: 1 1 100%;
+	}
+</style>

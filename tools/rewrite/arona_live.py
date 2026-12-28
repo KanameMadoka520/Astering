@@ -57,6 +57,7 @@ CHECKPOINTS = {
     "sources": ["ready", "first protocol citation reply", "second protocol citation reply", "chat received both verified search receipts"],
     "history": ["ready", "first checkpoint", "original model stream held for steering"],
     "delivery": ["ready", "original model stream held for steering"],
+    "pending-draft": ["ready", "original model stream held for steering"],
     "landscape": ["ready", "finished profile", "finished drive", "finished rename", "finished export", "finished image"],
     "files": ["ready", "three original images and text attachment reached the model"],
     "scope": [

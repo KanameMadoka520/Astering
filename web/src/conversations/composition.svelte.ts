@@ -13,8 +13,12 @@ class Composition {
 	readonly queue = new Steering()
 	text = $state('')
 	failure = $state('')
-	attempt?: { request: string; token: string; text: string }
+	attempt = $state.raw<{ request: string; token: string; text: string }>()
 	pending = $state(false)
+	sending = $state(false)
+	editedAfterSend = $state(false)
+	keepEarlier = $state(false)
+	parked = $state<string>()
 	// Keep the same model, profile and approval scope when the editor moves
 	// between the popover and the page. These are never restored after login.
 	preset = $state('')
@@ -30,6 +34,8 @@ class Composition {
 		return (
 			!this.text &&
 			!this.pending &&
+			!this.keepEarlier &&
+			!this.parked &&
 			!this.queue.entries.length &&
 			!this.failure &&
 			!this.preset &&
@@ -73,7 +79,8 @@ export function composition(session: Session, id: string, initial = '') {
 }
 export function hasUnsent(session: Session): boolean {
 	for (const draft of buffers.get(session)?.values() ?? []) {
-		if (draft.text || draft.pending || draft.queue.entries.length) return true
+		if (draft.text || draft.pending || draft.keepEarlier || draft.parked || draft.queue.entries.length)
+			return true
 	}
 	return false
 }
