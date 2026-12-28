@@ -1633,6 +1633,104 @@ async function allDayScheduleDates() {
 	}
 }
 
+async function scrollDetails() {
+	const owner = await actor(1280)
+	const { p, ctx, create, shot } = owner
+	const title = 'Task details scrolling'
+	const long = (tail) =>
+		Array.from({ length: 42 }, (_, index) =>
+			`<p>Section ${index + 1} explains delivery, verification and the handover to the next owner.</p>`,
+		).join('') + `<p>${tail}</p>`
+	const endText = 'Last paragraph before handover'
+	const lastComment = 'Last discussion paragraph'
+	const watched = new Set()
+	const writes = []
+	p.on('request', (request) => {
+		const url = new URL(request.url())
+		if (watched.has(url.pathname) && !['GET', 'HEAD'].includes(request.method())) writes.push(request.method())
+	})
+	try {
+		const { path } = await project(owner, title)
+		const tasks = []
+		for (const [label, description] of [
+			['Long description', long(endText)],
+			['Long discussion', '<p>A short description before the discussion.</p>'],
+			['Short task', '<p>A single paragraph.</p>'],
+		]) {
+			const task = await create(path + '/tasks', { title: label, description })
+			tasks.push(task)
+			watched.add('/api/v2' + taskPath(task))
+			watched.add('/api/v2' + taskPath(task) + '/comments')
+		}
+		await create(taskPath(tasks[1]) + '/comments', { comment: long(lastComment) })
+		await p.setViewportSize({ width: 1280, height: 800 })
+		const jump = legacy
+			? p.locator('.scroll-to-comments-button')
+			: button(p, 'Jump to end of task details')
+		const marker = legacy
+			? p.locator('.content-bottom-marker')
+			: p.getByRole('group', { name: 'End of task details', exact: true })
+		for (const [index, task] of tasks.entries()) {
+			await openPage(p, base + taskPath(task), taskTitle(p, task))
+			await expect(taskTitle(p, task)).toBeVisible()
+			if (index < 2) {
+				await expect(p.getByText(index === 0 ? endText : lastComment, { exact: true })).toBeAttached()
+				await expect(jump).toBeVisible({ timeout: 5000 })
+				await shot(index === 0 ? 'task-long-description-before' : 'task-long-discussion-before')
+				if (index === 0 || legacy) await jump.click()
+				else {
+					await expect(button(p, 'Close')).toBeFocused()
+					await p.keyboard.press('Shift+Tab')
+					await expect(jump).toBeFocused()
+					await p.keyboard.press('Enter')
+				}
+			} else {
+				await marker.scrollIntoViewIfNeeded()
+			}
+			await expect.poll(() => marker.evaluate((node) => {
+				const rect = node.getBoundingClientRect()
+				const viewport = node.closest('.content')
+				const bottom = viewport?.closest('dialog.detail')
+					? viewport.getBoundingClientRect().bottom
+					: innerHeight
+				return rect.top >= 0 && rect.bottom <= bottom + 1
+			})).toBe(true)
+			await expect(jump).toBeHidden()
+			if (!legacy && index < 2) await expect(marker).toBeFocused()
+			await shot(index < 2 ? `task-long-${index === 0 ? 'description' : 'discussion'}-end` : 'task-short-end')
+		}
+		const phone = await actor(375)
+		try {
+			await phone.p.setViewportSize({ width: 375, height: 667 })
+			const task = tasks[0]
+			await openPage(phone.p, base + taskPath(task), taskTitle(phone.p, task))
+			await expect(phone.p.getByText(endText, { exact: true })).toBeAttached()
+			await expect(legacy ? phone.p.locator('.scroll-to-comments-button') : button(phone.p, 'Jump to end of task details')).toBeHidden()
+			const top = () => phone.p.evaluate((useLegacy) => useLegacy
+				? window.scrollY
+				: document.querySelector('dialog.detail .content').scrollTop, legacy)
+			assert.equal(await top(), 0)
+			if (engine === 'chromium') {
+				const touch = await phone.ctx.newCDPSession(phone.p)
+				await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 180, y: 545 }] })
+				for (const y of [500, 450, 390, 330, 270]) {
+					await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 180, y }] })
+				}
+				await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+				await expect.poll(top).toBeGreaterThan(100)
+				await touch.detach()
+			}
+			await phone.shot('task-phone-long-description')
+		} finally {
+			await phone.ctx.close()
+		}
+		assert.deepEqual(writes, [])
+		console.log(version, '1280 desktop long description, long discussion, short task and 375 touch reading PASS')
+	} finally {
+		await ctx.close()
+	}
+}
+
 try {
 	await {
 		subscription,
@@ -1650,6 +1748,7 @@ try {
 		'related-description-recovery': () => relatedDescription(true),
 		'description-transitions': () =>
 			descriptionFlows({ actor, project, openPage, taskPath, taskChange, legacy, version, base, api, expect }),
+		'scroll-details': scrollDetails,
 		'duplicate-recovery': duplicateRecovery,
 		'date-shortcut': async () => { await dateShortcut(); await dateTouch() },
 		'schedule-dates': async () => {

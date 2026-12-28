@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount, type Snippet } from 'svelte'
-	import { X } from '@lucide/svelte'
+	import { ArrowDownToLine, X } from '@lucide/svelte'
 
 	let {
 		title,
@@ -8,14 +8,19 @@
 		dismiss,
 		children,
 		detail = false,
+		endJump,
 	}: {
 		title: string
 		closeLabel: string
 		dismiss: () => void
 		children: Snippet
 		detail?: boolean
+		endJump?: { label: string; destination: string }
 	} = $props()
 	let dialog: HTMLDialogElement
+	let content = $state<HTMLDivElement>()
+	let end = $state<HTMLDivElement>()
+	let jumpVisible = $state(false)
 	let pressedOutside = false
 	let shown = $state(false)
 	onMount(() => {
@@ -25,6 +30,38 @@
 		shown = true
 		return () => dialog.close()
 	})
+	$effect(() => {
+		const viewport = content
+		const marker = end
+		if (!viewport || !marker || typeof IntersectionObserver !== 'function') return
+		const desktop = matchMedia('(min-width: 769px)')
+		let observer: IntersectionObserver | undefined
+		const watch = () => {
+			observer?.disconnect()
+			jumpVisible = false
+			if (!desktop.matches) return
+			observer = new IntersectionObserver(
+				(entries) => {
+					const last = entries.at(-1)
+					if (last && end === marker) jumpVisible = desktop.matches && !last.isIntersecting
+				},
+				{ root: viewport },
+			)
+			observer.observe(marker)
+		}
+		watch()
+		desktop.addEventListener('change', watch)
+		return () => {
+			desktop.removeEventListener('change', watch)
+			observer?.disconnect()
+			jumpVisible = false
+		}
+	})
+	function reachEnd() {
+		if (!content || !end) return
+		content.scrollTop = content.scrollHeight
+		end.focus({ preventScroll: true })
+	}
 </script>
 
 <dialog
@@ -46,10 +83,18 @@
 	<div class="inside">
 		<header>
 			<h2>{title}</h2>
+			{#if endJump && jumpVisible}
+				<button class="ba-control jump-end" aria-label={endJump.label} title={endJump.label} onclick={reachEnd}>
+					<ArrowDownToLine size={17} />
+				</button>
+			{/if}
 			<button class="ba-control" aria-label={closeLabel} onclick={dismiss}><X size={20} /></button>
 		</header>
-		<div class="content">
+		<div class="content" bind:this={content}>
 			{#if shown || !detail}{@render children()}{/if}
+			{#if endJump}
+				<div class="content-end" bind:this={end} role="group" aria-label={endJump.destination} tabindex="-1"></div>
+			{/if}
 		</div>
 	</div>
 </dialog>
@@ -119,6 +164,17 @@
 	}
 	.detail .content {
 		padding-inline: clamp(1.125rem, 3vw, 2rem);
+	}
+	.jump-end {
+		margin-inline-end: 0.35rem;
+	}
+	.content-end {
+		block-size: 1px;
+	}
+	@media (max-width: 768px) {
+		.jump-end {
+			display: none;
+		}
 	}
 	@media (max-width: 600px), (max-height: 480px) {
 		dialog {

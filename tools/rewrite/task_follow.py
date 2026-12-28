@@ -19,7 +19,7 @@ def main():
                                            'routine-eligibility', 'routine-detail', 'routine-schedule',
                                            'related-description',
                                            'related-description-recovery', 'duplicate-recovery', 'date-shortcut',
-                                           'schedule-dates', 'description-transitions'))
+                                           'schedule-dates', 'description-transitions', 'scroll-details'))
     options.add_argument('output', type=Path)
     options.add_argument('web', type=Path)
     options.add_argument('--version', choices=('both', 'legacy', 'candidate'), default='both')

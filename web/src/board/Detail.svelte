@@ -241,7 +241,18 @@
 
 <svelte:window bind:online onbeforeunload={leaving} />
 
-<Drawer title={t('details')} closeLabel={t('close')} dismiss={() => board.closeDetail()} detail>
+<Drawer
+	title={t('details')}
+	closeLabel={t('close')}
+	dismiss={() => board.closeDetail()}
+	detail
+	endJump={task && !board.mask
+		? {
+				label: zh ? '跳到任务详情底部' : 'Jump to end of task details',
+				destination: zh ? '任务详情底部' : 'End of task details',
+			}
+		: undefined}
+>
 	{#if task}
 		{const current = $derived(task)}
 		<div class="ba-row navigation" data-voice-reference={!board.mask ? '/tasks/' + current.id : undefined}>
