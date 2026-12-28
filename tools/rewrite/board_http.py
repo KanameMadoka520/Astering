@@ -40,7 +40,9 @@ assert call(card)['title'] == test['title']
 assert call(card, replace('title', '复查 ' + nonce), 'PATCH')['title'].endswith(nonce)
 assert call(card, replace('done', True), 'PATCH')['done']
 assert not call(card, replace('done', False), 'PATCH')['done']
-call(card + '/position', dict(project_view_id=wrong['id'], position=101), 'PUT', status=(404,))
+# The view exists, but the task belongs to another project (.81 returns 403).
+call(card + '/position', dict(project_view_id=wrong['id'], position=101), 'PUT', status=(403,))
+assert call(card + '/position', dict(project_view_id=999999999, position=101), 'PUT', status=(404,))['code'] == 3014
 assert call(card + '/position', dict(project_view_id=view['id'], position=1234.5), 'PUT')['position'] > 0
 call(b + '/' + str(bad) + '/tasks', dict(task_id=tid), 'PUT', status=(404,))
 call(buckets + '/' + str(bad) + '/tasks', dict(task_id=tid), 'PUT', status=(403,))
