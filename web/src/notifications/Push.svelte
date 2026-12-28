@@ -29,7 +29,7 @@
 		problem = $state(''),
 		keyCleared = $state(false),
 		misplacedKey = $state(false),
-		conflict = $state(false)
+		conflict = $state<'save' | 'test'>()
 	let changed = $derived(!!saved?.has_key && normalize(saved.server_url) !== normalize(draft?.server_url))
 	let invalid = $derived(
 		misplacedKey ? deviceKeyUrlProblem(zh) : draft && saved ? validation(draft, saved, zh) : '',
@@ -37,21 +37,22 @@
 	let endpoint = $derived(normalize(draft?.server_url))
 	const showEndpoint = $derived(endpoint && !containsDeviceKey(endpoint, draft?.device_key ?? ''))
 	let format = $derived(taskDates(lang, session.user.settings?.timezone, session.user.settings))
+	async function readSettings(signal: AbortSignal) {
+		const { data } = await barkSettings({ client: session.client, signal })
+		session.check()
+		if (!data.settings) throw new Failure(500)
+		return { ...data, settings: data.settings }
+	}
 	const query = createQuery(() => ({
 		queryKey: key,
 		enabled: !session.guest && !posting,
 		gcTime: 0,
 		retry: false,
 		refetchInterval: 10000,
-		queryFn: async ({ signal }) => {
-			const { data } = await barkSettings({ client: session.client, signal })
-			session.check()
-			if (!data.settings) throw new Failure(500)
-			return data
-		},
+		queryFn: ({ signal }) => readSettings(signal),
 	}))
 	let stale = $derived(
-		conflict || (!!saved && !!query.data?.settings && saved.revision !== query.data.settings.revision),
+		!!conflict || (!!saved && !!query.data?.settings && saved.revision !== query.data.settings.revision),
 	)
 	const testReady = $derived(
 		!stale && !dirty && !invalid && !!saved?.has_key && !!normalize(saved.server_url),
@@ -60,7 +61,7 @@
 		saved = settings
 		draft = draftFrom(settings, zh)
 		snapshot = JSON.stringify(draft)
-		conflict = false
+		conflict = undefined
 		keyCleared = false
 		misplacedKey = false
 	}
@@ -111,13 +112,35 @@
 		posting = op
 		problem = status = ''
 		const client = session.client
+		const revision = saved.revision
 		try {
 			await session.cache.cancelQueries({ queryKey: key })
 			session.check()
+			if (op === 'test') {
+				try {
+					if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0)
+						throw new Failure(500)
+					const data = await readSettings(session.signal)
+					if (data.settings.revision !== revision) {
+						session.cache.setQueryData(key, data)
+						edit(data.settings)
+						problem = zh
+							? '已保存的推送设置已更改，请核对后再发送测试。'
+							: 'Saved push settings changed. Review them before sending a test.'
+						return
+					}
+				} catch {
+					if (session.signal.aborted) return
+					problem = zh
+						? '无法核对已保存的连接，未发送测试。'
+						: 'Could not verify the saved connection. No test was sent.'
+					return
+				}
+			}
 			const { data } =
 				op === 'save'
 					? await barkSave({ client, body: { ...draft, server_url: endpoint } })
-					: await barkTest({ client })
+					: await barkTest({ client, signal: session.signal, headers: { 'If-Match': `"${revision}"` } })
 			session.check()
 			if (!data.settings) throw new Failure(500)
 			session.cache.setQueryData(key, data)
@@ -137,8 +160,19 @@
 			}
 		} catch (e) {
 			if (session.signal.aborted) return
-			if (e instanceof Failure && e.status === 409 && op === 'save') conflict = true
-			else
+			if (e instanceof Failure && e.status === 409 && op === 'save') conflict = 'save'
+			else if (e instanceof Failure && e.status === 412 && op === 'test') {
+				try {
+					const data = await readSettings(session.signal)
+					session.cache.setQueryData(key, data)
+					edit(data.settings)
+					problem = zh
+						? '设置在发送前已更改，未发送测试。请核对最新设置。'
+						: 'Settings changed before sending. No test was sent. Review the latest settings.'
+				} catch {
+					if (!session.signal.aborted) conflict = 'test'
+				}
+			} else
 				problem =
 					op === 'save'
 						? zh
@@ -273,9 +307,13 @@
 							{#if invalid}<p class="warning">{invalid}</p>{/if}
 							{#if stale}
 								<p class="warning" role="alert">
-									{zh
-										? '其他设备更改了设置。请重新读取后再修改。'
-										: 'Settings changed elsewhere. Reload before editing.'}
+									{#if conflict === 'test'}
+										{zh
+											? '设置在发送前已更改，未发送测试。请重新读取并核对。'
+											: 'Settings changed before sending. No test was sent. Reload and review them.'}
+									{:else}{zh
+											? '其他设备更改了设置。请重新读取后再修改。'
+											: 'Settings changed elsewhere. Reload before editing.'}{/if}
 								</p>
 								<button type="button" class="action frame" onclick={reload}>
 									{zh ? '重新读取' : 'Reload'}

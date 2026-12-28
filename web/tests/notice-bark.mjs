@@ -131,3 +131,100 @@ await flow('real Bark settings and contained delivery refusal', async (context) 
 	assert.equal((await settings(owner)).deliveries[0].status, 'failed')
 	console.log('PASS accepted response fixture renders a provider receipt, with no device claim')
 })
+
+await flow('a visible Bark test must match the saved connection', async (context) => {
+	const owner = await context(320, users[2])
+	const second = await context(390, users[2])
+	const page = owner.page
+	const url = page.getByLabel('Server URL', { exact: true })
+	const device = page.getByLabel('Device key', { exact: true })
+	const otherUrl = second.page.getByLabel('Server URL', { exact: true })
+	const otherDevice = second.page.getByLabel('Device key', { exact: true })
+	const save = 'Save settings'
+	const test = btn(page, 'Send test')
+	let tests = 0
+	page.on('request', (request) => {
+		if (new URL(request.url()).pathname === api + endpoint + '/test') tests++
+	})
+	await page.goto(location)
+	await url.fill(loopback)
+	await device.fill(key)
+	await Promise.all([response(page, 'POST', api + endpoint), btn(page, save).tap()])
+	await expect(test).toBeEnabled()
+	await expect(device).toHaveValue('')
+
+	await second.page.goto(location)
+	await expect(otherUrl).toHaveValue(loopback)
+	await otherUrl.fill(replacement)
+	await otherDevice.fill(protect(randomUUID()))
+	const [updated] = await Promise.all([
+		response(second.page, 'POST', api + endpoint),
+		btn(second.page, save).tap(),
+	])
+	assert.equal(updated.status(), 201)
+	assert.equal((await settings(second)).deliveries.length, 0)
+	assert.ok(
+		(await url.inputValue()) === loopback,
+		'the first tab still shows the connection previously reviewed',
+	)
+	await test.tap()
+	await expect(page.getByRole('alert')).toContainText(
+		'Saved push settings changed. Review them before sending a test.',
+	)
+	assert.equal(tests, 0, 'reviewing the current connection never sends a test')
+	assert.ok((await url.inputValue()) === replacement)
+	assert.equal((await settings(owner)).deliveries.length, 0)
+	await page.screenshot({
+		path: join(evidence, 'bark-stale-connection-reviewed-320.png'),
+		mask: [url, device],
+	})
+
+	await page.route(
+		(address) => address.pathname === api + endpoint,
+		(route) => route.fulfill({ status: 503 }),
+		{
+			times: 1,
+		},
+	)
+	await test.tap()
+	await expect(page.getByRole('alert')).toContainText(
+		'Could not verify the saved connection. No test was sent.',
+	)
+	assert.equal(tests, 0)
+	assert.equal((await settings(owner)).deliveries.length, 0)
+	await page.route(
+		(address) => address.pathname === api + endpoint + '/test',
+		async (route) => {
+			assert.match(route.request().headers()['if-match'] ?? '', /^"[0-9]+"$/)
+			await otherUrl.fill(loopback)
+			await otherDevice.fill(protect(randomUUID()))
+			const [raced] = await Promise.all([
+				response(second.page, 'POST', api + endpoint),
+				btn(second.page, save).tap(),
+			])
+			assert.equal(raced.status(), 201)
+			await route.continue()
+		},
+		{ times: 1 },
+	)
+	const [stale] = await Promise.all([response(page, 'POST', api + endpoint + '/test'), test.tap()])
+	assert.equal(stale.status(), 412)
+	assert.equal(tests, 1)
+	assert.equal((await settings(owner)).deliveries.length, 0)
+	await expect(page.getByRole('alert')).toContainText('Settings changed before sending. No test was sent.')
+	await expect(url).toHaveValue(loopback)
+	const shownEndpoint = page.locator('.dispatch bdi', { hasText: loopback + '/push' })
+	await expect(shownEndpoint).toBeVisible()
+	await expect(test).toBeEnabled()
+	assert.equal(tests, 1, 'showing newly saved settings does not resend a test')
+	await shownEndpoint.scrollIntoViewIfNeeded()
+	await page.screenshot({ path: join(evidence, 'bark-version-conflict-320.png'), mask: [url, device] })
+	const [sent] = await Promise.all([response(page, 'POST', api + endpoint + '/test'), test.tap()])
+	assert.equal(sent.status(), 201)
+	assert.equal(tests, 2)
+	assert.equal((await settings(owner)).deliveries.length, 1)
+	await expect(page.getByText('Test · Failed', { exact: true })).toBeVisible()
+	console.log(
+		'PASS Bark preflight change and 503 send zero tests, real 412 reserves no attempt, explicit retry writes once',
+	)
+})

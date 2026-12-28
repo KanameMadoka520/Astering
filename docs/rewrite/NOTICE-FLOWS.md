@@ -24,6 +24,10 @@
 
 按旧版 E154 的设备密钥和服务地址分字段录入。候选基线 `notice-bark-key-base1.exit` 为 1，修改服务地址后依然保留未保存的旧密钥。修复后，等价尾斜杠保留输入，换服务地址会清除待保存密钥并提示重新填写。把当前密钥粘贴到 URL 路径会拒绝该地址；先填写地址、后输入路径中同样的密钥会禁止保存并隐藏请求地址预览。两种次序都覆盖百分号编码。Chromium 320 的 `notice-bark-key-live2.exit` 为 0，连同真实 gate138 保存、发包前拒绝、重复试发限制、另一个 390 像素账号和单条合成受理回执一并通过。构建和类型检查分别记录于 `notice-bark-key-ui1-bundle.exit`、`notice-bark-key-ui1-type.exit`，均为 0。
 
+`notice-bark-verify-a.log` 复现另一标签保存新地址后，320 窄屏仍显示旧地址却已提交一次测试。两个地址是合成回环目的地，服务端在发包前拒绝。候选现在点测试时先重读实际设置，发现版本已更新便显示新地址，等待用户重新确认。预读 503 同样不提交。结合 gate193，预读与测试之间再次换地址时，带已核对版本的 `If-Match` 请求由服务端返回 412，测试记录仍为空。页面自动重读并显示新地址，提示此次未发送。用户再点一次才产生一条发包前拒绝记录。设备密钥不返回页面，也不出现在证据中。
+
+`notice-bark-atomic-c-chromium/bark-version-conflict-320.png` 保留自动重读后的地址与提示，`bark-stale-connection-reviewed-320.png` 保留预读发现变更的画面。`notice-bark-atomic-c-{chromium,bundle,type}.exit` 均为 0。拟真受理只验证页面回执，仍未向外部服务或实体设备发包。
+
 ## 已通过的 Chromium 实测
 
 | 流程 | gate127 证据前缀 |

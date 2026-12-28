@@ -68,3 +68,9 @@ ASTERING_TEST_PROFILE=gate84 tools/rewrite/lab run python3 -Bu tools/rewrite/sub
 | --- | --- | --- |
 | `gate83-push-1.log` | 8 | `c993f4ae6a7b5e291ea8d183bad2a4e6a89380888a440b575ac1a7c43cf2a929` |
 | `gate84-subs-2.log` | 7 | `2948adaba2e4624fa88b1b489574d34012397b2b1faa8c66021d7b0582b3b5f4` |
+
+## 试发前核对目标版本
+
+在 gate193 上分别运行 `bark_http.py` 和 `push_settings.py`，证据为 `bark193a` 与 `settings193a`，均退出 0。前者在用户已保存版本 2 时，分别提交过期、未来、弱标记、通配符、无引号和多值的 If-Match。均得到 412，加密文件原始字节及最近投递列表均无变化。接着提交 `"2"` 可以登记一次测试，回环目标在发出网络请求前被拒绝。后者覆盖无条件旧调用、跨进程竞争、排队重试与账号隔离。对应单测另验重复头，gate193 五组库测试共 292 项通过，33 项跳过，Clippy 严格检查通过。
+
+目的地取自当前登录账号。请求带版本时，在 PostgreSQL 账户级事务锁内读取加密记录并核对，先登记再使用同一份参数投递。之后其他设备保存新的配置不能重定向这次测试。已经开始的投递不能召回。兼容旧调用时，未提供请求头的客户端仍试发到当时已保存的连接。显示给用户的版本来自 settings.revision，独立于通知回执的更新。浏览器实测见 [通知流程](NOTICE-FLOWS.md)。
