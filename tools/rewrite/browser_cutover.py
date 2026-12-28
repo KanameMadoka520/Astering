@@ -11,6 +11,7 @@ import time
 import requests
 
 from restore import ROOT, database, verify_lab, out, psql, dump, restore, new, old
+from browser_env import browser_env
 from bridge_assets import EMOJIS, build, old_endpoint, verify
 
 HOME='http://127.0.0.1:13456'
@@ -126,7 +127,12 @@ def main():
         restore(db,archive,dump('reference',archive))
         assets=build(work,web,old_endpoint())
         assert verify(work)==set(assets)
-        env=dict(os.environ,LAB_ORIGIN=HOME)
+        env=browser_env(folder, os.environ.get('ENGINE','chromium'))
+        sign_out=os.environ.get('SIGN_OUT','candidate')
+        assert sign_out in {'legacy','candidate'}
+        worker=os.environ.get('CUTOVER_WORKER','allow')
+        assert worker in {'allow','block'}
+        env.update(LAB_ORIGIN=HOME,LAB_LOGIN=os.environ['LAB_LOGIN'],SIGN_OUT=sign_out,CUTOVER_WORKER=worker)
         client=sp.Popen(['node','tests/cutover.mjs'],stdin=sp.PIPE,stdout=sp.PIPE,cwd=ROOT/'web',env=env)
         try:
             # Keep the outer nginx process, browser tabs and asset paths

@@ -32,3 +32,11 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/access_flow.py access-flow-e acc
 ```
 
 同一驱动可选 `sessions`、`tokens`、`logout`、`authorize` 与 `public-signup`，并可用 `--version` 指定一版。每次使用新的证据目录。浏览器锁与当前实验环境按仓库验收说明配置。主机网络重建期间记录 `ERR_NETWORK_CHANGED`，仅重试无凭证的初始读取。涉及一次性凭证的访问与写入保持由使用者明确执行。
+
+## 保留旧标签页时切换与回退
+
+在 gate127 与 pw135 的合并静态目录上重跑 [expired_browser.py](../../tools/rewrite/expired_browser.py)，`revive135`、`revive135-f`、`revive135-w` 退出 0。Chromium、Firefox、WebKit 中三组真实 .81 标签以及第四组即将过期的会话均进入了独立 Rust 站点。匿名、服务不可用的 503、验证途中切回前台、主动撤销、启动时已撤销、过期、待删除账号取消和停用八段均通过。首次 `access-flow-cutover-e` 在旧版项目页的超时没有稳定复现。
+
+[跨版写入](../../tools/rewrite/browser_cutover.py)在临时 PostgreSQL 库、同一回环 Nginx、两个页面与独立文件根下进行。保留 .81 前端连接新版，写入第一条任务并原地转到日历，随后保留新版前端连接 .81，再写一条并转日历。服务切换期间确认 GET、POST 都返回不可缓存的 503 及 Retry-After。检查两个标签同步注销、服务端两笔任务只各出现一次且位于预期栏目。pw137 与 gate127 的 `move137r`、`move137s`、`move137t` 和 `move137u` 均退出 0，覆盖 Firefox、WebKit、Chromium、两端主动退出、启用和禁用 Service Worker。该流程复用同一临时库验证跨版 API 兼容；[独立副本与数据库回退](ISOLATED-RECOVERY.md)另行验证。
+
+`move136a` 与 `move137e` 记录了 Chromium 日历 GET 已返回 200 后的 `net::ERR_ABORTED`。首次推测与 .81 Worker 有关，禁用后 `move137q` 仍出现。为区分已读完的响应与真实中断，[脚本](../../web/tests/cutover.mjs)只对 Chromium 向 .81 读取日历的 200 响应逐页核对。实际 SDK 解析结果为 94 页、4,677 条，页码连续，每页只请求一次，任务 ID 唯一，页面计数完全一致。禁用 Worker 时有 8 条此类告警，经 Worker 时有 21 条，两组都满足完整性判定。Firefox 和 WebKit 均为 0。没有更改正式页面的网络处理。其他中断、非 200、缺页、重发、重复或计数不符仍判失败。早先 `move136b` 一次项目读取中断单独保留为失败。

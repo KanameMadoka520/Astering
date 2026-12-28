@@ -1,18 +1,55 @@
 /** Run only via browser_cutover.py with an isolated nginx on loopback. */
-import { chromium, webkit } from '@playwright/test'
+import { chromium, firefox, webkit } from '@playwright/test'
 import { createInterface } from 'node:readline'
 import assert from 'node:assert/strict'
 const { LAB_ORIGIN: home, LAB_LOGIN, ENGINE = 'chromium', BROWSER_PATH } = process.env
-assert.ok(home === 'http://127.0.0.1:13456' && LAB_LOGIN)
-const browser = await { chromium, webkit }[ENGINE].launch({ executablePath: BROWSER_PATH })
+assert.ok(!process.env.DATABASE_URL && home === 'http://127.0.0.1:13456' && LAB_LOGIN)
+const browser = await { chromium, firefox, webkit }[ENGINE].launch({ executablePath: BROWSER_PATH })
 const context = await browser.newContext({
 	locale: 'zh-CN',
+	serviceWorkers: process.env.CUTOVER_WORKER,
 	timezoneId: 'Asia/Shanghai',
 	viewport: { width: 1366, height: 840 },
 })
 context.setDefaultTimeout(15500)
 const first = await context.newPage()
 const next = await context.newPage()
+// Measure only fully decoded SDK pages. Do not fork response streams, record text or change requests.
+await next.addInitScript(() => {
+	const parse = JSON.parse
+	const calendar = new Map()
+	const ids = new Set()
+	let total = 0,
+		pages = 0,
+		entries = 0
+	JSON.parse = function (...args) {
+		const row = Reflect.apply(parse, this, args)
+		if (
+			row &&
+			row.timezone &&
+			row.from &&
+			row.to &&
+			Array.isArray(row.days) &&
+			Array.isArray(row.items) &&
+			typeof row.total_pages === 'number'
+		) {
+			calendar.set(row.page, (calendar.get(row.page) ?? 0) + 1)
+			for (const item of row.items) ids.add(item.id)
+			entries += row.items.length
+			total = row.total
+			pages = row.total_pages
+		}
+		return row
+	}
+	window.readTotals = () => ({
+		total,
+		pages,
+		entries,
+		distinct: ids.size,
+		decoded: calendar.size,
+		complete: Array.from({ length: Math.max(1, pages) }, (_, i) => calendar.get(i + 1) === 1).every(Boolean),
+	})
+})
 const problems = []
 let current = ''
 // networkidle from a preceding document can resolve immediately while a
@@ -20,12 +57,25 @@ let current = ''
 // process or issuing the next navigation, just as a cutover would.
 const pending = new Set()
 let lastActivity = 0
+const calendarReads = new Map()
 context.on('request', (r) => {
 	if (r.resourceType() === 'websocket' || r.resourceType() === 'eventsource') return
+	const url = new URL(r.url())
+	if (
+		current === 'back-81' &&
+		r.method() === 'GET' &&
+		url.pathname === '/api/v2/tasks/calendar' &&
+		!r.serviceWorker() &&
+		r.frame().page() === next
+	) {
+		const page = Number(url.searchParams.get('page')) || 1
+		calendarReads.set(r, { page, delivery: 'pending', response: undefined })
+	}
 	pending.add(r)
 	lastActivity = Date.now()
 })
 context.on('requestfinished', (r) => {
+	if (calendarReads.has(r)) calendarReads.get(r).delivery = 'complete'
 	pending.delete(r)
 	lastActivity = Date.now()
 })
@@ -42,6 +92,14 @@ context.on('requestfailed', (r) => {
 	pending.delete(r)
 	const path = new URL(r.url()).pathname
 	const reason = (r.failure()?.errorText ?? '').replace(/https?:.*/, '').slice(0, 59)
+	const check = calendarReads.get(r)
+	// Chromium can signal ERR_ABORTED after 200 even with service workers blocked.
+	// Reconcile only the explicitly counted calendar pages. A retry or missing
+	// page, truncated JSON or inconsistent rendered count must still fail.
+	if (check?.response && ENGINE === 'chromium' && reason === 'net::ERR_ABORTED') {
+		check.delivery = 'check-decoding'
+		return
+	}
 	console.error('network', current, r.method(), path.split('/').slice(0, 4).join('/'), reason)
 	problems.push(
 		'disconnected ' +
@@ -51,6 +109,8 @@ context.on('requestfailed', (r) => {
 	)
 })
 context.on('response', (r) => {
+	const check = calendarReads.get(r.request())
+	if (check && r.status() === 200) check.response = r.fromServiceWorker() ? 'worker' : 'network'
 	if (new URL(r.url()).pathname.startsWith('/assets/') && !r.ok() && r.status() !== 304)
 		problems.push(r.status())
 })
@@ -97,6 +157,29 @@ async function write(page, legacy, title) {
 	await drained()
 	assert.ok(scripts.size > 0, 'Expected to load a lazy page module from the retired frontend')
 	console.error('PASS in-place calendar transition with', scripts.size, 'script requests')
+	if (!legacy) {
+		const results = await page.evaluate(() => window.readTotals())
+		console.error('Calendar totals', JSON.stringify(results))
+		const countPages = Math.max(1, results.pages)
+		assert.equal(results.decoded, countPages)
+		const deliveries = Array.from(calendarReads.values()).sort((a, b) => a.page - b.page)
+		assert.equal(deliveries.length, countPages, 'A page was missing or retried')
+		for (const [i, row] of deliveries.entries()) {
+			assert.equal(row.page, i + 1)
+			assert.notEqual(row.delivery, 'pending')
+		}
+		console.error(
+			'HTTP 200 responses requiring body confirmation',
+			deliveries.filter((r) => r.delivery === 'check-decoding').length,
+			'of which via worker',
+			deliveries.filter((r) => r.delivery === 'check-decoding' && r.response === 'worker').length,
+		)
+		assert.equal(results.total, results.entries)
+		assert.equal(results.distinct, results.total)
+		assert.ok(results.complete)
+		const count = await page.locator('.cal-controls .period p span').innerText()
+		assert.equal(Number(count.match(/\d+/)?.[0]), results.total)
+	}
 }
 const lines = createInterface({ input: process.stdin, terminal: false })
 try {

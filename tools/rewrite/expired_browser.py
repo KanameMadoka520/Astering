@@ -6,6 +6,7 @@ import socket
 import subprocess as sp
 from tempfile import TemporaryDirectory
 
+from browser_env import browser_env
 from bridge_assets import build,old_endpoint,verify
 from browser_cutover import HOME,serve
 from restore import ROOT,database,verify_lab,dump,old,new,restore
@@ -32,14 +33,8 @@ def exercise(root,work,web,db):
     pg=work/"base.sql"
     restore(db,pg,dump("reference",pg))
     assert set(build(work,web,old_endpoint()))==verify(work)
-    allow=("PATH","HOME","TMPDIR","PLAYWRIGHT_BROWSERS_PATH","LD_LIBRARY_PATH","XDG_RUNTIME_DIR",
-            "XDG_DATA_DIRS","GIO_EXTRA_MODULES","GST_PLUGIN_PATH_1_0","__EGL_VENDOR_LIBRARY_DIRS",
-            "LIBGL_DRIVERS_PATH","LIBGL_ALWAYS_SOFTWARE","EGL_PLATFORM","GIO_USE_PROXY_RESOLVER","GSETTINGS_BACKEND")
-    env={k:os.environ[k] for k in allow if k in os.environ}
-    engine=os.environ.get("ENGINE","chromium")
-    env.update(LAB_ORIGIN=HOME,ENGINE=engine,LAB_LOGIN=os.environ["LAB_LOGIN"])
-    if engine=="webkit" and (root/"wk-browser").is_file():
-        env["BROWSER_PATH"]=str(root/"wk-browser")
+    env=browser_env(root, os.environ.get("ENGINE","chromium"))
+    env.update(LAB_ORIGIN=HOME,LAB_LOGIN=os.environ["LAB_LOGIN"])
     node=sp.Popen(["node","tests/expired.mjs"],cwd=ROOT/"web",env=env,
         stdin=sp.PIPE,stdout=sp.PIPE,stderr=sp.DEVNULL)
     try:

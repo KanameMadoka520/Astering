@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { chromium, firefox, webkit } from '@playwright/test'
 
 const { LAB_ORIGIN: home, LAB_LOGIN, ENGINE, BROWSER_PATH } = process.env
-assert.ok(home === 'http://127.0.0.1:13456' && LAB_LOGIN)
+assert.ok(!process.env.DATABASE_URL && home === 'http://127.0.0.1:13456' && LAB_LOGIN)
 const browser = await { chromium, firefox, webkit }[ENGINE].launch({ executablePath: BROWSER_PATH })
 const phases = createInterface({ input: process.stdin })
 const board = home + '/projects/9/64'
