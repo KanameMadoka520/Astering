@@ -1,0 +1,108 @@
+"""Compare Compass in the .81 and candidate UIs using separate synthetic databases."""
+
+import argparse
+from contextlib import contextmanager, nullcontext
+from ipaddress import ip_address
+import os
+from pathlib import Path
+import re
+from select import select
+import signal
+from socket import create_connection
+from socketserver import BaseRequestHandler, ThreadingTCPServer
+import subprocess
+import tempfile
+from threading import Thread
+from urllib.parse import urlsplit
+
+from preview import preview_root
+from restore import ROOT, database, dump, old, restore, verify_lab
+from traffic_http import candidate
+
+
+def terminate(signum, _frame):
+    raise SystemExit(128 + signum)
+
+
+@contextmanager
+def loopback(address):
+    # Forward .81 HTTP bytes unchanged. The loopback origin also gives its browser
+    # code the secure-context APIs used on its HTTPS origin.
+    class Relay(BaseRequestHandler):
+        def handle(self):
+            try:
+                with create_connection((address.hostname, address.port), timeout=10) as upstream:
+                    sides = {self.request: upstream, upstream: self.request}
+                    while ready := select(sides, [], [], 40)[0]:
+                        for source in ready:
+                            data = source.recv(65536)
+                            if not data:
+                                return
+                            sides[source].sendall(data)
+            except OSError:
+                return
+
+    class Server(ThreadingTCPServer):
+        daemon_threads = True
+
+    with Server(("127.0.0.1", 0), Relay) as server:
+        runner = Thread(target=server.serve_forever, daemon=True)
+        runner.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_address[1]}"
+        finally:
+            server.shutdown()
+            runner.join()
+
+
+def flow(version, args, evidence, lab):
+    allowed = ("PATH", "HOME", "TMPDIR", "LANG", "PLAYWRIGHT_BROWSERS_PATH", "LD_LIBRARY_PATH",
+               "XDG_DATA_DIRS", "XDG_RUNTIME_DIR", "GIO_EXTRA_MODULES", "GST_PLUGIN_PATH_1_0",
+               "__EGL_VENDOR_LIBRARY_DIRS", "LIBGL_DRIVERS_PATH", "LIBGL_ALWAYS_SOFTWARE", "EGL_PLATFORM")
+    env = {key: os.environ[key] for key in allowed if key in os.environ}
+    if args.engine == "webkit" and (lab / "wk-browser").is_file():
+        env["BROWSER_PATH"] = str(lab / "wk-browser")
+    env.update(GIO_USE_PROXY_RESOLVER="dummy", GSETTINGS_BACKEND="memory")
+    with database("b") as db, tempfile.TemporaryDirectory() as work:
+        path = Path(work)
+        archive = path / "base"
+        restore(db, archive, dump("reference", archive))
+        archive.unlink()
+        files = path / "files"
+        files.mkdir()
+        backend = (old(db, files) if version == "legacy" else
+                   candidate(db, files, WEB_ROOT=str(preview_root(args.bundle))))
+        with backend as service:
+            address = urlsplit(service)
+            host = ip_address(address.hostname)
+            assert address.scheme == "http" and host.is_private and address.port
+            assert version == "legacy" or host.is_loopback
+            output = evidence / version
+            output.mkdir()
+            access = loopback(address) if version == "legacy" else nullcontext(f"http://{address.netloc}")
+            with access as origin:
+                env.update(LAB_ORIGIN=origin, LAB_DATABASE=db, ENGINE=args.engine, COMPASS_VERSION=version,
+                           COMPASS_EVIDENCE=str(output), SYNTHETIC_LAB_LOGIN=os.environ["LAB_LOGIN"],
+                           COMPASS_SUITE=args.suite)
+                return subprocess.run(["node", "tests/compass-flow.mjs"], cwd=ROOT / "web", env=env,
+                                      timeout=300).returncode
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    signal.signal(signal.SIGTERM, terminate)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("bundle")
+    parser.add_argument("evidence")
+    parser.add_argument("engine", choices=("chromium", "firefox", "webkit"))
+    parser.add_argument("suite", choices=("contrast", "editing", "media", "permissions"))
+    parser.add_argument("--version", choices=("both", "legacy", "candidate"), default="both")
+    args = parser.parse_args()
+    verify_lab()
+    assert re.fullmatch(r"compass-flow-[a-z0-9][a-z0-9-]{0,40}", args.evidence)
+    lab_dir = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True)
+    evidence = lab_dir / args.evidence
+    evidence.mkdir()
+    versions = ("legacy", "candidate") if args.version == "both" else (args.version,)
+    codes = [flow(version, args, evidence, lab_dir) for version in versions]
+    raise SystemExit(any(codes))

@@ -1,0 +1,667 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { chromium, firefox, webkit, expect as baseExpect } from '@playwright/test'
+
+const {
+	LAB_ORIGIN: origin,
+	LAB_DATABASE: database,
+	COMPASS_EVIDENCE: output,
+	COMPASS_VERSION: version,
+	COMPASS_SUITE: suite,
+	SYNTHETIC_LAB_LOGIN: password,
+	ENGINE: engine,
+} = process.env
+assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/)
+assert.match(database, /^rehearsal_[0-9a-f]{12}_b$/)
+assert.ok(output && password && !process.env.DATABASE_URL)
+const legacy = version === 'legacy'
+const expect = baseExpect.configure({ timeout: 12_000 })
+const browser = await { chromium, firefox, webkit }[engine].launch({
+	executablePath: process.env.BROWSER_PATH,
+})
+const seedImage = await readFile(new URL('../../frontend/tests/fixtures/image-blue.png', import.meta.url))
+const button = (root, name) => root.getByRole('button', { name, exact: true })
+const landscapeTitle = 'Coastal observation journal'
+const entryTitle = 'The notes beside the breakwater'
+const originalBody = 'Each mark on the breakwater records a water level.'
+const networkChanges = new WeakMap()
+const articleContent = (file) =>
+	`<h2>Before the tide</h2><p>${originalBody}</p>` +
+	`<img data-compass-image="${file}" alt="Blue reference photograph" width="96" height="64">` +
+	'<h3>Return to the harbor</h3><p>Measure again when the wind changes direction.</p>'
+
+async function actor(username, width = 390, height = 844) {
+	const context = await browser.newContext({
+		locale: 'en-US',
+		viewport: { width, height },
+		reducedMotion: 'reduce',
+		serviceWorkers: 'block',
+		hasTouch: width < 600,
+		isMobile: width < 600 && engine !== 'firefox',
+	})
+	const errors = []
+	await context.route('**/*', (route) => {
+		const url = new URL(route.request().url())
+		if (url.origin === origin || ['data:', 'blob:'].includes(url.protocol)) return route.continue()
+		return route.abort()
+	})
+	const login = await context.request.post(origin + '/api/v2/login', { data: { username, password } })
+	assert.equal(login.status(), 200, 'synthetic account sign-in')
+	const { token } = await login.json()
+	assert.ok(token)
+	if (legacy)
+		await context.addInitScript(
+			({ origin, token }) => {
+				localStorage.setItem('API_URL', origin)
+				localStorage.setItem('token', token)
+			},
+			{ origin, token },
+		)
+	const page = await context.newPage()
+	page.setDefaultTimeout(13_000)
+	page.on('pageerror', (error) => {
+		errors.push(error.name)
+		const missing = error.message.match(/\b[a-zA-Z.]+ is not a function\b/)?.[0]
+		if (missing) console.log(version, 'page error', error.name, missing)
+	})
+	page.on('response', (res) => {
+		if (res.status() >= 400 && ['script', 'stylesheet'].includes(res.request().resourceType()))
+			console.log(version, 'asset response', res.status(), new URL(res.url()).pathname)
+	})
+	page.on('requestfailed', (req) => {
+		if (req.failure()?.errorText.includes('ERR_NETWORK_CHANGED')) {
+			networkChanges.set(page, (networkChanges.get(page) ?? 0) + 1)
+			return
+		}
+		if (['script', 'stylesheet'].includes(req.resourceType()))
+			console.log(version, 'asset request failed', new URL(req.url()).pathname, req.failure()?.errorText)
+	})
+	async function request(path, data, method, status = 200, headers = {}) {
+		const response = await context.request.fetch(origin + '/api/v2' + path, {
+			method: method ?? (data === undefined ? 'GET' : 'POST'),
+			headers: { authorization: 'Bearer ' + token, ...headers },
+			data,
+			maxRedirects: 0,
+		})
+		assert.ok([status].flat().includes(response.status()), `${path} status ${response.status()}`)
+		return response
+	}
+	const call = async (path, data, method, status) => (await request(path, data, method, status)).json()
+	await request('/user/settings/general', { language: 'en' }, 'PATCH', [200, 204], {
+		'content-type': 'application/merge-patch+json',
+	})
+	async function upload(bytes = seedImage, name = 'blue-reference.png', mimeType = 'image/png') {
+		const response = await context.request.post(origin + '/api/v2/drive/files', {
+			headers: { authorization: 'Bearer ' + token },
+			multipart: { file: { name, mimeType, buffer: bytes } },
+		})
+		assert.equal(response.status(), 200)
+		return (await response.json()).file_id
+	}
+	return { context, page, errors, request, call, upload }
+}
+
+async function visit(page, path) {
+	for (let attempt = 1; attempt <= 3; attempt++) {
+		const failed = networkChanges.get(page) ?? 0
+		let interrupted = false
+		try {
+			await page.goto(origin + path)
+		} catch (error) {
+			if (!error.message.includes('ERR_NETWORK_CHANGED')) throw error
+			interrupted = true
+		}
+		const count = (networkChanges.get(page) ?? 0) - failed
+		if (!count && !interrupted) return
+		console.log(version, 'ERR_NETWORK_CHANGED during read navigation', attempt, count)
+		await page.waitForTimeout(500 * attempt)
+	}
+	throw new Error('Loopback navigation repeatedly interrupted by host network changes')
+}
+
+async function entry(person, space, options = {}) {
+	return person.call(
+		`/compass/spaces/${space.id}/entries`,
+		{ kind: 'memory', theme: 'inherit', state: 'active', title: entryTitle, ...options },
+		'POST',
+		201,
+	)
+}
+
+async function shot(page, name) {
+	await page.evaluate(() => document.fonts.ready)
+	await page.screenshot({ path: join(output, name + '.png'), animations: 'disabled' })
+	const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
+	assert.ok(overflow <= 1, `${name} overflows by ${overflow}px`)
+}
+
+async function decoded(image) {
+	await expect(image).toBeVisible()
+	await expect(image).toHaveAttribute('src', /^blob:/)
+	await expect.poll(() => image.evaluate((img) => img.complete && img.naturalWidth > 0)).toEqual(true)
+}
+
+async function illustration(owner) {
+	const blob = await owner.upload()
+	const space = await owner.call(
+		'/compass/spaces',
+		{ title: landscapeTitle, theme: 'nebula', motto: 'Record observations before drawing conclusions.' },
+		'POST',
+		201,
+	)
+	const path = `/compass/spaces/${space.id}`
+	const row = await entry(owner, space, {
+		pinned: true,
+		category: 'Coast',
+		tags: ['observations', 'tide'],
+		quote: 'Measure first. Compare on the next visit.',
+		content: articleContent(blob),
+	})
+	return { path, space, row, item: `/compass/entries/${row.id}`, blob }
+}
+
+async function exportWithImages(page, name, bytes, extension = 'png') {
+	if (legacy) await button(page.getByRole('group', { name: 'Entry actions' }), 'Export').click()
+	else {
+		await button(page, 'Entry actions').click()
+		await button(page.getByRole('dialog'), 'Export entry').click()
+	}
+	const downloaded = page.waitForEvent('download')
+	await button(
+		legacy ? page : page.getByRole('dialog'),
+		legacy ? 'Download with images (.zip)' : 'Download ZIP',
+	).click()
+	const result = await downloaded
+	assert.match(result.suggestedFilename(), /\.zip$/)
+	assert.equal(await result.failure(), null)
+	const archive = join(output, name + '.zip')
+	await result.saveAs(archive)
+	const names = execFileSync('unzip', ['-Z1', archive], { encoding: 'utf8' }).trim().split('\n')
+	const markdown = names.find((file) => file.endsWith('.md'))
+	const pictures = names.filter((file) => file.endsWith('.' + extension))
+	assert.ok(markdown)
+	assert.equal(pictures.length, bytes.length)
+	const actual = pictures.map((file) => execFileSync('unzip', ['-p', archive, file]))
+	for (const original of bytes) assert.ok(actual.some((file) => file.equals(original)))
+	const text = execFileSync('unzip', ['-p', archive, markdown], { encoding: 'utf8' })
+	for (const picture of pictures) assert.ok(text.includes(picture))
+	return text
+}
+
+async function contrast(owner) {
+	const { page, context } = owner
+	const { path, space, row, item, blob } = await illustration(owner)
+	await entry(owner, space, {
+		title: 'The other journal entry',
+		kind: 'principle',
+		content: '<p>Weather along the shore.</p>',
+	})
+	const image = () => page.locator(`img[data-compass-image="${blob}"]`).last()
+	const privateImage = async () => {
+		const raw = await owner.request(`${path}/images/${blob}`)
+		assert.deepEqual(await raw.body(), seedImage)
+		assert.match(raw.headers()['cache-control'], /private/i)
+	}
+	const saved = await owner.call(
+		path,
+		{
+			title: space.title,
+			theme: 'nebula',
+			motto: space.motto,
+			revision: space.revision,
+			background_file_id: blob,
+			background_focus_x: 25,
+			background_focus_y: 75,
+			background_scrim: 'strong',
+		},
+		'PUT',
+	)
+	assert.equal(saved.background_file_id, blob)
+	console.log(version, 'persisted illustrated space and entry')
+	for (const [width, height] of [
+		[390, 844],
+		[1366, 880],
+	]) {
+		await page.setViewportSize({ width, height })
+		await visit(page, path)
+		await expect(page.getByRole('heading', { name: landscapeTitle, exact: true, level: 1 })).toBeVisible()
+		const backdrop = page
+			.locator(legacy ? '.compass-sky-header .compass-backdrop__image' : '.poster img')
+			.first()
+		await decoded(backdrop)
+		await expect(backdrop).toHaveCSS('object-position', '25% 75%')
+		await shot(page, `${width}-library-background`)
+		await visit(page, item)
+		await expect(page.getByRole('heading', { name: entryTitle, exact: true, level: 1 })).toBeVisible()
+		await decoded(image())
+		await expect(page.getByText(originalBody, { exact: true })).toBeVisible()
+		await shot(page, `${width}-reader`)
+		const before = page.url()
+		if (legacy) {
+			if (width < 600) await page.locator('details.compass-toc summary').click()
+			await page
+				.getByRole('navigation', { name: 'Contents' })
+				.getByRole('link', { name: 'Return to the harbor' })
+				.click()
+		} else {
+			await button(page, 'Contents').click()
+			await button(page.getByRole('dialog'), 'Return to the harbor').click()
+		}
+		await expect(page.getByRole('heading', { name: 'Return to the harbor' })).toBeFocused()
+		await expect(page).toHaveURL(before)
+		if (width > 1000 && engine === 'chromium') {
+			await page.emulateMedia({ media: 'print' })
+			await expect(page.locator(legacy ? '.navbar' : '.mast')).toBeHidden()
+			await expect(page.getByRole('heading', { name: entryTitle, exact: true, level: 1 })).toBeVisible()
+			await page.pdf({ path: join(output, 'printed-entry.pdf'), format: 'A4', printBackground: true })
+			await page.emulateMedia({ media: 'screen' })
+		}
+		if (width === 390)
+			assert.match(await exportWithImages(page, 'original-image', [seedImage]), /Each mark on the breakwater/)
+		await visit(page, item + '/edit')
+		await expect(
+			page.getByRole('textbox', { name: legacy ? 'Title' : 'Entry title', exact: true }),
+		).toHaveValue(entryTitle)
+		await expect(page.locator('.ProseMirror[contenteditable="true"]').last()).toContainText(originalBody)
+		await decoded(page.locator('.ProseMirror img').last())
+		if (!legacy && width === 390) {
+			const line = page.locator('.controls small[role=status]')
+			await expect(line).toBeVisible()
+			assert.ok(await line.evaluate((node) => node.clientWidth > 200 && node.clientHeight < 28))
+		}
+		await shot(page, `${width}-writer`)
+	}
+	console.log(version, '390 and 1366 illustrated library, reader and writer fit')
+	await privateImage()
+	await owner.call(item, { ...row, content: '<p>The current entry no longer includes the image.</p>' }, 'PUT')
+	await privateImage()
+	await visit(page, item + '/history?revision=1')
+	await decoded(image())
+	await shot(page, '1366-historical-image')
+	await page.setViewportSize({ width: 390, height: 844 })
+	await visit(page, path)
+	const search = page.getByRole('searchbox', { name: legacy ? 'Search entries' : 'Search writings' })
+	await search.fill('other journal')
+	await expect.poll(() => new URL(page.url()).searchParams.get('q')).toBe('other journal')
+	await page.reload()
+	await expect(search).toHaveValue('other journal')
+	await expect(page.getByText('The other journal entry', { exact: true })).toBeVisible()
+	await shot(page, '390-library-filter')
+	const cleared = await owner.call(
+		path,
+		{
+			title: space.title,
+			theme: 'nebula',
+			motto: space.motto,
+			revision: saved.revision,
+			background_file_id: 0,
+		},
+		'PUT',
+	)
+	assert.equal(cleared.theme, 'nebula')
+	assert.ok(!cleared.background_file_id)
+	await page.setViewportSize({ width: 390, height: 844 })
+	await visit(page, path)
+	await expect(page.getByRole('heading', { name: landscapeTitle, exact: true, level: 1 })).toBeVisible()
+	await expect(
+		page.locator(legacy ? '.compass-sky-header .compass-backdrop__image' : '.poster img'),
+	).toHaveCount(0)
+	assert.deepEqual(await (await owner.request(`/drive/files/${blob}/download`)).body(), seedImage)
+	await shot(page, '390-library-theme-restored')
+	await owner.request(
+		'/user/settings/general',
+		{ frontend_settings: { color_schema: 'dark' } },
+		'PATCH',
+		[200, 204],
+		{
+			'content-type': 'application/merge-patch+json',
+		},
+	)
+	await page.emulateMedia({ colorScheme: 'dark' })
+	await visit(page, item)
+	if (legacy) await expect(page.locator('html')).toHaveClass(/\bdark\b/)
+	else await expect(page.locator('html')).toHaveAttribute('data-tone', 'dark')
+	await expect(page.getByRole('heading', { name: entryTitle, exact: true, level: 1 })).toBeVisible()
+	await shot(page, '390-reader-dark')
+	assert.deepEqual(owner.errors, [])
+	await context.close()
+	console.log(
+		version,
+		'historical image accessible, cleared background restores theme and preserves original file',
+	)
+}
+
+async function editing(owner) {
+	const { page, context } = owner
+	const { path, item, row } = await illustration(owner)
+	const title = page.getByRole('textbox', { name: legacy ? 'Title' : 'Entry title', exact: true })
+	const body = page.locator('.ProseMirror[contenteditable="true"]').last()
+	const save = legacy ? page.locator('.compass-desk__save') : button(page, 'Save')
+	const local = 'A draft from the north side'
+	await page.setViewportSize({ width: 320, height: 690 })
+	await visit(page, item + '/edit')
+	await expect(title).toHaveValue(entryTitle)
+	await title.fill(local)
+	await body.fill('My local waterline notes remain on the device.')
+	if (!legacy) {
+		const details = button(page, 'Entry details')
+		const tags = page.getByRole('textbox', { name: /^Tags \(/ })
+		await expect(details).toHaveAttribute('aria-expanded', 'false')
+		await expect(tags).toBeHidden()
+		await details.click()
+		await tags.fill('observations')
+		await tags.press(',')
+		await expect(tags).toHaveAccessibleName('Tags (2/24)')
+		await tags.fill('夜航')
+		await tags.press('Enter')
+		await expect(tags).toHaveAccessibleName('Tags (3/24)')
+	}
+	await expect(page.getByText(/draft (saved|is saved)|locally|on this device/i).first()).toBeVisible()
+	await page.reload()
+	await expect(title).toHaveValue(local)
+	await expect(body).toContainText('My local waterline notes remain on the device.')
+	const remote = await owner.call(item, { ...row, title: 'The other tab changed its title' }, 'PUT')
+	const clash = page.waitForResponse(
+		(response) => response.request().method() === 'PUT' && response.url().endsWith(item),
+	)
+	await save.click()
+	assert.equal((await clash).status(), 409)
+	await shot(page, '320-edit-conflict')
+	await button(page, legacy ? 'Keep my version' : 'Keep draft and edit').click()
+	await expect(title).toHaveValue(local)
+	await expect(body).toContainText('My local waterline notes remain on the device.')
+	const write = page.waitForResponse(
+		(response) => response.request().method() === 'PUT' && response.url().endsWith(item),
+	)
+	await body.focus()
+	if (!legacy) {
+		await body.press('End')
+		await body.evaluate((node) => {
+			const selection = document.getSelection()
+			window.compassEditorBeforeSave = {
+				node,
+				anchor: selection?.anchorNode,
+				offset: selection?.anchorOffset,
+			}
+		})
+	}
+	await body.press('Control+s')
+	assert.equal((await write).status(), 200)
+	await expect(page).toHaveURL(origin + item + '/edit')
+	await expect(title).toHaveValue(local)
+	if (!legacy) {
+		await expect(body).toBeFocused()
+		assert.ok(
+			await body.evaluate((node) => {
+				const { node: previous, anchor, offset } = window.compassEditorBeforeSave
+				const selection = document.getSelection()
+				return node === previous && selection?.anchorNode === anchor && selection?.anchorOffset === offset
+			}),
+		)
+	}
+	const edited = await owner.call(item)
+	assert.equal(edited.revision, remote.revision + 1)
+	assert.equal(edited.pinned, true)
+	assert.ok(edited.content.includes('My local waterline notes remain on the device.'))
+	if (!legacy) assert.deepEqual(edited.tags, ['observations', 'tide', '夜航'])
+	await shot(page, '320-edit-saved')
+	if (!legacy) {
+		await button(page, 'Read entry').click()
+		await expect(page.getByRole('heading', { name: local, exact: true, level: 1 })).toBeVisible()
+	}
+	await visit(page, item + '/history?revision=1')
+	const restore = button(page, legacy ? 'Restore this version' : 'Restore version')
+	await restore.click()
+	const restoration = page.waitForResponse(
+		(response) =>
+			response.request().method() === 'POST' && response.url().endsWith(item + '/revisions/1/restore'),
+	)
+	await button(page.getByRole('dialog'), legacy ? 'Restore version 1' : 'Confirm restore').click()
+	assert.equal((await restoration).status(), 200)
+	const restored = await owner.call(item)
+	assert.equal(restored.revision, edited.revision + 1)
+	assert.equal(restored.title, row.title)
+	assert.equal(restored.content, row.content)
+	assert.equal(restored.pinned, row.pinned)
+	await visit(page, path + '/write?kind=principle')
+	await title.fill('First draft while offline')
+	await body.fill('The observation is recorded on the device before internet access returns.')
+	await context.setOffline(true)
+	try {
+		await save.click()
+		await expect(page.getByText(/offline|connection|network/i).first()).toBeVisible()
+		await expect(title).toHaveValue('First draft while offline')
+	} finally {
+		await context.setOffline(false)
+	}
+	const creation = page.waitForResponse(
+		(response) => response.request().method() === 'POST' && response.url().endsWith(path + '/entries'),
+	)
+	await save.click()
+	const created = await creation
+	assert.equal(created.status(), 201)
+	const newRow = await created.json()
+	await expect(page).toHaveURL(origin + `/compass/entries/${newRow.id}/edit`)
+	await expect(title).toHaveValue('First draft while offline')
+	assert.equal((await owner.call(`/compass/entries/${newRow.id}`)).kind, 'principle')
+	await shot(page, '320-edit-created')
+	assert.deepEqual(owner.errors, [])
+	await context.close()
+	console.log(
+		version,
+		'draft restored, offline save retried, conflict compared, Ctrl+S retained desk, history restored',
+	)
+}
+
+async function permissions(owner) {
+	const member = await actor('reader')
+	const { page, context } = member
+	const { path, item, blob } = await illustration(owner)
+	for (const sensitive of [path, path + '/entries', item, item + '/revisions', `${path}/images/${blob}`])
+		await member.request(sensitive, undefined, 'GET', [403, 404])
+	await visit(page, item)
+	await expect(page.getByRole('heading', { name: entryTitle, exact: true, level: 1 })).toHaveCount(0)
+	await expect(page.getByText(originalBody, { exact: true })).toHaveCount(0)
+	const team = await owner.call('/teams', { name: 'North Shore Observers' }, 'POST', [200, 201])
+	const roster = `/teams/${team.id}/members`
+	await owner.request(roster, { username: 'reader' }, 'POST', [200, 201])
+	const space = await owner.call(
+		'/compass/spaces',
+		{ title: 'Shared high-water marks', theme: 'ink', team_id: team.id },
+		'POST',
+		201,
+	)
+	const shared = `/compass/spaces/${space.id}`
+	const teamEntry = await entry(owner, space, { title: 'A shared waterline', content: articleContent(blob) })
+	const teamItem = `/compass/entries/${teamEntry.id}`
+	await member.request(teamItem)
+	await member.request(`${shared}/images/${blob}`)
+	await member.request(shared, { ...space, title: 'Unauthorized settings change' }, 'PUT', [403, 404])
+	const contribution = await entry(member, space, { title: 'A member can write' })
+	assert.equal(contribution.title, 'A member can write')
+	await visit(page, teamItem)
+	await expect(page.getByRole('heading', { name: teamEntry.title, exact: true, level: 1 })).toBeVisible()
+	await decoded(page.locator(`img[data-compass-image="${blob}"]`).last())
+	await shot(page, '390-team-member-reader')
+	await visit(page, shared + '/settings')
+	await expect(page.getByRole('button', { name: /^save( space)?$/i })).toHaveCount(0)
+	await shot(page, '390-team-member-settings')
+	if (!legacy) {
+		await visit(page, teamItem)
+		await expect(page.getByRole('heading', { name: teamEntry.title, exact: true, level: 1 })).toBeVisible()
+		await page.bringToFront()
+	}
+	const rejection = page.waitForResponse(
+		(response) =>
+			response.url().endsWith(legacy ? teamItem : shared) && [403, 404].includes(response.status()),
+		{ timeout: 36_000 },
+	)
+	await owner.request(roster + '/reader', undefined, 'DELETE', [200, 204])
+	await member.request(teamItem, undefined, 'GET', [403, 404])
+	await member.request(`${shared}/images/${blob}`, undefined, 'GET', [403, 404])
+	if (legacy) await visit(page, teamItem)
+	await rejection
+	await expect(page.getByRole('heading', { name: teamEntry.title, exact: true, level: 1 })).toHaveCount(0)
+	await expect(page.getByText(originalBody, { exact: true })).toHaveCount(0)
+	await expect(page.locator(`img[data-compass-image="${blob}"]`)).toHaveCount(0)
+	await shot(page, '390-team-membership-revoked')
+	assert.deepEqual(member.errors, [])
+	await context.close()
+	console.log(
+		version,
+		'private access denied, team member reads permitted image and writes, settings guarded and revoke confirmed',
+	)
+}
+
+async function media(owner) {
+	const { page, context } = owner
+	const { path, space, blob } = await illustration(owner)
+	await visit(page, path + '/settings')
+	const section = legacy ? page.getByRole('group', { name: 'Background image' }) : page.locator('.preview')
+	await button(section, legacy ? 'From Drive' : 'Choose from Drive').click()
+	const select = page.getByRole('dialog', { name: 'Choose from Drive', exact: true })
+	const file = legacy
+		? button(select.locator('.drive-card').filter({ hasText: 'blue-reference.png' }), 'Choose from Drive')
+		: select.getByRole('button', { name: /blue-reference\.png/ })
+	await file.click()
+	await expect(select).toBeHidden()
+	const focusControl = legacy
+		? page.locator('.compass-focus__frame')
+		: page.getByRole('button', { name: /Focal point/ })
+	await decoded(focusControl.locator('img'))
+	if (!legacy) {
+		const bounds = await focusControl.boundingBox()
+		assert.ok(bounds)
+		await focusControl.locator('img').tap({ position: { x: bounds.width * 0.75, y: bounds.height * 0.25 } })
+		await expect(focusControl).toHaveAccessibleName(/7[45]% across, 2[45]% down/)
+	}
+	await focusControl.focus()
+	await page.keyboard.press('Home')
+	await page.keyboard.press('ArrowRight')
+	await expect(focusControl).toHaveAttribute('aria-label', /55% across, 50% down/)
+	const save = legacy ? button(page.locator('.compass-settings-form'), 'Save') : button(page, 'Save space')
+	const write = async () => {
+		const changed = page.waitForResponse(
+			(response) => response.request().method() === 'PUT' && response.url().endsWith(path),
+		)
+		await save.click()
+		assert.equal((await changed).status(), 200)
+		await expect(page).toHaveURL(origin + path + '/settings')
+	}
+	await write()
+	await page.reload()
+	await expect(focusControl).toHaveAttribute('aria-label', /55% across, 50% down/)
+	const saved = await owner.call(path)
+	assert.equal(saved.background_file_id, blob)
+	assert.equal(saved.background_focus_x, 55)
+	assert.equal(saved.background_focus_y, 50)
+	await shot(page, '390-background-saved')
+	await button(section, legacy ? 'Back to the theme sky' : 'Remove background').click()
+	await write()
+	await page.reload()
+	await expect(focusControl).toHaveCount(0)
+	const cleared = await owner.call(path)
+	assert.equal(cleared.theme, space.theme)
+	assert.ok(!cleared.background_file_id)
+	assert.deepEqual(await (await owner.request(`/drive/files/${blob}/download`)).body(), seedImage)
+	await shot(page, '390-background-cleared')
+	const name = page.getByRole('textbox', { name: legacy ? 'Name' : 'Space name', exact: true })
+	await name.fill('The title in this window')
+	await owner.call(path, { ...cleared, title: 'The current server title' }, 'PUT')
+	const conflict = page.waitForResponse(
+		(response) => response.request().method() === 'PUT' && response.url().endsWith(path),
+	)
+	await save.click()
+	assert.equal((await conflict).status(), 409)
+	await expect(name).toHaveValue('The title in this window')
+	await button(page, legacy ? 'Use the latest' : 'Use latest').click()
+	await expect(name).toHaveValue('The current server title')
+	if (legacy) await expect(save).toHaveAttribute('aria-disabled', 'true')
+	else await expect(save).toBeDisabled()
+	await visit(page, path + '/write')
+	const title = page.getByRole('textbox', { name: legacy ? 'Title' : 'Entry title', exact: true })
+	await title.fill('Two images from one upload choice')
+	const samples = await page.evaluate(() => {
+		const canvas = document.createElement('canvas')
+		canvas.width = 96
+		canvas.height = 64
+		const painter = canvas.getContext('2d')
+		return ['#1a4d7d', '#a8402a'].map((color) => {
+			painter.fillStyle = color
+			painter.fillRect(0, 0, canvas.width, canvas.height)
+			return canvas.toDataURL('image/png').split(',')[1]
+		})
+	})
+	const intake = page.locator(
+		legacy ? '.compass-desk__media input[type=file]' : '.cs-writing input[type=file]',
+	)
+	await intake.setInputFiles(
+		samples.map((bytes, i) => ({
+			name: `breakwater-${i + 1}.png`,
+			mimeType: 'image/png',
+			buffer: Buffer.from(bytes, 'base64'),
+		})),
+	)
+	const upload = page.getByRole('dialog', {
+		name: legacy ? 'Choose how to upload images' : 'Upload to Drive',
+	})
+	await expect(upload.getByRole('listitem')).toHaveCount(2)
+	await upload.getByLabel(legacy ? 'Compress to WebP before uploading' : 'Convert to WebP').check()
+	await shot(page, '390-upload-one-choice')
+	await button(upload, legacy ? 'Upload images' : 'Start upload').click()
+	if (!legacy) {
+		await expect(upload.getByRole('status')).toContainText('Uploaded 2 / 2')
+		await button(upload, 'Done').click()
+	}
+	await expect(upload).toBeHidden()
+	const photos = page.locator('.ProseMirror img')
+	await expect(photos).toHaveCount(2)
+	for (const image of await photos.all()) await decoded(image)
+	const creation = page.waitForResponse(
+		(response) => response.request().method() === 'POST' && response.url().endsWith(path + '/entries'),
+	)
+	await (legacy ? page.locator('.compass-desk__save') : button(page, 'Save')).click()
+	const created = await creation
+	assert.equal(created.status(), 201)
+	const row = await created.json()
+	const item = `/compass/entries/${row.id}`
+	const article = await owner.call(item)
+	const ids = [
+		...new Set([...article.content.matchAll(/data-compass-image="(\d+)"/g)].map((match) => match[1])),
+	]
+	assert.equal(ids.length, 2)
+	const files = []
+	for (const id of ids) {
+		const response = await owner.request(`${path}/images/${id}`)
+		assert.match(response.headers()['content-type'], /^image\/webp/)
+		files.push(await response.body())
+	}
+	assert.ok(!files[0].equals(files[1]))
+	await visit(page, item)
+	await expect(page.getByRole('heading', { name: article.title, exact: true, level: 1 })).toBeVisible()
+	for (const id of ids) await decoded(page.locator(`img[data-compass-image="${id}"]`))
+	await shot(page, '390-reader-two-webp')
+	assert.match(await exportWithImages(page, 'two-images', files, 'webp'), /Two images from one upload choice/)
+	assert.deepEqual(owner.errors, [])
+	await context.close()
+	console.log(
+		version,
+		'Drive background focal point and clear persist, two WebP transfers, ZIP references and image bytes match',
+	)
+}
+
+try {
+	const owner = await actor('mapper')
+	const check = { contrast, editing, media, permissions }[suite]
+	assert.ok(check)
+	try {
+		await check(owner)
+	} catch (error) {
+		await shot(owner.page, 'failure').catch(() => {})
+		throw error
+	}
+} finally {
+	await browser.close()
+}

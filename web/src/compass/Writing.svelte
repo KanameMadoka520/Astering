@@ -175,8 +175,13 @@
 				}}
 			/>
 		</label>
-		<button class="action frame" disabled={disabled || working} onclick={() => drive()}>
-			<FolderOpen size={16} />{zh ? '从网盘选择' : 'Choose from Drive'}
+		<button
+			class="action frame"
+			aria-label={zh ? '从网盘选择' : 'Choose from Drive'}
+			disabled={disabled || working}
+			onclick={() => drive()}
+		>
+			<FolderOpen size={16} />{zh ? '网盘图片' : 'Drive images'}
 		</button>
 		{#if loading}<small role="status">{zh ? '正在核对空间图片…' : 'Checking image access…'}</small>{/if}
 		{#if unavailable.length}<button class="action" disabled={disabled || working} onclick={removeUnavailable}>
@@ -276,11 +281,20 @@
 		max-height: 45dvh;
 		object-fit: contain;
 	}
+	.cs-writing :global(.cs-photo img:not([src])) {
+		display: none;
+	}
 	.cs-writing :global(.cs-photo figcaption) {
 		font-size: 0.85rem;
 		color: var(--muted);
 	}
 	.cs-writing :global(.cs-photo.ProseMirror-selectednode) {
 		outline: 2px solid var(--blue);
+	}
+	@container compass (max-width:490px) {
+		.cs-writing :global(.tiptap) {
+			min-height: 280px;
+			max-height: none;
+		}
 	}
 </style>

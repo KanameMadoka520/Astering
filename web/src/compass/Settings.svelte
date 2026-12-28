@@ -21,12 +21,15 @@
 	let { lang, session, nav, space }: Context & { space?: Space; item?: Entry } = $props()
 	let zh = $derived(lang === 'zh-CN')
 	const initial = untrack(() => space)
-	const original = spaceForm(initial)
-	let fields = $state({ ...original }),
+	const focusHint = $props.id()
+	const starting = spaceForm(initial)
+	let original = $state.raw(starting)
+	let fields = $state({ ...starting }),
 		changed = $derived(JSON.stringify(fields) !== JSON.stringify(original))
 	let team = $state(false),
 		busy = $state(false),
 		error = $state(''),
+		saved = $state(false),
 		picker = $state(false),
 		files = $state<File[]>([]),
 		rejected = $state(false)
@@ -44,7 +47,7 @@
 	const life = new AbortController()
 	let bypass = false
 	let base = $state(initial?.revision)
-	let stale = $derived(!!space && base !== space.revision)
+	let stale = $derived(!!space && base !== undefined && space.revision > base)
 	let badFocus = $state(false)
 	let key = $state(0)
 	onMount(() =>
@@ -82,7 +85,7 @@
 		)
 	}
 	function shift(e: KeyboardEvent) {
-		const step = e.shiftKey ? 10 : 1
+		const step = e.shiftKey ? 10 : 5
 		if (e.key === 'Home') fields.background_focus_x = fields.background_focus_y = 50
 		else if (['ArrowRight', 'ArrowLeft'].includes(e.key))
 			fields.background_focus_x = Math.min(
@@ -98,9 +101,10 @@
 		e.preventDefault()
 	}
 	async function save() {
-		if (!valid || !allow || busy || stale || badFocus) return
+		if (!valid || !allow || busy || stale || badFocus || (initial && !changed)) return
 		busy = true
 		error = ''
+		saved = false
 		try {
 			const next = await saveBook(
 				session,
@@ -109,8 +113,15 @@
 				initial?.id,
 			)
 			if (life.signal.aborted) return
-			bypass = true
-			nav.go(library(next.id), true)
+			if (!initial) {
+				bypass = true
+				nav.go(library(next.id), true)
+				return
+			}
+			original = spaceForm(next)
+			fields = { ...original }
+			base = next.revision
+			saved = true
 		} catch (e) {
 			error = problem(e, zh)
 			if (initial && (e as { status: number })?.status === 409)
@@ -250,7 +261,7 @@
 									{fields.background_focus_x}% × {fields.background_focus_y}%
 								</small>
 							</div>
-							<p class="calm">
+							<p class="calm" id={focusHint}>
 								{zh
 									? '点按原图或用方向键调整。按 Home 回中。'
 									: 'Tap the original or use arrow keys. Press Home to center.'}
@@ -258,7 +269,10 @@
 							<button
 								class="focus"
 								disabled={busy}
-								aria-label={zh ? '调整背景焦点' : 'Position background'}
+								aria-label={zh
+									? `背景焦点，横向 ${fields.background_focus_x}%，纵向 ${fields.background_focus_y}%`
+									: `Focal point, ${fields.background_focus_x}% across, ${fields.background_focus_y}% down`}
+								aria-describedby={focusHint}
 								onkeydown={shift}
 							>
 								<img
@@ -268,7 +282,10 @@
 									onpointerdown={point}
 									onpointermove={point}
 								/>
-								<i style:left={fields.background_focus_x + '%'} style:top={fields.background_focus_y + '%'}
+								<i
+									aria-hidden="true"
+									style:left={fields.background_focus_x + '%'}
+									style:top={fields.background_focus_y + '%'}
 								></i>
 							</button>
 							{#if badFocus}<p class="issue">
@@ -291,7 +308,8 @@
 					<button
 						class="action frame"
 						onclick={() => {
-							fields = spaceForm(space)
+							original = spaceForm(space)
+							fields = { ...original }
 							base = space?.revision
 							key++
 							error = ''
@@ -302,6 +320,7 @@
 					<button
 						class="action frame"
 						onclick={() => {
+							original = spaceForm(space)
 							base = space?.revision
 							error = ''
 						}}
@@ -309,13 +328,18 @@
 						{zh ? '保留草稿，手动保存' : 'Keep draft and save manually'}
 					</button>
 				{:else if error}<span class="issue" role="alert">{error}</span>
+				{:else if saved && !changed}<span role="status">{zh ? '已保存设置' : 'Settings saved'}</span>
 				{:else if !valid}<small>
 						{zh
 							? '名称 1–80 字，座右铭最多 600 字，序言不超过 64 KiB。'
 							: 'Use a 1–80 character title, a motto up to 600 characters and a preface up to 64 KiB.'}
 					</small>{/if}
 				<div class="grow"></div>
-				<button class="action yellow" disabled={busy || !valid || badFocus || stale} onclick={save}>
+				<button
+					class="action yellow"
+					disabled={busy || !valid || badFocus || stale || (!!initial && !changed)}
+					onclick={save}
+				>
 					<Save size={16} />{busy
 						? zh
 							? '保存中'
@@ -398,6 +422,8 @@
 		cursor: crosshair;
 		max-width: 100%;
 		margin-inline: auto;
+		padding: 0;
+		border: 0;
 	}
 	.focus img {
 		display: block;

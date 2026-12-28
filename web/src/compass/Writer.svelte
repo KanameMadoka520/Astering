@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { onMount, onDestroy, untrack } from 'svelte'
-	import { Save, Pin, PinOff, Eye, PenLine, Trash2, X } from '@lucide/svelte'
+	import { onMount, onDestroy, tick, untrack } from 'svelte'
+	import { BookOpen, Save, Pin, PinOff, Eye, PenLine, Trash2, X } from '@lucide/svelte'
 	import {
 		can,
 		kindName,
@@ -40,6 +40,7 @@
 	import Article from './Article.svelte'
 	import Modal from '../drive/Modal.svelte'
 	let { lang, session, nav, space, item }: Context & { space?: Space; item?: Entry } = $props()
+	const detailId = $props.id()
 	const sid = untrack(() => space!.id)
 	const original = untrack(() => item)
 	const id = original?.id ?? 0
@@ -68,6 +69,7 @@
 		error = $state(''),
 		notice = $state(''),
 		stored = $state<'edited' | 'memory' | 'stored' | 'restored' | 'clean'>(recovered ? 'restored' : 'clean')
+	let savedRevision = $state(0)
 	let bypass = false
 
 	let remote = $derived(base && item && base.revision > item.revision ? base : item)
@@ -84,20 +86,31 @@
 	let dirty = $derived(!!changes.length)
 	let bodyBytes = $derived(utf8Bytes(form.content))
 	let photos = $derived(compassImageIds(form.content).length)
+	let invalidDetails = $derived(
+		runeLength(form.quote) > COMPASS_LIMITS.quote ||
+			runeLength(form.category) > COMPASS_LIMITS.category ||
+			form.tags.length > COMPASS_LIMITS.tags ||
+			form.tags.some((t) => runeLength(t) > COMPASS_LIMITS.tag),
+	)
+	let detailsOpen = $derived(showMeta || invalidDetails)
 	let valid = $derived(
 		form.title.trim() !== '' &&
 			runeLength(form.title.trim()) <= COMPASS_LIMITS.entryTitle &&
 			runeLength(form.subtitle) <= COMPASS_LIMITS.subtitle &&
-			runeLength(form.quote) <= COMPASS_LIMITS.quote &&
-			runeLength(form.category) <= COMPASS_LIMITS.category &&
-			form.tags.length <= COMPASS_LIMITS.tags &&
-			form.tags.every((t) => runeLength(t) <= COMPASS_LIMITS.tag) &&
+			!invalidDetails &&
 			bodyBytes <= COMPASS_LIMITS.contentBytes &&
 			photos <= 100,
 	)
-	let ready = $derived(!working && !busy && !blocked && !stale && valid)
+	let ready = $derived(!working && !busy && !blocked && !stale && valid && (dirty || !!tag.trim()))
 	let labels = $derived({
-		clean: zh ? '没有未保存的更改' : 'No pending changes',
+		clean:
+			savedRevision && savedRevision === version
+				? zh
+					? '已保存 · 修订 ' + savedRevision
+					: 'Saved · revision ' + savedRevision
+				: zh
+					? '没有未保存的更改'
+					: 'No pending changes',
 		edited: zh ? '有未保存的更改' : 'Unsaved changes',
 		memory: zh ? '无法保存本机草稿，请勿关闭页面' : 'Draft not stored. Keep this page open.',
 		stored: zh ? '草稿已存于本机' : 'Draft saved on this device',
@@ -142,8 +155,10 @@
 	function addTag() {
 		const value = tag.replace(/^[#\s]+/, '').trim()
 		if (!value) return true
-		if (runeLength(value) > 40 || form.tags.length >= 24 || /[\r\n]/.test(value)) return false
-		if (!form.tags.includes(value)) form.tags.push(value)
+		if (!form.tags.includes(value)) {
+			if (runeLength(value) > 40 || form.tags.length >= 24 || /[\r\n]/.test(value)) return false
+			form.tags.push(value)
+		}
 		tag = ''
 		return true
 	}
@@ -175,7 +190,7 @@
 		notice = zh ? '请检查草稿，确认后再保存。' : 'Review this draft before saving.'
 	}
 	async function write(copy = false) {
-		if (!ready || !addTag()) return
+		if (!ready || !addTag() || !dirty) return
 		const existing = copy ? undefined : remote
 		if (existing?.state === 'trashed') return
 		const target = existing?.id
@@ -193,8 +208,15 @@
 			const next = await saveEntry(session, sid, sent, life.signal, target)
 			if (life.signal.aborted) return
 			dispose()
-			bypass = true
-			nav.go(entryURL(next.id), true)
+			if (!target) {
+				bypass = true
+				nav.go(entryURL(next.id) + '/edit', true)
+				return
+			}
+			base = next
+			version = next.revision
+			savedRevision = next.revision
+			form = writing(next)
 		} catch (e) {
 			if (life.signal.aborted) return
 			const response = e as { status: number; code: number }
@@ -215,10 +237,25 @@
 			busy = false
 		}
 	}
-	function shortcut(e: KeyboardEvent) {
-		if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 's' || e.key === 'Enter') && !e.isComposing) {
-			e.preventDefault()
-			if (!document.querySelector('dialog[open]')) void write()
+	async function shortcut(e: KeyboardEvent) {
+		if (!(e.ctrlKey || e.metaKey) || (e.key.toLowerCase() !== 's' && e.key !== 'Enter') || e.isComposing)
+			return
+		e.preventDefault()
+		if (document.querySelector('dialog[open]')) return
+		const field = document.activeElement
+		const selection = document.getSelection()
+		const range =
+			field instanceof HTMLElement && field.isContentEditable && selection?.rangeCount
+				? selection.getRangeAt(0).cloneRange()
+				: undefined
+		await write(orphan)
+		await tick()
+		if (!(field instanceof HTMLElement) || !field.isConnected || document.activeElement !== document.body)
+			return
+		field.focus({ preventScroll: true })
+		if (range && field.contains(range.commonAncestorContainer)) {
+			selection?.removeAllRanges()
+			selection?.addRange(range)
 		}
 	}
 	onMount(() =>
@@ -246,7 +283,7 @@
 <div class="cs-page">
 	<div class="cs-inner">
 		{#if blocked}<p class="issue">{zh ? '没有写作权限。' : 'You cannot edit this writing.'}</p>
-		{:else if stale && remote}
+		{:else if stale && remote && !busy}
 			<section class="cs-paper">
 				<h2 class="cs-title">{zh ? '发现更新，已暂停编辑' : 'New revision found'}</h2>
 				<p>
@@ -295,7 +332,15 @@
 			<div class="line controls">
 				<small role="status">{busy ? (zh ? '保存中…' : 'Saving…') : labels[stored]}</small>
 				<div class="grow"></div>
-				{#if dirty || recovered}<button
+				{#if id}<button
+						class="action read"
+						disabled={working || busy}
+						aria-label={zh ? '阅读条目' : 'Read entry'}
+						onclick={() => nav.go(entryURL(id))}
+					>
+						<BookOpen size={16} /><span>{zh ? '阅读条目' : 'Read entry'}</span>
+					</button>{/if}
+				{#if dirty || stored === 'restored'}<button
 						class="icon-key"
 						disabled={busy || working}
 						aria-label={zh ? '放弃草稿' : 'Discard draft'}
@@ -377,43 +422,53 @@
 								: 'Use a 1–200 character title. Limits are 600 for subtitles, 1000 for epigraphs, 80 for categories, 2 MiB of text and 100 images.'}
 						</small>{/if}
 				</div>
-				<fieldset class="cs-paper details" disabled={busy}>
-					<label class="cs-label">
-						{zh ? '题记' : 'Epigraph'}<textarea rows="4" bind:value={form.quote}></textarea>
-					</label>
-					<label class="cs-label">{zh ? '分类' : 'Category'}<input bind:value={form.category} /></label>
-					<label class="cs-label">
-						{zh ? '标签' : 'Tags'} ({form.tags.length}/24)<input
-							bind:value={tag}
-							placeholder={zh ? '最多 40 字，回车确认' : '40 chars, press Enter'}
-							onkeydown={(e) => {
-								if (e.key === 'Enter' && !e.isComposing) {
-									e.preventDefault()
-									addTag()
-								}
-							}}
-							onblur={addTag}
-						/>
-					</label>
-					{#if runeLength(tag.trim()) > 40 || (tag.trim() && form.tags.length >= 24)}<small class="issue">
-							{zh ? '最多 24 个标签，每个 40 字。' : 'Up to 24 tags, 40 characters each.'}
-						</small>{/if}
-					<div class="line">
-						{#each form.tags as name, i}<button class="chip" onclick={() => form.tags.splice(i, 1)}>
-								{name}<X size={12} />
-							</button>{/each}
-					</div>
-					<label class="cs-label">
-						{zh ? '阅读主题' : 'Reading theme'}<select bind:value={form.theme}>
-							{#each COMPASS_ENTRY_THEMES as t}<option value={t}>{themes[t][zh ? 0 : 1]}</option>{/each}
-						</select>
-					</label>
-					<p class="calm">
-						{zh
-							? '保存会生成可恢复的修订。草稿只保存在本机浏览器，切勿在公共设备留下私密草稿。'
-							: 'Saving keeps a revision. Drafts remain in this browser. Discard sensitive drafts on shared devices.'}
-					</p>
-				</fieldset>
+				<div>
+					<button
+						class="action frame detail-toggle"
+						aria-expanded={detailsOpen}
+						aria-controls={detailId}
+						onclick={() => (showMeta = !showMeta)}
+					>
+						{zh ? '条目详情' : 'Entry details'}
+					</button>
+					<fieldset class={['cs-paper details', { revealed: detailsOpen }]} id={detailId} disabled={busy}>
+						<label class="cs-label">
+							{zh ? '题记' : 'Epigraph'}<textarea rows="4" bind:value={form.quote}></textarea>
+						</label>
+						<label class="cs-label">{zh ? '分类' : 'Category'}<input bind:value={form.category} /></label>
+						<label class="cs-label">
+							{zh ? '标签' : 'Tags'} ({form.tags.length}/24)<input
+								bind:value={tag}
+								placeholder={zh ? '最多 40 字，回车确认' : '40 chars, press Enter'}
+								onkeydown={(e) => {
+									if (['Enter', ',', '，'].includes(e.key) && !e.isComposing) {
+										e.preventDefault()
+										addTag()
+									}
+								}}
+								onblur={addTag}
+							/>
+						</label>
+						{#if runeLength(tag.trim()) > 40 || (tag.trim() && form.tags.length >= 24)}<small class="issue">
+								{zh ? '最多 24 个标签，每个 40 字。' : 'Up to 24 tags, 40 characters each.'}
+							</small>{/if}
+						<div class="line">
+							{#each form.tags as name, i}<button class="chip" onclick={() => form.tags.splice(i, 1)}>
+									{name}<X size={12} />
+								</button>{/each}
+						</div>
+						<label class="cs-label">
+							{zh ? '阅读主题' : 'Reading theme'}<select bind:value={form.theme}>
+								{#each COMPASS_ENTRY_THEMES as t}<option value={t}>{themes[t][zh ? 0 : 1]}</option>{/each}
+							</select>
+						</label>
+						<p class="calm">
+							{zh
+								? '保存会生成可恢复的修订。草稿只保存在本机浏览器，切勿在公共设备留下私密草稿。'
+								: 'Saving keeps a revision. Drafts remain in this browser. Discard sensitive drafts on shared devices.'}
+						</p>
+					</fieldset>
+				</div>
 			</div>
 		{/if}
 	</div>
@@ -454,6 +509,9 @@
 	.primary .type {
 		width: auto;
 	}
+	.detail-toggle {
+		display: none;
+	}
 	.title,
 	.subtitle {
 		display: block;
@@ -481,6 +539,10 @@
 	}
 	.controls small {
 		flex: 1;
+		min-width: 13ch;
+	}
+	.read :global(svg) {
+		display: none;
 	}
 	.compare {
 		grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -510,6 +572,33 @@
 		}
 		.controls small {
 			font-size: 0.77rem;
+		}
+		.detail-toggle {
+			display: inline-flex;
+			margin-bottom: 8px;
+		}
+		.details:not(.revealed) {
+			display: none;
+		}
+	}
+	@container compass (max-width:490px) {
+		.controls {
+			flex-wrap: wrap;
+			justify-content: flex-end;
+		}
+		.controls small {
+			order: 1;
+			flex: 0 0 100%;
+			min-height: 1.25em;
+			line-height: 1.25;
+		}
+	}
+	@container compass (max-width:370px) {
+		.read :global(svg) {
+			display: block;
+		}
+		.read span {
+			display: none;
 		}
 	}
 </style>

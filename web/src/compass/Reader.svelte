@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { untrack, onDestroy } from 'svelte'
+	import { untrack, onDestroy, tick } from 'svelte'
 	import {
 		PenLine,
 		Pin,
@@ -84,14 +84,17 @@
 		const extent = node.scrollHeight - node.clientHeight
 		progress = extent > 0 ? Math.max(0, Math.min(1, node.scrollTop / extent)) : 1
 	}
-	function jump(id: string) {
-		const found = node?.querySelector('#' + id)
+	async function jump(id: string) {
 		toc = false
-		if (found)
-			found.scrollIntoView({
-				block: 'start',
-				behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
-			})
+		await tick()
+		const found = node?.querySelector<HTMLElement>('#' + id)
+		if (!found) return
+		found.tabIndex = -1
+		found.focus({ preventScroll: true })
+		found.scrollIntoView({
+			block: 'start',
+			behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+		})
 	}
 	function back() {
 		const url = previous(session, row.space_id)?.url
