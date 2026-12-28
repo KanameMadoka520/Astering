@@ -1,0 +1,34 @@
+# 登录、注册与会话浏览器验收
+
+对照隔离的 `.81` 和 `gate126`。候选基线为 `pw129`，后续分别使用 `access-flow-b` 验证令牌、`access-flow-c` 验证 OpenID、`access-flow-d` 验证注册后登录和 `access-flow-e` 验证受限的续期判定。每次运行从参考数据恢复新库，浏览器访问回环入口。账号、项目、邮箱、授权客户端和回调均为合成数据，邮件投递到本机 SMTP 接收器。浏览器记录只包含流程阶段与必要的状态码，截图会遮盖已填写的密码控件。授权凭证、邮件凭证和动态验证码仅在进程间临时传递。
+
+| 矩阵 | 已验证的路径 | 证据与边界 |
+| --- | --- | --- |
+| E140 / W031 | 两版从 URL 预填名称及 `tasks:read_all`，真实签发后能读任务，访问其他范围被拒绝。刷新后的列表和浏览器存储均无新签发的密钥。注入撤销 500 后确认框保持开启，原令牌尚可用，明确重试后真实撤销。第二页经刷新保留，列表请求失败时显示错误状态 | `access-flow-tokens-h`。旧版桌面 1366 px，候选 320 px。失败响应由测试注入，签发、使用、翻页与撤销重试由真实服务处理 |
+| E141 / W009 | 两版各在浏览器时钟领先和落后 20 分钟时重新登录，并在每种偏差下连续重载三次。每次都能取得对应账户的个人资料。旧版的新鲜 JWT 连续重载时续期 0 次，3.0 每个新文档从 HttpOnly Cookie 建立内存会话，3 次续期均返回 200 | `access-flow-login-f`。只移动浏览器时钟，服务器时钟保持真实 |
+| E142 / W002 | 上一轮双版验证同名原件独立回收、恢复、末页保留处理结果、丢失回执后无自动重放。密集网盘专项覆盖同页切换视图保留选择、翻页与筛选清空选择 | `drive-flow-batch-review`、`drive-flow-network-d`、[密集网盘验收](DRIVE-DENSE.md)。六种旧版场景中的批量分类、置顶、修改并发与部分成功组合仍需逐项对照 |
+| E143 / W012 | 双版创建账号后实际发出确认邮件，未确认时正确口令返回 412。打开合成收件箱中的链接激活，重复使用返回 412，随后正确登录 | `access-flow-registration-j`。候选还验证 320 px 两次密码不一致的表单校验与地址中凭证清理 |
+| E144 / W009 | 无会话打开受保护项目显示入口；错误用户名和密码均返回 403/1011；正确登录后回到原项目。候选空表单无登录请求，成功后登录表单退出 | `access-flow-login-f`。缺少续期 Cookie 的过期迁移由下方会话专项覆盖 |
+| E145 / W009 | 两版普通退出撤销当前登录并清理浏览器项目历史。第二账号在同一浏览器登录后，服务器拒绝读取主账号私有项目，页面及本地缓存无该项目。候选额外走完记住账号、跨标签切换、移除与独立设备存续 | `access-flow-logout-i`、`access-flow-remembered-c`。记住账号专项用 390 px 浏览器和本机 HTTPS，验证两个 Secure HttpOnly Cookie |
+| E147 / W078 | 匿名直达授权和已登录后粘贴入口两种路径，双版真实授权本机回环客户端，核对授权状态并用 PKCE 换得该用户的令牌。候选在用户主动同意前保持本机回调为空 | `access-flow-authorize-e`、`access-flow-authorize-j`。后者记录旧版匿名入口因 `ERR_NETWORK_CHANGED` 的安全读取重试。本机回环监听器接收回调 |
+| E148 / W077 | `.81` 与候选通过同一受控 HTTPS 发行方使用实际回调接口。候选沿用 `.81` 的 SID、用户和团队，回滚仍可用候选凭证，发行方撤回组后旧版移除团队授权。修复后 Chromium、Firefox 和 WebKit 均完成 TOTP 重启，并回到原日历日期和视图 | `access-flow-oidc-legacy-a`、`access-flow-oidc-pw129-c`、`access-flow-oidc-access-flow-c-c`。修复前 Chromium 在回到原页面的断言失败。旧版对照为真实 HTTPS 回调接口，候选浏览器的发行方页面由测试桥接，本机 Dex 实例未测 |
+| E149 / W010、W011 | 双版从真实本机 SMTP 邮件设置新密码、拒绝凭证重用并撤销此前会话。候选空凭证回登录，畸形凭证显示明确错误 | `account-flow-recovery-e`、`account-flow-recovery-final`，详见[个人设置与认证验收](ACCOUNT-FLOWS.md) |
+| E150 / W012 | 双版无邮件环境重复用户名被拒，合成用户完成注册后自动进入已登录状态。候选从原生授权入口打开注册，成功后继续停在原应用的确认授权页面。既有专项验证公共注册关闭和团队邀请注册 | `access-flow-public-signup-i` 记录修复前候选须再次手输同一口令，`access-flow-public-signup-j` 验证修复。每种配置对一次有效注册发一个注册请求、一次登录尝试。关闭和邀请参见[注册契约](ENTRY-CHECKS.md)与[团队邀请](MANAGEMENT.md) |
+| E151 / W009 | 服务端 14 秒真实 JWT 验证双版过期和独立会话撤销均返回 401/11，过期可续期，撤销后续期返回 401/16002。候选真实过期时列表请求出现 401 后 200。模拟普通 401/1002 在改动前读两次并续期一次，改动后只读一次且不续期。续期判定限 JSON 且最多解码 4 KiB | `access-flow-sessions-b`、`access-flow-sessions-h` 和最终的 `access-flow-sessions-k`。`access-flow-unit-e` 核实并发拒绝共用一次续期、HTML 与超限 JSON 沿原错误路径、写入无透明重发、判断结束后尊重中止信号、关闭旧会话中止未完成重读 |
+
+OpenID 在进入合成发行方前保存站内目标。保存的是原页面的路径、普通查询和已知锚点，清除登录凭证参数，拒绝协议相对和含反斜线的目标。设备授权参数仅经本应用的授权入口处理。需要再次发起授权以完成两步验证码时，保留这份目标。
+
+个人令牌撤销遇到未知回执时保留同一确认对话框，用户可以核对列表或明确重试。服务端确认令牌已不存在时，对话框结束并显示对应结果。
+
+注册响应当前仅返回用户记录，没有提示是否需确认邮箱。注册完成后尝试一次登录，收到 1012 时在成功状态中提示查收确认邮件。登录请求未完成时保留返回入口。浏览器表单在首次注册成功后清除两处密码字段。
+
+`access-flow-types-e` 为 0 错误、0 警告，`access-flow-unit-c` 的 54 项测试通过，补充上限和中止后 `access-flow-unit-e` 的 30 项针对性测试通过。`access-flow-login-j` 受实验主机网络变化影响，候选通过两种时钟偏差，旧版落后流程等待超时。上表 `access-flow-login-f` 已完成双版全部对照。双文档切换的追加脚本 `access-flow-cutover-c` 准备静态资源时停止，桥接白名单缺少现代包中已哈希的表情 JSON。`access-flow-cutover-e` 实测旧版 446 个和候选 233 个经过校验的合并资源，表情 JSON 的 MIME、未压缩与 gzip 响应字节、`Vary`、`nosniff` 与缺失 404 均通过。该脚本随后在 `.81` 初始项目 `reference-tasks` 停止，尚未进入迁移阶段。
+
+## 复验入口
+
+```bash
+tools/rewrite/lab run python3 -Bu tools/rewrite/access_flow.py access-flow-e access-flow-review chromium login
+tools/rewrite/lab run python3 -Bu tools/rewrite/access_flow.py access-flow-e access-flow-mail-review chromium registration
+```
+
+同一驱动可选 `sessions`、`tokens`、`logout`、`authorize` 与 `public-signup`，并可用 `--version` 指定一版。每次使用新的证据目录。浏览器锁与当前实验环境按仓库验收说明配置。主机网络重建期间记录 `ERR_NETWORK_CHANGED`，仅重试无凭证的初始读取。涉及一次性凭证的访问与写入保持由使用者明确执行。

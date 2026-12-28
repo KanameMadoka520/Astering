@@ -98,7 +98,8 @@
 	let auth = $state.raw<AuthInfo>(),
 		unavailable = $state(false)
 	let callback = $state.raw<ReturnType<typeof receive>>()
-	let challenge = $state(''),
+	let authorizeAfterAccount = $state.raw<Extract<Entry, { kind: 'authorize' }>>()
+	let challenge = $state<{ provider: string; target: string }>(),
 		providerError = $state('')
 	let providers = $derived(auth?.openid_connect?.enabled ? (auth.openid_connect.providers ?? []) : [])
 	let local = $derived(auth?.local?.enabled !== false)
@@ -117,24 +118,33 @@
 		}
 	}
 	function choose(next?: Entry) {
+		if (next && entry?.kind === 'authorize') authorizeAfterAccount = entry
+		const destination = next ?? authorizeAfterAccount
+		if (!next) authorizeAfterAccount = undefined
 		password = ''
 		otp = ''
 		shown = false
 		code = false
 		failure = ''
 		providerError = ''
-		challenge = ''
+		challenge = undefined
 		callback = undefined
-		change(next)
+		change(destination)
 		if (!next) void refresh()
+	}
+	async function signAfterRegistration(username: string, password: string) {
+		const authorize = authorizeAfterAccount
+		await login({ kind: 'login', body: { username, password } })
+		if (authorize) change(authorize)
 	}
 	function external(provider: Provider) {
 		try {
 			const target =
-				entry?.kind === 'authorize'
+				challenge?.target ??
+				(entry?.kind === 'authorize'
 					? '/oauth/authorize?' + new URLSearchParams(entry.body as Record<string, string>).toString()
-					: location.pathname
-			location.assign(begin(provider, challenge === provider.key, target))
+					: location.pathname + location.search + location.hash)
+			location.assign(begin(provider, challenge?.provider === provider.key, target))
 		} catch {
 			providerError = zh
 				? '无法打开登录服务。请确认允许此页面使用会话存储。'
@@ -156,14 +166,13 @@
 				provider: action.provider,
 				body: { ...action.body, totp_passcode: otp || undefined },
 			})
-			if (/^\/(?:projects|tasks|ai|calendar|notes|compass|drive|user)(?:\/|$)/.test(action.target))
-				navigate(action.target)
+			if (action.target !== '/' && !action.target.startsWith('/oauth/authorize?')) navigate(action.target)
 		} catch (e) {
 			if (e instanceof Failure && loginNotice(e)) choose(undefined)
 			else if (credentials.capture(e)) {
 				providerError = zh ? '请重新选择登录服务。' : 'Choose the sign-in provider again.'
 			} else if (e instanceof Failure && (e.code === 1017 || e.code === 1039)) {
-				challenge = action.provider
+				challenge = { provider: action.provider, target: action.target }
 				providerError = zh
 					? '请再次选择刚才的登录服务，然后输入两步验证码。'
 					: 'Select the same provider again, then enter your two-factor code.'
@@ -276,6 +285,7 @@
 							entry={access}
 							{zh}
 							registration={auth ? local && !!auth.local?.registration_enabled : undefined}
+							signIn={signAfterRegistration}
 							back={() => choose()}
 						/>{/key}
 				{:catch}<p role="alert">

@@ -6,6 +6,7 @@ The resulting directory contains no credentials, entry point or API data.
 from collections import Counter
 import csv
 from hashlib import sha256
+import json
 import os
 from pathlib import Path
 import re
@@ -18,6 +19,8 @@ from restore import ROOT, verify_lab, lab, compose, out
 
 WORKER='fe50f46aed316720529eeb43106658207633a7407ebad6d8632ed71bf24ee207'
 PATTERN=re.compile(r'assets/[a-zA-Z0-9._-]+-[a-zA-Z0-9_-]{8}\.(js|css|svg|webp|png|woff2|avif|wasm|jpg|glb)')
+EMOJIS=re.compile(r'assets/emojis-[a-zA-Z0-9_-]{8}\.json')
+EMOJI_SOURCE='frontend/public/emojis.json'
 LEGACY={'js':{'text/javascript','application/javascript'},'css':{'text/css'}}
 AUXILIARY={'images/brand/avatar.webp','fonts/NotoSansSC.ttf'}
 MEDIA={'woff2':{'font/woff2'},'webp':{'image/webp'},'png':{'image/png'}}
@@ -46,6 +49,10 @@ def fetch(session,base,path,formats):
         return bytes(content)
 
 
+def allowed_path(name, source):
+    return name in AUXILIARY or PATTERN.fullmatch(name) or (source == '3' and EMOJIS.fullmatch(name))
+
+
 def build(root,web,base):
     dest=root/'assets'
     dest.mkdir()
@@ -56,7 +63,7 @@ def build(root,web,base):
 
     def save(target,data,source):
         nonlocal size
-        assert (target in AUXILIARY or PATTERN.fullmatch(target)) and 0<len(data)<=MAX_FILE
+        assert allowed_path(target,source) and 0<len(data)<=MAX_FILE
         sha=sha256(data).hexdigest()
         if target in records:
             assert records[target][1]==sha,'Conflicting immutable path '+target
@@ -98,9 +105,21 @@ def build(root,web,base):
     assert web.is_absolute() and web.is_dir()
     assets=web/'assets'
     assert assets.is_dir() and not assets.is_symlink()
+    manifest=web/'.vite/manifest.json'
+    assert manifest.resolve(strict=True)==manifest and manifest.is_file() and manifest.stat().st_size<=MAX_FILE
+    entry=json.loads(manifest.read_text()).get('../'+EMOJI_SOURCE)
+    emoji=None
+    if entry is not None:
+        emoji=entry['file']
+        assert entry['src']=='../'+EMOJI_SOURCE and EMOJIS.fullmatch(emoji)
     for path in sorted(assets.iterdir()):
         assert not path.is_symlink() and path.is_file() and path.stat().st_size<=MAX_FILE
-        save('assets/'+path.name,path.read_bytes(),'3')
+        target='assets/'+path.name
+        data=path.read_bytes()
+        if EMOJIS.fullmatch(target):
+            assert target==emoji and data==(ROOT/EMOJI_SOURCE).read_bytes()
+        save(target,data,'3')
+    assert emoji is None or emoji in records
     assert any(value[0]=='3' for value in records.values())
     with (root/'files.csv').open('x') as out:
         writer=csv.writer(out,lineterminator='\n')
@@ -117,10 +136,14 @@ def verify(root):
     with (root/'files.csv').open() as manifest:
         for row in csv.DictReader(manifest):
             name=row['file']
-            assert (name in AUXILIARY or PATTERN.fullmatch(name)) and name not in listed
+            source=row['build']
+            assert source in {'81','3'} and allowed_path(name,source) and name not in listed
             file=root/name
-            assert file.resolve(strict=True)==file and file.is_file() and file.stat().st_size==int(row['size'])<=MAX_FILE
-            assert sha256(file.read_bytes()).hexdigest()==row['sha256']
+            assert file.resolve(strict=True)==file and file.is_file() and 0<file.stat().st_size==int(row['size'])<=MAX_FILE
+            data=file.read_bytes()
+            assert sha256(data).hexdigest()==row['sha256']
+            if EMOJIS.fullmatch(name):
+                assert data==(ROOT/EMOJI_SOURCE).read_bytes()
             listed.add(name)
     assert not (root/'assets').is_symlink()
     assert AUXILIARY.issubset(listed)

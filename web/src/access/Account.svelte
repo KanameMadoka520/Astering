@@ -19,13 +19,22 @@
 		back,
 		registration,
 		credentials,
-	}: { credentials: Cooldown; entry: Entry; zh: boolean; back: () => void; registration?: boolean } = $props()
+		signIn,
+	}: {
+		credentials: Cooldown
+		entry: Entry
+		zh: boolean
+		back: () => void
+		registration?: boolean
+		signIn: (username: string, password: string) => Promise<void>
+	} = $props()
 	let email = $state(''),
 		username = $state(''),
 		password = $state(''),
 		repeat = $state('')
 	let busy = $state(false),
 		done = $state(false),
+		mailPending = $state(false),
 		error = $state(''),
 		inviteError = $state<'offline' | 'refused'>()
 	let invited = $state.raw<PublicInviteLink>()
@@ -56,9 +65,13 @@
 	let offered = $derived(entry.kind !== 'register' || (invitation ? !!invited : registration === true))
 	const completed = $derived(
 		entry.kind === 'register'
-			? zh
-				? '账号已创建。如果收到确认邮件，请先确认邮箱再登录。'
-				: 'Account created. If you receive a confirmation email, open it before signing in.'
+			? mailPending
+				? zh
+					? '账号已创建。请查收确认邮件，确认邮箱后再登录。'
+					: 'Account created. Check your inbox and confirm your email before signing in.'
+				: zh
+					? '账号已创建，请登录。'
+					: 'Account created. Sign in to continue.'
 			: entry.kind === 'recover'
 				? zh
 					? '如果该邮箱关联了可用账号且站点已开启邮件，请查收重置链接。'
@@ -122,18 +135,30 @@
 						if (!(e instanceof Failure && e.code === 1005)) throw e
 					}
 					break
-				case 'register':
+				case 'register': {
+					const name = username.trim()
+					const secret = password
 					await authRegister({
 						...opts,
 						body: {
-							username: username.trim(),
+							username: name,
 							email: email.trim(),
-							password,
+							password: secret,
 							language: zh ? 'zh-CN' : 'en',
 							invite_token: invitation,
 						},
 					})
-					break
+					if (guard.signal.aborted) return
+					done = true
+					password = repeat = ''
+					try {
+						await signIn(name, secret)
+					} catch (e) {
+						mailPending = e instanceof Failure && e.code === 1012
+						credentials.capture(e)
+					}
+					return
+				}
 				default:
 					return
 			}

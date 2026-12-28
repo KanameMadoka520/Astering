@@ -11,7 +11,7 @@ import time
 import requests
 
 from restore import ROOT, database, verify_lab, out, psql, dump, restore, new, old
-from bridge_assets import build,old_endpoint,verify
+from bridge_assets import EMOJIS, build, old_endpoint, verify
 
 HOME='http://127.0.0.1:13456'
 
@@ -35,6 +35,9 @@ def serve(folder,upstream,port=13456):
         events { worker_connections 512; }
         http {
             access_log off;
+            gzip on;
+            gzip_types application/json;
+            gzip_vary on;
             client_body_temp_path body;
             proxy_temp_path proxy;
             fastcgi_temp_path fcgi;
@@ -78,6 +81,18 @@ def serve(folder,upstream,port=13456):
                 assert response.status_code==200 and response.headers['Content-Type'].split(';')[0]==mime
                 assert response.content==(folder/path).read_bytes()
             assert s.get(HOME+'/assets/missing.js',timeout=6).status_code==404
+            for file in sorted((folder/'assets').glob('emojis-*.json')):
+                path='assets/'+file.name
+                assert EMOJIS.fullmatch(path),path
+                data=file.read_bytes()
+                for accept,encoding in [('identity',None),('gzip, br','gzip')]:
+                    response=s.get(HOME+'/'+path,timeout=10,headers={'Accept-Encoding':accept})
+                    assert response.status_code==200 and response.headers['Content-Type'].split(';')[0]=='application/json',path
+                    assert response.headers.get('Content-Encoding')==encoding and response.content==data,path
+                    assert response.headers.get('X-Content-Type-Options')=='nosniff',path
+                    assert 'Accept-Encoding' in response.headers.get('Vary',''),path
+                print('PASS immutable emoji JSON MIME, identity/gzip and exact bytes',flush=True)
+            assert s.get(HOME+'/assets/emojis-missing0.json',timeout=6).status_code==404
         yield
     finally:
         proc.terminate()

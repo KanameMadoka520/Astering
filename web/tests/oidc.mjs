@@ -27,6 +27,7 @@ try {
 	page.on('pageerror', () => errors.push('event'))
 	const endpoint = site + '/api/v2/auth/openid/synthetic_directory/callback'
 	const redirect = site + '/auth/openid/synthetic_directory'
+	const deepLink = '/calendar?date=2026-02-11&view=day'
 	const provider = page.locator('button.provider', { hasText: 'Synthetic provider' })
 	await page.route('**/*', async (route) => {
 		const url = new URL(route.request().url())
@@ -60,7 +61,7 @@ try {
 		})
 	})
 	step = 'entry'
-	await page.goto(site + '/login')
+	await page.goto(site + deepLink)
 	step = 'initial-authorization'
 	const first = page.waitForResponse(endpoint).catch(() => undefined)
 	await provider.click()
@@ -98,6 +99,8 @@ try {
 	const profile = await (await user).json()
 	assert.equal(profile.username, 'fixture-' + engine)
 	assert.equal(profile.is_admin, false)
+	step = 'resume-original-url'
+	await page.waitForURL(site + deepLink)
 	assert.equal(seen.size, 4)
 	assert.equal(errors.length, 0)
 	console.log('ready')

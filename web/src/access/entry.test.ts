@@ -1,5 +1,5 @@
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest'
-import { readEntry, followEntry, nativeTarget, begin, receive } from './entry'
+import { readEntry, followEntry, nativeTarget, begin, receive, providerReturn } from './entry'
 const origin = 'https://astering.example.test'
 const parse = (s: string) => readEntry(new URL(s, origin))
 const credential = 'abcd'.repeat(16)
@@ -133,5 +133,33 @@ describe('provider handoff', () => {
 		} finally {
 			time.mockRestore()
 		}
+	})
+	it('keeps safe workspace state and strips credentials from the return address', () => {
+		const target = '/calendar?date=2026-02-11&view=day'
+		expect(
+			providerReturn(
+				target + '&code=basic&STATE=private&access_token%5B%5D=value#userPasswordReset=secret',
+				origin,
+			),
+		).toBe(target)
+		expect(providerReturn('/projects/9/64?task=4#comment-21', origin)).toBe(
+			'/projects/9/64?task=4#comment-21',
+		)
+		for (const unsafe of [
+			'//example.invalid/calendar',
+			'/\\example.invalid/calendar',
+			'/%5cexample.invalid/calendar',
+			'https://example.invalid/calendar',
+			'/calendar/../auth/openid/fixture?code=private',
+		]) {
+			expect(providerReturn(unsafe, origin)).toBe('/')
+		}
+		const storage = flow().storage
+		const provider = { key: 'lab', client_id: 'client', auth_url: 'https://id.example.test/login' }
+		const outward = new URL(begin(provider, false, target + '&code=private&state=private', storage))
+		const pending = storage.getItem('astering.openid.pending') ?? ''
+		expect(pending).not.toContain('private')
+		expect(outward.href).not.toContain('2026-02-11')
+		expect(outward.href).not.toContain('private')
 	})
 })

@@ -28,6 +28,34 @@ export class Failure extends Error {
 
 const manage = { 'X-Astering-Account-Intent': 'manage' }
 const baseUrl = location.origin + '/api/v2'
+const maxRejectionSize = 4096
+
+async function rejectedBearer(response: Response) {
+	const type = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase()
+	if (type !== 'application/json' && !type?.endsWith('+json')) return false
+	const length = response.headers.get('content-length')
+	if (length !== null && (!/^\d+$/.test(length) || Number(length) > maxRejectionSize)) return false
+	const reader = response.clone().body?.getReader()
+	if (!reader) return false
+	try {
+		const bytes = new Uint8Array(maxRejectionSize)
+		let size = 0
+		for (;;) {
+			const chunk = await reader.read()
+			if (chunk.done) return JSON.parse(new TextDecoder().decode(bytes.subarray(0, size)))?.code === 11
+			if (size + chunk.value.byteLength > bytes.byteLength) return false
+			bytes.set(chunk.value, size)
+			size += chunk.value.byteLength
+		}
+	} catch {
+		return false
+	} finally {
+		// The SDK still owns the original body. A tee branch cannot await its cancellation.
+		void reader.cancel().catch(() => undefined)
+		reader.releaseLock()
+	}
+}
+
 const transport = () => {
 	const client = createClient({
 		baseUrl,
@@ -438,6 +466,9 @@ export class Session {
 				if (result.ok && !['GET', 'HEAD'].includes(req.method)) this.announce?.(req)
 				// Never resend an unsafe mutation or stream on a transport failure.
 				if (result.status !== 401 || !this.user) return result
+				const rejected = this.guest || (await rejectedBearer(result))
+				signal.throwIfAborted()
+				if (!rejected) return result
 				if (original === this.token) await this.renew()
 				if (req.method !== 'GET' && req.method !== 'HEAD') return result
 				return send()

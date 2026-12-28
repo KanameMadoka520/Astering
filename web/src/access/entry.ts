@@ -137,6 +137,34 @@ export function takeEntry() {
 	return entry
 }
 
+export function providerReturn(raw: string, origin: string) {
+	if (!raw.startsWith('/') || raw.startsWith('//') || /[\s\\]/.test(raw)) return '/'
+	const url = new URL(raw, origin)
+	if (url.origin !== origin || url.username || url.password) return '/'
+	if (url.pathname === '/oauth/authorize') {
+		const authorization = readEntry(url)
+		if (authorization?.kind !== 'authorize') return '/'
+		return url.pathname + '?' + new URLSearchParams(authorization.body as Record<string, string>).toString()
+	}
+	if (
+		!/^\/(?:projects|tasks|ai|calendar|notes|compass|drive|filters|user|labels|admin)(?:\/|$)/.test(
+			url.pathname,
+		)
+	)
+		return '/'
+	for (const name of [...url.searchParams.keys()]) {
+		const field = name.toLowerCase().replace(/[^a-z]/g, '')
+		if (
+			/^(?:code|state|nonce|auth|authorization|apikey|jwt|sig)$|(?:token|secret|password|credential|signature|proof|confirm)$/.test(
+				field,
+			)
+		)
+			url.searchParams.delete(name)
+	}
+	const anchor = /^#(?:comment-[1-9]\d*|compass-library)$/.test(url.hash) ? url.hash : ''
+	return url.pathname + url.search + anchor
+}
+
 interface Pending {
 	key: string
 	nonce: string
@@ -168,7 +196,7 @@ export function begin(
 		state: random(),
 		expires: Date.now() + 600000,
 		factor,
-		target,
+		target: providerReturn(target, location.origin),
 	}
 	for (const [k, v] of Object.entries({
 		client_id: provider.client_id,
@@ -209,6 +237,6 @@ export function receive(
 		provider: p.key,
 		body: { code: entry.code, redirect_url: location.origin + '/auth/openid/' + p.key, nonce: p.nonce },
 		factor: !!p.factor,
-		target: p.target,
+		target: providerReturn(p.target, location.origin),
 	}
 }

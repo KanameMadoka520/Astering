@@ -15,7 +15,7 @@
 	import type { ApiTokenWritable } from '@sdk/types.gen'
 	import type { Lang } from '../../board/types'
 	import type { Bot } from '../../integrations/model'
-	import type { Session } from '../../core/session'
+	import { Failure, type Session } from '../../core/session'
 	import type { Navigation } from '../../core/navigation.svelte'
 	import { zoned } from '../../views/schedule'
 	import { zoneFor } from '../../history/dates'
@@ -79,7 +79,8 @@
 		removing = $state.raw<Listing>()
 	let problem = $state(''),
 		status = $state(''),
-		copyStatus = $state('')
+		copyStatus = $state(''),
+		removalIssue = $state('')
 	let text = $state<HTMLInputElement>()
 	const info = createQuery(() => ({
 		...capabilities(session),
@@ -185,22 +186,29 @@
 		const id = removing?.id
 		if (!allowed || busy || !id) return
 		busy = true
-		problem = status = ''
+		problem = status = removalIssue = ''
 		try {
 			await revoke(session, dav, id)
 			status = zh ? '已撤销令牌。' : 'Token revoked.'
 			if (see?.id === id) see = undefined
-		} catch {
-			problem = zh
-				? '撤销未确认，请核对列表后再试。'
-				: 'Revocation unconfirmed. Check the list before retrying.'
+			removing = undefined
+		} catch (error) {
+			if (error instanceof Failure && error.status === 404 && error.code === 14017) {
+				status = zh ? '此令牌已不存在。' : 'This token is already gone.'
+				if (see?.id === id) see = undefined
+				removing = undefined
+			} else {
+				removalIssue = zh
+					? '撤销未确认。可以关闭此窗口核对列表，或重新撤销此令牌。'
+					: 'Revocation unconfirmed. Close this dialog to check the list, or retry revocation.'
+			}
 		} finally {
 			busy = false
-			removing = undefined
 		}
 		if (session.signal.aborted) return
 		await session.cache.invalidateQueries({ queryKey: ['personal-keys', dav] })
-		if (query.data && !displayed?.length && page > 1) navigate(Math.max(1, query.data.pages), true)
+		if (!removing && query.data && !displayed?.length && page > 1)
+			navigate(Math.max(1, query.data.pages), true)
 	}
 	async function copy(value: string) {
 		try {
@@ -385,7 +393,10 @@
 									class="action frame remove"
 									aria-label={(zh ? '撤销' : 'Revoke') + ' #' + row.id}
 									disabled={busy}
-									onclick={() => (removing = row)}
+									onclick={() => {
+										removalIssue = ''
+										removing = row
+									}}
 								>
 									<Trash2 size={16} />{zh ? '撤销' : 'Revoke'}
 								</button>
@@ -517,6 +528,7 @@
 				? '正在使用此令牌的设备和程序将立即失去访问权限。无法撤销这次操作。'
 				: 'Connected clients will lose access immediately. This cannot be undone.'}
 		</p>
+		{#if removalIssue}<p class="issue" role="alert">{removalIssue}</p>{/if}
 		{#snippet footer()}
 			<button class="action frame" disabled={busy} onclick={() => (removing = undefined)}>
 				{zh ? '取消' : 'Cancel'}
