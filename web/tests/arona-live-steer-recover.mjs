@@ -1,19 +1,20 @@
 import assert from 'node:assert/strict'
-import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
-import { base, browser, chats, english, evidence, login, sameOrigin, users } from './arona-flow-lab.mjs'
+import { base, browser, chats, engine, english, evidence, login, sameOrigin, users } from './arona-flow-lab.mjs'
 
 const prompt = 'Start the steerable survey briefing.'
+const acceptedCorrection = 'Use the north trail for the survey.'
 const privateCorrection = 'Keep this synthetic correction in the live page.'
 const queuedCorrection = 'Keep this second synthetic correction out of browser storage.'
-const mode = process.env.ARONA_PRIVATE_MODE
-assert.ok(mode?.endsWith('/peer/mode'))
+const unsent = 'Keep this unsent follow-up after stopping.'
 
 const context = await browser.newContext({
 	baseURL: base,
 	locale: 'en',
 	viewport: { width: 390, height: 900 },
+	hasTouch: engine === 'webkit',
+	isMobile: engine === 'webkit',
 	serviceWorkers: 'block',
 })
 const page = await context.newPage()
@@ -40,7 +41,9 @@ try {
 	let failedVerification = 0
 	let blockVerification = false
 	await page.route(base + detail + '/steer', (route) => {
-		posts.push(route.request().postDataJSON())
+		const item = route.request().postDataJSON()
+		posts.push(item)
+		if (item.message === acceptedCorrection) return route.continue()
 		return route.abort('failed')
 	})
 	await page.route(base + detail, (route) => {
@@ -53,6 +56,12 @@ try {
 	await page.goto(base + '/ai?chat=' + chat.id, { waitUntil: 'domcontentloaded' })
 	const form = page.locator('input[autocomplete=username]')
 	const input = page.locator('.ar-composer textarea')
+	const reload = page.getByRole('button', { name: 'Reload this page', exact: true })
+	await form.or(input).or(reload).waitFor()
+	if (await reload.isVisible()) {
+		console.log('Initial load showed the resource recovery control before editing')
+		await reload.click()
+	}
 	await form.or(input).waitFor()
 	if (await form.isVisible()) {
 		await form.fill(users[0].username)
@@ -70,6 +79,15 @@ try {
 	}
 	const queue = page.getByRole('region', { name: 'Unconfirmed instructions' })
 	const restore = queue.getByRole('button', { name: 'Copy to draft', exact: true })
+	const accepted = page.waitForResponse(
+		(response) => response.url() === base + detail + '/steer' && response.request().method() === 'POST',
+	)
+	await send(acceptedCorrection)
+	assert.equal((await accepted).status(), 201)
+	await expect(page.locator('.ar-steer')).toContainText(acceptedCorrection)
+	const booked = (await turn()).steering
+	assert.equal(booked.length, 1)
+	assert.equal(booked[0].status, 'pending')
 	await send(privateCorrection)
 	await expect(queue).toContainText('No receipt. Retry with the same ID.')
 	await send(queuedCorrection)
@@ -77,12 +95,19 @@ try {
 	await expect(restore).toHaveCount(0)
 	assert.deepEqual(
 		posts.map((post) => [post.message, post.turn_id]),
-		[[privateCorrection, original.id]],
+		[[acceptedCorrection, original.id], [privateCorrection, original.id]],
 	)
-	await page.getByRole('button', { name: 'Stop', exact: true }).click()
+	await input.fill(unsent)
+	const stop = page.getByRole('button', { name: 'Stop', exact: true })
+	await expect(stop).toBeEnabled()
+	await stop.click()
 	await expect.poll(async () => (await turn()).status).toBe('stopped')
+	await expect(input).toHaveValue(unsent)
+	await expect(restore).toHaveCount(0)
+	assert.deepEqual((await turn()).steering, booked)
+	await expect(page.locator('.ar-steer')).toContainText(acceptedCorrection)
+	await input.fill('')
 	await expect(restore).toHaveCount(2)
-	assert.equal((await turn()).steering?.length ?? 0, 0)
 	blockVerification = true
 	await restore.first().click()
 	await expect(
@@ -118,17 +143,18 @@ try {
 	assert.equal((await acceptedReload).status(), 200)
 	await expect(input).toHaveValue('')
 	await expect(queue).toHaveCount(0)
-	assert.equal(posts.length, 1)
-	assert.equal((await turn()).steering?.length ?? 0, 0)
+	await expect(page.locator('.ar-steer')).toContainText(acceptedCorrection)
+	assert.equal(posts.length, 2)
+	assert.deepEqual((await turn()).steering, booked)
 	assert.deepEqual(issues, [])
 	console.log(
-		'PASS actual Rust stop, failed authority check, private manual recovery, canceled reload, and confirmed queue disposal',
+		'PASS real Rust stop preserves an accepted instruction and a live draft, plus private recovery and reload',
+		engine,
 	)
 } catch (error) {
 	await page.screenshot({ path: join(evidence, 'steer-recovery-failure.png') })
 	throw error
 } finally {
-	await writeFile(mode, 'release-steer')
 	await context.close()
 	await browser.close()
 }

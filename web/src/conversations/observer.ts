@@ -7,7 +7,7 @@ import { remember } from './memory'
 // route. A detached viewer drops its callback, but the job can still finish
 // and reconcile any visible project. A different login never joins it.
 type Follow = (lost: boolean) => void
-type Read = (signal: AbortSignal, ledger: Receipts) => Promise<boolean>
+type Read = (signal: AbortSignal, ledger: Receipts, connected: () => void) => Promise<boolean>
 type Watch = {
 	turn: string
 	ledger: Receipts
@@ -132,6 +132,11 @@ export function follow(
 		entry.lost = value
 		for (const listener of entry.listeners) listener(value)
 	}
+	function connected() {
+		if (signal.aborted || s.signal.aborted) return
+		lost(false)
+		attempts = 0
+	}
 	async function listen() {
 		if (signal.aborted || s.signal.aborted) return
 		if (!navigator.onLine) {
@@ -141,14 +146,13 @@ export function follow(
 		}
 		const start = performance.now()
 		try {
-			const done = await read(signal, ledger)
+			const done = await read(signal, ledger, connected)
 			if (signal.aborted || s.signal.aborted) return
+			connected()
 			if (done) {
 				stop()
 				return
 			}
-			lost(false)
-			attempts = 0
 			timer = window.setTimeout(() => void listen(), performance.now() - start >= 10000 ? 0 : 1500)
 		} catch (error) {
 			if (signal.aborted || s.signal.aborted) return

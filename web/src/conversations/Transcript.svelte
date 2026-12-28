@@ -283,7 +283,9 @@
 						aria-label={(zh ? '第 ' : 'Turn ') + (row.index + 1) + (zh ? ' 轮' : '')}
 					>
 						<div class="ar-seq">
-							<span class="digits">{number(row.index + 1)}</span><i></i><time>{stamp(turn.started)}</time>
+							<span class="digits">{number(row.index + 1)}</span><i></i><time datetime={turn.started}
+								>{stamp(turn.started)}</time
+							>
 						</div>
 						<div class="ar-user">{turn.prompt}</div>
 						{#if turn.attachments?.length}
@@ -305,7 +307,7 @@
 									{:else if item.status === 'pending'}
 										· {zh ? '已送达，待纳入' : 'Received, not yet in context'}{/if}
 									{#if stamp(item.created)}
-										· {stamp(item.created)}{/if}
+									· <time datetime={item.created}>{stamp(item.created)}</time>{/if}
 								</small>{item.message}
 							</div>
 						{/each}
@@ -332,7 +334,7 @@
 							{#if issue}<div class="ar-warning">{issue}</div>{/if}
 							<VersionReceipts {nav} {run} {zh} />
 							<div class="ar-metrics">
-								<time>{stamp(turn.finished)}</time>
+								<time datetime={turn.finished}>{stamp(turn.finished)}</time>
 								{#if run.duration_ms}<span>{seconds(run.duration_ms)}</span>{/if}
 								{#if rate}<span>
 										{rate.mode === 'request'

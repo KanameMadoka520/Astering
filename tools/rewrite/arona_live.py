@@ -31,7 +31,9 @@ CHECKPOINTS = {
         "ready", "original model stream held for steering",
         "ordered instructions each reached the model once",
     ],
-    "steer-recover": ["ready", "original model stream held for steering"],
+    "steer-recover": [
+        "ready", "original model stream held for steering", "stopping the turn closed the TLS model stream",
+    ],
     "dock": ["ready", "dock long stream started", "dock streamed all public paragraphs"],
     "aloud": ["ready", "open reply running", "open reply completed", "hidden reply running", "hidden reply completed"],
     "shared-chat": ["ready", "initial shared reply", "revoked stream running", "newly granted reply"],
@@ -169,7 +171,7 @@ def main(suite):
         if suite in (
             "files", "landscape", "scope", "sources", "dock", "aloud", "shared-chat",
             "compass-edit", "note-create", "note-delete", "parallel", "web-background",
-            "parallel-compact", "board-background", "automation-clock",
+            "parallel-compact", "board-background", "automation-clock", "steer-recover",
         ):
             documents["common"] = program.encode()
             program = Path(__file__).with_name(f"arona_{suite.replace('-', '_')}_peer.py").read_text()

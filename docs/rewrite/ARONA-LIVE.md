@@ -50,6 +50,16 @@ gate126 的加测在已打开的待办列表完成另一任务，目标消失，
 
 排序场景用 60 项，提前加载前两页并在列内向下滚动。隔离模型用真实 `list_view_tasks` 读取当前顺序及版本，再提出将第三页最后一项移到列首。旧 gate123 原本会在审核前返回 `INVALID_TOOL_ARGUMENTS`，见 `${ASTERING_LAB_DIR}/arona-live-board-chromium-2.log`。修复后的普通 gate126 允许审核批准，原列及滚动容器保留，仍加载 50 项，只刷新打开列的第二页。新顺序和回执链接均回读，列表视图独立顺序不变。重载后从保存的新顺序重新显示首批 25 项。见 `${ASTERING_LAB_DIR}/arona-live-board-chromium-3.log` 及同名目录内的截图。该场景复跑时把 `ASTERING_TEST_PROFILE` 改为 `gate126` 或更新候选。
 
+## 插话送达、断流与停止
+
+.81 的 `frontend/tests/e2e/tcy/arona-steering.spec.ts` 验证已确认的指令在刷新前后保留、输入法组合 Enter 不提交、浏览器在美西时区时仍显示 GMT+8，移动端停止能中止模型并保留下一个未发草稿。3.0 继续把未经确认的指令留在当前文档内存，刷新后的交付记录来自服务端。
+
+早期候选 WebKit 390 在刷新运行中的对话时，旧文档把浏览器关闭 SSE 当成普通断流，随即发起详情读取并被浏览器拦截。见 `arona-steer-durable-live7.log`。之后只安排在重连接阶段确认服务端状态，但有效事件恢复后仍显示重连提示。Chromium 与 WebKit 均复现，见 `arona-steer-durable-live{9,10}.log`。
+
+`arona-steer-durable-live{11,12}.log` 在 Chromium 1440 与模拟触屏 WebKit 390 使用 gate138 和同一私网 TLS 模型。合成中介丢一次写回执后，服务端真实接受两条指令。201 回执标明 `no-store`，相同请求幂等，另一账号被拒。观察标签第一次接收空事件流后只复查一次真实详情，重连收到有效事件即收起提示，模型仍在运行。待纳入和已纳入各在同账户另一标签硬重载一次，保留顺序、原 UTC 瞬间和固定 GMT+8 文本。两条指令各入模一次，邻会话草稿独立，IME Enter 未发送。
+
+`arona-steer-stop-live{3,4}.log` 在 390 窄屏执行真实停止。已送达指令仍有回执，后来的未发草稿保留，隔离 TLS 模型收到连接关闭，未消耗待纳入指令。剩下的两个未确认项只能在安全核对后手动取回。取消刷新保留当前输入，确认刷新清空未确认项，无重复请求、无本地正文。
+
 ## 并行对话和压缩期间的草稿
 
 .81 的 `frontend/tests/e2e/ai/arona-live-receipts.spec.ts` 用独立脚本回合验证压缩中的对话可以编辑，另一个对话可以发送。Gate138 的 `arona-parallel-compact-base1.log` 使用普通 Rust 服务重现新版差异。A 的真实压缩仍在运行，B 可以流式回复，但返回 A 时输入框缺失。
@@ -111,5 +121,5 @@ flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu
 | E064 | `arona-live-branch-chromium-2.log` 核对真正的摘要、分支、模型 503 同回合重试和长答。`arona-reading-chromium-6.log` 验证摘要失败保存历史。[规模检查](CONVERSATION-SCALE.md) 审核深历史和窗口尺寸。 | 创建中的二次输入、代理返回 HTML、旧移动初访、按键逐项管理及完整权限组合仍缺同一候选的回归矩阵。历史私有推理保持不公开。 |
 | E065 | `arona-profiles-chromium-1.log` 核对默认项、设置 503、新旧版本竞争和同名精确目标。`conversations-browser-{chromium-display1,webkit-display2}.log` 验证设备外观偏好更新与恢复。 | 普通模型链路里显式无人值守持久化后实际写入、并行子任务与分段暂停组合仍待跑。 |
 | E134 | `arona-profiles-chromium-1.log` 在两个宽度用实际服务与原编号更新同名模板，重载后读到保存值，拒绝旧版本覆盖。 | .81 设置页入口由共享设置专项维护。此证据从对话入口发起编辑。 |
-| E135 | `arona-steering-chromium-4.log` 验证双故障的同 ID 重试及浏览器内存政策。`arona-live-steer-chromium-2.log` 使用普通服务和隔离模型确认顺序及幂等。`arona-live-steer-recover-chromium-1.log` 验证真实停止、核对失败与手动取回。 | .81 两条未送达指令在整页重载后仍可继续重试。3.0 保持只在本页内存存放未确认项，重载仅恢复服务端已接收记录。 |
+| E135 | `arona-steering-chromium-4.log` 验证双故障的同 ID 重试及浏览器内存政策。`arona-steer-durable-live{11,12}.log` 验证真实服务端插话回执重载、流恢复、IME、缓存和 GMT+8。`arona-steer-stop-live{3,4}.log` 验证已确认指令和新草稿在停止后保留、上游关闭，以及未确认指令核对失败时保留和手动取回。 | .81 两条未送达指令在整页重载后仍可继续重试。3.0 保持只在本页内存存放未确认项，重载仅恢复服务端已接收记录。 |
 | E136 | [自动化契约](AUTOMATION-CHECKS.md) Gate92 两轮各 15 组、计划与回执跨代复读、租约与强停。`arona-live-127-automation-chromium-{1,2,3}.log` 验证页面读取重叠时手动触发，离开运行页后真实作业调用 `create_task`，另一计划拒绝向保存范围之外的项目写入。`arona-auto-clock-live{1,2}.log` 在 Chromium 1440 和触屏 WebKit 390 从计划编辑移除一个项目、保留另一个并启用到期执行，尝试用旧修订恢复权限返回 409。浏览器全部标签关闭后，到期作业拒绝被移除项目，仅在剩余项目新建一任务。再过一个调度周期仍只有一条运行记录，同一时刻的暂停计划无运行记录。重新打开计划可查看定时回执和对应会话。 | .81 原 E136 使用真实手动触发。3.0 到期用例使用 gate138 真实时钟和工具 API，模型由私网 TLS 替身提供。用 `automation-clock` 复跑。 |

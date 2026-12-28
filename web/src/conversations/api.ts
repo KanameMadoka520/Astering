@@ -358,7 +358,7 @@ export function observe(
 		id,
 		turn,
 		compact,
-		(signal, ledger) => watchRun(s, id, turn, signal, ledger),
+		watchRun(s, id, turn),
 		() => void invalidate(s, id),
 		listener,
 		ledger ?? ledgerFor(s, id, turn, compact, current?.id === turn ? current.result : undefined),
@@ -385,38 +385,58 @@ function reconcile(session: Session, ledger: Receipts, data?: RunResult) {
 	)
 		session.workspaceChanged()
 }
-async function watchRun(session: Session, id: string, turn: string, signal: AbortSignal, ledger: Receipts) {
-	try {
-		return await receive(session, id, turn, signal, ledger)
-	} catch (error) {
-		signal.throwIfAborted()
-		if (!navigator.onLine || (error instanceof Failure && [400, 401, 403, 404, 429].includes(error.status)))
+function watchRun(session: Session, id: string, turn: string) {
+	let recheck = false
+	return async (signal: AbortSignal, ledger: Receipts, connected: () => void) => {
+		const lifetime = new AbortController()
+		const reading = AbortSignal.any([signal, lifetime.signal])
+		window.addEventListener('pagehide', () => lifetime.abort(), { signal: reading })
+		try {
+			if (recheck && (await reconcileRun(session, id, turn, reading, ledger))) return true
+			recheck = false
+			return await receive(session, id, turn, reading, ledger, connected)
+		} catch (error) {
+			reading.throwIfAborted()
+			// A gateway can drop the stream before its terminal frame. Check
+			// the saved record on the scheduled reconnect, including in the
+			// background. WebKit cancels reads before firing pagehide.
+			recheck =
+				navigator.onLine && !(error instanceof Failure && [400, 401, 403, 404, 429].includes(error.status))
 			throw error
-		// An intermediary can close EventSource without a single frame.
-		// Also reconcile minimized chats, which have no active detail query
-		// to refetch. Use the existing stream reconnect backoff for retries.
-		const { data } = await sdk.tcyAiConversationsRead({ client: session.client, signal, path: { id } })
-		session.check()
-		signal.throwIfAborted()
-		if (data.id !== id) throw new Error('conversation_mismatch')
-		const active = data.turns?.at(-1)
-		if (turn !== active?.id) {
-			status(session, id, '')
-			void invalidate(session, id)
-			return true
+		} finally {
+			lifetime.abort()
 		}
-		session.cache.setQueryData<Conversation>(detail(id), (prev) => {
-			const prior = prev?.turns?.at(-1)
-			return prior?.id === turn && (prior.status === 'running' || prev?.compacting) ? data : prev
-		})
-		reconcile(session, ledger, active.result)
-		if (active.status === 'running' || data.compacting) throw error
-		status(session, id, terminal(active.status, data.unread))
-		void invalidate(session)
-		return true
 	}
 }
-async function receive(session: Session, id: string, turn: string, signal: AbortSignal, ledger: Receipts) {
+async function reconcileRun(session: Session, id: string, turn: string, signal: AbortSignal, ledger: Receipts) {
+	const { data } = await sdk.tcyAiConversationsRead({ client: session.client, signal, path: { id } })
+	session.check()
+	signal.throwIfAborted()
+	if (data.id !== id) throw new Error('conversation_mismatch')
+	const active = data.turns?.at(-1)
+	if (turn !== active?.id) {
+		status(session, id, '')
+		void invalidate(session, id)
+		return true
+	}
+	session.cache.setQueryData<Conversation>(detail(id), (prev) => {
+		const prior = prev?.turns?.at(-1)
+		return prior?.id === turn && (prior.status === 'running' || prev?.compacting) ? data : prev
+	})
+	reconcile(session, ledger, active.result)
+	if (active.status === 'running' || data.compacting) return false
+	status(session, id, terminal(active.status, data.unread))
+	void invalidate(session)
+	return true
+}
+async function receive(
+	session: Session,
+	id: string,
+	turn: string,
+	signal: AbortSignal,
+	ledger: Receipts,
+	connected: () => void,
+) {
 	const { response } = await sdk.tcyAiConversationsEvents({
 		client: session.client,
 		path: { id },
@@ -430,7 +450,6 @@ async function receive(session: Session, id: string, turn: string, signal: Abort
 	for await (const event of activities(response.body, signal)) {
 		session.check()
 		signal.throwIfAborted()
-		received = true
 		if (event.turn.id !== turn) {
 			status(session, id, '')
 			void invalidate(session, id)
@@ -457,6 +476,10 @@ async function receive(session: Session, id: string, turn: string, signal: Abort
 			}
 		})
 		reconcile(session, ledger, event.turn.result)
+		if (!received) {
+			received = true
+			connected()
+		}
 		if (event.turn.status !== 'running' && !event.compacting) {
 			status(session, id, terminal(event.turn.status, event.unread))
 			void invalidate(session, id)
