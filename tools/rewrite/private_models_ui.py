@@ -216,6 +216,14 @@ def model_editing(web, out, engine, width, suite):
         {"id": "small", "name": "Small text"},
     ]
     program = program.replace(simple, 'self.respond(' + repr({"data": catalog}) + ')')
+    # Keep bearer values off the wire to the browser after the write. The
+    # disposable provider (and only the provider) can attest which key it saw.
+    check = 'assert self.headers["Authorization"] == "Bearer " + TOKEN'
+    assert program.count(check) == 1
+    program = program.replace(check, '''if self.headers["Authorization"] == "Bearer " + Path("rotated").read_text():
+            print("rotation-observed")
+        else:
+            ''' + check)
     with database("a") as db, TemporaryDirectory() as work:
         root = Path(work)
         pg, files = root / "seed", root / "files"
@@ -224,7 +232,9 @@ def model_editing(web, out, engine, width, suite):
         sql(db, "UPDATE users SET language='en' WHERE username IN ('reader','mapper')")
         owner = int(sql(db, "SELECT id FROM users WHERE username='mapper'"))
         key = secrets.token_hex(32)
-        with private_peer(root, DOMAIN, program, {"token": key.encode()}) as (addr, events, _):
+        rotation = secrets.token_hex(32)
+        credentials = {"token": key.encode(), "rotated": rotation.encode()}
+        with private_peer(root, DOMAIN, program, credentials) as (addr, events, _):
             rules = [
                 dict(
                     user_id=owner,
@@ -249,14 +259,14 @@ def model_editing(web, out, engine, width, suite):
                                protocol="openai-chat", base_url=BASE)
                 call(SETTINGS, dict(connections=[text, context], assistant="text", cleanup="retained"))
                 params = dict(base=base, password=os.environ["LAB_LOGIN"], output=str(out), width=width,
-                              engine=engine, suite=suite)
+                              engine=engine, suite=suite, rotation=rotation)
                 sp.run(
                     ["node", "tests/private-models-editing.mjs"], cwd=ROOT / "web",
                     env=browser_env(Path(os.environ["ASTERING_LAB_DIR"]), engine),
                     input=json.dumps(params), text=True, check=True, timeout=100,
                 )
                 verified = call(SETTINGS)
-                assert key not in str(verified), "saved settings disclosed a private credential"
+                assert key not in str(verified) and rotation not in str(verified), "private credential exposed"
                 assert verified["assistant"] == "text" and verified["cleanup"] == "retained"
                 saved = {c["name"]: c for c in verified["connections"]}
                 assert saved["Shared copy"]["has_key"] is True
@@ -268,7 +278,10 @@ def model_editing(web, out, engine, width, suite):
                     assert edited["input_types"] == ["text", "image"] and edited["auto_compact_tokens"] == 24000
                     assert saved["Independent updated"]["model"] == "other-model"
                     assert saved["Shared copy"]["model"] == "manual-model"
-                assert events() == ["ready", "catalog", "catalog"], "unexpected upstream traffic"
+                expected = ["ready", "catalog", "catalog"]
+                if suite != "reproduce":
+                    expected += ["rotation-observed", "catalog"]
+                assert events() == expected, "unexpected upstream traffic or credential"
                 # The editor omits credential reuse at a different endpoint. Prove the
                 # backend enforces the same rule if requested directly.
                 row = dict(id="unsafe-copy", name="Wrong copy destination", model="lab-text",
@@ -276,7 +289,7 @@ def model_editing(web, out, engine, width, suite):
                            copy_key_from="text")
                 result = person.post(base + "/api/v2" + SETTINGS, json={"connections": [row]}, timeout=8)
                 assert result.status_code in (400, 422) and key not in result.text
-                assert call(SETTINGS) == verified and events() == ["ready", "catalog", "catalog"]
+                assert call(SETTINGS) == verified and events() == expected
                 person.close()
 
 

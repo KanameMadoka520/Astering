@@ -66,7 +66,12 @@
 		error = $state(''),
 		status = $state('')
 	let conflict = $state<'refresh' | 'changed'>()
-	let editor = $state.raw<{ draft: Entry; source?: Connection; control?: ShareControl }>()
+	let editor = $state.raw<{
+		draft: Entry
+		source?: Connection
+		control?: ShareControl
+		reviewedRevision?: string
+	}>()
 	let testing = $state.raw<Connection>()
 	let removing = $state.raw<Connection>()
 	let sharing = $state.raw<{ entry: Connection; control: ShareControl }>()
@@ -174,12 +179,22 @@
 			snapshot = next
 			const previous = current.source
 			const saved = next.data.connections?.find((item) => item.id === previous?.id)
-			const same = previous
-				? saved &&
+			const occupied =
+				current.draft.id !== previous?.id &&
+				next.data.connections?.some((item) => item.id === current.draft.id)
+			const same =
+				!previous ||
+				(saved &&
 					connectionDraft(writable(saved), saved.has_key) ===
-						connectionDraft(writable(previous), previous.has_key)
-				: !next.data.connections?.some((item) => item.id === current.draft.id)
-			if (same) {
+						connectionDraft(writable(previous), previous.has_key))
+			if (same && !occupied) {
+				// A GET reveals only whether a key exists. Two otherwise identical
+				// snapshots can represent different keys and different grants.
+				editor = {
+					...current,
+					control: control(current.draft.id),
+					reviewedRevision: next.revision,
+				}
 				conflict = undefined
 				error = ''
 			} else {

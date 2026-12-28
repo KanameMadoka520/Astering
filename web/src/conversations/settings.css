@@ -289,6 +289,12 @@
 .ar-ui-dialog .issue[role='alert'] {
 	padding: 6px 16px;
 }
+.ar-ui-dialog .ar-key-replacement {
+	flex: none;
+	max-height: 28dvh;
+	overflow: auto;
+	line-height: 1.4;
+}
 .ar-dialog-body {
 	min-height: 0;
 	overflow: auto;

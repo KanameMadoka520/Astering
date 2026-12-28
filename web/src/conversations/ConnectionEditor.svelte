@@ -21,6 +21,7 @@
 		draft,
 		source,
 		control,
+		reviewedRevision,
 		busy,
 		error,
 		saveBlocked,
@@ -34,6 +35,7 @@
 		draft: Entry
 		source?: Connection
 		control?: ShareControl
+		reviewedRevision?: string
 		busy: boolean
 		error: string
 		saveBlocked: boolean
@@ -64,7 +66,9 @@
 	)
 	let preserve = $derived(source?.has_key && !changedKeyRoute)
 	let needsKey = $derived(current && source?.has_key && changedKeyRoute)
-	let accept = $state(false)
+	let approvedRevision = $state<string>()
+	let reviewKey = $derived(!!(reviewedRevision && current && source?.has_key && form.api_key))
+	let blocked = $derived(busy || saveBlocked || (reviewKey && reviewedRevision !== approvedRevision))
 	const snapshot = () => connectionDraft(form, speech, words, input)
 	const initial = untrack(snapshot)
 	function leave(physical: boolean) {
@@ -88,6 +92,7 @@
 		if (!channel('transcription').includes(model.protocol as Entry['protocol'])) return
 		// Avoid accidentally carrying a typed secret into another preset.
 		form.api_key = ''
+		approvedRevision = undefined
 		form.model = model.id
 		form.base_url = model.base_url
 		form.protocol = model.protocol as Entry['protocol']
@@ -97,7 +102,7 @@
 	}
 	function submit(e: SubmitEvent) {
 		e.preventDefault()
-		if (busy || saveBlocked || !form.id) return
+		if (blocked || !form.id) return
 		const body: Entry = { ...form, name: form.name?.trim(), model: form.model?.trim() }
 		if (voice) {
 			body.speech = {
@@ -211,6 +216,7 @@
 						placeholder={preserve ? (zh ? '留空保留现有密钥' : 'Blank keeps saved key') : ''}
 						required={!!needsKey}
 						autocomplete="new-password"
+						oninput={() => (approvedRevision = undefined)}
 						bind:value={form.api_key}
 					/>
 				</label>
@@ -410,14 +416,36 @@
 				{/if}
 			</fieldset>
 			{#if control?.count}
-				<label class="ar-switch ar-warning">
-					<input type="checkbox" required bind:checked={accept} />
-					{zh
-						? `已共享给 ${control.count} 人。除更名和轮换密钥外，修改配置会撤销现有共享。我已了解。`
-						: `Shared with ${control.count}. I understand edits revoke grants except renaming or rotating keys.`}
-				</label>
+				{#key reviewedRevision}
+					<label class="ar-switch ar-warning">
+						<input type="checkbox" required />
+						{zh
+							? `已共享给 ${control.count} 人。除更名和轮换密钥外，修改配置会撤销现有共享。我已了解。`
+							: `Shared with ${control.count}. I understand edits revoke grants except renaming or rotating keys.`}
+					</label>
+				{/key}
 			{/if}
 		</div>
+		{#if reviewKey && !saveBlocked}
+			<label class="ar-switch ar-warning ar-key-replacement">
+				<input
+					data-key-replacement
+					type="checkbox"
+					required
+					disabled={busy}
+					checked={approvedRevision === reviewedRevision}
+					onchange={(e) => (approvedRevision = e.currentTarget.checked ? reviewedRevision : undefined)}
+				/>
+				<span>
+					{zh
+						? '设置已在别处保存。我确认替换服务器上的最新密钥。'
+						: 'Settings changed elsewhere. I agree to replace the latest saved key.'}
+					{#if preserve}
+						{zh ? '如需沿用，请清空密钥栏。' : 'To keep it, clear the key field.'}
+					{/if}
+				</span>
+			</label>
+		{/if}
 		{#if error}<p class="issue" role="alert">{error}</p>{/if}
 		<footer>
 			{#if onrefresh}
@@ -426,7 +454,7 @@
 				</button>
 			{/if}
 			<button type="button" class="action" disabled={busy} onclick={dismiss}>{zh ? '取消' : 'Cancel'}</button>
-			<button data-connection-save class="action primary" type="submit" disabled={busy || saveBlocked}>
+			<button data-connection-save class="action primary" type="submit" disabled={blocked}>
 				{busy ? (zh ? '正在保存…' : 'Saving…') : zh ? '保存连接' : 'Save connection'}
 			</button>
 		</footer>
