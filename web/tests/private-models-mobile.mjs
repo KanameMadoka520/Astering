@@ -150,9 +150,17 @@ try {
 	await expect(listed).toHaveCount(5)
 	await expect(listed.first()).toBeFocused()
 	await expect(next).toBeDisabled()
+	await search.fill('fictional-no-matching-model')
+	await expect(listed).toHaveCount(0)
+	await expect(dialog.getByText('No matching models.', { exact: false })).toBeVisible()
 	await search.fill('series 005')
 	await expect(listed).toHaveCount(1)
-	await listed.first().press('Enter')
+	await page.keyboard.press('ArrowDown')
+	await expect(listed.first()).toBeFocused()
+	await page.keyboard.press('ArrowUp')
+	await expect(search).toBeFocused()
+	await page.keyboard.press('ArrowDown')
+	await page.keyboard.press('Enter')
 	await expect(model).toHaveValue('catalog-005')
 	await expect(fetch).toBeFocused()
 	await model.fill('manual-text')
@@ -181,6 +189,43 @@ try {
 	await listed.tap()
 	await expect(model).toHaveValue('catalog-065')
 	await expect(fetch).toBeFocused()
+	await catalog('normal', true, 200)
+	await expect(search).toBeFocused()
+	await search.press('Escape')
+	await expect(search).toHaveCount(0)
+	await expect(dialog).toBeVisible()
+	await expect(fetch).toBeFocused()
+	const received = Promise.withResolvers()
+	const release = Promise.withResolvers()
+	const delivered = Promise.withResolvers()
+	await page.route(
+		base + '/api/v2/ai/models',
+		async (route) => {
+			const upstream = await route.fetch({ maxRedirects: 0 })
+			received.resolve(upstream.status())
+			await release.promise
+			try {
+				await route.fulfill({ response: upstream })
+			} finally {
+				delivered.resolve()
+			}
+		},
+		{ times: 1 },
+	)
+	try {
+		await fetch.tap()
+		assert.equal(await received.promise, 200)
+		await expect(fetch).toHaveAttribute('aria-disabled', 'true')
+		await baseField.fill(source + '/alternate')
+		await expect(fetch).toHaveAttribute('aria-disabled', 'false')
+	} finally {
+		release.resolve()
+	}
+	await delivered.promise
+	await expect(search).toHaveCount(0)
+	await expect(listed).toHaveCount(0)
+	await expect(model).toHaveValue('catalog-065')
+	await baseField.fill(source)
 	await model.fill('manual-speech')
 	await save()
 	await role('transcription').selectOption('catalog-speech')

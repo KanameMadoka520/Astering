@@ -19,9 +19,12 @@ def main():
     parser.add_argument("width", type=int, choices=(320, 390, 1366))
     parser.add_argument("language", choices=("zh-CN", "en"))
     parser.add_argument("--legacy", action="store_true", help="compare the .81 Chinese provider controls")
+    parser.add_argument("--openai", action="store_true", help="verify the two 24 kHz presets and their options")
     args = parser.parse_args()
     if args.legacy and args.language != "zh-CN":
         parser.error("The legacy comparison uses the original Chinese assertions")
+    if args.legacy and args.openai:
+        parser.error("The .81 runner compares Alibaba region controls")
     os.umask(0o077)
     verify_lab()
     lab = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True)
@@ -29,8 +32,11 @@ def main():
     assert (args.web / ".vite/manifest.json").is_file() and not any(p.is_symlink() for p in args.web.rglob("*"))
     args.out.mkdir(exist_ok=False)
     with app_copy("legacy" if args.legacy else "candidate", args.web) as (base, _):
+        script = "speech-provider-legacy" if args.legacy else (
+            "speech-provider-openai" if args.openai else "speech-provider-journey"
+        )
         subprocess.run(
-            ["node", "tests/speech-provider-legacy.mjs" if args.legacy else "tests/speech-provider-journey.mjs"],
+            ["node", f"tests/{script}.mjs"],
             cwd=ROOT / "web",
             env=browser_env(lab, args.engine),
             input=json.dumps(dict(base=base, output=str(args.out), engine=args.engine, width=args.width,

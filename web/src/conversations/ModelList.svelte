@@ -82,11 +82,30 @@
 		clear()
 		fetchButton?.focus()
 	}
+	const choiceSelector = '[data-listed-model]:not(:disabled)'
+	function navigateCatalog(event: KeyboardEvent) {
+		if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+		if (event.key === 'Escape') {
+			event.preventDefault()
+			closeCatalog()
+			return
+		}
+		if (event.key === 'Enter' && event.currentTarget === searchField) event.preventDefault()
+		const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
+		if (!step || !candidates) return
+		const options = Array.from(candidates.querySelectorAll<HTMLButtonElement>(choiceSelector))
+		const current = options.indexOf(event.currentTarget as HTMLButtonElement)
+		const next = current === -1 ? options.at(step === 1 ? 0 : -1) : (options[current + step] ?? searchField)
+		if (next) {
+			event.preventDefault()
+			next.focus()
+		}
+	}
 	async function turnPage(next: number, event: MouseEvent) {
 		page = next
 		if (event.detail === 0) {
 			await tick()
-			candidates?.querySelector<HTMLButtonElement>('[data-listed-model]:not(:disabled)')?.focus()
+			candidates?.querySelector<HTMLButtonElement>(choiceSelector)?.focus()
 		}
 	}
 	async function refresh(event: MouseEvent) {
@@ -191,9 +210,7 @@
 				term = e.currentTarget.value
 				page = 0
 			}}
-			onkeydown={(e) => {
-				if (e.key === 'Enter') e.preventDefault()
-			}}
+			onkeydown={navigateCatalog}
 		/>
 		<div class="ar-commands">
 			<small aria-live="polite">
@@ -222,6 +239,7 @@
 						data-listed-model={m.id}
 						disabled={busy || (m.id?.length ?? 0) > 150}
 						aria-pressed={m.id === form.model}
+						onkeydown={navigateCatalog}
 						onclick={() => {
 							if (m.id) {
 								onpick(m.id)

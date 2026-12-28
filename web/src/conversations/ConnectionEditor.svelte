@@ -56,6 +56,14 @@
 	let current = $derived(form.id === source?.id)
 	let copying = $derived(!!form.copy_key_from)
 	let models = $derived(list.flatMap((p) => (p.models ?? []).map((model) => ({ model, provider: p }))))
+	let realtimePreset = $derived(
+		form.protocol === 'openai-realtime'
+			? models.find(
+					({ model, provider }) =>
+						provider.id === 'openai' && model.protocol === form.protocol && model.id === form.model?.trim(),
+				)?.model
+			: undefined,
+	)
 	const endpointOf = (value?: string) => value?.trim().replace(/\/+$/, '') ?? ''
 	function aliyunRegions(base?: string) {
 		const beijing = endpointOf(base)
@@ -411,28 +419,36 @@
 							</select>
 						</label>
 					{/if}
-					<details class="ar-wide">
-						<summary>{zh ? '热词与识别选项' : 'Vocabulary & recognition options'}</summary>
-						<div class="ar-ui-fields">
-							<label class="ar-wide">
-								{zh ? '识别提示' : 'Prompt'}<textarea maxlength="8000" bind:value={speech.prompt}></textarea>
-							</label>
-							<label>
-								{zh ? '热词，每行一个' : 'Hotwords, one per line'}<textarea bind:value={words}></textarea>
-							</label>
-							<label>
-								{zh ? '词表 ID · 可选' : 'Vocabulary ID · optional'}<input
-									maxlength="200"
-									bind:value={speech.vocabulary_id}
-								/>
-							</label>
-							{#if !workspaceRequired}{@render workspaceField(false)}{/if}
-							<label>{zh ? '应用 ID' : 'App ID'}<input maxlength="200" bind:value={speech.app_id} /></label>
-							<label>
-								{zh ? '服务资源 ID' : 'Resource ID'}<input maxlength="200" bind:value={speech.resource_id} />
-							</label>
-						</div>
-					</details>
+					{#if !realtimePreset || realtimePreset.prompt || realtimePreset.hotwords}<details class="ar-wide">
+							<summary>{zh ? '热词与识别选项' : 'Vocabulary & recognition options'}</summary>
+							<div class="ar-ui-fields">
+								{#if !realtimePreset || realtimePreset.prompt}<label class="ar-wide">
+										{zh ? '识别提示' : 'Prompt'}<textarea maxlength="8000" bind:value={speech.prompt}
+										></textarea>
+									</label>{/if}
+								{#if !realtimePreset || realtimePreset.hotwords}<label>
+										{zh ? '热词，每行一个' : 'Hotwords, one per line'}<textarea bind:value={words}></textarea>
+									</label>{/if}
+								{#if !realtimePreset}
+									<label>
+										{zh ? '词表 ID · 可选' : 'Vocabulary ID · optional'}<input
+											maxlength="200"
+											bind:value={speech.vocabulary_id}
+										/>
+									</label>
+									{#if !workspaceRequired}{@render workspaceField(false)}{/if}
+									<label>
+										{zh ? '应用 ID' : 'App ID'}<input maxlength="200" bind:value={speech.app_id} />
+									</label>
+									<label>
+										{zh ? '服务资源 ID' : 'Resource ID'}<input
+											maxlength="200"
+											bind:value={speech.resource_id}
+										/>
+									</label>
+								{/if}
+							</div>
+						</details>{/if}
 				{:else}
 					<label>
 						{zh ? '可用输入' : 'Input types'}

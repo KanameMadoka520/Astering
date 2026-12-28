@@ -126,7 +126,8 @@ def main():
                     print("Isolated catalog checkpoints:", ", ".join(events()), flush=True)
                     raise
                 assert events() == [
-                    "ready", "reject", "language first page", "language next page", "throttle", "speech catalog",
+                    "ready", "reject", "language first page", "language next page", "throttle",
+                    "speech catalog", "speech catalog", "speech catalog",
                 ]
                 saved = call(api, "/ai/settings", token=token)
                 assert saved["assistant"] == "catalog-text" and saved["transcription"] == "catalog-speech"
