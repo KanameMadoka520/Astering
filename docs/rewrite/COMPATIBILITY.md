@@ -312,3 +312,11 @@ python3 -B tools/rewrite/witness_report.py witness127 --reviewed
 
 - 158 组退出 0。独立校验 97 组必测记录，共 4,154 项结果。369 个方法中，362 个正向调用来自常规服务，7 个来自单独链接应用库的本地提供商实验。新接口响应经[连续页对照](CALENDAR-CHECKS.md)检查。
 - `reviewed.html` SHA-256 为 `083aa07302cd6dbeafbf4c6c79c55e97433d3409ae896a1c768d278db474170d`。报告的 1366、390 和 320 宽离线检索与展开均通过。此记录与发布产物、Android 真机和真实三方授权分别验收。
+
+## 2026-12-29　收藏视图与就绪检查后的全量复验
+
+`gate177` 包含 `8edfb2f6d` 的收藏项目看板只读验证，以及 `77d799506` 的容器就绪探测。常规程序 SHA-256 为 `de366f6a7d7e598458840ba57f56b77ab00b8076f3070717b40cbeea5e5ebca0`，单独链接宿主为 `d020adfefea89b7d63e0ea7b9abefcb28418b20b41d7d7c71053cd2e521d7701`。
+
+- 按前述全量命令执行 `witness177`，含合成语音语料。158 组退出 0。另以 `verify_records.py` 独立检查 97 组必测记录，共 4,154 项。常规服务中 362 个方法有正向调用，另 7 个提供商方法的正向结果使用独立应用宿主和本机对端。
+- 生成报告时也需设置同一 `ASTERING_SYNTHETIC_VOICE`。首次生成时未设置这个路径，工具按预期拒绝了比当时环境多 1 组语音记录的清单。恢复与执行时相同的环境后，重新核对记录与测试代码指纹，未修改原始证据。`observe-witness177/reviewed.html` SHA-256 为 `c863de85ab4cfb2e2d52c250df4f36e1f37d0d33ba57977189aa50e49281c580`。离线 Chromium 1366、390 和 320 宽复核计数、查找、过滤与详情全部通过。
+- 上述计数仅指 HTTP 证据。界面逐条见 [UI-PARITY](UI-PARITY.md)，真实外部账号、实体 Android 设备及最后一次切换均独立验收。
