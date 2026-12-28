@@ -1,6 +1,6 @@
 import { it, expect } from 'vitest'
 import type { Action, Operation } from '@sdk/types.gen'
-import { receipts, orderLink } from './receipts'
+import { receipts, orderLink, verifiedDeletedTasks } from './receipts'
 import type { Navigation } from '../core/navigation.svelte'
 
 const digest = 'f'.repeat(64)
@@ -219,4 +219,30 @@ it('validates Compass space, entry and restored revision IDs before linking', ()
 		scope: 'entry',
 		change: 'restored',
 	})
+})
+
+
+it('takes a deleted-task receipt only for the exact verified operation, task, and project', () => {
+	const args = JSON.stringify({ id: 7 })
+	const op: Operation = {
+		id: 'deleted-task', tool: 'delete_task', status: 'succeeded',
+		verified: true, arguments: args, project_ids: [3],
+	}
+	const result = { id: 7, project_id: 3, verified: true, deleted: true, operation_id: op.id }
+	const action: Action = {
+		result_ref: op.id, tool: op.tool, arguments: args, success: true, result: JSON.stringify(result),
+	}
+	expect(verifiedDeletedTasks({ operations: [op], actions: [action] })).toEqual([{ project: 3, task: 7 }])
+	expect(receipts({ operations: [op], actions: [action] })).toEqual([])
+	for (const patch of [
+		{ id: 8 }, { project_id: 4 }, { verified: false }, { deleted: false }, { operation_id: 'other' },
+	]) {
+		const invalid = { ...action, result: JSON.stringify({ ...result, ...patch }) }
+		expect(verifiedDeletedTasks({ operations: [op], actions: [invalid] })).toEqual([])
+	}
+	for (const patch of [{ external: {} }, { verified: false }, { project_ids: [3, 4] }]) {
+		expect(verifiedDeletedTasks({ operations: [{ ...op, ...patch }], actions: [action] })).toEqual([])
+	}
+	expect(verifiedDeletedTasks({ operations: [op], actions: [{ ...action, result_ref: 'other' }] })).toEqual([])
+	expect(verifiedDeletedTasks({ operations: [op], actions: [action, action] })).toEqual([])
 })

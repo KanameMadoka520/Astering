@@ -339,12 +339,16 @@ class Peer(BaseHTTPRequestHandler):
     def tasks_request(self, request, messages, prompt):
         create = re.fullmatch(r"Create a fixture card for project (\d+) lane (\d+)\.", prompt)
         complete = re.fullmatch(r"Complete fixture card (\d+)\.", prompt)
+        delete = re.fullmatch(r"Delete fixture card (\d+)\.", prompt)
         if create:
             tool, operation = "create_task", "creation"
             args = dict(project_id=int(create[1]), bucket_id=int(create[2]), title="Fixture card created by Arona")
         elif complete:
             tool, operation = "update_task", "completion"
             args = dict(id=int(complete[1]), done=True)
+        elif delete:
+            tool, operation = "delete_task", "deletion"
+            args = dict(id=int(delete[1]))
         else:
             return False
         last = messages[-1]

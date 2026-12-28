@@ -2,8 +2,10 @@ import { boardScope, columns } from './boardProposal'
 import { projectID } from '../filters/model'
 import type { RunResult } from '@sdk/types.gen'
 import type { Session } from '../core/session'
+import { taskDeletionKey } from './taskDeletion'
 import {
 	receipts,
+	verifiedDeletedTasks,
 	fields as snapshot,
 	positive,
 	hash,
@@ -170,8 +172,12 @@ export function affectedResources(run: RunResult) {
 		(taskDetails.has(String(key)) && tasks.has(Number(id)))
 }
 export async function syncActions(session: Session, run: RunResult) {
+	if (session.signal.aborted) return
+	for (const deletion of verifiedDeletedTasks(run)) {
+		session.cache.setQueryData(taskDeletionKey(deletion.project, deletion.task), deletion)
+	}
 	const predicate = affectedResources(run)
-	if (!predicate || session.signal.aborted) return
+	if (!predicate) return
 	await session.cache.cancelQueries({ predicate })
 	if (!session.signal.aborted) await session.cache.invalidateQueries({ predicate })
 }

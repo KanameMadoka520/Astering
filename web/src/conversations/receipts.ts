@@ -1,3 +1,4 @@
+import type { TaskDeletion } from './taskDeletion'
 import type { Action, Operation, RunResult } from '@sdk/types.gen'
 
 export const imageTools = new Set([
@@ -181,11 +182,11 @@ function compassReceipt(tool: string, args: Fields, result: Fields): Receipt | u
 	return { kind: 'compass', id, title, revision, scope, change: restore ? 'restored' : 'updated' }
 }
 
-function committed(action: Action, op: Operation): Receipt | undefined {
+function verifiedAction(action: Action, op: Operation) {
 	const tool = action.tool
 	if (
 		!tool ||
-		!tools.has(tool) ||
+		(!tools.has(tool) && tool !== 'delete_task') ||
 		action.success !== true ||
 		op.external ||
 		op.error_code ||
@@ -210,6 +211,11 @@ function committed(action: Action, op: Operation): Receipt | undefined {
 		('operation_id' in result && result.operation_id !== op.id)
 	)
 		return
+	return { tool, op, args, result }
+}
+
+function committed({ tool, op, args, result }: NonNullable<ReturnType<typeof verifiedAction>>): Receipt | undefined {
+	if (!tools.has(tool)) return
 	if (noteTools.has(tool) || compassTools.has(tool)) {
 		if (op.project_ids?.length || result.verified !== true || result.operation_id !== op.id) return
 		return noteTools.has(tool) ? noteReceipt(tool, args, result) : compassReceipt(tool, args, result)
@@ -266,9 +272,8 @@ function committed(action: Action, op: Operation): Receipt | undefined {
 // A successful action by itself is not a trusted receipt. Bind the unique,
 // server-issued reference to the exact operation, tool, input and scope.
 // Never join by tool name or arguments alone, even for an old transcript.
-export function receipts(run: RunResult) {
-	const entries: Receipt[] = []
-	if (!run.operations?.length || !run.actions?.length) return entries
+function* verifiedActions(run: RunResult) {
+	if (!run.operations?.length || !run.actions?.length) return
 	const byId = new Map<string, Operation | null>()
 	for (const op of run.operations) if (op.id) byId.set(op.id, byId.has(op.id) ? null : op)
 	const refs = new Map<string, Action | null>()
@@ -276,10 +281,38 @@ export function receipts(run: RunResult) {
 	for (const [id, action] of refs) {
 		const op = byId.get(id)
 		if (!op || !action) continue
-		const receipt = committed(action, op)
+		const record = verifiedAction(action, op)
+		if (record) yield record
+	}
+}
+
+export function receipts(run: RunResult) {
+	const entries: Receipt[] = []
+	for (const record of verifiedActions(run)) {
+		const receipt = committed(record)
 		if (receipt) entries.push(receipt)
 	}
 	return entries
+}
+
+export function verifiedDeletedTasks(run: RunResult) {
+	const tasks: TaskDeletion[] = []
+	for (const { tool, op, args, result } of verifiedActions(run)) {
+		if (
+			tool === 'delete_task' &&
+			result.deleted === true &&
+			result.verified === true &&
+			result.operation_id === op.id &&
+			positive(result.id) &&
+			args.id === result.id &&
+			positive(result.project_id) &&
+			op.project_ids?.length === 1 &&
+			op.project_ids[0] === result.project_id
+		) {
+			tasks.push({ project: result.project_id, task: result.id })
+		}
+	}
+	return tasks
 }
 
 // .81 linked to "sort=position:asc". Use the equivalent 3.0 view controls

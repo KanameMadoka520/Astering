@@ -6,6 +6,7 @@
 	import type { Project, ProjectView, Lang } from '../board/types'
 	import type { Navigation } from '../core/navigation.svelte'
 	import { boardSource, taskQuery } from '../core/projects'
+	import { taskDeletionKey, type TaskDeletion } from '../conversations/taskDeletion'
 	import type { Session } from '../core/session'
 	import { Failure } from '../core/session'
 	import RuleForm from '../views/RuleForm.svelte'
@@ -81,8 +82,16 @@
 	}))
 	const detail = createQuery(() => ({
 		...taskQuery(session, waiting ? null : nav.current.task),
-		notifyOnChangeProps: ['data', 'isError'],
+		notifyOnChangeProps: ['data', 'isError', 'error'],
 	}))
+	const deletion = createQuery<TaskDeletion>(() => ({
+		queryKey: taskDeletionKey(project.id, nav.current.task),
+		enabled: false,
+	}))
+	const deleted = $derived(
+		deletion.data?.project === project.id && deletion.data?.task === nav.current.task &&
+		detail.error instanceof Failure && detail.error.status === 404,
+	)
 	function retry() {
 		if (!waiting && !session.signal.aborted) void detail.refetch({ cancelRefetch: false })
 	}
@@ -143,8 +152,12 @@
 	{:else}
 		{#if detail.isError && !detail.data && nav.current.task}
 			<div class="problem" role="alert">
-				<span>{zh ? '无法打开此任务，请确认权限和网络。' : 'Check your access and connection.'}</span>
-				<button class="action" onclick={retry}>{zh ? '重试' : 'Retry'}</button>
+				{#if deleted}
+					<span>{zh ? '此任务已删除。' : 'This task was deleted.'}</span>
+				{:else}
+					<span>{zh ? '无法打开此任务，请确认权限和网络。' : 'Check your access and connection.'}</span>
+					<button class="action" onclick={retry}>{zh ? '重试' : 'Retry'}</button>
+				{/if}
 				<button class="action" onclick={() => nav.select(null)}>{zh ? '返回看板' : 'Back to board'}</button>
 			</div>
 		{/if}

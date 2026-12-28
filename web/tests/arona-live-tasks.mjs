@@ -7,6 +7,7 @@ const title = 'Fixture card created by Arona'
 const context = await browser.newContext({
 	baseURL: base, locale: 'en', viewport: { width: 1440, height: 900 }, serviceWorkers: 'block',
 })
+const otherContext = await browser.newContext({ baseURL: base })
 const page = await context.newPage()
 page.setDefaultTimeout(12000)
 const issues = []
@@ -15,6 +16,17 @@ await sameOrigin(context, issues)
 await english(page, users[0].uid)
 try {
 	const headers = await login(context, users[0])
+	const otherHeaders = await login(otherContext, users[1])
+	const otherProject = await otherContext.request.post(api + '/projects', {
+		headers: otherHeaders, data: { title: 'Private fixture project' },
+	})
+	assert.equal(otherProject.status(), 201)
+	const otherProjectID = (await otherProject.json()).id
+	const otherTask = await otherContext.request.post(`${api}/projects/${otherProjectID}/tasks`, {
+		headers: otherHeaders, data: { title: 'Private fixture task' },
+	})
+	assert.equal(otherTask.status(), 201)
+	const deniedTask = (await otherTask.json()).id
 	async function call(path, body) {
 		const response = await context.request.fetch(path, { headers, method: body ? 'POST' : 'GET', data: body })
 		assert.ok([200, 201].includes(response.status()), `${path} HTTP ${response.status()}`)
@@ -29,14 +41,16 @@ try {
 	const todo = lanes.find((row) => row.id === board.default_bucket_id) ?? lanes[0]
 	const done = lanes.find((row) => row.id === board.done_bucket_id)
 	assert.ok(done?.id)
+	const due = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
 	const { tasks } = await call(projectPath + '/tasks/bulk', {
 		tasks: Array.from({ length: 30 }, (_, i) => ({
 			title: `Existing fixture card ${String(i + 1).padStart(2, '0')}`,
 			bucket_id: todo.id,
+			...(i < 3 && { due_date: due }),
 		})),
 	})
 	assert.equal(tasks.length, 30)
-	const first = tasks[0]
+	const [first, upcoming, removable, remaining] = tasks
 	const chat = await call(chats, { title: 'Board membership operations' })
 	const detail = `${chats}/${chat.id}`
 	const preferences = api + '/ai/preferences'
@@ -65,11 +79,13 @@ try {
 	await expect(rows.first()).toHaveAttribute('aria-setsize', '30')
 	const boardNode = await backlog.elementHandle()
 	const boardReads = []
+	let upcomingReads = 0
 	let navigations = 0
 	let stream = false
 	page.on('request', (request) => {
 		if (request.isNavigationRequest() && request.frame() === page.mainFrame()) navigations++
 		const url = new URL(request.url())
+		if (request.method() === 'GET' && url.pathname === api + '/tasks') upcomingReads++
 		if (request.method() === 'GET' && [viewPath + '/tasks', viewPath + '/buckets/tasks'].includes(url.pathname)) {
 			boardReads.push(url.pathname.endsWith('/buckets/tasks') ? 'buckets' : url.searchParams.get('page'))
 		}
@@ -98,9 +114,12 @@ try {
 		assert.equal(op.verified, true)
 		return JSON.parse(finished.result.actions.find((row) => row.result_ref === pending.id).result)
 	}
-	await open.click()
-	await dock.getByRole('button', { name: 'Conversation history' }).click()
-	await dock.locator(`.ar-entry a[href*="${chat.id}"]`).click()
+	async function resume() {
+		await open.click()
+		await dock.getByRole('button', { name: 'Conversation history' }).click()
+		await dock.locator(`.ar-entry a[href*="${chat.id}"]`).click()
+	}
+	await resume()
 	const created = await approve(`Create a fixture card for project ${project.id} lane ${todo.id}.`,
 		'create_task', async () => expect(rows.first()).toHaveAttribute('aria-setsize', '30'))
 	assert.equal((await call(`${api}/tasks/${created.id}`)).title, title)
@@ -132,12 +151,74 @@ try {
 	assert.equal(navigations, 0)
 	assert.equal(stream, true)
 	await page.screenshot({ path: join(evidence, 'board-completed.png') })
-	assert.deepEqual(issues, [])
 	console.log('PASS real Rust create and complete reconcile two loaded board pages and keep the original column')
+	await dock.getByRole('button', { name: 'Minimize', exact: true }).click()
+	await page.getByRole('link', { name: 'Upcoming', exact: true }).first().click()
+	const upcomingRow = page.locator(`[data-upcoming="${upcoming.id}"]`)
+	const remainingRow = page.locator(`[data-upcoming="${removable.id}"]`)
+	await expect(upcomingRow).toBeVisible()
+	await expect(remainingRow).toBeVisible()
+	await resume()
+	upcomingReads = 0
+	await approve(`Complete fixture card ${upcoming.id}.`, 'update_task', async () => {
+		await expect(upcomingRow).toBeVisible()
+		assert.equal((await call(`${api}/tasks/${upcoming.id}`)).done, false)
+	})
+	await expect(upcomingRow).toHaveCount(0)
+	await expect(remainingRow).toBeVisible()
+	assert.equal(upcomingReads, 1)
+	await page.screenshot({ path: join(evidence, 'upcoming-completed.png') })
+	await dock.getByRole('button', { name: 'Minimize', exact: true }).click()
+	await page.goto(`${base}/tasks/${removable.id}`, { waitUntil: 'domcontentloaded' })
+	const detailSheet = page.getByRole('dialog', { name: 'Task details', exact: true })
+	await expect(detailSheet.getByRole('heading', { name: removable.title, exact: true })).toBeVisible()
+	const opened = page.url()
+	const priorNavigations = navigations
+	await resume()
+	const removed = await approve(`Delete fixture card ${removable.id}.`, 'delete_task', async () => {
+		assert.equal((await call(`${api}/tasks/${removable.id}`)).id, removable.id)
+	})
+	assert.equal(removed.id, removable.id)
+	assert.equal(removed.deleted, true)
+	await expect(detailSheet.getByRole('heading', { name: removable.title, exact: true })).toHaveCount(0)
+	await expect(detailSheet).toHaveCount(0)
+	const deletion = page.getByRole('alert').filter({ hasText: 'This task was deleted.' })
+	await expect(deletion).toBeVisible()
+	await expect(deletion.getByRole('button', { name: 'Retry' })).toHaveCount(0)
+	await expect(page).toHaveURL(opened)
+	assert.equal(navigations, priorNavigations)
+	assert.equal((await context.request.get(`${api}/tasks/${removable.id}`, { headers })).status(), 404)
+	await page.screenshot({ path: join(evidence, 'open-detail-deleted.png') })
+	await dock.getByRole('button', { name: 'Minimize', exact: true }).click()
+	await deletion.getByRole('button', { name: 'Back to board' }).click()
+	await backlog.locator(`[data-open="${remaining.id}"]`).click()
+	await expect(detailSheet.getByRole('heading', { name: remaining.title, exact: true })).toBeVisible()
+	await expect(deletion).toHaveCount(0)
+
+	async function openTaskLink(id, status) {
+		const url = new URL(opened)
+		url.searchParams.set('task', String(id))
+		const request = page.waitForResponse((response) => new URL(response.url()).pathname === `${api}/tasks/${id}`)
+		await page.evaluate((href) => {
+			history.pushState(history.state, '', href)
+			window.dispatchEvent(new PopStateEvent('popstate', { state: history.state }))
+		}, url.href)
+		assert.equal((await request).status(), status)
+		const unknown = page.getByRole('alert').filter({ hasText: 'Check your access and connection.' })
+		await expect(unknown).toBeVisible()
+		await expect(unknown.getByRole('button', { name: 'Retry' })).toBeVisible()
+		await expect(deletion).toHaveCount(0)
+	}
+	await openTaskLink(900000001, 404)
+	await openTaskLink(deniedTask, 403)
+	assert.equal(navigations, priorNavigations)
+	assert.deepEqual(issues, [])
+	console.log('PASS real Rust completion leaves the upcoming view and deletion clears the open task detail')
 } catch (error) {
 	await page.screenshot({ path: join(evidence, 'board-tasks-failure.png') })
 	throw error
 } finally {
 	await context.close()
+	await otherContext.close()
 	await browser.close()
 }

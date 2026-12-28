@@ -24,9 +24,13 @@ Chromium 390 像素在普通服务的活动回合中连续输入两条补充。�
 
 Chromium 1440 和 390 像素各打开一个只含一条记录的独立星图库。隔离模型先发现 `create_compass_entry`，随后提出写入。真实审核确认空间、标题及正文一致，批准前库里仍只有一条。批准后收起浮窗时模型仍在等待，原资料库计数已变成二，新增条目出现，原条目节点仍在。未发生页面重载或额外任务、项目视图请求。真实回执指向新增条目，另一合成账户访问私有空间和新增条目均被拒绝。见 `${ASTERING_LAB_DIR}/arona-live-compass-chromium-1.log` 和同名目录内的两张截图。
 
+在 gate126 的另一个回合中，浏览器中断第一条插话的实际传输，第二条继续排队。通过真实停止结束回合后，模拟一次回执查询故障。界面保留两条未确认消息。核对恢复后，“取回草稿”只将所选一条复制到输入框并聚焦。另一条仍在待处理队列。两条都未写入浏览器 Web Storage，整页重载后均不恢复，也未向服务器重送。见 `${ASTERING_LAB_DIR}/arona-live-steer-recover-chromium-1.log` 和同名截图目录。
+
 ## 打开看板时新建、完成及排序任务
 
 Chromium 1440 像素在普通 gate123 服务上打开两页共 30 项。正常审核写入使用 `create_task`，批准前仍为 30 项，批准后原栏目显示 31 项，真实排序接口中新增编号只出现一次。一次看板刷新和一次已加载分页刷新完成同步。随后批准 `update_task` 的完成操作，任务从原栏目移到完成列，后端 `done` 为真，原栏目节点和浏览器文档保留。见 `${ASTERING_LAB_DIR}/arona-live-tasks-chromium-2.log` 及两张截图。
+
+gate126 的加测在已打开的待办列表完成另一任务，目标消失，其他任务仍可选，同时只产生一次任务列表重读。随后打开任务详情，批准真实 `delete_task`，详情清除且原地址仍可返回看板。只有当前页面收到相同任务与项目的已核验工具回执，并且任务读取确实返回 404 时，才显示已删除。切到其他任务、普通 404、另一个账户的私有任务 403 均不显示已删除。见 `${ASTERING_LAB_DIR}/arona-live-tasks-chromium-4.log` 和同名截图目录。
 
 排序场景用 60 项，提前加载前两页并在列内向下滚动。隔离模型用真实 `list_view_tasks` 读取当前顺序及版本，再提出将第三页最后一项移到列首。旧 gate123 原本会在审核前返回 `INVALID_TOOL_ARGUMENTS`，见 `${ASTERING_LAB_DIR}/arona-live-board-chromium-2.log`。修复后的普通 gate126 允许审核批准，原列及滚动容器保留，仍加载 50 项，只刷新打开列的第二页。新顺序和回执链接均回读，列表视图独立顺序不变。重载后从保存的新顺序重新显示首批 25 项。见 `${ASTERING_LAB_DIR}/arona-live-board-chromium-3.log` 及同名目录内的截图。该场景复跑时把 `ASTERING_TEST_PROFILE` 改为 `gate126` 或更新候选。
 
@@ -51,7 +55,7 @@ export ARONA_EVIDENCE="$ASTERING_LAB_DIR/arona-live-recheck" ENGINE=chromium
 flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu tools/rewrite/arona_live.py tools
 ```
 
-将 `tools` 换为 `branch` 可复跑压缩、分支与长回复。使用 `steer` 可复跑插话，`compass` 可复跑星图库，`background` 可复跑项目背景审批，`automation` 可复跑后台写工具。`tasks` 可复跑看板新增与完成，`board` 可复跑看板排序。
+将 `tools` 换为 `branch` 可复跑压缩、分支与长回复。使用 `steer` 可复跑插话，`steer-recover` 可复跑停止后取回草稿，`compass` 可复跑星图库，`background` 可复跑项目背景审批，`automation` 可复跑后台写工具。`tasks` 可复跑看板新增、完成及详情删除，`board` 可复跑看板排序。`tasks` 须使用包含已核验删除提示的前端构建。
 
 ## .81 浏览器用例覆盖核对
 
@@ -62,7 +66,7 @@ flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu
 | E005 | 三引擎 `conversations-browser-*-upload{3,4}.log` 验证批量图片只问一次格式、拖贴、单文件失败重传。Chromium 与 WebKit `arona-files-*-8.log` 验证键盘入口、网盘引用、图片预览失败恢复与原件字节。 | 两组使用不同候选构建。当前普通进程未串行重演批量上传和键盘网盘引用的全部组合。 |
 | E006 | `arona-live-compass-chromium-1.log` 在 1440 和 390 以普通 Rust 服务审核并新建条目，资料库实时更新计数，无关任务接口未刷新。`arona-receipts-chromium-3.log` 在 390 验证真实条目更新和同页保留草稿，回执及审批用夹具。 | 草稿冲突还缺普通模型链路复演及 1440 星图编辑器验证。 |
 | E007 | `conversations-browser-chromium-dock6.log`、`firefox-dock5.log`、`webkit-dock4.log` 验证桌面键盘移动、调整大小、取消与复位，320 验证浮窗限制、最小化后草稿、单 SSE。 | 390 触屏滚动和刷新后恢复几何的旧组合未在当前构建复跑。 |
-| E008 | [看板联测](ASSISTANT-BOARD.md) 中应用级改名经实际工具执行，保留看板栏目节点。`arona-board-chromium-2.log` 验证从全页返回看板后卡片只出现一次。`arona-live-tasks-chromium-2.log` 验证普通 gate123 服务新增卡片后双分页局部刷新，实际完成任务移到完成列。 | 待办列表移出、任务详情打开时删除、并行会话，以及完成操作的网络次数还缺专项。 |
+| E008 | [看板联测](ASSISTANT-BOARD.md) 中应用级改名经实际工具执行，保留看板栏目节点。`arona-board-chromium-2.log` 验证从全页返回看板后卡片只出现一次。`arona-live-tasks-chromium-4.log` 验证新增后双分页局部刷新、完成后移到完成列及离开待办列表、打开详情时删除和普通 403/404 保持通用提示。 | 并行会话以及看板完成操作的网络次数还缺专项。 |
 | E009 | `arona-reading-chromium-6.log`、`arona-review-chromium-1.log`、`arona-live-branch-chromium-2.log` 验证 320/390 窄屏审核、模拟键盘仅缩小可见视口、长流式正文、输入节点和草稿。 | 768 横屏、浮窗软键盘、每种对话框遮挡未读和历史前进组合仍待复验。实机软键盘和触摸还需设备测试。 |
 | E010 | `arona-receipts-chromium-3.log` 核对 1440/390 的同页刷新，默认工具关闭另见模板专项。`arona-live-tools-chromium-5.log` 在普通服务执行真实 `update_note` 并保护草稿。 | 旧用例中的删除后关闭干净编辑器、笔记库新建与工具只读/禁用全组合未在正常模型链路复演。 |
 | E011 | `arona-review-chromium-1.log` 验证 1440/320 栏目删除预览、访问权限修订和批准按钮。`arona-live-background-chromium-3.log` 验证实际附件在 1440 审批写入并核对网盘字节，320 拒绝后背景仍为空。 | 正常模型链路使用上传原件。旧用例的受控网页来源另有内容来源与网络准入契约。 |
@@ -75,5 +79,5 @@ flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu
 | E064 | `arona-live-branch-chromium-2.log` 核对真正的摘要、分支、模型 503 同回合重试和长答。`arona-reading-chromium-6.log` 验证摘要失败保存历史。[规模检查](CONVERSATION-SCALE.md) 审核深历史和窗口尺寸。 | 创建中的二次输入、代理返回 HTML、旧移动初访、按键逐项管理及完整权限组合仍缺同一候选的回归矩阵。历史私有推理保持不公开。 |
 | E065 | `arona-profiles-chromium-1.log` 核对默认项、设置 503、新旧版本竞争和同名精确目标。`conversations-browser-{chromium-display1,webkit-display2}.log` 验证设备外观偏好更新与恢复。 | 普通模型链路里显式无人值守持久化后实际写入、并行子任务与分段暂停组合仍待跑。 |
 | E134 | `arona-profiles-chromium-1.log` 在两个宽度用实际服务与原编号更新同名模板，重载后读到保存值，拒绝旧版本覆盖。 | .81 设置页入口由共享设置专项维护。此证据从对话入口发起编辑。 |
-| E135 | `arona-steering-chromium-4.log` 验证双故障的同 ID 重试及浏览器内存政策。`arona-live-steer-chromium-2.log` 使用普通服务和隔离模型确认顺序及幂等。 | .81 两条未送达指令在整页重载后仍可继续重试。3.0 保持只在本页内存存放未确认项，重载仅恢复服务端已接收记录。 |
+| E135 | `arona-steering-chromium-4.log` 验证双故障的同 ID 重试及浏览器内存政策。`arona-live-steer-chromium-2.log` 使用普通服务和隔离模型确认顺序及幂等。`arona-live-steer-recover-chromium-1.log` 验证真实停止、核对失败与手动取回。 | .81 两条未送达指令在整页重载后仍可继续重试。3.0 保持只在本页内存存放未确认项，重载仅恢复服务端已接收记录。 |
 | E136 | [自动化契约](AUTOMATION-CHECKS.md) Gate92 两轮各 15 组、计划与回执跨代复读、租约与强停。`arona-live-automation-chromium-1.log` 验证离开运行页面后真实作业调用 `create_task`，并拒绝向保存范围之外的项目写入。 | 真模型写入使用手动触发的后台作业。到期调度使用已验的独立场景。 |

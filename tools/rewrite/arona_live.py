@@ -28,6 +28,7 @@ CHECKPOINTS = {
         "ready", "original model stream held for steering",
         "ordered instructions each reached the model once",
     ],
+    "steer-recover": ["ready", "original model stream held for steering"],
     "background": [
         "ready", "read sent background image", "proposed the actual image source", "verified project background",
         "read sent background image", "proposed the actual image source", "background approval declined",
@@ -35,6 +36,8 @@ CHECKPOINTS = {
     "tasks": [
         "ready", "reviewed fixture card creation", "verified fixture card creation",
         "reviewed fixture card completion", "verified fixture card completion",
+        "reviewed fixture card completion", "verified fixture card completion",
+        "reviewed fixture card deletion", "verified fixture card deletion",
     ],
     "board": [
         "ready", "read live board order", "proposed reorder with live scope version", "verified board order receipt",
