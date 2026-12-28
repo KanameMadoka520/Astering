@@ -3,7 +3,6 @@
 	import { createQuery } from '@tanstack/svelte-query'
 	import { ArrowRight, Plus, RotateCw, SlidersHorizontal, Star, Trash2, X } from '@lucide/svelte'
 	import { onDestroy, onMount, tick } from 'svelte'
-	import * as api from '@sdk/sdk.gen'
 	import type { AssistantPreferences, AssistantOptions, AssistantProfile } from '@sdk/types.gen'
 	import { Failure, type Session } from '../core/session'
 	import type { Navigation } from '../core/navigation.svelte'
@@ -12,7 +11,7 @@
 	import { models, unsupported } from './live'
 	import { modal } from './model-settings'
 	import { edit, normalize, replace, templateList, without, type Scenario } from './preferences'
-	import { persist } from './profile-io'
+	import { persist, readPreferences } from './profile-io'
 	import Prompt from './Prompt.svelte'
 	import './profiles.css'
 	let {
@@ -117,7 +116,7 @@
 		loading = true
 		error = status = ''
 		try {
-			const { data } = await api.tcyAiPreferences({ client: session.client, signal })
+			const data = await readPreferences(session, signal)
 			signal.throwIfAborted()
 			prefs = data
 			const next = find(reset ? selected : active?.id || current)
@@ -176,7 +175,7 @@
 		}
 	}
 	function apply() {
-		if (!onapply || !valid || missingModel || busy || unsupported(valid, canSearch)) return
+		if (!onapply || !valid || missingModel || busy || retry || unsupported(valid, canSearch)) return
 		onapply(
 			{
 				id: selected,
@@ -522,7 +521,7 @@
 			{#if onapply}<button
 					class="action primary"
 					data-apply
-					disabled={busy || !prefs || !valid || missingModel || unsupported(draft.options, canSearch)}
+					disabled={busy || retry || !prefs || !valid || missingModel || unsupported(draft.options, canSearch)}
 					onclick={apply}
 				>
 					{automation

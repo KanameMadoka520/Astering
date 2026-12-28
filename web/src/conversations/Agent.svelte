@@ -447,13 +447,13 @@
 			draft.remoteStamps = []
 		}
 		draft.preset = item.id ?? ''
-		draft.profileRevision = temporary ? undefined : version
+		draft.profileRevision = version
 		draft.applied = temporary ? item : undefined
 		draft.nextGroup = undefined
 		draft.grant = undefined
 		draft.nextSearch = undefined
 		draft.connection = ''
-		void rememberProfile(session, id, item, draft.profileRevision)
+		void rememberProfile(session, id, item, temporary ? undefined : version)
 	}
 	function rememberProfile(owner: Session, chatId: string, item: AssistantProfile, version?: number) {
 		return saveChatProfile(
@@ -494,7 +494,8 @@
 				const created = await begin()
 				if (!created || owner.signal.aborted || owner !== session) return
 				active = created
-				if (draft.preset && profile) void rememberProfile(owner, active, profile, draft.profileRevision)
+				if (draft.preset && profile)
+					void rememberProfile(owner, active, profile, draft.applied ? undefined : draft.profileRevision)
 			}
 			if ('stop' in command && running) draft.queue.stop(running)
 			await issue(owner, active, command)

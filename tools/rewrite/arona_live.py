@@ -23,6 +23,12 @@ from traffic_http import candidate
 
 PEER = Path(__file__).with_name("providers") / "arona_peer.py"
 CONNECTION = "arona-fixture"
+MIXED_MODULES = [
+    "mixed note read discovered", "mixed note read checked", "mixed note write hidden",
+    "mixed note write refused", "mixed project write hidden", "mixed project write refused",
+    "mixed compass write discovered", "mixed compass receipt verified",
+]
+MODULE_DRIFT = ["drift project tool hidden", "drift Compass tool hidden", "drift journal tool hidden"]
 CHECKPOINTS = {
     "tools": ["ready", "note discovery", "proposal", "verified note receipt"],
     "branch": [
@@ -137,17 +143,17 @@ CHECKPOINTS = {
     "landscape": ["ready", "finished profile", "finished drive", "finished rename", "finished export", "finished image"],
     "files": ["ready", "three original images and text attachment reached the model"],
     "pdf": ["ready", "PDF fixture turn received two original private images"],
+    "module-revision": ["ready", *MIXED_MODULES],
+    "module-drift": ["ready", *MODULE_DRIFT],
     "scope": [
-        "ready", "mixed note read discovered", "mixed note read checked", "mixed note write hidden",
-        "mixed note write refused", "mixed project write hidden", "mixed project write refused",
-        "mixed compass write discovered", "mixed compass receipt verified",
+        "ready", *MIXED_MODULES,
         "reviewed task write discovered", "reviewed task rejected", "unattended task write discovered",
         "unattended task receipt verified", "blocked task write discovered",
         "unattended out-of-scope project refused", "read task query discovered",
         "read task write hidden", "read task write refused",
         "reload project tool hidden", "reload Compass tool hidden", "reload journal tool hidden",
         "retained project tool hidden", "retained Compass tool hidden", "retained journal tool hidden",
-        "drift project tool hidden", "drift Compass tool hidden", "drift journal tool hidden",
+        *MODULE_DRIFT,
         "read task query discovered", "read task write hidden", "read task write refused",
     ],
 }
@@ -224,14 +230,15 @@ def main(suite):
         secret = secrets.token_hex(32)
         documents = {"token": secret.encode()}
         program = PEER.read_text()
-        if suite in (
+        model_suite = "scope" if suite in ("module-revision", "module-drift") else suite
+        if model_suite in (
             "files", "pdf", "landscape", "scope", "sources", "dock", "aloud", "shared-chat",
             "compass-edit", "note-create", "note-delete", "parallel", "web-background",
             "parallel-compact", "board-background", "automation-clock", "steer-recover", "runtime-timeline", "configuration",
             "project-grant", "segment-profile", "unread-race", "list-order",
         ):
             documents["common"] = program.encode()
-            program = Path(__file__).with_name(f"arona_{suite.replace('-', '_')}_peer.py").read_text()
+            program = Path(__file__).with_name(f"arona_{model_suite.replace('-', '_')}_peer.py").read_text()
         with ExitStack() as peers:
             host, events, mode = peers.enter_context(private_peer(work, DOMAIN, program, documents))
             connection = dict(
@@ -286,9 +293,13 @@ def main(suite):
                     call(base + "/api", "/user/settings/tcy-ai/mcp", token=token, method="PUT",
                          data=dict(revision=0, connections=[remote]))
                 env["ARONA_PRIVATE_MODE"] = str(mode)
-                script = "branch" if suite == "branch-diagnostics" else suite
+                script = suite
                 if suite == "branch-diagnostics":
+                    script = "branch"
                     env["ARONA_COMPACT_DIAGNOSTICS"] = "1"
+                elif suite == "module-drift":
+                    script = "module-revision"
+                    env["ARONA_MODULE_DRIFT"] = "1"
                 try:
                     subprocess.run(
                         ["node", f"tests/arona-live-{script}.mjs"], cwd=ROOT / "web",

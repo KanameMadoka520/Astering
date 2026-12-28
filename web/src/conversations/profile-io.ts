@@ -2,6 +2,13 @@ import * as api from '@sdk/sdk.gen'
 import type { AssistantPreferences, Settings } from '@sdk/types.gen'
 import type { Session } from '../core/session'
 import { settings } from './api'
+
+export async function readPreferences(session: Session, signal: AbortSignal) {
+	const { data } = await api.tcyAiPreferences({ client: session.client, signal })
+	await reconcile(session, data)
+	return data
+}
+
 export async function persist(session: Session, prefs: AssistantPreferences, signal: AbortSignal) {
 	const { revision, default_profile, profiles } = prefs
 	const { data } = await api.tcyAiSavePreferences({
@@ -9,13 +16,17 @@ export async function persist(session: Session, prefs: AssistantPreferences, sig
 		body: { revision, default_profile, profiles },
 		signal,
 	})
+	await reconcile(session, data)
+	return data
+}
+
+async function reconcile(session: Session, data: AssistantPreferences) {
 	const queryKey = settings(session).queryKey
 	await session.cache.cancelQueries({ queryKey })
 	session.check()
-	// The API has already committed. Do not mask newer state if another
-	// same-session panel saved in the meantime, or erase unrelated settings.
+	// An editor can finish reading or saving after another panel updated the cache.
+	// Keep the newest preferences and any unrelated settings.
 	session.cache.setQueryData<Settings>(queryKey, (old) =>
 		old && (old.preferences?.revision ?? 0) <= (data.revision ?? 0) ? { ...old, preferences: data } : old,
 	)
-	return data
 }

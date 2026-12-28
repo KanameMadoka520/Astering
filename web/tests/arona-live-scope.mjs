@@ -183,6 +183,8 @@ try {
 	)
 	await editor.getByRole('button', { name: 'Close', exact: true }).last().click()
 	await expect(editor).toHaveCount(0)
+	await expect(model.locator('[data-scenarios]')).toBeFocused()
+	await model.getByRole('button', { name: 'Close', exact: true }).click()
 
 	await select('custom-mixed')
 	await send('mixed')

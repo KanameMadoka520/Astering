@@ -18,6 +18,16 @@
 
 `arona-legacy-ui2.log` 进一步在独立 `.81` 合成数据库和真实旧页面使用 768 × 390 Chromium，验证借助三个独立选择器保存星图写、笔记读、项目关，设置为帐号默认并整页重载后读回。该对照只走旧界面与旧偏好接口，无模型请求。
 
+## E014 模板过期时关闭旧工具选择
+
+`arona-module-revision-base-editor.log` 使用 gate196 与 `arona-list-order-ui1-web` 在 Chromium 复现，两份会话各打开一份模板。第二标签关闭项目工具并真实保存，星图写入和笔记读取维持原值。第一标签保存自己的旧编辑时收到 409，文本得以保留，但仍能点击应用旧配置。`arona-module-revision-base-temporary.log` 使用同一构建复现另一路径。用户已临时应用一份设置，另一个标签随后关闭三类工具。原标签提交收到 409，服务端没有生成回合。读到新版设置后，原标签仍保留旧的临时选项，未提示进入仅对话。两组退出码均为 1。
+
+候选保留冲突编辑，阻止应用已知过期的模板。用户取消重新读取时，原编辑继续留在表单。用户确认读取时，同步该账号当前偏好，再应用即可使用当前范围。当前会话内临时设置绑定其偏好修订，存储仍只有仅对话标记。配置过期后，输入区明确提示仅对话并提供选择模板入口，未发送文字仍可提交。另一会话的草稿在自己的对话内保留。
+
+`arona-module-{revision,drift}-formal-{chromium,webkit}.log` 使用 gate196 与 `arona-module-revision-ui1-web`，在 Chromium 1440 和模拟触屏 WebKit 390 的四个流程均退出 0。当前混合设置允许实际读取笔记，工作区拒绝修改笔记和创建任务。星图条目在批准后才写入一次。过期临时配置提交被实际拒绝后，用户重试同一份未发文字，成功生成仅对话回复，项目、笔记和星图工具均不会提供给模型。模板 API、版本冲突、聊天和工具使用真实 Rust 服务，模型仅为隔离的私网 TLS 替身。用 `tools/rewrite/arona_live.py module-revision` 和 `tools/rewrite/arona_live.py module-drift` 复跑。
+
+`arona-module-revision-scope-regression2.log` 在 Chromium 390 使用同一构建复跑原混合权限、审核、无人值守、重载和复制标签换号的组合并退出 0。原脚本在旧构建也会因新版的还焦行为停住。脚本现先核对焦点返回模板入口，再关闭设置层并继续。
+
 ## E065 并行调查与分段暂停
 
 .81 的 `frontend/tests/e2e/onboarding/assistant-preferences.spec.ts:169` 验证并行调查和分段暂停作为模板的两个独立选项保存。实际 .81 页面和偏好接口在 `arona-legacy-segment-profile2.log` 复验保存、重开可恢复相同选项、删除仅影响指定模板。原默认模板保持选中，留存的模板不变。首次运行遇到旧版加载恢复提示，第二次允许点击现有重载按钮并通过，没有模型请求。
