@@ -9,6 +9,7 @@
 		ChevronDown,
 		LayoutGrid,
 		List,
+		LockKeyhole,
 		FolderOpen,
 		FolderInput,
 		RotateCcw,
@@ -58,6 +59,7 @@
 	import Categories from './Categories.svelte'
 	import Thumb from './Thumb.svelte'
 	import Inspector from './Inspector.svelte'
+	import FirstUpload from './FirstUpload.svelte'
 	import Selection from './Selection.svelte'
 	import './controls.css'
 
@@ -377,9 +379,11 @@
 						<ChartPie size={16} /><span>{zh ? '存储空间' : 'Storage'}</span>
 					</button>
 				{/if}
-				<button class="action frame manage" aria-pressed={manage} disabled={busy} onclick={toggle}>
-					<SquareCheck size={16} />{manage ? (zh ? '退出多选' : 'Cancel') : zh ? '多选管理' : 'Select'}
-				</button>
+				{#if manage || records.length}
+					<button class="action frame manage" aria-pressed={manage} disabled={busy} onclick={toggle}>
+						<SquareCheck size={16} />{manage ? (zh ? '退出多选' : 'Cancel') : zh ? '多选管理' : 'Select'}
+					</button>
+				{/if}
 			{/if}
 			{#if canUpload}
 				<input
@@ -425,7 +429,7 @@
 					<Search size={16} /><input
 						aria-label={zh ? '搜索文件名' : 'Search files'}
 						type="search"
-						placeholder={zh ? '搜索文件名' : 'Search'}
+						placeholder={zh ? '搜索' : 'Find'}
 						value={q}
 						maxlength="510"
 						disabled={busy}
@@ -532,6 +536,20 @@
 	</header>
 	{#if error}<p class="issue" role="alert">{explain(error, lang)}</p>{/if}
 	<div class={['results', { rows: layout === 'list' }]} bind:this={body} aria-busy={request.isFetching}>
+		{#if !picker && !trash}
+			<details class="access">
+				<summary>
+					<LockKeyhole size={14} />
+					{zh ? '只有你能浏览自己的网盘。' : 'Your drive is private.'}
+					<ChevronDown size={16} />
+				</summary>
+				<p class="hint">
+					{zh
+						? '把文件用作附件、封面、插图或头像后，能查看相应任务、项目、星图或个人资料的人也能查看该文件。你可以在文件详情里核对使用位置。'
+						: 'People who can see a task, project, Compass space or profile can view the files you display there. Open a file’s details to check where it’s used.'}
+				</p>
+			</details>
+		{/if}
 		{#if request.isError}
 			<div class="stage" role="alert">
 				<p class="issue">{explain(failure(request.error, false), lang)}</p>
@@ -542,6 +560,8 @@
 				<div class="tape"></div>
 				<p role="status">{zh ? '正在读取文件目录…' : 'Loading files…'}</p>
 			</div>
+		{:else if !records.length && !picker && !active && filter.mode === 'all'}
+			<FirstUpload {zh} {busy} choose={() => fileInput?.click()} />
 		{:else if !records.length}
 			<div class="stage">
 				<div><FolderOpen size={42} strokeWidth={1.4} /></div>
@@ -565,14 +585,8 @@
 				{#if active}<button class="action frame" onclick={() => clear(filter.mode)}>
 						{zh ? '清除筛选' : 'Clear filters'}
 					</button>
-				{:else if !trash && !picker}<p class="hint">
-						{filter.mode === 'pinned'
-							? zh
-								? '可在文件详情中置顶。'
-								: 'Pin files in Details.'
-							: zh
-								? '在这里上传文件，后续可在任务、项目和会话中复用。'
-								: 'Upload files here to reuse them in tasks, projects and conversations.'}
+				{:else if filter.mode === 'pinned' && !picker}<p class="hint">
+						{zh ? '可在文件详情中置顶。' : 'Pin files in Details.'}
 					</p>{/if}
 			</div>
 		{:else}
@@ -888,6 +902,33 @@
 		scrollbar-gutter: stable;
 		display: flex;
 		flex-direction: column;
+	}
+	.access {
+		flex: none;
+		padding-inline: clamp(10px, 2.4cqw, 32px);
+		font-size: 0.81rem;
+		color: var(--muted);
+	}
+	.access summary {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		width: fit-content;
+		cursor: pointer;
+		min-height: 38px;
+	}
+	.access summary::-webkit-details-marker {
+		display: none;
+	}
+	.access[open] summary :global(svg:last-child) {
+		transform: rotate(180deg);
+	}
+	.access p {
+		max-width: 68ch;
+		padding-bottom: 12px;
+	}
+	.access + .library {
+		padding-top: 0;
 	}
 	.library {
 		margin: 0;
@@ -1370,6 +1411,36 @@
 		.mast .action {
 			line-height: 1.1;
 			overflow-wrap: anywhere;
+		}
+	}
+	@container (max-width:22rem) {
+		.brand {
+			min-width: 0;
+		}
+		h1 {
+			font-size: clamp(1rem, 6.1cqw, 1.16rem);
+		}
+		.mast .action {
+			flex-shrink: 0;
+			white-space: nowrap;
+		}
+		.mast .add :global(svg),
+		.search :global(svg) {
+			display: none;
+		}
+		.tools .search input {
+			padding-inline: 6px;
+		}
+		.tools select:lang(en),
+		.tools .choose-category:lang(en) {
+			min-width: min(7.6rem, 46cqw);
+		}
+		.count strong {
+			white-space: nowrap;
+			margin-right: 0;
+		}
+		.commands:not(.restore):lang(en) {
+			grid-template-columns: 0.8fr 1fr 1.35fr 1fr;
 		}
 	}
 </style>

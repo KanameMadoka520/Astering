@@ -24,7 +24,7 @@ const browser = await { chromium, firefox, webkit }[engine].launch({
 	executablePath: process.env.BROWSER_PATH,
 })
 const repository = 'https://github.com/KanameMadoka520/Astering'
-async function viewport(width, height, zh, options = {}) {
+async function viewport(width, height, zh, options = {}, account) {
 	const mobile = width < 840
 	const context = await browser.newContext({
 		locale: zh ? 'zh-CN' : 'en',
@@ -37,7 +37,7 @@ async function viewport(width, height, zh, options = {}) {
 		serviceWorkers: 'block',
 		...options,
 	})
-	const username = zh ? 'arcadia' : 'meridian'
+	const username = account ?? (zh ? 'arcadia' : 'meridian')
 	if (legacy)
 		await context.addInitScript((base) => {
 			if (location.origin === base) localStorage.setItem('API_URL', base)
@@ -138,8 +138,8 @@ async function brand(width, zh) {
 	await finish('login, manifest, repository and navigation')
 }
 
-async function signedIn(width, height, zh, options) {
-	const session = await viewport(width, height, zh, options)
+async function signedIn(width, height, zh, options, account) {
+	const session = await viewport(width, height, zh, options, account)
 	const { context, username } = session
 	const login = await context.request.post(base + '/api/v2/login', { data: { username, password } })
 	assert.equal(login.status(), 200)
@@ -787,6 +787,96 @@ async function largeType() {
 	}
 	await finish('calendar, dates, voice options and focus at 320, 768, 1280 with 125% type')
 }
+async function driveAccess(width) {
+	const { page, finish, shot } = await signedIn(width, 740, false, {}, 'archive' + width)
+	await page.goto(base + '/drive')
+	const drive = page.locator(legacy ? '.drive-browser' : '.drive-ui.browser')
+	const first = drive.locator(legacy ? '.drive-first-use' : '.first')
+	await expect(first).toBeVisible()
+	const btn = (root, name) => root.getByRole('button', { name, exact: true })
+	const select = btn(drive, legacy ? 'Select files' : 'Select')
+	await expect(select).toHaveCount(0)
+	const access = drive.locator(legacy ? '.drive-access' : 'details.access')
+	const summary = access.locator('summary')
+	await expect(summary).toContainText('Your drive is private.')
+	await summary.click()
+	await expect(access.locator('p')).toBeVisible()
+	await pageFits(page, width, 'explain ownership')
+	await shot('drive-access')
+	await summary.press('Enter')
+	await expect(access.locator('p')).toBeHidden()
+	const heading = drive.locator(legacy ? '.drive-heading' : '.mast')
+	const upload = heading.locator(legacy ? '.button' : 'button.add')
+	const title = heading.locator('h1')
+	await expect(upload).toBeVisible()
+	assert.ok((await upload.boundingBox()).y < (await title.boundingBox()).y + 15)
+	await pageFits(page, width, 'first upload')
+	await shot('drive-empty')
+	const name = 'Observations-from-the-prototype-user-interview.txt'
+	const item = { name, mimeType: 'text/plain', buffer: Buffer.from('Ideas') }
+	if (legacy) await drive.locator('input[type=file]').setInputFiles(item)
+	else {
+		const [picker] = await Promise.all([page.waitForEvent('filechooser'), btn(first, 'Choose files').click()])
+		await picker.setFiles(item)
+		const dialog = page.getByRole('dialog')
+		await btn(dialog, 'Start upload').click()
+		await expect(dialog.getByRole('status')).toContainText('Uploaded 1 / 1')
+		await btn(dialog, 'Done').click()
+	}
+	await expect(select).toBeInViewport()
+	const card = drive.locator(legacy ? '.drive-card' : '[data-file]').filter({ hasText: name })
+	await expect(card).toBeInViewport()
+	if (width === 320) await page.addStyleTag({ content: 'html {font-size:20px!important}' })
+	await pageFits(page, width, 'uploaded')
+	await select.click()
+	if (legacy) {
+		const checkbox = drive.locator('.drive-card-selection input')
+		// The old floating upload panel can cover the first checkbox at 390px.
+		// Record this separately instead of forcing a click through the overlay.
+		const usable = await checkbox.click({ trial: true, timeout: 1700 }).then(
+			() => true,
+			() => false,
+		)
+		if (usable) await checkbox.click()
+		else {
+			await expect(page.locator('.upload-center')).toBeVisible()
+			console.log('legacy upload panel, keyboard selection', width)
+			await checkbox.focus()
+			await checkbox.press('Space')
+		}
+	} else await card.click()
+	await expect(drive.locator(legacy ? '.drive-batch' : '.bulk .count strong')).toContainText(
+		legacy ? '1 selected' : 'Selected 1 / 1',
+	)
+	await pageFits(page, width, 'bulk')
+	await shot('drive-selected')
+	if (!legacy) {
+		for (const text of ['Cancel', 'Upload']) {
+			const control = btn(heading, text)
+			await inside(control, width, text)
+			assert.ok(
+				await control.evaluate((el) => {
+					const range = document.createRange()
+					range.selectNodeContents(el)
+					return range.getBoundingClientRect().height <= parseFloat(getComputedStyle(el).fontSize) * 1.6
+				}),
+				text + ' wrapped',
+			)
+		}
+		for (const control of await drive.locator('.commands .action').all())
+			await inside(control, width, 'batch button')
+		await btn(drive, 'Cancel').click()
+		await expect(select).toBeVisible()
+		await expect(access.locator('summary')).toBeVisible()
+		await expect(first).toHaveCount(0)
+		await btn(drive, 'Pinned').click()
+		await expect(drive.getByText('Nothing pinned')).toBeVisible()
+		await expect(first).toHaveCount(0)
+		await btn(drive, 'Files').click()
+		await expect(card).toBeVisible()
+	}
+	await finish('Drive private access, first upload and selection')
+}
 try {
 	if (mode === 'brand') {
 		for (const width of [1440, 320]) {
@@ -814,6 +904,8 @@ try {
 		await daylight()
 	} else if (mode === 'largeType') {
 		await largeType()
+	} else if (mode === 'driveAccess') {
+		for (const width of [320, 390, 1440]) await driveAccess(width)
 	} else throw new Error('Unknown appearance journey')
 } catch (error) {
 	for (const context of browser.contexts())

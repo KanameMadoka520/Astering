@@ -31,6 +31,7 @@ FLOWS = {
     "accountMenu": "appearance-pages.mjs",
     "daylight": "appearance-pages.mjs",
     "largeType": "appearance-pages.mjs",
+    "driveAccess": "appearance-pages.mjs",
     "navigation": "weak-navigation.mjs",
     "active-navigation": "weak-navigation.mjs",
     "page-timing": "weak-navigation.mjs",
@@ -119,7 +120,10 @@ def main():
                     == "1"
                 )
             if FLOWS[args.flow] == "appearance-pages.mjs":
-                for who, locale in (("meridian", "en"), ("arcadia", "zh-CN")):
+                profiles = [("meridian", "en"), ("arcadia", "zh-CN")]
+                if args.flow == "driveAccess":
+                    profiles.extend((f"archive{size}", "en") for size in (320, 390, 1440))
+                for who, locale in profiles:
                     assert (
                         sql(
                             db,
