@@ -16,7 +16,8 @@
 	import { getNativeAndroidClientInfo } from '../native/bridge'
 	import { readAloud, stopReading, replyReading } from '../native/playback'
 
-	import { stamp, seconds, number, speed, activity } from './format'
+	import { stamp, seconds, number, activity } from './format'
+	import OutputSpeed from './OutputSpeed.svelte'
 	import Message from './Message.svelte'
 	import Attachment from './Attachment.svelte'
 	import Execution from './Execution.svelte'
@@ -275,7 +276,6 @@
 				{const turn = $derived(turns[row.index])}
 				{#if turn}
 					{const run = $derived(turn.result)}
-					{const rate = $derived(speed(run?.steps?.at(-1)))}
 					<article
 						data-index={row.index}
 						{@attach measure}
@@ -336,17 +336,7 @@
 							<div class="ar-metrics">
 								<time datetime={turn.finished}>{stamp(turn.finished)}</time>
 								{#if run.duration_ms}<span>{seconds(run.duration_ms)}</span>{/if}
-								{#if rate}<span>
-										{rate.mode === 'request'
-											? zh
-												? '请求均速 '
-												: 'Request '
-											: rate.mode === 'visible'
-												? zh
-													? '可见输出 '
-													: 'Visible '
-												: ''}{rate.rate.toFixed(1)} tok/s
-									</span>{/if}
+								{#if turn.status === 'completed'}<OutputSpeed step={run.steps?.at(-1)} {zh} />{/if}
 							</div>
 							<footer>
 								<Execution {run} {zh} status={turn.status} attachments={turn.attachments} />

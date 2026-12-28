@@ -51,6 +51,11 @@ CHECKPOINTS = {
     "chat-navigation": [
         "ready", "returned the link to the second conversation", "returned the link to the first conversation",
     ],
+    "output-speed": [
+        "ready", "the earlier tool round reported its own output",
+        "the final streamed reply reported separate visible and reasoning counts",
+        "a non-streaming request reported its own elapsed time and output", "the last response reported input only",
+    ],
     "steer": [
         "ready", "original model stream held for steering",
         "ordered instructions each reached the model once",
@@ -220,6 +225,10 @@ def main(suite):
         "GIO_USE_PROXY_RESOLVER", "GSETTINGS_BACKEND",
     )
     env = {name: os.environ[name] for name in allowed if name in os.environ}
+    if suite == "output-speed" and "ARONA_SPEED_WIDTH" in os.environ:
+        width = os.environ["ARONA_SPEED_WIDTH"]
+        assert width in ("320", "390", "1440")
+        env["ARONA_SPEED_WIDTH"] = width
     if engine == "webkit" and (lab / "wk-browser").is_file():
         env["BROWSER_PATH"] = str(lab / "wk-browser")
     settings = dict(WEB_ROOT=str(web), SERVICE_ENABLEREGISTRATION="true", MAILER_ENABLED="false",
@@ -243,6 +252,7 @@ def main(suite):
             "compass-edit", "note-create", "note-delete", "parallel", "web-background",
             "parallel-compact", "board-background", "automation-clock", "steer-recover", "runtime-timeline", "configuration",
             "project-grant", "segment-profile", "unread-race", "list-order", "column-delete", "chat-navigation",
+            "output-speed",
         ):
             documents["common"] = program.encode()
             program = Path(__file__).with_name(f"arona_{model_suite.replace('-', '_')}_peer.py").read_text()
@@ -269,6 +279,10 @@ def main(suite):
                 permitted["allow_shared"] = True
             model_rules = [permitted]
             connections = [connection]
+            if suite == "output-speed":
+                model = "arona-non-streaming"
+                connections.append(dict(connection, id=model, name="Non-streaming isolated model", non_streaming=True))
+                model_rules.append(dict(permitted, connection_id=model))
             if suite == "configuration":
                 remote_id = "arona-layout-remote"
                 remote_key = secrets.token_hex(32)

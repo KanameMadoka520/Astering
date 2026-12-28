@@ -15,17 +15,32 @@ describe('public conversation metrics', () => {
 			first_token_ms: 100,
 			usage: { reported: true, output: 21 },
 		}
-		expect(speed(step)).toEqual({ mode: 'stream', rate: 20 })
-		expect(speed({ ...step, streaming: false })?.mode).toBe('request')
-		expect(speed({ ...step, tool_calls: [{}] })).toBeUndefined()
-		expect(speed({ ...step, usage: { partial: true, reported: true, output: 21 } })).toBeUndefined()
-		expect(speed({ ...step, usage: undefined })).toBeUndefined()
+		expect(speed(step)).toEqual({ mode: 'stream', rate: 20, tokens: 21, durationMs: 1000 })
+		expect(speed({ ...step, streaming: false })).toEqual({
+			mode: 'request',
+			rate: (21 * 1000) / 1100,
+			tokens: 21,
+			durationMs: 1100,
+		})
+		expect(speed({ ...step, tool_calls: [{}] })).toEqual({ rate: null, reason: 'tools' })
+		expect(speed({ ...step, usage: { partial: true, reported: true, output: 21 } })).toEqual({
+			rate: null,
+			reason: 'usage',
+		})
+		expect(speed({ ...step, usage: undefined })).toEqual({ rate: null, reason: 'usage' })
+		const inputOnly = { reported: true, output_reported: false, output: 0 }
+		expect(speed({ ...step, usage: inputOnly })).toEqual({
+			rate: null,
+			reason: 'usage',
+		})
+		expect(speed({ ...step, usage: { reported: true, output: 0 } })).toEqual({ rate: null, reason: 'short' })
+		expect(speed({ ...step, first_token_ms: step.duration_ms })).toEqual({ rate: null, reason: 'timing' })
 		expect(
 			speed({
 				...step,
 				first_text_ms: 600,
 				usage: { reported: true, reasoning_reported: true, reasoning: 10, output: 21 },
 			}),
-		).toEqual({ mode: 'visible', rate: 20 })
+		).toEqual({ mode: 'visible', rate: 20, tokens: 11, durationMs: 500 })
 	})
 })

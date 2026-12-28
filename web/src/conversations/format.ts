@@ -1,4 +1,5 @@
 import type { ChatTurn, ChatAttachment, ModelStep } from '@sdk/types.gen'
+import { tokenCount } from './report'
 
 export const isImage = (file: ChatAttachment) => /^image\/(png|gif|webp|jpeg)$/i.test(file.mime ?? '')
 export const number = (n: number) => String(n).padStart(2, '0')
@@ -30,33 +31,39 @@ export const activity = (status: ChatTurn['status'], zh: boolean) => {
 	return labels[status]?.[zh ? 0 : 1] ?? status
 }
 
-// Preserves the .81 outputSpeed helper's per-response timing convention.
-export function speed(step?: ModelStep) {
+type OutputSpeed =
+	| { rate: number; mode: 'stream' | 'visible' | 'request'; tokens: number; durationMs: number }
+	| { rate: null; reason: 'usage' | 'timing' | 'short' | 'tools' }
+
+// Use the last model response's observed timing and provider-reported counts.
+export function speed(step?: ModelStep): OutputSpeed {
 	const usage = step?.usage
-	if (
-		!usage?.reported ||
-		usage.partial ||
-		!Number.isSafeInteger(usage.output) ||
-		!step?.duration_ms ||
-		step.duration_ms <= 0
-	)
-		return
-	let n = usage.output!
-	if (step.streaming === false)
-		return n > 0 ? { rate: (n * 1000) / step.duration_ms, mode: 'request' } : undefined
-	if (!step.streaming || step.tool_calls?.length) return
+	let tokens = tokenCount(usage, 'output')
+	if (!usage || usage.partial || tokens === undefined) return { rate: null, reason: 'usage' }
+	const duration = step?.duration_ms
+	if (!duration || !Number.isFinite(duration) || duration < 0) return { rate: null, reason: 'timing' }
+	if (step?.tool_calls?.length) return { rate: null, reason: 'tools' }
+	if (step?.streaming === false)
+		return tokens > 0
+			? { rate: (tokens * 1000) / duration, mode: 'request', tokens, durationMs: duration }
+			: { rate: null, reason: 'short' }
+	if (!step?.streaming) return { rate: null, reason: 'timing' }
 	let first = step.first_token_ms
-	let mode = 'stream'
+	let mode: 'stream' | 'visible' = 'stream'
 	if (usage.reasoning_reported) {
-		if (!Number.isSafeInteger(usage.reasoning) || usage.reasoning! < 0 || usage.reasoning! > n) return
-		if (usage.reasoning && !step.reasoning) {
-			n -= usage.reasoning
+		if (!Number.isSafeInteger(usage.reasoning) || usage.reasoning! < 0 || usage.reasoning! > tokens)
+			return { rate: null, reason: 'usage' }
+		if (usage.reasoning) {
+			tokens -= usage.reasoning
 			first = step.first_text_ms
 			mode = 'visible'
 		}
 	}
-	if (n <= 1 || first == null || first < 0 || first >= step.duration_ms) return
-	return { rate: ((n - 1) * 1000) / (step.duration_ms - first), mode }
+	if (tokens <= 1) return { rate: null, reason: 'short' }
+	if (first == null || !Number.isFinite(first) || first < 0 || first >= duration)
+		return { rate: null, reason: 'timing' }
+	const durationMs = duration - first
+	return { rate: ((tokens - 1) * 1000) / durationMs, mode, tokens, durationMs }
 }
 
 export function safeLink(raw: string | undefined) {

@@ -1,0 +1,78 @@
+"""Exercise reported model token counts and timing in actual transport responses."""
+
+import json
+import runpy
+import ssl
+import time
+from http.server import ThreadingHTTPServer
+
+common = runpy.run_path("common")
+
+
+class OutputSpeedPeer(common["Peer"]):
+    def frame(self, payload):
+        self.wfile.write(b"data: " + json.dumps(payload).encode() + b"\n\n")
+        self.wfile.flush()
+
+    def timed_stream(self, usage, hold):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        self.frame({"choices": [{"index": 0, "delta": {"role": "assistant", "content": "Streaming the final "}}]})
+        if hold and not common["await_mode"]("release-output-speed"):
+            return
+        time.sleep(0.25)
+        self.frame({"choices": [{"index": 0, "delta": {"content": "fixture reply."}}]})
+        self.frame({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
+        if usage is not None:
+            self.frame({"choices": [], "usage": usage})
+        self.wfile.write(b"data: [DONE]\n\n")
+        self.wfile.flush()
+
+    def branch_request(self, request, messages, prompt):
+        if prompt == "Measure the reply after an earlier tool round." and request.get("stream") is True:
+            if messages[-1]["role"] == "user":
+                time.sleep(1.2)
+                tool = common["tool_call"]("speed-discover", "find_tools", {"query": "list_projects"})
+                print("the earlier tool round reported its own output", flush=True)
+                self.reply(request, "", tool, usage_trailer={"prompt_tokens": 25, "completion_tokens": 999})
+                return True
+            result = json.loads(messages[-1]["content"])
+            if messages[-1].get("tool_call_id") != "speed-discover" or not result.get("tools"):
+                self.send_error(400)
+                return True
+            print("the final streamed reply reported separate visible and reasoning counts", flush=True)
+            self.timed_stream({
+                "prompt_tokens": 280, "completion_tokens": 101,
+                "completion_tokens_details": {"reasoning_tokens": 25},
+            }, hold=True)
+            return True
+        if prompt == "Measure the non-streaming reply." and not request.get("stream"):
+            time.sleep(0.25)
+            response = json.dumps({
+                "choices": [{"message": {"role": "assistant", "content": "The non-streaming fixture reply."},
+                             "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 280, "completion_tokens": 101},
+            }).encode()
+            print("a non-streaming request reported its own elapsed time and output", flush=True)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(response)))
+            self.end_headers()
+            self.wfile.write(response)
+            return True
+        if prompt == "Reply without reporting output tokens." and request.get("stream") is True:
+            print("the last response reported input only", flush=True)
+            self.timed_stream({"prompt_tokens": 280}, hold=False)
+            return True
+        return False
+
+
+if __name__ == "__main__":
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain("server.crt", "server.key")
+    tls.sni_callback = common["check_sni"]
+    server = ThreadingHTTPServer(("0.0.0.0", 8443), OutputSpeedPeer)
+    server.socket = tls.wrap_socket(server.socket, server_side=True)
+    print("ready", flush=True)
+    server.serve_forever()
