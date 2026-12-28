@@ -37,7 +37,7 @@ const routes = [
 	[
 		'/drive',
 		'/api/v2/drive/files',
-		legacy ? '.drive-browser .empty-state' : 'main .stage h2,main [data-file]',
+		legacy ? '.drive-browser .empty-state' : 'main .drive-ui.browser :is(.stage,.first) h2,main [data-file]',
 	],
 	[
 		'/projects/history',
@@ -46,10 +46,10 @@ const routes = [
 	],
 ]
 let configured = false
-async function start(width) {
+async function start(width, locale = 'en') {
 	const mobile = width < 760
 	const context = await browser.newContext({
-		locale: 'en',
+		locale,
 		viewport: { width, height: 900 },
 		hasTouch: mobile,
 		isMobile: mobile && engine !== 'firefox',
@@ -67,6 +67,13 @@ async function start(width) {
 	assert.equal(login.status(), 200)
 	const { token } = await login.json()
 	assert.ok(token)
+	if (process.env.APP_FLOW === 'start-reload') {
+		const result = await context.request.patch(base + '/api/v2/user/settings/general', {
+			data: { language: locale },
+			headers: { 'Content-Type': 'application/merge-patch+json', Authorization: 'Bearer ' + token },
+		})
+		assert.ok([200, 204, 304].includes(result.status()), String(result.status()))
+	}
 	if (!configured) {
 		const model = await context.request.post(base + '/api/v2/ai/settings', {
 			headers: { Authorization: 'Bearer ' + token },
@@ -176,7 +183,129 @@ async function start(width) {
 		assert.deepEqual(external, [])
 		assert.deepEqual(writes, [])
 	}
-	return { context, page, click, visit, composer, ready, verify }
+	return {
+		context,
+		page,
+		click,
+		visit,
+		composer,
+		ready,
+		verify,
+		stats: () => ({ documents, errors, external, writes }),
+	}
+}
+async function loading(width, asset, slow = false) {
+	const zh = width < 768
+	const { context, page, click, stats } = await start(width, zh ? 'zh-CN' : 'en')
+	const entry = asset !== 'Drive.js'
+	let release
+	const gate = new Promise((resolve) => (release = resolve))
+	let attempts = 0,
+		apiReads = 0,
+		checks = 0
+	const url = base + '/drive?mode=files#library'
+	const [part, ext] = asset.split('.')
+	const pattern = '**/assets/' + part + '-*.' + ext + '*'
+	await page.route(pattern, async (route) => {
+		attempts++
+		await gate
+		if (slow) return route.continue()
+		return route.fulfill({
+			status: 503,
+			headers: { 'Cache-Control': 'no-store' },
+			contentType: 'text/plain',
+			body: 'synthetic outage',
+		})
+	})
+	page.on('request', (req) => {
+		if (new URL(req.url()).pathname.startsWith('/api/')) apiReads++
+	})
+	try {
+		await page.goto(url, { waitUntil: 'commit' })
+		await expect.poll(() => attempts, { timeout: 10000 }).toBeGreaterThan(0)
+		const guide = page
+			.locator(
+				legacy
+					? entry
+						? '#astering-start'
+						: '.vikunja-loading'
+					: entry
+						? '#opening-guide'
+						: 'main [role=status]',
+			)
+			.first()
+		if (asset !== 'index.css') await expect(guide).toBeVisible({ timeout: 5000 })
+		if (slow) {
+			// Give the entry script time to arrive ahead of the stylesheet.
+			await page.waitForTimeout(700)
+			assert.equal(apiReads, 0)
+			await expect(page.locator('#app > *')).toHaveCount(0)
+		}
+		release()
+		if (!slow) {
+			const container = legacy || entry ? guide : page.locator('[data-module-issue]')
+			const retry = legacy
+				? container.getByRole('button', { name: zh ? '重新加载页面' : 'Reload page', exact: true })
+				: container.getByRole('button')
+			await expect(retry).toBeInViewport({ timeout: 14000 })
+			if (!legacy && entry) {
+				await expect(guide.locator('[data-error]')).toBeVisible()
+				assert.equal(apiReads, 0)
+				assert.ok(await guide.evaluate((el) => el.clientWidth >= 300 && el.scrollWidth === el.clientWidth))
+			}
+			assert.equal(stats().documents, 1)
+			await page.screenshot({ path: join(folder, 'interrupted-' + asset + '-' + width + '.png') })
+			await page.unroute(pattern)
+			if (!legacy && !entry) {
+				// Reproduce a device that lacks an internet default route but
+				// can still reach its site. Keep the first probe unavailable.
+				await page.evaluate(() => {
+					Object.defineProperty(navigator, 'onLine', { value: false, configurable: true })
+					window.dispatchEvent(new Event('offline'))
+				})
+				await page.route(base + '/', async (route) => {
+					const request = route.request()
+					assert.equal(request.method(), 'HEAD')
+					const headers = await request.allHeaders()
+					assert.ok(!headers.referer && !headers.authorization && !headers.cookie)
+					return ++checks === 1 ? route.fulfill({ status: 503 }) : route.continue()
+				})
+				await click(retry)
+				await expect(container).toContainText(/暂时连不上服务器|Server unreachable/)
+				assert.equal(checks, 1)
+				assert.equal(stats().documents, 1)
+			}
+			await click(retry)
+		}
+		await expect(
+			page.locator(legacy ? '.drive-browser .empty-state' : 'main .drive-ui.browser :is(.stage,.first) h2').first(),
+		).toBeVisible({ timeout: 16000 })
+		await expect(
+			page.locator('#astering-start,.vikunja-loading,#opening-guide,[data-module-issue]'),
+		).toHaveCount(0)
+		if (!legacy) await expect(page).toHaveURL(url)
+		assert.equal(checks, !legacy && !entry ? 2 : 0)
+		assert.deepEqual(stats(), { documents: slow ? 1 : 2, errors: [], external: [], writes: [] })
+		console.log(
+			'PASS',
+			variant,
+			engine,
+			width,
+			asset,
+			slow ? 'delayed success' : 'controlled reload',
+			attempts,
+		)
+	} catch (error) {
+		release()
+		console.error('start interrupted', asset, width, attempts, stats())
+		await page
+			.screenshot({ path: join(folder, 'failed-' + asset + '-' + width + '.png'), timeout: 4000 })
+			.catch(() => {})
+		throw error
+	} finally {
+		release()
+		await context.close()
+	}
 }
 async function replay(width) {
 	const { context, page, visit, ready, verify } = await start(width)
@@ -450,7 +579,7 @@ async function outage(width, hold) {
 			console.log('PASS', variant, engine, width, 'explicit document refresh on retained failure')
 		} else {
 			await expect(page).toHaveURL(base + '/drive', { timeout: 6000 })
-			await expect(page.locator('.drive-ui.browser .stage h2').first()).toBeVisible()
+			await expect(page.locator('.drive-ui.browser :is(.stage,.first) h2').first()).toBeVisible()
 			assert.equal(reads, 1)
 			await visit('/ai')
 			await verify()
@@ -518,7 +647,7 @@ async function timing(width) {
 				'/calendar',
 				'main .calendar-content .tracks, main .calendar-content .overview, main .calendar-content .agenda-list',
 			],
-			['/drive', 'main .drive-ui.browser .stage h2'],
+			['/drive', 'main .drive-ui.browser :is(.stage,.first) h2'],
 			['/projects/history', 'main .panel .stats + .chart [data-day],main .panel .chart [data-day]'],
 		]
 		for (const [path, selector] of targets) {
@@ -698,6 +827,14 @@ try {
 		for (const ext of ['js', 'css'])
 			for (const once of [true, false])
 				await activeOutage({ chromium: 1440, webkit: 390, firefox: 320 }[engine], ext, once)
+	} else if (process.env.APP_FLOW === 'start-reload') {
+		for (const width of engine === 'chromium' ? [1440, 390] : [engine === 'webkit' ? 390 : 320]) {
+			for (const file of ['index.js', 'Drive.js']) await loading(width, file)
+			if (!legacy) {
+				await loading(width, 'index.css')
+				await loading(width, 'index.css', true)
+			}
+		}
 	} else if (process.env.APP_FLOW === 'draft-reload') {
 		for (const width of engine === 'chromium' ? [1440, 390] : [engine === 'webkit' ? 390 : 320])
 			await reloadDraft(width)

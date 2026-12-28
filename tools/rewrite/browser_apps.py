@@ -35,6 +35,7 @@ FLOWS = {
     "driveAccess": "appearance-pages.mjs",
     "navigation": "weak-navigation.mjs",
     "draft-reload": "weak-navigation.mjs",
+    "start-reload": "weak-navigation.mjs",
     "active-navigation": "weak-navigation.mjs",
     "page-timing": "weak-navigation.mjs",
     "feedback": "completion-feedback.mjs",
@@ -94,7 +95,7 @@ def main():
     parser.add_argument("--isolated", action="store_true", help="use a private Linux loopback network")
     args = parser.parse_args()
     if args.isolated and (
-        args.engine != "chromium" or args.flow not in ("dayBoard", "draft-reload", "shell")
+        args.engine != "chromium" or args.flow not in ("start-reload", "dayBoard", "draft-reload", "shell")
     ):
         parser.error("--isolated is limited to Chromium functional tests using one loopback origin")
     verify_lab()
@@ -113,6 +114,7 @@ def main():
                 "task-resume",
                 "navigation",
                 "draft-reload",
+                "start-reload",
                 "page-timing",
                 "active-navigation",
             ):

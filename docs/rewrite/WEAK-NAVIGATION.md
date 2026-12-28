@@ -74,3 +74,16 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/browser_apps.py task-resume pw16
 - 使用浏览器 Web Crypto 将文字加密暂存在本标签页的 sessionStorage，密钥按当前登录会话独立派生，地址和三分钟有效期参与认证。只有原地址的 reload 导航、登录成功且原对话可用时读取一次，使用后清除。未传递附件、执行授权、请求 ID、模板或密钥。不会抵御同源恶意脚本或已被控制的设备。异常关闭后不保证恢复，过期或无权打开原会话时不会恢复文字。
 - `draft180-unit.log` 的 3 个文件 23 项通过，覆盖同会话续期、不同账号及同账号另一次登录、篡改与过期、错地址、确认中修改、多段冲突和存储拒绝。`pw181` 正式 Web 构建和类型检查通过，Svelte 0 错误 0 警告。`dual-carry181a-chromium` 以 1440 既有会话和 390 新会话对照 .81 与 Rust，`dual-carry181b-webkit` 与 `dual-carry181c-firefox` 在 390 与 320 复验候选。服务端使用隔离副本及 opt158。在真实网盘脚本上重复返回 503，确认对话可取消、恢复文字一致、无自动发送、只有一次额外文档加载，清空后二次刷新不再恢复。候选的故障页没有注册服务工作线程，工作线程下的自动重试见本文件前几组浏览器测试。
 - 复跑使用 `tools/rewrite/browser_apps.py draft-reload <构建> dual-<标记> chromium --version both`，仅在隔离实验命令下运行。
+
+## 2026-12-29　首次打开时的主脚本、主样式和页面分片
+
+- 首屏文档保留可独立显示的中英提示。正常启动 400ms 后才可见，长等待 7s 后出现手动重试。收到加载结束事件后如仍未启动，立即给出失败提示。点击后按原 URL 重载一次，保留查询项和片段。未启用 JavaScript 时显示手工刷新说明并隐藏不可用按钮。
+- 失败样式在 Chromium 和 WebKit 仍可能具有非空 `CSSStyleSheet`。首次验证 `dual-opening183a-chromium` 与 `183b-webkit` 都抓到未排版页面已开始读接口。现以主样式应用后的标记判断能否挂载，核对主 CSS 被拒绝、仅延迟 700ms 后正常到达两种情形。前者在主动重载前没有业务读取，后者持续等待后挂载，只有一次文档导航。
+- 测试发现只可访问内部站点的浏览器仍可能告知离线。页面分片中断时保留人工检查入口，仅用户主动点击且设备报告离线时用无凭据、无缓存、无来源页、拒绝重定向的 `HEAD /` 检查当前站点。最多等 5 秒。收到 503 时留在原页，下次点击确认站点可达且地址未变后再次核对未保存的工作。退出时中止该探测。不会自动发送消息、重复写入或自动刷新。
+- `pw185` 的 worker、Vite 和 Svelte 检查均退出 0，类型诊断 0 错误 0 警告。opt158 的 `dual-opening185a-chromium` 双版 1440 英文与 390 中文，候选 `dual-opening185b-webkit` 390 与 `dual-opening185c-firefox` 320 均通过。两版各自真实登录，主 JS 和网盘分片返回 503 后手动重载；候选另验主样式故障、延迟成功、页面分片出错后网络状态与受控检查结果相反。三引擎 `recover185-*` 均用 gate138 运行各 13 组，含浏览器关闭 JavaScript、主脚本失败、侧栏与嵌套对话框恢复。旧网盘初用定位按新的独立引导组件同步。该组均无接管页面的缓存工作线程，工作线程接管后的验证单独记录。
+
+```sh
+tools/rewrite/lab run python3 -Bu tools/rewrite/browser_apps.py start-reload pw185 dual-opening-local chromium --version both --isolated
+tools/rewrite/lab run python3 -Bu tools/rewrite/browser_apps.py start-reload pw185 dual-opening-touch webkit --version candidate
+A3_WEB="$ASTERING_LAB_DIR/pw185-web" ENGINE=firefox A3_RECOVERY_CASE=all tools/rewrite/lab run python3 -Bu tools/rewrite/view_recovery.py
+```

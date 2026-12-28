@@ -2,6 +2,28 @@
 import assert from 'node:assert/strict'
 import { browser, url, LAB_LOGIN, ENGINE } from './view-lab.mjs'
 assert.equal(url, process.env.VIEW_TEST_ORIGIN)
+async function scriptsDisabled() {
+	const page = await browser.newPage({
+		javaScriptEnabled: false,
+		serviceWorkers: 'block',
+		viewport: { width: 320, height: 640 },
+	})
+	try {
+		const reads = []
+		page.on('request', (request) => {
+			if (new URL(request.url()).pathname.startsWith('/api/')) reads.push(request.method())
+		})
+		await page.goto(url + '/calendar#week', { waitUntil: 'domcontentloaded' })
+		const intro = page.locator('#opening-guide')
+		await intro.locator('[data-script]').waitFor({ timeout: 12500 })
+		assert.ok((await intro.innerText()).includes('Enable JavaScript'))
+		assert.ok(!(await intro.locator('button').isVisible()))
+		assert.deepEqual(reads, [])
+		console.log('PASS', ENGINE, 'disabled scripts show manual recovery and no inert action')
+	} finally {
+		await page.context().close()
+	}
+}
 async function startup() {
 	const p = await browser.newPage({
 		locale: 'en',
@@ -39,7 +61,8 @@ async function startup() {
 					el.clientWidth >= 300 &&
 					el.scrollWidth === el.clientWidth &&
 					el.scrollHeight <= el.clientHeight &&
-					el.innerText.includes('JavaScript'),
+					el.innerText.includes('Reload page') &&
+					!el.innerText.includes('JavaScript'),
 			),
 		)
 		assert.equal(tries, 1)
@@ -214,6 +237,7 @@ try {
 	])
 		await exercise(asset, condition, width)
 	await startup()
+	await scriptsDisabled()
 } finally {
 	await browser.close()
 }

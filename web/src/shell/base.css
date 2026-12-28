@@ -11,6 +11,7 @@
 	font-display: swap;
 }
 :root {
+	--astering-shell: 1;
 	--font: system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
 	--display: Anybody, var(--font);
 	--mono: 'Martian Mono', monospace;
