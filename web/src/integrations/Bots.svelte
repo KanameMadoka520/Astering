@@ -1,13 +1,15 @@
 <script lang="ts">
-	import { onMount } from 'svelte'
+	import { onMount, tick } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { Bot as Robot, KeyRound, Plus, Search, Trash2, Pencil } from '@lucide/svelte'
 	import type { Lang } from '../board/types'
 	import type { Navigation } from '../core/navigation.svelte'
+	import { pageNumber, reconcilePage, showPage } from '../core/pageNumber'
 	import { Failure, type Session } from '../core/session'
 	import Keys from '../settings/tokens/Keys.svelte'
 	import Modal from '../drive/Modal.svelte'
 	import Pager from './Pager.svelte'
+	import RelayHeader from './RelayHeader.svelte'
 	import { bots, one, change } from './service'
 	import { username, type Bot } from './model'
 	import './panel.css'
@@ -19,7 +21,8 @@
 	let id = $derived(owner && /^[1-9]\d*$/.test(owner) ? Number(owner) : 0)
 	let term = $state(''),
 		q = $state(''),
-		page = $state(1)
+		searchPage = $state(1)
+	let page = $derived(q ? searchPage : pageNumber(nav.url.searchParams.get('page')))
 	const listing = createQuery(() => ({ ...bots(session, page, q), enabled: enabled && owner === null }))
 	const profile = createQuery(() => ({ ...one(session, id), enabled: enabled && id > 0 }))
 	let mode = $state<'new' | 'edit' | 'delete'>(),
@@ -37,6 +40,21 @@
 	let ready = $derived(
 		!busy && !uncertain && enabled && (mode === 'delete' ? confirm === current?.username : !!handle),
 	)
+	function goPage(next: number) {
+		if (q) searchPage = next
+		else showPage(nav, next)
+	}
+	function search(text: string) {
+		searchPage = 1
+		q = text
+		// Avoid putting private search strings in history or referrers.
+		showPage(nav, 1, true)
+	}
+	$effect(() => {
+		if (owner !== null || !enabled || busy || mode || !listing.isSuccess || listing.isFetching) return
+		if (q) searchPage = Math.min(searchPage, Math.max(1, listing.data.pages))
+		else reconcilePage(nav, listing.data.pages)
+	})
 	function clear() {
 		mode = current = undefined
 		problem = confirm = input = name = ''
@@ -68,6 +86,7 @@
 		}
 		busy = true
 		problem = ''
+		let landing: number | undefined
 		try {
 			await change(
 				session,
@@ -81,21 +100,25 @@
 						: 'Bot removed and tokens revoked.'
 					: mode === 'new'
 						? zh
-							? '已创建机器人。通过项目共享授予访问，再为它签发令牌。'
-							: 'Bot created. Share a project and issue a token.'
+							? `已创建 @${handle}。通过项目共享授予访问，再为它签发令牌。`
+							: `Bot @${handle} created. Share a project and issue a token.`
 						: zh
 							? '已更新机器人。'
 							: 'Bot updated.'
+			const created = !current
 			if (current) {
 				session.cache.removeQueries({ queryKey: ['owned-bot', current.id] })
 				session.cache.removeQueries({ queryKey: ['personal-keys', false, current.id] })
 			} else {
 				term = q = ''
-				page = 1
+				searchPage = 1
 			}
 			clear()
-			const result = await listing.refetch()
-			if (result.data && !result.data.items.length && page > 1) page--
+			await tick()
+			const result = await listing.refetch({ cancelRefetch: false })
+			// Bot IDs are ordered oldest first. Re-read the server's actual page
+			// count (also valid when it caps the requested page size).
+			if (created && result.isSuccess) landing = result.data.pages
 		} catch (e) {
 			if (session.signal.aborted) return
 			if (e instanceof Failure && [400, 422].includes(e.status)) {
@@ -121,6 +144,7 @@
 			}
 		} finally {
 			busy = false
+			if (landing && !session.signal.aborted) showPage(nav, landing, true)
 		}
 	}
 </script>
@@ -143,22 +167,17 @@
 			/>{/key}
 	{:else}<p class="stage" role="status">{zh ? '正在核对机器人归属…' : 'Checking bot ownership…'}</p>{/if}
 {:else}
-	<div class="integration drive-ui">
+	<div class="integration drive-ui relay-panel">
 		<div class="integral">
-			<header>
-				<div>
-					<span class="digits"><span class="tape"></span> ASTERING / SERVICE ACCOUNTS</span>
-					<h1>{zh ? '机器人账户' : 'Bot accounts'}</h1>
-					<p class="hint">
-						{zh
-							? '机器人使用独立的 API 令牌工作，不继承你的项目权限，也不能登录网页。'
-							: 'Bots use their own API tokens. They cannot sign in here or inherit your project access.'}
-					</p>
-				</div>
-				<button class="action frame" onclick={() => nav.go('/user/settings/general')}>
-					{zh ? '个人设置' : 'Account settings'}
-				</button>
-			</header>
+			<RelayHeader
+				kind="bots"
+				title={zh ? '机器人账户' : 'Bot accounts'}
+				summary={zh
+					? '机器人使用独立令牌。请单独授予项目权限，它们无法登录网页。'
+					: 'Bots use separate tokens. Grant project access individually. They cannot sign in here.'}
+				back={zh ? '个人设置' : 'Account settings'}
+				returnTo={() => nav.go('/user/settings/general')}
+			/>
 			<section>
 				<div class="group spread">
 					<h2 class="group">
@@ -171,15 +190,14 @@
 				<form
 					onsubmit={(e) => {
 						e.preventDefault()
-						q = term.trim()
-						page = 1
+						search(term.trim())
 					}}
 				>
 					<input
 						aria-label={zh ? '查找机器人' : 'Find a bot'}
 						type="search"
 						autocomplete="off"
-						placeholder={zh ? '按机器人用户名查找' : 'Search by username'}
+						placeholder={zh ? '用户名或显示名' : 'Name or handle'}
 						bind:value={term}
 						maxlength={250}
 					/>
@@ -188,8 +206,8 @@
 							type="button"
 							class="action frame"
 							onclick={() => {
-								term = q = ''
-								page = 1
+								term = ''
+								search('')
 							}}
 						>
 							{zh ? '清除' : 'Clear'}
@@ -205,15 +223,15 @@
 						<article>
 							<div class="entry">
 								<div class="group">
-									<bdi>{row.name || row.username}</bdi>
+									<bdi>{row.name || '@' + row.username}</bdi>
 									<span class={['chip', { enabled: !row.status }]}>
 										{row.status ? (zh ? '已停用' : 'Disabled') : zh ? '已启用' : 'Active'}
 									</span>
 									<small class="digits">#{row.id}</small>
 								</div>
-								<p class="hint">@{row.username}</p>
+								{#if row.name}<p class="hint"><bdi>@{row.username}</bdi></p>{/if}
 							</div>
-							<div class="group">
+							<div class="group bot-actions">
 								<button class="action frame" onclick={() => nav.go('/user/settings/bots?bot=' + row.id)}>
 									<KeyRound size={15} />{zh ? '管理令牌' : 'Tokens'}
 								</button>
@@ -240,8 +258,8 @@
 					{zh}
 					{page}
 					pages={listing.data.pages}
-					busy={listing.isFetching}
-					go={(n) => (page = n)}
+					busy={busy || listing.isFetching}
+					go={goPage}
 				/>{/if}
 		</div>
 	</div>
@@ -377,5 +395,19 @@
 	}
 	.enabled {
 		border-left: 3px solid var(--blue);
+	}
+	@media (max-width: 430px) {
+		.integral .bot-actions {
+			display: grid;
+			grid-template-columns: repeat(3, minmax(0, 1fr));
+			gap: 5px;
+		}
+		.bot-actions .action {
+			padding-inline: 5px;
+			white-space: normal;
+		}
+		.bot-actions :global(svg) {
+			display: none;
+		}
 	}
 </style>

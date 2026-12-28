@@ -17,7 +17,11 @@ from preview import preview_root
 from restore import ROOT, database, dump, restore, verify_lab
 from traffic_http import sql
 
-FLOWS = {"missing": "unknown-route.mjs", "export": "account-export.mjs"}
+FLOWS = {
+    "missing": "unknown-route.mjs",
+    "export": "account-export.mjs",
+    "directory": "integration-directory.mjs",
+}
 
 
 def verify_export(path):

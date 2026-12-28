@@ -4,11 +4,13 @@
 	import { Eye, EyeOff, Pencil, Plus, Trash2, Webhook } from '@lucide/svelte'
 	import type { Lang, Project } from '../board/types'
 	import { projectURL, type Navigation } from '../core/navigation.svelte'
+	import { pageNumber, reconcilePage, showPage } from '../core/pageNumber'
 	import { Failure, type Session } from '../core/session'
 	import { writable } from '../backdrops/model'
 	import { capabilities } from '../settings/service'
 	import Modal from '../drive/Modal.svelte'
 	import Pager from './Pager.svelte'
+	import RelayHeader from './RelayHeader.svelte'
 	import { catalog, hooks, save } from './service'
 	import { origin, target, delivery, type Hook } from './model'
 	import './panel.css'
@@ -21,8 +23,8 @@
 	let allowed = $derived(enabled && !info.isError && info.data?.webhooks_enabled === true)
 	let owner = $derived(project?.id)
 	let scope = $derived(project?.title || (zh ? '个人账户' : 'My account'))
-	let page = $state(1),
-		selected = $state<string[]>([]),
+	let page = $derived(pageNumber(nav.url.searchParams.get('page')))
+	let selected = $state<string[]>([]),
 		revealed = $state<number>()
 	let current = $state.raw<Hook>(),
 		mode = $state<'new' | 'edit' | 'delete'>()
@@ -38,6 +40,15 @@
 	let accepted = $state(false)
 	let endpoint = $derived(target(url.trim()))
 	const listing = createQuery(() => ({ ...hooks(session, owner, page), enabled: allowed }))
+	$effect(() => {
+		if (!allowed || busy || mode || !listing.isSuccess || listing.isFetching) return
+		reconcilePage(nav, listing.data.pages)
+	})
+	$effect(() => {
+		// A browser back/forward action must hide a previously revealed address too.
+		void nav.url
+		revealed = undefined
+	})
 	const choices = createQuery(() => ({
 		...catalog(session, owner),
 		enabled: allowed && !!mode && mode !== 'delete',
@@ -98,6 +109,7 @@
 		}
 		busy = true
 		problem = ''
+		let landing: number | undefined
 		try {
 			await save(
 				session,
@@ -123,9 +135,10 @@
 					: zh
 						? '已保存事件订阅。'
 						: 'Event subscription saved.'
+			const created = mode === 'new'
 			clear()
 			const result = await listing.refetch()
-			if (result.data && !result.data.items.length && page > 1) page--
+			if (created && result.isSuccess) landing = result.data.pages
 		} catch (e) {
 			if (session.signal.aborted) return
 			if (e instanceof Failure && [400, 422].includes(e.status)) {
@@ -147,30 +160,20 @@
 			}
 		} finally {
 			busy = false
+			if (landing && !session.signal.aborted) showPage(nav, landing, true)
 		}
 	}
 </script>
 
-<div class="integration drive-ui">
+<div class="integration drive-ui relay-panel">
 	<div class="integral">
-		<header>
-			<div>
-				<span class="digits">
-					<span class="tape"></span> ASTERING / {project ? 'PROJECT' : 'ACCOUNT'} · EVENTS
-				</span>
-				<h1>
-					{project ? (zh ? '项目 Webhook' : 'Project webhooks') : zh ? '个人 Webhook' : 'Personal webhooks'}
-				</h1>
-				<p class="hint">{scope}</p>
-			</div>
-			<button
-				class="action frame"
-				onclick={() =>
-					nav.go(project ? projectURL(project, session.user.settings) : '/user/settings/general')}
-			>
-				{project ? (zh ? '返回项目' : 'Back to project') : zh ? '个人设置' : 'Account settings'}
-			</button>
-		</header>
+		<RelayHeader
+			kind={project ? 'project' : 'account'}
+			title={project ? (zh ? '项目 Webhook' : 'Project webhooks') : zh ? '个人 Webhook' : 'Personal webhooks'}
+			summary={scope}
+			back={project ? (zh ? '返回项目' : 'Back to project') : zh ? '个人设置' : 'Account settings'}
+			returnTo={() => nav.go(project ? projectURL(project, session.user.settings) : '/user/settings/general')}
+		/>
 		<section>
 			{#if !enabled}<p role="alert">
 					{zh ? '只有具备项目编辑权限的成员可以管理 Webhook。' : 'Project write access is required.'}
@@ -205,7 +208,7 @@
 					{#each listing.data.items as row (row.id)}
 						<article>
 							<div class="entry">
-								<div class="group">
+								<div class="endpoint">
 									<span class="digits">#{row.id}</span>
 									<bdi>{revealed === row.id ? row.url : origin(row.url)}</bdi>
 									<button
@@ -244,11 +247,8 @@
 				{zh}
 				{page}
 				pages={listing.data.pages}
-				busy={listing.isFetching}
-				go={(n) => {
-					revealed = undefined
-					page = n
-				}}
+				busy={busy || listing.isFetching}
+				go={(n) => showPage(nav, n)}
 			/>{/if}
 	</div>
 </div>
@@ -402,6 +402,26 @@
 		display: grid;
 		gap: 7px;
 		min-width: 0;
+	}
+	.endpoint {
+		display: grid;
+		grid-template-columns: auto minmax(0, auto) 44px;
+		gap: 6px;
+		align-items: baseline;
+		justify-content: start;
+	}
+	.endpoint .icon-key {
+		width: 44px;
+		height: 44px;
+		align-self: start;
+	}
+	.endpoint .digits,
+	.endpoint bdi {
+		padding-top: 12px;
+		line-height: 1.4;
+	}
+	.endpoint bdi {
+		font-weight: 550;
 	}
 	.check {
 		border: 1px solid var(--line);
