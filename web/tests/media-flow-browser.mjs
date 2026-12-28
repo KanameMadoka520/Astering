@@ -163,6 +163,11 @@ async function local(width) {
 	}
 	assert(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
 	await p.screenshot({ path: join(folder, width + '-persisted-webp.png') })
+	await p.goto(url)
+	const onBoard = firstColumn.locator('[data-card="' + id + '"] .cover img')
+	await expect(onBoard).toBeVisible()
+	await expect.poll(() => onBoard.evaluate((img) => img.naturalWidth)).toBeGreaterThan(0)
+	await p.screenshot({ path: join(folder, width + '-board-cover.png') })
 	await ctx.close()
 	console.log('PASS', width, 'empty task creation and reload, background original/WebP, original/converted task cover bytes and preview')
 }
@@ -259,15 +264,31 @@ async function editor(width) {
 	await button(detail, 'Edit description').click()
 	const attachmentRequest = api + task + '/attachments'
 	let uploads = 0
-	await p.route(attachmentRequest, async (route) => {
-		if (route.request().method() !== 'POST') return route.continue()
-		uploads++
-		assert.ok((await route.fetch()).ok())
-		await route.abort('failed')
+	p.on('request', (entry) => {
+		if (entry.url() === attachmentRequest && entry.method() === 'POST') uploads++
 	})
+	await p.evaluate((endpoint) => {
+		const send = XMLHttpRequest.prototype.send
+		XMLHttpRequest.prototype.send = function (body) {
+			const receive = this.onload
+			this.onload = (event) => {
+				if (this.responseURL !== endpoint || this.status < 200 || this.status >= 300) {
+					receive?.call(this, event)
+					return
+				}
+				// Deliver an error to the application after the actual upload response.
+				XMLHttpRequest.prototype.send = send
+				this.onerror?.call(this, new ProgressEvent('error'))
+			}
+			send.call(this, body)
+		}
+	}, attachmentRequest)
 	await imageInput.setInputFiles({ ...await image(p, 'image/png'), name: 'lost-receipt.png' })
 	const upload = attachmentDialog(p)
+	const accepted = p.waitForResponse((response) =>
+		response.url() === attachmentRequest && response.request().method() === 'POST')
 	await button(upload, 'Start upload').click()
+	assert.ok((await accepted).ok())
 	await expect(upload.getByRole('status')).toContainText('Confirmed uploads 0 / 1')
 	await expect(upload.getByText('No reliable receipt. Refresh and check before retrying.')).toBeVisible()
 	await expect(button(upload, 'Retry files not uploaded')).toHaveCount(0)
@@ -298,6 +319,112 @@ async function editor(width) {
 	await reader.ctx.close()
 	await ctx.close()
 	console.log('PASS', width, 'actual Kanban dialog keyboard toolbar and link, image upload with confirm/cancel alt text, stored bytes, lost receipt, legacy source, reader')
+}
+
+async function pause() {
+	const owner = await actor(1440)
+	const { p, ctx, request } = owner
+	const { path, url, board } = await project(owner, 'Description recovery survey')
+	const previous = '<p>Saved description</p>'
+	const { id } = await (await request(path + '/tasks', { method: 'POST', status: 201, data: {
+		title: 'Review network status', description: previous,
+	} })).json()
+	const task = '/tasks/' + id
+	const taskURL = api + task
+	const data = new RegExp(path + '/views/' + board.id + '/buckets/tasks(?:\\?|$)')
+	const read = async () => (await (await request(task)).json()).description
+	const writes = []
+	let unavailable = true
+	let failedReads = 0
+	p.on('request', (entry) => {
+		if (entry.url() === taskURL && entry.method() === 'PATCH') writes.push(entry.method())
+	})
+	await p.goto(url)
+	await p.locator('[data-open="' + id + '"]').click()
+	const detail = p.getByRole('dialog', { name: 'Task details' })
+	const edit = detail.getByRole('textbox', { name: 'Task description' })
+	const recovery = p.getByRole('dialog', { name: 'Board recovery' })
+	await button(detail, 'Edit description').click()
+	await edit.fill('Draft while permissions are unknown')
+	await p.route(data, (route) => {
+		if (!unavailable) return route.continue()
+		failedReads++
+		return route.fulfill({ status: 503, json: {} })
+	})
+	await ctx.setOffline(true)
+	await expect(recovery).toBeVisible()
+	await expect(button(recovery, 'Refresh')).toBeDisabled()
+	await p.waitForTimeout(5200)
+	console.log('Offline description write attempts', writes.length)
+	assert.equal(writes.length, 0)
+	await expect(p.locator('[aria-label="Task description"]')).toHaveAttribute('contenteditable', 'false')
+	await ctx.setOffline(false)
+	await expect.poll(() => failedReads).toBeGreaterThan(0)
+	await expect(recovery).toBeVisible()
+	assert.equal(await read(), previous)
+	assert.equal(writes.length, 0)
+	unavailable = false
+	await button(recovery, 'Refresh').click()
+	await expect(recovery).toHaveCount(0)
+	await expect(edit).toHaveText('Draft while permissions are unknown')
+	await expect(detail.getByRole('alert')).toHaveText('Review this local draft against the saved description.')
+	await p.waitForTimeout(5200)
+	assert.equal(writes.length, 0)
+	await p.screenshot({ path: join(folder, 'draft-awaiting-review.png') })
+	await button(detail, 'Save description').click()
+	await expect.poll(read).toBe('<p>Draft while permissions are unknown</p>')
+	assert.equal(writes.length, 1)
+	await expect(button(detail, 'Save description')).toHaveCount(0)
+
+	let lost = 0
+	await p.route(taskURL, async (route) => {
+		if (route.request().method() !== 'PATCH') return route.continue()
+		assert.ok((await route.fetch()).ok())
+		lost++
+		await route.abort('failed')
+	})
+	await edit.fill('Committed without a browser receipt')
+	await button(detail, 'Save description').click()
+	await expect.poll(() => lost).toBe(1)
+	await expect(detail.getByRole('alert')).toHaveText(/Save unconfirmed|The description changed/)
+	assert.equal(await read(), '<p>Committed without a browser receipt</p>')
+	await ctx.setOffline(true)
+	await expect(recovery).toBeVisible()
+	await ctx.setOffline(false)
+	await expect(recovery).toHaveCount(0)
+	await p.waitForTimeout(5200)
+	assert.equal(writes.length, 2)
+	assert.equal(lost, 1)
+
+	await request(path + '/users', { method: 'POST', status: 201, data: { username: 'visitor', permission: 1 } })
+	const collaborator = await actor(390, 'visitor')
+	const collaboratorDetail = collaborator.p.getByRole('dialog', { name: 'Task details' })
+	const collaboratorEdit = collaboratorDetail.getByRole('textbox', { name: 'Task description' })
+	const collaboratorRecovery = collaborator.p.getByRole('dialog', { name: 'Board recovery' })
+	let collaboratorWrites = 0
+	collaborator.p.on('request', (entry) => {
+		if (entry.url() === taskURL && entry.method() === 'PATCH') collaboratorWrites++
+	})
+	await collaborator.p.goto(url)
+	await collaborator.p.locator('[data-open="' + id + '"]').click()
+	await button(collaboratorDetail, 'Edit description').click()
+	await collaboratorEdit.fill('Draft before access changed')
+	await collaborator.ctx.setOffline(true)
+	await expect(collaboratorRecovery).toBeVisible()
+	await request(path + '/users/visitor', { method: 'PUT', data: { username: 'visitor', permission: 0 } })
+	await collaborator.ctx.setOffline(false)
+	await expect(collaboratorRecovery).toHaveCount(0)
+	await expect(collaboratorDetail.getByRole('textbox', { name: 'Unsent draft' })).toHaveValue('Draft before access changed')
+	await expect(collaboratorEdit).toHaveCount(0)
+	await expect(button(collaboratorDetail, 'Save description')).toHaveCount(0)
+	await collaborator.p.waitForTimeout(5200)
+	assert.equal(collaboratorWrites, 0)
+	assert.equal(await read(), '<p>Committed without a browser receipt</p>')
+	await collaborator.p.screenshot({ path: join(folder, 'draft-read-only-390.png') })
+	await collaborator.ctx.close()
+	await ctx.close()
+	console.log('PASS desktop actual board offline then 503 blocks autosave, verified access preserves draft, explicit save, response loss without replay after reconnect')
+	console.log('PASS mobile verified read-only downgrade preserves a copyable local draft with no writes')
 }
 
 async function catalogue(width) {
@@ -352,6 +479,7 @@ async function catalogue(width) {
 
 try {
 	if (selected === 'catalogue') await catalogue(390)
+	else if (selected === 'pause') await pause()
 	else for (const width of [1440, 390]) await { local, editor }[selected](width)
 	assert.deepEqual(forbidden, [])
 } finally {

@@ -51,7 +51,7 @@ def application(db, files, web, origin, provider_port=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('case', choices=('local', 'editor', 'catalogue'))
+    parser.add_argument('case', choices=('local', 'editor', 'catalogue', 'pause'))
     parser.add_argument('web', type=Path)
     parser.add_argument('output', type=Path)
     parser.add_argument('--engine', choices=('chromium', 'firefox', 'webkit'), default='chromium')

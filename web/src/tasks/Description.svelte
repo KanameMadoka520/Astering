@@ -23,6 +23,7 @@
 	const features = instance()
 	let remote = $derived(task.description ?? '')
 	let ready = $derived(board.props.detail?.id === task.id && writable && !board.mask)
+	let canEdit = $derived(ready && !board.props.paused)
 	let protectedText = $derived(
 		remote &&
 			/<img|<input|<label|<video|<audio|<iframe|<figure|<object|<svg|<details|<summary|<picture|<mention-user|data-checked|data-type|data-id|\bstyle\s*=/i.test(
@@ -75,10 +76,10 @@
 	})
 	$effect(() => {
 		if (!active || saving) return
-		if (!ready) {
+		if (!canEdit) {
 			clearTimeout(timer)
 			if (dirty) {
-				initial = body
+				if (!ready) initial = body
 				if (!issue) issue = 'review'
 			}
 			return
@@ -91,7 +92,7 @@
 	let position = $state.raw<ReturnType<typeof editPosition>>()
 	function doubleClick(node: HTMLElement) {
 		const edit = (event: MouseEvent) => {
-			if (active || !ready || pending || protectedText || recover !== null || (summary.total && grouped))
+			if (active || !canEdit || pending || protectedText || recover !== null || (summary.total && grouped))
 				return
 			const target = editPosition(event)
 			if (!target) return
@@ -103,7 +104,7 @@
 		return () => node.removeEventListener('dblclick', edit)
 	}
 	function open(draft?: string, review = false) {
-		if (!ready || pending || protectedText) return
+		if (!canEdit || pending || protectedText) return
 		position = undefined
 		base = remote
 		body = initial = draft ?? remote
@@ -185,7 +186,8 @@
 	}
 	function plan() {
 		clearTimeout(timer)
-		if (!composing && !issue && !confirm && body !== base) timer = setTimeout(() => void save(), 5000)
+		if (canEdit && !composing && !issue && !confirm && body !== base)
+			timer = setTimeout(() => void save(), 5000)
 	}
 	function change(value: string) {
 		if (!active) return
@@ -195,7 +197,7 @@
 		plan()
 	}
 	async function save(close = false) {
-		if (!active || saving || !ready || composing || !alive) return
+		if (!active || saving || !canEdit || composing || !alive) return
 		clearTimeout(timer)
 		if (issue === 'conflict' || remote !== base) {
 			issue = 'conflict'
@@ -248,7 +250,7 @@
 	}
 	async function resolve() {
 		if (
-			!ready ||
+			!canEdit ||
 			!window.confirm(
 				zh
 					? '按当前服务器版本重新核对并提交你的草稿？如有新变动，提交会停止。'
@@ -261,7 +263,7 @@
 		await save()
 	}
 	async function toggle(index: number, value: boolean) {
-		if (pending || active || !ready || protectedText || recover !== null) return
+		if (pending || active || !canEdit || protectedText || recover !== null) return
 		const next = toggleItem(remote, index, value)
 		if (next === undefined) return
 		open()
@@ -283,7 +285,7 @@
 	let rescue = $derived(
 		!board.mask && board.props.detail?.id === task.id && !ready ? (active && dirty ? body : recover) : null,
 	)
-	const canCheck = $derived(ready && !protectedText && !pending && recover === null)
+	const canCheck = $derived(canEdit && !protectedText && !pending && recover === null)
 	function expand(i: number) {
 		if (!userToggled)
 			unfolded = [
@@ -328,7 +330,7 @@
 							: 'Phases'}{/if}
 				</button>
 			{/if}
-			{#if !active && ready && !protectedText && recover === null}
+			{#if !active && canEdit && !protectedText && recover === null}
 				<button
 					class="ba-control"
 					data-edit-description
@@ -395,8 +397,8 @@
 							{initial}
 							{change}
 							label={zh ? '任务描述' : 'Task description'}
-							disabled={!ready}
-							allowUpload={ready && !board.props.paused && features?.data?.task_attachments_enabled !== false}
+							disabled={!canEdit}
+							allowUpload={canEdit && features?.data?.task_attachments_enabled !== false}
 						/>
 					</div>
 				{:catch}
@@ -423,7 +425,7 @@
 								? zh
 									? '放弃尚未保存的描述？'
 									: 'Discard unsaved description changes?'
-								: dirty && !issue && ready
+								: dirty && !issue && canEdit
 									? zh
 										? '停笔 5 秒后自动保存'
 										: 'Saves after 5 seconds'
@@ -446,13 +448,13 @@
 					</button>
 					{#if dirty}
 						{#if issue === 'conflict'}
-							<button class="ba-control ba-solid" disabled={pending || !ready} onclick={resolve}>
+							<button class="ba-control ba-solid" disabled={pending || !canEdit} onclick={resolve}>
 								<Check size={15} />{zh ? '核对后使用草稿' : 'Use reviewed draft'}
 							</button>
 						{:else}
 							<button
 								class="ba-control ba-solid"
-								disabled={pending || !ready || composing}
+								disabled={pending || !canEdit || composing}
 								onclick={() => save()}
 							>
 								<Save size={15} />{zh ? '保存描述' : 'Save description'}
