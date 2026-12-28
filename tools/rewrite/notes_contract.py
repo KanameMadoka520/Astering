@@ -372,6 +372,14 @@ def rollback(db, writer, reader):
     assert reader(seg, payload, 201)["segment"]["article_appended"]
     jid = fixture(db, path)
     before = rows(db)
+    # A delete may win all four races below. Always exercise the other order
+    # too: the reader just appended speech, but this writer still has v1.
+    writer(path + "?expected_revision=1", code=409, method="DELETE")
+    assert rows(db) == before
+    kept = reader(path)
+    assert kept["revision"] == 2 and kept["segment_count"] == 1
+    assert kept["content"].count(SPEECH) == 1
+    assert activity(reader, path + "/organization")["result"] == RESULT
     apply = path + f"/organization/{jid}/apply"
     with abort_commit(db, "UPDATE", TABLES[0]):
         writer(apply, dict(APPLY, expected_revision=2), 500)

@@ -53,3 +53,13 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/provider_http.py
 | --- | --- |
 | `server/target/gate92/astering` | `f135f7069cfd283438b7b7af07f4f63e961f1ea5c909a087ceb1889f22ae4984` |
 | `tools/rewrite/notes_contract.py` | `1f6a7b054bea4af21e6bf84c3e755c327368171781ca41f1042cc9baaa982fee` |
+
+## 2026-12-28 · 已写入转录的笔记与旧版本删除
+
+`witness126` 的 158 组脚本均结束成功，独立验收却在 SDK-135 缺少 Rust 409。原先四次转录与删除的竞争允许删除全部先完成，因而无法保证覆盖另一种顺序。保留四次竞争及原有状态断言，另用两个服务进程按下列顺序复验。
+
+1. 进程甲创建笔记，进程乙将录音转录追加到正文，版本从 1 变为 2。为同一笔记准备独立的整理结果。
+2. 进程甲携带版本 1 删除，必须收到 409。三张业务表保持原值，进程乙读回版本 2、唯一段落、正文中唯一一句转录和相同的整理结果。
+3. 强制删除事务的提交失败后再次检查原表，最后使用当前版本删除并核验关联清理。
+
+`notes127b` 在 `gate127` 上单组复测通过，退出码 0。记录 `observe-notes127b/notes_contract.json` 中 Rust 删除覆盖 204、401、404、409、422、500。脚本新摘要为 `3364153b8a61bbcc3eb0e61f6a1a3cac4dc33f45f76fe185ee7cd8c019946fa5`。保留旧失败结果，后续全组另行验收。
