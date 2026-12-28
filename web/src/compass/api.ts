@@ -94,6 +94,7 @@ export function entries(session: Session, space: number, book: Book = empty) {
 	const query = filters(book)
 	return {
 		...short,
+		networkMode: 'online' as const,
 		queryKey: [...shelf(space), 'entries', query],
 		queryFn: async ({ signal }: Signal) => {
 			const { data } = await sdk.compassEntriesList({

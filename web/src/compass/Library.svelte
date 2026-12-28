@@ -40,7 +40,14 @@
 	import { zoneFor } from '../history/dates'
 	import Poster from './Poster.svelte'
 	import Plates from './Plates.svelte'
-	import { identity, compassStorageKey, readCompassStorage, writeCompassStorage } from './storage'
+	import {
+		identity,
+		compassStorageKey,
+		readCompassStorage,
+		writeCompassStorage,
+		localCompassKey,
+	} from './storage'
+	import { compassDraftKey, loadCompassDraft } from './drafts'
 	import Issue from '../shell/Issue.svelte'
 	import Modal from '../drive/Modal.svelte'
 	import Article from './Article.svelte'
@@ -57,6 +64,11 @@
 	const sid = untrack(() => space.id)
 	const stamp = $props.id()
 	const displayKey = untrack(() => compassStorageKey('shelf', identity(session), sid))
+	const draftKey = untrack(() => compassDraftKey(identity(session), sid, 0))
+	function readDraft() {
+		return !!loadCompassDraft(localCompassKey(session, draftKey), sid, 0)
+	}
+	let localDraft = $state(untrack(readDraft))
 	let gallery = $state(readCompassStorage(displayKey) !== 'lines')
 	function layout(value: boolean) {
 		gallery = value
@@ -67,6 +79,7 @@
 	let uri = $derived(nav.url.pathname + nav.url.search + nav.url.hash)
 	let book = $derived(parse(nav.url.searchParams))
 	let search = $state(untrack(() => book.q))
+	let composing = $state(false)
 	let view = $state<HTMLElement>(),
 		rail = $state<HTMLElement>()
 	let modal = $state(false),
@@ -78,19 +91,40 @@
 	const listing = createQuery(() => entries(session, sid, book))
 	const topics = createQuery(() => ({ ...catalog(session, sid), enabled: modal }))
 	let blocked = $derived(denied(listing.error) || denied(topics.error))
-	let rows = $derived(!blocked ? (listing.data?.rows ?? []) : [])
-	let total = $derived(listing.data?.total || 0)
+	let previousResults = $state.raw<{
+		book: Book
+		data: Awaited<ReturnType<ReturnType<typeof entries>['queryFn']>>
+	}>()
+	let fallback = $derived(
+		!blocked && !listing.data && previousResults?.book.state === book.state ? previousResults : undefined,
+	)
+	let rows = $derived(!blocked ? (listing.data?.rows ?? fallback?.data.rows ?? []) : [])
+	let total = $derived(listing.data?.total)
 	let pages = $derived(listing.data?.pages || 1)
 	let narrowed = $derived(
 		!!(book.q || book.category || book.tag || book.kind || book.pinned || book.state !== 'active'),
 	)
-	let face = $derived(
-		!narrowed && book.page === 1 ? rows.find((row) => row.pinned && (row.quote || row.subtitle)) : undefined,
+	let guides = $derived(
+		!narrowed && book.page === 1 && !atlas ? (listing.data?.rows ?? []).filter((row) => row.pinned) : [],
 	)
+	let guideCount = $derived(Math.max(space.pinned_count ?? 0, guides.length))
 	let prefetch: ReturnType<typeof setTimeout> | undefined
 	let load = $state(false)
 	let input = $state('')
 	let reading = $derived(book.kind ? kindName(book.kind, zh) : bins[book.state][zh ? 0 : 1])
+	const chips = $derived([
+		{ key: 'q', value: book.q, name: zh ? '搜索' : 'Search' },
+		{ key: 'category', value: book.category, name: zh ? '分类' : 'Category' },
+		{ key: 'tag', value: book.tag && '#' + book.tag, name: zh ? '标签' : 'Tag' },
+		{ key: 'pinned', value: book.pinned ? (zh ? '仅显示置顶' : 'Pinned only') : '', name: '' },
+	] as const)
+	$effect(() => {
+		if (blocked) previousResults = undefined
+		else if (listing.data) previousResults = { book, data: listing.data }
+	})
+	$effect(() => {
+		if (listing.data && !listing.isError && book.page > pages) untrack(() => move({ page: pages }, true))
+	})
 	$effect(() => {
 		const current = uri
 		const filter = book.q
@@ -121,7 +155,7 @@
 	})
 	$effect(() => {
 		const field = search.trim()
-		if (field === book.q) return
+		if (composing || field === book.q) return
 		const timer = setTimeout(() => move({ q: field }, true), 285)
 		return () => clearTimeout(timer)
 	})
@@ -140,6 +174,17 @@
 		stash(lens)
 		nav.go(entryURL(n))
 	}
+	function searchKey(event: KeyboardEvent) {
+		if (event.isComposing || composing) return
+		if (event.key === 'Enter') {
+			event.preventDefault()
+			move({ q: search.trim() }, true)
+		} else if (event.key === 'Escape' && search) {
+			event.preventDefault()
+			search = ''
+			move({ q: '' }, true)
+		}
+	}
 	function warm(kind: Book['kind']) {
 		clearTimeout(prefetch)
 		const connection = (
@@ -157,6 +202,12 @@
 		modal = true
 	}
 </script>
+
+<svelte:window
+	onstorage={(event) => {
+		if (event.key === null || event.key.startsWith('tcymc-compass-draft:v1:')) localDraft = readDraft()
+	}}
+/>
 
 <div class="cs-page" bind:this={view}>
 	<div class={['cs-inner', { atlas }]}>
@@ -189,7 +240,7 @@
 						{lang}
 						{space}
 						total={listing.data?.total}
-						{rows}
+						rows={listing.data?.rows ?? []}
 						scope={uri}
 						{resume}
 						unavailable={listing.isError && !listing.data}
@@ -207,12 +258,60 @@
 					<div><Article {lang} {session} space={sid} article={guide} /></div>
 				</details>
 			{/if}
-			{#if face && !atlas}
-				<button class="feature" onclick={() => face && open(face.id)}>
-					<span class="digits"><Pin size={14} />{zh ? '指引' : 'Guide'} · {pad(face.id)}</span>
-					<span class="excerpt">{face.quote || face.subtitle}</span>
-					<strong>{face.title}<ChevronRight size={15} /></strong>
-				</button>
+			{#if localDraft && access.write}
+				<div class="line draft-note">
+					<p>{zh ? '此设备上有一篇尚未保存的新条目。' : 'An unsaved new entry is waiting on this device.'}</p>
+					<button class="action frame" onclick={() => nav.go(newURL(sid))}>
+						{zh ? '继续写作' : 'Continue writing'}
+					</button>
+				</div>
+			{/if}
+			{#if guides.length}
+				<section class="guides" aria-label={zh ? '指引' : 'Guiding lights'}>
+					<div class="line">
+						<h2>{zh ? '指引' : 'Guiding lights'}</h2>
+						{#if guideCount > 6}<a
+								class="action frame"
+								href={library(sid, { ...book, pinned: true }, true)}
+								onclick={(event) => {
+									if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.button !== 0)
+										return
+									event.preventDefault()
+									move({ pinned: true })
+								}}
+							>
+								{zh ? `查看全部 ${guideCount} 条指引` : `See all ${guideCount} guiding lights`}
+							</a>{/if}
+					</div>
+					<ul>
+						{#each guides.slice(0, 6) as light (light.id)}
+							<li>
+								<a
+									class="feature"
+									href={entryURL(light.id)}
+									onclick={(event) => {
+										if (
+											event.metaKey ||
+											event.ctrlKey ||
+											event.altKey ||
+											event.shiftKey ||
+											event.button !== 0
+										)
+											return
+										event.preventDefault()
+										open(light.id)
+									}}
+								>
+									<span class="digits"><Pin size={14} />{kindName(light.kind, zh)}</span>
+									{#if light.quote || light.subtitle || light.excerpt}<span class="excerpt">
+											{light.quote || light.subtitle || light.excerpt}
+										</span>{/if}
+									<strong dir="auto">{light.title}<ChevronRight size={15} /></strong>
+								</a>
+							</li>
+						{/each}
+					</ul>
+				</section>
 			{/if}
 			<div class="rail" id="compass-library" bind:this={rail}>
 				<div class="kind">
@@ -237,6 +336,9 @@
 							aria-label={zh ? '搜索星图' : 'Search writings'}
 							placeholder={zh ? '搜索文字和标题' : 'Title or content'}
 							bind:value={search}
+							onkeydown={searchKey}
+							oncompositionstart={() => (composing = true)}
+							oncompositionend={() => (composing = false)}
 						/>
 					</label>
 					<button class="action frame" onclick={options}>
@@ -252,11 +354,8 @@
 				</div>
 			</div>
 			<div class="results">
-				<h2>{reading} <span class="digits">{listing.isPending ? '…' : total}</span></h2>
+				<h2>{reading} <span class="digits">{total ?? '…'}</span></h2>
 				{#if book.state !== 'active' && book.kind}<span>{bins[book.state][zh ? 0 : 1]}</span>{/if}
-				{#if book.pinned}<Pin size={14} />{/if}
-				{#if book.category}<small>{book.category}</small>{/if}
-				{#if book.tag}<small>#{book.tag}</small>{/if}
 				{#if narrowed}<button class="action" onclick={() => move(empty)}>
 						<X size={15} />{zh ? '清除' : 'Reset'}
 					</button>{/if}
@@ -281,72 +380,119 @@
 						<List size={17} />
 					</button>
 				</div>
-				{#if listing.isFetching}<small role="status">{zh ? '正在读取书库…' : 'Loading…'}</small>{/if}
 				{#if access.write && book.kind}<button class="action" onclick={() => nav.go(newURL(sid, book.kind))}>
 						<Plus size={14} />{zh ? '写' : 'Write '}{reading}
 					</button>{/if}
 			</div>
+			{#if chips.some((chip) => chip.value)}
+				<ul class="active-filters" aria-label={zh ? '已应用的筛选' : 'Active filters'}>
+					{#each chips as { key, name, value } (key)}
+						{#if value}<li>
+								<button
+									class="action frame"
+									aria-label={(zh ? '移除筛选：' : 'Remove filter: ') +
+										(name ? name + (zh ? '：' : ': ') : '') +
+										value}
+									onclick={() => move({ [key]: empty[key] })}
+								>
+									{name ? name + (zh ? '：' : ': ') : ''}{value}<X size={14} />
+								</button>
+							</li>{/if}
+					{/each}
+				</ul>
+			{/if}
+			{#if listing.fetchStatus === 'paused'}
+				<p class="library-status" role="status">
+					{fallback || listing.data
+						? zh
+							? '当前离线，正在显示上次读取的结果。'
+							: 'Offline. Showing previously loaded results.'
+						: zh
+							? '当前离线，连接后将读取书库。'
+							: 'Offline. The library will load when you reconnect.'}
+				</p>
+			{:else if listing.isFetching && !listing.data}
+				<p class="library-status" role="status">
+					{fallback
+						? zh
+							? '正在加载筛选结果，暂时显示上次读取的条目。'
+							: 'Loading the selected category. Showing previous results.'
+						: zh
+							? '正在读取书库…'
+							: 'Loading the library…'}
+				</p>
+			{:else if listing.isError && (listing.data || fallback)}
+				<p class="library-status" role="status">
+					{zh
+						? '更新失败，正在显示上次读取的结果。'
+						: 'Could not refresh. Showing previously loaded results.'}
+				</p>
+			{/if}
 			{#if listing.isError}<Issue {lang} error={listing.error} retry={() => listing.refetch()} />{/if}
-			{#if listing.isPending}
-				<div class="stage"><div class="tape"></div></div>
-			{:else if rows.length}
-				{#if gallery}<Plates {stamp} />{/if}
-				<div class={['archive', { gallery }]}>
-					{#each rows as row, i (row.id)}
-						<button
-							class="item"
-							data-entry={row.id}
-							data-theme={row.theme === 'inherit' ? undefined : row.theme}
-							onclick={() => open(row.id)}
-						>
-							{#if gallery}
-								<span class="plate" data-print={row.kind} aria-hidden="true">
-									<svg viewBox="0 0 300 100" preserveAspectRatio="xMidYMid slice">
-										<use href={'#' + stamp + '-' + row.kind} />
-									</svg>
-								</span>
-							{/if}
-							<span class="key">
-								<b class="digits">{pad((book.page - 1) * 24 + i + 1)}</b><span>{kindName(row.kind, zh)}</span>
-								{#if row.pinned}<Pin size={15} />{:else if row.state === 'archived'}<Archive
-										size={15}
-									/>{:else if row.state === 'trashed'}<Trash2 size={15} />{/if}
-							</span>
-							<span class="body">
-								<strong dir="auto">{row.title}</strong>
-								{#if row.subtitle || row.quote || row.excerpt}<span class="sub">
-										{row.subtitle || row.quote || row.excerpt}
-									</span>{/if}
-								{#if row.category || row.tags.length}
-									<span class="labels">
-										{#if row.category}<em>{row.category}</em>{/if}
-										{#each row.tags.slice(0, 5) as tag}<span>#{tag}</span>{/each}
-										{#if row.tags.length > 5}<span>+{row.tags.length - 5}</span>{/if}
+			<div id="compass-results" aria-busy={listing.isFetching}>
+				{#if listing.isPending && !fallback && listing.fetchStatus !== 'paused'}
+					<div class="stage"><div class="tape"></div></div>
+				{:else if rows.length}
+					{#if gallery}<Plates {stamp} />{/if}
+					<div class={['archive', { gallery }]}>
+						{#each rows as row, i (row.id)}
+							<button
+								class="item"
+								data-entry={row.id}
+								data-theme={row.theme === 'inherit' ? undefined : row.theme}
+								onclick={() => open(row.id)}
+							>
+								{#if gallery}
+									<span class="plate" data-print={row.kind} aria-hidden="true">
+										<svg viewBox="0 0 300 100" preserveAspectRatio="xMidYMid slice">
+											<use href={'#' + stamp + '-' + row.kind} />
+										</svg>
 									</span>
 								{/if}
-							</span>
-							<span class="meta">
-								<time>{dateTime(row.updated, zone, lang)}</time>
-								<small class="digits">
-									{#if row.image_count}<Images size={13} />{row.image_count}{/if} REV {row.revision}
-								</small>
-							</span>
-							<ChevronRight size={16} />
-						</button>
-					{/each}
-				</div>
-			{:else if !listing.isError && !narrowed && access.write}
-				<div class="starting">
-					{#each COMPASS_KINDS as k}
-						<button onclick={() => nav.go(newURL(sid, k))}>
-							<small>{kindName(k, zh)}</small><strong>{kinds[k][zh ? 2 : 3]}</strong><Plus size={18} />
-						</button>
-					{/each}
-				</div>
-			{:else if !listing.isError}<p class="calm">
-					{zh ? '这里还没有符合条件的条目。' : 'No entries match this view.'}
-				</p>{/if}
-			{#if pages > 1 || book.page > 1}
+								<span class="key">
+									<b class="digits">{pad(((fallback?.book.page ?? book.page) - 1) * 24 + i + 1)}</b><span>
+										{kindName(row.kind, zh)}
+									</span>
+									{#if row.pinned}<Pin size={15} />{:else if row.state === 'archived'}<Archive
+											size={15}
+										/>{:else if row.state === 'trashed'}<Trash2 size={15} />{/if}
+								</span>
+								<span class="body">
+									<strong dir="auto">{row.title}</strong>
+									{#if row.subtitle || row.quote || row.excerpt}<span class="sub">
+											{row.subtitle || row.quote || row.excerpt}
+										</span>{/if}
+									{#if row.category || row.tags.length}
+										<span class="labels">
+											{#if row.category}<em>{row.category}</em>{/if}
+											{#each row.tags.slice(0, 5) as tag}<span>#{tag}</span>{/each}
+											{#if row.tags.length > 5}<span>+{row.tags.length - 5}</span>{/if}
+										</span>
+									{/if}
+								</span>
+								<span class="meta">
+									<time>{dateTime(row.updated, zone, lang)}</time>
+									<small class="digits">
+										{#if row.image_count}<Images size={13} />{row.image_count}{/if} REV {row.revision}
+									</small>
+								</span>
+								<ChevronRight size={16} />
+							</button>
+						{/each}
+					</div>
+				{:else if listing.data && !listing.isError && !narrowed && access.write}
+					<div class="starting">
+						{#each COMPASS_KINDS as k}
+							<button onclick={() => nav.go(newURL(sid, k))}>
+								<small>{kindName(k, zh)}</small><strong>{kinds[k][zh ? 2 : 3]}</strong><Plus size={18} />
+							</button>
+						{/each}
+					</div>
+				{:else if listing.data && !listing.isError}<p class="calm">
+						{zh ? '这里还没有符合条件的条目。' : 'No entries match this view.'}
+					</p>{/if}
+			</div>
+			{#if listing.data && (pages > 1 || book.page > 1)}
 				<div class="line pager">
 					<button
 						class="icon-key"
@@ -427,6 +573,54 @@
 {/if}
 
 <style>
+	.guides h2 {
+		margin: 0;
+		font: 720 1rem/1.35 var(--font);
+	}
+	.guides > .line {
+		justify-content: space-between;
+		margin-bottom: 8px;
+	}
+	.guides ul {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+		gap: 8px;
+		list-style: none;
+		margin: 0;
+		padding: 0;
+	}
+	.guides li {
+		min-width: 0;
+	}
+	.draft-note {
+		justify-content: space-between;
+		padding: 8px 12px;
+		border-inline-start: 2px solid var(--cs-accent);
+		background: var(--surface);
+	}
+	.draft-note p {
+		margin: 0;
+	}
+	.active-filters {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+		list-style: none;
+		padding: 0;
+		margin: 0 0 12px;
+	}
+	.active-filters li {
+		min-width: 0;
+		max-width: 100%;
+	}
+	.active-filters button {
+		max-width: 100%;
+		text-align: left;
+	}
+	.library-status {
+		margin: 0 0 9px;
+		color: var(--muted);
+	}
 	.cs-inner.atlas {
 		padding-top: clamp(8px, 1.1cqw, 20px);
 	}
@@ -454,6 +648,9 @@
 	.feature {
 		display: grid;
 		width: 100%;
+		height: 100%;
+		text-decoration: none;
+		color: inherit;
 		text-align: left;
 		align-items: center;
 		gap: 14px;

@@ -41,9 +41,9 @@ export function lastCompassSpaceKey(namespace: string): string {
 	return compassStorageKey('last-space', namespace)
 }
 
-export function readLastCompassSpace(namespace: string): number {
-	if (namespace === '') return 0
-	const value = Number(readCompassStorage(lastCompassSpaceKey(namespace)))
+export function readLastCompassSpace(session: Session): number {
+	const key = localCompassKey(session, lastCompassSpaceKey(identity(session)))
+	const value = Number(readCompassStorage(key))
 	return Number.isInteger(value) && value > 0 ? value : 0
 }
 
@@ -103,7 +103,7 @@ export function draftLease(session: Session) {
 	const recorded = current()
 	return () => !session.signal.aborted && current() === recorded
 }
-export function localDraftKey(session: Session, key: string) {
+export function localCompassKey(session: Session, key: string) {
 	const other = key.replace(identity(session), namespaces(session.user.id!)[1]!)
 	return readCompassStorage(key) === null && readCompassStorage(other) !== null ? other : key
 }

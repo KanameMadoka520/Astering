@@ -3,6 +3,14 @@ import { execFileSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chromium, firefox, webkit, expect as baseExpect } from '@playwright/test'
+import {
+	draftJourney,
+	identityJourney,
+	libraryJourney,
+	readerJourney,
+	recoveryJourney,
+	settingsJourney,
+} from './compass-flow-reading.mjs'
 
 const {
 	LAB_ORIGIN: origin,
@@ -246,8 +254,12 @@ async function contrast(owner) {
 				.getByRole('link', { name: 'Return to the harbor' })
 				.click()
 		} else {
-			await button(page, 'Contents').click()
-			await button(page.getByRole('dialog'), 'Return to the harbor').click()
+			const rail = page.getByRole('navigation', { name: 'Contents' })
+			if (await rail.isVisible()) await button(rail, 'Return to the harbor').click()
+			else {
+				await button(page, 'Contents').click()
+				await button(page.getByRole('dialog'), 'Return to the harbor').click()
+			}
 		}
 		await expect(page.getByRole('heading', { name: 'Return to the harbor' })).toBeFocused()
 		await expect(page).toHaveURL(before)
@@ -664,7 +676,19 @@ async function media(owner) {
 
 try {
 	const owner = await actor('mapper')
-	const check = { contrast, editing, media, permissions }[suite]
+	const journey = { legacy, expect, button, entry, shot, visit, decoded, actor, password }
+	const check = {
+		contrast,
+		editing,
+		media,
+		permissions,
+		library: (person) => libraryJourney(person, journey),
+		reader: (person) => readerJourney(person, journey),
+		drafts: (person) => draftJourney(person, journey),
+		recovery: (person) => recoveryJourney(person, journey),
+		settings: (person) => settingsJourney(person, journey),
+		identity: (person) => identityJourney(person, journey),
+	}[suite]
 	assert.ok(check)
 	try {
 		await check(owner)

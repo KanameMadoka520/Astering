@@ -69,7 +69,7 @@
 	$effect(() => {
 		if (!home || index.isFetching || index.isError || creating || !listing.length) return
 		const to =
-			listing.find((s) => s.id === readLastCompassSpace(owner)) ??
+			listing.find((s) => s.id === readLastCompassSpace(session)) ??
 			listing.find((s) => !s.team_id) ??
 			listing[0]
 		nav.go(library(to.id), true)

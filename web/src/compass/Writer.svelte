@@ -6,6 +6,8 @@
 		kindName,
 		themes,
 		entryURL,
+		library,
+		envelope,
 		problem,
 		fields,
 		writing,
@@ -30,7 +32,7 @@
 		emptyCompassDraftFields,
 		type CompassDraftFields,
 	} from './drafts'
-	import { draftLease, identity, localDraftKey, readCompassStorage } from './storage'
+	import { draftLease, identity, localCompassKey, readCompassStorage } from './storage'
 	import { compassImageIds } from './images'
 	import { size } from '../drive/model'
 	import { entryQuery, saveEntry } from './api'
@@ -45,7 +47,7 @@
 	const original = untrack(() => item)
 	const id = original?.id ?? 0
 	const kind = untrack(() => nav.url.searchParams.get('kind'))
-	const key = untrack(() => localDraftKey(session, compassDraftKey(identity(session), sid, id)))
+	const key = untrack(() => localCompassKey(session, compassDraftKey(identity(session), sid, id)))
 	const current = untrack(() => draftLease(session))
 	let last = readCompassStorage(key)
 	const owned = () => current() && readCompassStorage(key) === last
@@ -65,6 +67,9 @@
 		confirming = $state(false),
 		orphan = $state(false),
 		showMeta = $state(false)
+	let leaveFor = $state('')
+	let leaveChoice = $state<HTMLButtonElement>()
+	let titleInput = $state<HTMLInputElement>()
 	let tag = $state(''),
 		error = $state(''),
 		notice = $state(''),
@@ -168,7 +173,7 @@
 			last = null
 		}
 	}
-	function reset() {
+	async function reset() {
 		if (!remote && !confirming) return
 		dispose()
 		base = remote
@@ -180,14 +185,66 @@
 		notice = ''
 		confirming = false
 		stored = 'clean'
+		await tick()
+		titleInput?.focus()
 	}
-	function keep() {
+	async function keep() {
 		if (!remote) return
 		base = remote
 		version = remote.revision
 		form.pinned = remote.pinned
 		error = ''
 		notice = zh ? '请检查草稿，确认后再保存。' : 'Review this draft before saving.'
+		await tick()
+		titleInput?.focus()
+	}
+	async function restoreFromTrash() {
+		if (busy || blocked || remote?.state !== 'trashed') return
+		const source = remote
+		const retainDraft = dirty
+		busy = true
+		error = ''
+		try {
+			const next = await saveEntry(
+				session,
+				sid,
+				envelope(source, { state: 'active' }),
+				life.signal,
+				source.id,
+			)
+			if (life.signal.aborted) return
+			base = next
+			if (!retainDraft) {
+				version = next.revision
+				form = writing(next)
+			}
+		} catch (e) {
+			if (life.signal.aborted) return
+			error = problem(e, zh)
+			if ((e as { status?: number })?.status === 409)
+				void session.cache.invalidateQueries({ queryKey: entryQuery(session, source.id).queryKey })
+		} finally {
+			busy = false
+		}
+		await tick()
+		titleInput?.focus()
+	}
+	async function considerLeaving(target: string) {
+		if (working || busy || life.signal.aborted || session.signal.aborted) return
+		if (!dirty) return nav.go(target)
+		leaveFor = target
+		await tick()
+		leaveChoice?.focus()
+	}
+	function leave(discard: boolean) {
+		const target = leaveFor
+		if (!target || working || busy || life.signal.aborted || session.signal.aborted) return
+		if (discard) dispose()
+		else if (!store()) return
+		leaveFor = ''
+		bypass = true
+		nav.go(target)
+		bypass = false
 	}
 	async function write(copy = false) {
 		if (!ready || !addTag() || !dirty) return
@@ -283,6 +340,20 @@
 <div class="cs-page">
 	<div class="cs-inner">
 		{#if blocked}<p class="issue">{zh ? '没有写作权限。' : 'You cannot edit this writing.'}</p>
+		{:else if remote?.state === 'trashed'}
+			<section class="cs-paper">
+				<h1 class="cs-title">{zh ? '条目已移入回收站' : 'This entry is in the trash'}</h1>
+				<p>{zh ? '恢复条目后即可编辑。' : 'Restore this entry before editing.'}</p>
+				<div class="line">
+					<button class="action frame" disabled={busy} onclick={() => considerLeaving(entryURL(id))}>
+						{zh ? '阅读条目' : 'Read entry'}
+					</button>
+					<button class="action solid" disabled={busy} onclick={restoreFromTrash}>
+						{busy ? (zh ? '正在恢复…' : 'Restoring…') : zh ? '恢复' : 'Restore'}
+					</button>
+				</div>
+				{#if error}<p class="issue" role="alert">{error}</p>{/if}
+			</section>
 		{:else if stale && remote && !busy}
 			<section class="cs-paper">
 				<h2 class="cs-title">{zh ? '发现更新，已暂停编辑' : 'New revision found'}</h2>
@@ -315,7 +386,7 @@
 					{/each}
 				</div>
 				<div class="line">
-					<button class="action frame" onclick={reset}>
+					<button class="action frame" onclick={() => (confirming = true)}>
 						{zh ? '放弃草稿，使用新版本' : 'Discard draft and use saved'}
 					</button>
 					<button class="action solid" onclick={keep}>
@@ -323,23 +394,20 @@
 					</button>
 				</div>
 			</section>
-		{:else if item?.state === 'trashed'}
-			<p>{zh ? '回收站中只读，请先从阅读页恢复。' : 'Restore this entry before editing.'}</p>
-			<button class="action solid" onclick={() => nav.go(entryURL(id))}>
-				{zh ? '阅读条目' : 'Read entry'}
-			</button>
 		{:else}
 			<div class="line controls">
 				<small role="status">{busy ? (zh ? '保存中…' : 'Saving…') : labels[stored]}</small>
 				<div class="grow"></div>
-				{#if id}<button
-						class="action read"
-						disabled={working || busy}
-						aria-label={zh ? '阅读条目' : 'Read entry'}
-						onclick={() => nav.go(entryURL(id))}
-					>
-						<BookOpen size={16} /><span>{zh ? '阅读条目' : 'Read entry'}</span>
-					</button>{/if}
+				<button
+					class="action read"
+					disabled={working || busy}
+					aria-label={id ? (zh ? '阅读条目' : 'Read entry') : zh ? '返回书库' : 'Back to library'}
+					onclick={() => considerLeaving(id ? entryURL(id) : library(sid))}
+				>
+					<BookOpen size={16} /><span>
+						{id ? (zh ? '阅读条目' : 'Read entry') : zh ? '返回书库' : 'Back to library'}
+					</span>
+				</button>
 				{#if dirty || stored === 'restored'}<button
 						class="icon-key"
 						disabled={busy || working}
@@ -395,6 +463,7 @@
 							placeholder={zh ? '写下标题' : 'Title'}
 							disabled={busy}
 							bind:value={form.title}
+							bind:this={titleInput}
 						/>
 						<input
 							class="subtitle"
@@ -473,6 +542,34 @@
 		{/if}
 	</div>
 </div>
+{#if leaveFor}
+	<Modal
+		{lang}
+		kicker="COMPASS"
+		title={zh ? '离开写作台？' : 'Leave without saving?'}
+		close={() => (leaveFor = '')}
+	>
+		<p>
+			{zh ? '尚未提交的文字可以保存在此浏览器中。' : 'You can keep unsaved text as a draft on this device.'}
+		</p>
+		{#if stored === 'memory'}<p class="issue" role="alert">
+				{zh
+					? '无法保留此草稿，请继续编辑，或确认放弃草稿。'
+					: 'The draft could not be kept. Continue editing or confirm that you want to discard it.'}
+			</p>{/if}
+		{#snippet footer()}<div class="line leave-actions">
+				<button class="action danger" onclick={() => leave(true)}>
+					{zh ? '放弃草稿并离开' : 'Discard changes and leave'}
+				</button>
+				<button class="action frame" onclick={() => leave(false)}>
+					{zh ? '保留草稿并离开' : 'Leave and keep the draft'}
+				</button>
+				<button class="action solid" bind:this={leaveChoice} onclick={() => (leaveFor = '')}>
+					{zh ? '继续编辑' : 'Keep editing'}
+				</button>
+			</div>{/snippet}
+	</Modal>
+{/if}
 {#if confirming}
 	<Modal
 		{lang}
@@ -492,6 +589,9 @@
 {/if}
 
 <style>
+	.leave-actions {
+		justify-content: flex-end;
+	}
 	.layout,
 	.compare {
 		display: grid;

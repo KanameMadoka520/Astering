@@ -5,7 +5,18 @@
 	import { createQuery } from '@tanstack/svelte-query'
 	import { onMount, onDestroy, untrack } from 'svelte'
 	import { ImagePlus, FolderOpen, Save, X } from '@lucide/svelte'
-	import { can, id, library, problem, spaceForm, themes, type Context, type Space, type Entry } from './model'
+	import {
+		can,
+		denied,
+		id,
+		library,
+		problem,
+		spaceForm,
+		themes,
+		type Context,
+		type Space,
+		type Entry,
+	} from './model'
 	import { teams, saveBook } from './api'
 	import { attachPhoto } from './media'
 	import {
@@ -21,7 +32,10 @@
 	let zh = $derived(lang === 'zh-CN')
 	const initial = untrack(() => space)
 	const focusHint = $props.id()
-	const starting = spaceForm(initial)
+	const starting = untrack(() => ({
+		...spaceForm(initial),
+		title: initial?.title ?? (zh ? '星图' : 'Compass'),
+	}))
 	let original = $state.raw(starting)
 	let fields = $state({ ...starting }),
 		changed = $derived(JSON.stringify(fields) !== JSON.stringify(original))
@@ -33,14 +47,25 @@
 		files = $state<File[]>([]),
 		rejected = $state(false)
 	let focus = $state<HTMLImageElement>()
+	let titleInput = $state<HTMLInputElement>(),
+		mottoInput = $state<HTMLTextAreaElement>(),
+		teamInput = $state<HTMLSelectElement>()
+	let prefatory = $state<HTMLElement>()
+	let attempted = $state(false),
+		lostWrite = $state(false)
 	let shared = $derived(initial ? !!original.team_id : team)
-	let allow = $derived(!initial || can(space?.max_permission ?? 0).manage)
-	let valid = $derived(
-		!!fields.title.trim() &&
-			runeLength(fields.title.trim()) <= COMPASS_LIMITS.spaceTitle &&
-			runeLength(fields.motto) <= COMPASS_LIMITS.motto &&
-			utf8Bytes(fields.introduction) <= COMPASS_LIMITS.introductionBytes &&
-			(!shared || fields.team_id > 0),
+	let allow = $derived((!initial || can(space?.max_permission ?? 0).manage) && !lostWrite)
+	const heldForm = untrack(() => !initial || can(initial.max_permission).manage)
+	let invalid = $derived(
+		!fields.title.trim() || runeLength(fields.title.trim()) > COMPASS_LIMITS.spaceTitle
+			? 'title'
+			: runeLength(fields.motto) > COMPASS_LIMITS.motto
+				? 'motto'
+				: utf8Bytes(fields.introduction) > COMPASS_LIMITS.introductionBytes
+					? 'preface'
+					: shared && !fields.team_id
+						? 'team'
+						: '',
 	)
 	const groups = createQuery(() => ({ ...teams(session), enabled: !initial && team }))
 	const life = new AbortController()
@@ -49,6 +74,11 @@
 	let stale = $derived(!!space && base !== undefined && space.revision > base)
 	let badFocus = $state(false)
 	let key = $state(0)
+	$effect(() => {
+		if (allow) return
+		picker = false
+		files = []
+	})
 	onMount(() =>
 		nav.guard(
 			(leaving) =>
@@ -100,7 +130,15 @@
 		e.preventDefault()
 	}
 	async function save() {
-		if (!valid || !allow || busy || stale || badFocus || (initial && !changed)) return
+		if (!allow || busy || stale || badFocus || (initial && !changed)) return
+		attempted = true
+		if (invalid) {
+			const invalidField = { title: titleInput, motto: mottoInput, team: teamInput, preface: prefatory }[
+				invalid
+			]
+			invalidField?.focus()
+			return
+		}
 		busy = true
 		error = ''
 		saved = false
@@ -122,8 +160,25 @@
 			base = next.revision
 			saved = true
 		} catch (e) {
+			if (life.signal.aborted) return
 			error = problem(e, zh)
-			if (initial && (e as { status: number })?.status === 409)
+			if (denied(e)) {
+				picker = false
+				files = []
+				if (initial) {
+					lostWrite = true
+					error = zh
+						? '已失去设置权限。未保存的修改仍在此页。'
+						: 'You can no longer change these settings. Unsaved changes are kept here.'
+				} else if (shared) {
+					fields.team_id = 0
+					error = zh
+						? '你已无法为该团队创建空间。请另选团队。'
+						: 'You can no longer create a space for that team. Choose another team.'
+					void groups.refetch()
+				}
+			}
+			if (initial && (denied(e) || (e as { status: number })?.status === 409))
 				void session.cache.invalidateQueries({ queryKey: ['compass', 'space', initial.id] })
 		} finally {
 			busy = false
@@ -145,24 +200,30 @@
 <div class="cs-page">
 	<div class="cs-inner editor-page">
 		<h1 class="cs-title">{initial ? (zh ? '空间设置' : 'Space settings') : zh ? '新建空间' : 'New space'}</h1>
-		{#if allow}
+		{#if heldForm}
 			<div class="layout">
-				<fieldset class="cs-paper" disabled={busy}>
+				<fieldset class="cs-paper" disabled={busy || !allow}>
 					<label class="cs-label">
 						{zh ? '空间名称' : 'Space name'}<input
 							bind:value={fields.title}
+							bind:this={titleInput}
+							aria-invalid={attempted && invalid === 'title' ? 'true' : undefined}
 							placeholder={zh ? '例如，远行手记' : 'Field journal'}
 						/>
 					</label>
 					<label class="cs-label">
-						{zh ? '座右铭' : 'Motto'}<textarea rows="3" bind:value={fields.motto}></textarea>
+						{zh ? '座右铭' : 'Motto'}<textarea
+							rows="3"
+							bind:value={fields.motto}
+							bind:this={mottoInput}
+							aria-invalid={attempted && invalid === 'motto' ? 'true' : undefined}></textarea>
 					</label>
 					<label class="cs-label">
 						{zh ? '视觉主题' : 'Theme'}<select bind:value={fields.theme}>
 							{#each COMPASS_THEMES as t}<option value={t}>{themes[t][zh ? 0 : 1]}</option>{/each}
 						</select>
 					</label>
-					<div>{zh ? '序言' : 'Preface'}</div>
+					<div tabindex="-1" bind:this={prefatory}>{zh ? '序言' : 'Preface'}</div>
 					{#key key}
 						<Deferred
 							{lang}
@@ -173,7 +234,7 @@
 									{lang}
 									initial={fields.introduction}
 									label={zh ? '序言' : 'Preface'}
-									disabled={busy}
+									disabled={busy || !allow}
 									change={(html) => (fields.introduction = html)}
 								/>{/snippet}
 						</Deferred>
@@ -185,7 +246,12 @@
 						{#if team}
 							<label class="cs-label">
 								{zh ? '选择你管理的团队' : 'Choose a team you manage'}
-								<select bind:value={fields.team_id} disabled={groups.isPending}>
+								<select
+									bind:value={fields.team_id}
+									bind:this={teamInput}
+									disabled={groups.isPending}
+									aria-invalid={attempted && invalid === 'team' ? 'true' : undefined}
+								>
 									<option value={0}>{zh ? '请选择' : 'Select'}</option>
 									{#each groups.data ?? [] as group}<option value={group[0]}>{group[1]}</option>{/each}
 								</select>
@@ -219,12 +285,12 @@
 						title={fields.title}
 						motto={fields.motto}
 						theme={fields.theme}
-						file={fields.background_file_id}
+						file={allow ? fields.background_file_id : 0}
 						x={fields.background_focus_x}
 						y={fields.background_focus_y}
 						scrim={fields.background_scrim}
 					/>
-					{#if initial}
+					{#if initial && allow}
 						<div class="line">
 							<label class="action frame">
 								<ImagePlus size={16} />{zh ? '上传背景' : 'Upload background'}
@@ -299,7 +365,7 @@
 										: 'Choose an accessible image or remove the background.'}
 								</p>{/if}
 						{/if}
-					{:else}<p class="calm">
+					{:else if !initial}<p class="calm">
 							{zh
 								? '空间创建后可在设置中选用网盘图片作背景。'
 								: 'Choose a Drive background in settings after creating your space.'}
@@ -334,36 +400,59 @@
 					</button>
 				{:else if error}<span class="issue" role="alert">{error}</span>
 				{:else if saved && !changed}<span role="status">{zh ? '已保存设置' : 'Settings saved'}</span>
-				{:else if !valid}<small>
-						{zh
-							? '名称 1–80 字，座右铭最多 600 字，序言不超过 64 KiB。'
-							: 'Use a 1–80 character title, a motto up to 600 characters and a preface up to 64 KiB.'}
-					</small>{/if}
-				<div class="grow"></div>
-				<button
-					class="action yellow"
-					disabled={busy || !valid || badFocus || stale || (!!initial && !changed)}
-					onclick={save}
-				>
-					<Save size={16} />{busy
-						? zh
-							? '保存中'
-							: 'Saving'
-						: initial
+				{:else if attempted && invalid}<span class="issue" role="alert">
+						{invalid === 'title'
 							? zh
-								? '保存空间'
-								: 'Save space'
-							: zh
-								? '创建空间'
-								: 'Create space'}
-				</button>
+								? '请输入 1–80 字的空间名称。'
+								: 'Enter a space name of 1–80 characters.'
+							: invalid === 'motto'
+								? zh
+									? '座右铭最多 600 字。'
+									: 'Use a motto up to 600 characters.'
+								: invalid === 'preface'
+									? zh
+										? '序言不得超过 64 KiB。'
+										: 'Use a preface up to 64 KiB.'
+									: zh
+										? '请选择团队，或创建私人空间。'
+										: 'Choose a team, or keep the space private.'}
+					</span>{/if}
+				<div class="grow"></div>
+				{#if !initial}<button
+						class="action frame"
+						disabled={busy}
+						onclick={() => {
+							bypass = true
+							nav.go('/compass')
+							bypass = false
+						}}
+					>
+						{zh ? '取消' : 'Cancel'}
+					</button>{/if}
+				{#if allow}<button
+						class="action yellow"
+						disabled={busy || badFocus || stale || (!!initial && !changed && !invalid)}
+						onclick={save}
+					>
+						<Save size={16} />{busy
+							? zh
+								? '保存中'
+								: 'Saving'
+							: initial
+								? zh
+									? '保存空间'
+									: 'Save space'
+								: zh
+									? '创建空间'
+									: 'Create space'}
+					</button>{/if}
 			</div>
 		{:else}<p class="issue">
 				{zh ? '只有空间管理员可以设置空间。' : 'Only space managers can change the settings.'}
 			</p>{/if}
 	</div>
 </div>
-{#if picker}<Deferred
+{#if allow && picker}<Deferred
 		{lang}
 		title={zh ? '从网盘选择' : 'Choose from Drive'}
 		load={() => openView('drive/DrivePicker', () => import('../drive/DrivePicker.svelte'))}
@@ -377,7 +466,7 @@
 				onclose={() => (picker = false)}
 			/>{/snippet}
 	</Deferred>{/if}
-{#if files.length}<Deferred
+{#if allow && files.length}<Deferred
 		{lang}
 		title={zh ? '上传文件' : 'Upload files'}
 		load={() => openView('drive/Uploader', () => import('../drive/Uploader.svelte'))}

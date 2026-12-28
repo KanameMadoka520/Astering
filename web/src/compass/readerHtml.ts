@@ -14,6 +14,7 @@ declare const sanitized: unique symbol
 /** Markup that went through the Compass sanitizer; the only thing CompassProse renders. */
 export type CompassPreparedHtml = {
 	readonly html: string
+	readonly text: string
 	readonly headings: readonly CompassHeading[]
 	// Distinct body images in reading order; CompassProse loads them through the space.
 	readonly images: readonly CompassImageRef[]
@@ -68,6 +69,7 @@ export function prepareCompassHtml(
 	// The brand only exists in the type; this is the one place allowed to grant it.
 	return {
 		html: template.innerHTML,
+		text: (template.content.textContent ?? '').trim(),
 		headings,
 		images,
 	} as unknown as CompassPreparedHtml

@@ -32,6 +32,7 @@
 	} from './model'
 	import {
 		identity,
+		localCompassKey,
 		parseCompassReadingPrefs,
 		compassReadingPrefsKey,
 		readCompassJson,
@@ -39,6 +40,7 @@
 		COMPASS_READING_FONTS,
 		COMPASS_READING_SIZES,
 	} from './storage'
+	import { compassDraftKey, loadCompassDraft } from './drafts'
 	import { previous } from './positions'
 	import { resolveCompassTheme } from './constants'
 	import { prepareCompassHtml, estimateCompassReadingMinutes } from './readerHtml'
@@ -50,15 +52,22 @@
 	const life = new AbortController()
 	const key = untrack(() => compassReadingPrefsKey(identity(session)))
 	const initial = untrack(() => item!)
+	const draftKey = untrack(() => compassDraftKey(identity(session), initial.space_id, initial.id))
+	function readDraft() {
+		return loadCompassDraft(localCompassKey(session, draftKey), initial.space_id, initial.id)
+	}
+	let localDraft = $state(untrack(() => !!readDraft()))
 	let zh = $derived(lang === 'zh-CN'),
 		row = $derived(item!)
-	let prefs = $state(parseCompassReadingPrefs(readCompassJson(key)))
+	let prefs = $state(untrack(() => parseCompassReadingPrefs(readCompassJson(localCompassKey(session, key)))))
 	let status = $derived(row.state),
 		trash = $derived(status === 'trashed')
 	let acl = $derived(can(Math.min(row.max_permission, space!.max_permission)))
 	let theme = $derived(resolveCompassTheme(row.theme, space?.theme))
 	let prepared = $derived(prepareCompassHtml(row.content))
+	let hasBody = $derived(!!prepared.text || !!prepared.images.length)
 	let reading = $derived(estimateCompassReadingMinutes(row.content.replace(/<[^>]+>/g, ' ')))
+	let hasContents = $derived(prepared.headings.length > 1)
 	let zone = $derived(zoneFor(session.user.settings?.timezone))
 	let menu = $state(false),
 		toc = $state(false),
@@ -69,8 +78,10 @@
 		error = $state('')
 	let selected = $state.raw<{ item: Entry; action: 'trash' | 'purge' }>()
 	let node = $state<HTMLElement>(),
+		title = $state<HTMLHeadingElement>(),
 		article = $state<Article>(),
 		progress = $state(0),
+		section = $state(''),
 		confirmName = $state('')
 	let allowed = $derived(!selected || selected.item.revision === row.revision)
 	let canConfirm = $derived(
@@ -80,10 +91,30 @@
 			(selected.action === 'trash' ? acl.write : acl.manage && confirmName === row.title),
 	)
 	let blocked = $state(false)
+	let headings: NodeListOf<HTMLElement> | undefined
+	$effect(() => {
+		void prepared
+		const root = node
+		void tick().then(() => {
+			if (root !== node || !root) return
+			headings = root.querySelectorAll<HTMLElement>('[id^="compass-section-"]')
+			scroll()
+		})
+	})
 	function scroll() {
 		if (!node) return
 		const extent = node.scrollHeight - node.clientHeight
-		progress = extent > 0 ? Math.max(0, Math.min(1, node.scrollTop / extent)) : 1
+		progress = extent > 2 ? Math.max(0, Math.min(1, node.scrollTop / extent)) : 0
+		if (!headings?.length) return
+		const target = node.getBoundingClientRect().top + 64
+		let start = 0
+		let end = headings.length
+		while (start < end) {
+			const middle = (start + end) >>> 1
+			if (headings[middle]!.getBoundingClientRect().top <= target) start = middle + 1
+			else end = middle
+		}
+		section = headings[progress > 0.995 ? headings.length - 1 : Math.max(0, start - 1)]!.id
 	}
 	async function jump(id: string) {
 		toc = false
@@ -101,6 +132,11 @@
 		const url = previous(session, row.space_id)?.url
 		nav.go(url ?? library(row.space_id, { state: row.state }))
 	}
+	function navigate(event: MouseEvent, href: string) {
+		if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.button !== 0) return
+		event.preventDefault()
+		nav.go(href)
+	}
 	function ask(action: 'trash' | 'purge') {
 		selected = { item: row, action }
 		menu = false
@@ -108,6 +144,8 @@
 	}
 	async function act(action: 'pin' | 'archive' | 'restore' | 'trash' | 'purge') {
 		if (busy || !acl.write || !allowed || blocked) return
+		if ((action === 'pin' || action === 'archive') && status !== 'active') return
+		if (action === 'restore' && status === 'active') return
 		if ((action === 'purge' || action === 'trash') && (!canConfirm || selected?.action !== action)) return
 		const current = row
 		busy = true
@@ -130,6 +168,10 @@
 											: ('active' as const),
 							}
 				await saveEntry(session, current.space_id, envelope(current, changes), life.signal, current.id)
+				if (action === 'restore' && !life.signal.aborted) {
+					await tick()
+					title?.focus()
+				}
 			}
 		} catch (e) {
 			error = problem(e, zh)
@@ -149,7 +191,7 @@
 		error = ''
 		const revision = row.revision
 		try {
-			if (!(await article?.printable()) || revision !== row.revision) {
+			if ((article && !(await article.printable())) || revision !== row.revision) {
 				error = zh
 					? '内容有更新或图片仍在读取。请稍后再试。'
 					: 'Still loading images or content changed. Retry.'
@@ -163,6 +205,12 @@
 	onDestroy(() => life.abort())
 </script>
 
+<svelte:window
+	onstorage={(event) => {
+		if (event.key === null || event.key.startsWith('tcymc-compass-draft:v1:')) localDraft = !!readDraft()
+	}}
+/>
+
 {#if blocked}<p class="issue">{error}</p>
 {:else}
 	<div class="commands line">
@@ -170,8 +218,8 @@
 			<ChevronLeft size={17} /><span>{zh ? '书库' : 'Library'}</span>
 		</button>
 		<div class="grow"></div>
-		{#if prepared.headings.length}<button
-				class="icon-key"
+		{#if hasContents}<button
+				class="icon-key contents-button"
 				aria-label={zh ? '目录' : 'Contents'}
 				onclick={() => (toc = true)}
 			>
@@ -184,7 +232,7 @@
 		>
 			<AArrowUp size={18} />
 		</button>
-		{#if acl.write && !trash}<button
+		{#if acl.write && status === 'active'}<button
 				class="icon-key"
 				disabled={busy}
 				aria-label={zh ? '置顶条目' : 'Pin entry'}
@@ -192,14 +240,16 @@
 				onclick={() => act('pin')}
 			>
 				{#if row.pinned}<PinOff size={17} />{:else}<Pin size={17} />{/if}
-			</button>
+			</button>{/if}
+		{#if acl.write && !trash}
+			{const editLabel = $derived(localDraft ? (zh ? '继续草稿' : 'Continue draft') : zh ? '编辑' : 'Edit')}
 			<button
 				class="action solid"
-				aria-label={zh ? '编辑' : 'Edit'}
+				aria-label={editLabel}
 				disabled={busy}
 				onclick={() => nav.go(entryURL(row.id) + '/edit')}
 			>
-				<PenLine size={16} /><span>{zh ? '编辑' : 'Edit'}</span>
+				<PenLine size={16} /><span>{editLabel}</span>
 			</button>{/if}
 		<button
 			class="icon-key"
@@ -210,44 +260,108 @@
 			<Ellipsis size={18} />
 		</button>
 	</div>
-	<div class="marker"><i style:transform={'scaleX(' + progress + ')'}></i></div>
+	<div class="marker" aria-hidden="true"><i style:transform={'scaleX(' + progress + ')'}></i></div>
+	{#if localDraft && acl.write && !trash}<p class="draft-note">
+			{zh ? '此设备上有未保存的草稿。' : 'Unsaved changes on this device.'}
+		</p>{/if}
 	{#if error}<p class="cs-stale" role="alert">{error}</p>{/if}
 	{#if printing}<p role="status">{zh ? '等待图片加载…' : 'Waiting for images…'}</p>{/if}
 	<div class="cs-page reader" data-theme={theme} bind:this={node} onscroll={scroll}>
-		<article
-			data-print-entry
-			class={prefs.font}
-			data-size={prefs.size}
-			{@attach (el) => {
-				const observer = new ResizeObserver(scroll)
-				observer.observe(el)
-				return () => observer.disconnect()
-			}}
-		>
-			<div class="accent">
-				<small class="digits">
-					{kindName(row.kind, zh)} / {bins[status][zh ? 0 : 1]} · REV {row.revision}
-				</small>
-			</div>
-			<h1>{row.title}</h1>
-			{#if row.subtitle}<div class="subtitle">{row.subtitle}</div>{/if}
-			<p class="byline">
-				{dateTime(row.updated, zone, lang, true)} · {row.updated_by_id === session.user.id
-					? zh
-						? '我'
-						: 'Me'
-					: '#' + row.updated_by_id}
-				{#if reading}
-					· {zh ? '约 ' + reading + ' 分钟' : reading + ' min read'}{/if}
-			</p>
-			{#if row.category || row.tags.length}<div class="labels">
-					{row.category}
-					{row.tags.map((tag) => '#' + tag).join(' ')}
-				</div>{/if}
-			{#if row.quote}<blockquote>{row.quote}</blockquote>{/if}
-			<Article bind:this={article} {lang} {session} space={row.space_id} article={prepared} />
-			<div class="end">✦</div>
-		</article>
+		<div class={['reader-layout', { 'with-contents': hasContents }]}>
+			{#if hasContents}
+				<nav class="contents-rail" aria-label={zh ? '目录' : 'Contents'}>
+					<strong>{zh ? '目录' : 'Contents'}</strong>
+					{#each prepared.headings as h (h.id)}
+						<button
+							class="section"
+							style:--depth={h.level - 1}
+							aria-current={section === h.id ? 'location' : undefined}
+							onclick={() => jump(h.id)}
+						>
+							{h.text}
+						</button>
+					{/each}
+				</nav>
+			{/if}
+			<article
+				data-print-entry
+				class={prefs.font}
+				data-size={prefs.size}
+				aria-labelledby="compass-reader-title"
+				{@attach (el) => {
+					const observer = new ResizeObserver(scroll)
+					observer.observe(el)
+					return () => observer.disconnect()
+				}}
+			>
+				<div class="accent">
+					<small class="digits">
+						{kindName(row.kind, zh)} / {bins[status][zh ? 0 : 1]} · REV {row.revision}
+						{#if row.pinned}
+							· {zh ? '已置顶' : 'Guiding light'}{/if}
+					</small>
+				</div>
+				<h1 id="compass-reader-title" tabindex="-1" bind:this={title} dir="auto">{row.title}</h1>
+				{#if row.subtitle}<div class="subtitle">{row.subtitle}</div>{/if}
+				<p class="byline">
+					{dateTime(row.updated, zone, lang, true)}
+					{#if space?.team_id}
+						· {row.updated_by_id === session.user.id ? (zh ? '我' : 'Me') : '#' + row.updated_by_id}{/if}
+					{#if reading}
+						· {zh ? '约 ' + reading + ' 分钟' : reading + ' min read'}{/if}
+				</p>
+				{#if row.category}
+					{const href = $derived(library(row.space_id, { category: row.category }, true))}
+					<p class="category"><a {href} onclick={(event) => navigate(event, href)}>{row.category}</a></p>
+				{/if}
+				{#if row.tags.length}
+					<ul class="labels" aria-label={zh ? '标签' : 'Tags'}>
+						{#each row.tags as tag (tag)}
+							{const href = $derived(library(row.space_id, { tag }, true))}
+							<li><a {href} onclick={(event) => navigate(event, href)}>#{tag}</a></li>
+						{/each}
+					</ul>
+				{/if}
+				{#if status !== 'active'}
+					<div class="state-note">
+						<p>
+							{trash
+								? zh
+									? '条目在回收站中，恢复后可以编辑。'
+									: 'In the trash. Restore it to start editing again.'
+								: zh
+									? '条目已归档，仍可阅读。'
+									: 'Archived. This entry is still available to read.'}
+						</p>
+						{#if acl.write}<button class="action frame" disabled={busy} onclick={() => act('restore')}>
+								{zh ? '恢复到书库' : 'Restore to library'}
+							</button>{/if}
+						{#if trash && acl.manage}<button
+								class="action danger"
+								disabled={busy}
+								onclick={() => ask('purge')}
+							>
+								{zh ? '永久删除' : 'Delete permanently'}
+							</button>{/if}
+					</div>
+				{/if}
+				{#if row.quote}<blockquote>{row.quote}</blockquote>{/if}
+				{#if hasBody}
+					<Article bind:this={article} {lang} {session} space={row.space_id} article={prepared} />
+				{:else if !row.quote.trim()}
+					<div class="empty">
+						<p>{zh ? '还没有写下正文。' : 'Nothing written here yet.'}</p>
+						{#if acl.write && !trash}
+							{const href = $derived(entryURL(row.id) + '/edit')}
+							<a class="action frame" {href} onclick={(event) => navigate(event, href)}>
+								{zh ? '开始写作' : 'Start writing'}
+							</a>
+						{/if}
+					</div>
+				{/if}
+				<div class="end">✦</div>
+			</article>
+		</div>
 	</div>
 	{#if menu}
 		<Modal {lang} kicker={'COMPASS / ' + row.id} title={row.title} close={() => (menu = false)}>
@@ -333,6 +447,7 @@
 			<div class="menu">
 				{#each prepared.headings as h}<button
 						class="section"
+						aria-current={section === h.id ? 'location' : undefined}
 						style:padding-left={h.level * 0.7 + 'em'}
 						onclick={() => jump(h.id)}
 					>
@@ -389,6 +504,12 @@
 	.commands [aria-pressed='true'] {
 		color: var(--blue);
 	}
+	.draft-note {
+		margin: 0;
+		padding: 8px clamp(8px, 2.4cqw, 38px);
+		background: var(--paper);
+		color: var(--muted);
+	}
 	.marker {
 		height: 2px;
 		background: var(--line);
@@ -402,6 +523,45 @@
 	}
 	.reader {
 		background: var(--surface);
+	}
+	.contents-rail {
+		display: none;
+	}
+	@container compass (min-width:920px) {
+		.contents-button {
+			display: none;
+		}
+		.reader-layout.with-contents {
+			display: grid;
+			grid-template-columns: minmax(9rem, 13rem) minmax(0, 1fr);
+			gap: clamp(12px, 2cqw, 32px);
+			max-width: 77rem;
+			margin-inline: auto;
+			padding-inline: clamp(12px, 2cqw, 32px);
+		}
+		.contents-rail {
+			display: grid;
+			position: sticky;
+			top: 20px;
+			align-self: start;
+			max-height: min(65dvh, 36rem);
+			overflow: auto;
+			margin-block: clamp(20px, 4cqw, 60px);
+			padding-inline-start: 12px;
+			border-inline-start: 2px solid var(--cs-accent);
+		}
+		.contents-rail strong {
+			padding: 7px 4px;
+		}
+		.contents-rail button {
+			padding: 8px 4px 8px calc(5px + var(--depth) * 5px);
+			color: var(--muted);
+		}
+		.contents-rail button[aria-current='location'] {
+			color: var(--ink);
+			background: var(--paper);
+			font-weight: 720;
+		}
 	}
 	article {
 		max-width: 42em;
@@ -444,12 +604,42 @@
 		background: currentColor;
 	}
 	.byline,
+	.category,
 	.labels {
 		font: 0.83rem/1.64 var(--font);
 		color: var(--muted);
 	}
 	.labels {
-		margin-bottom: 1.4em;
+		display: flex;
+		flex-wrap: wrap;
+		gap: 5px 12px;
+		list-style: none;
+		padding: 0;
+		margin: 0 0 1.4em;
+	}
+	.category {
+		margin: 0 0 0.4em;
+	}
+	:is(.category, .labels) a {
+		color: var(--blue);
+		text-decoration: underline;
+		text-underline-offset: 0.25em;
+	}
+	.state-note,
+	.empty {
+		padding: 0.75em 1em;
+		border-inline-start: 3px solid var(--cs-accent);
+		background: var(--paper);
+		margin-block: 0 1.4em;
+	}
+	:is(.state-note, .empty) p {
+		margin: 0;
+	}
+	:is(.state-note, .empty) .action {
+		margin-block-start: 0.5em;
+	}
+	.empty .action {
+		display: inline-flex;
 	}
 	.byline {
 		padding-bottom: 1.3em;
@@ -523,6 +713,10 @@
 		}
 		:global(body:has([data-print-entry]) :is(.mast, #rail, .cs-head, dialog, .cs-stale)),
 		.commands,
+		.contents-rail,
+		.draft-note,
+		.state-note,
+		.empty .action,
 		.marker,
 		.end {
 			display: none !important;
@@ -531,6 +725,13 @@
 			font: 400 12pt/1.7 serif !important;
 			padding: 0;
 			max-width: none;
+		}
+		.reader-layout.with-contents {
+			display: block;
+			padding: 0;
+		}
+		:is(.category, .labels) a::after {
+			content: none !important;
 		}
 		article :global(:is(h1, h2, h3, h4)) {
 			break-after: avoid;

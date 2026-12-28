@@ -95,9 +95,11 @@ if __name__ == "__main__":
     parser.add_argument("bundle")
     parser.add_argument("evidence")
     parser.add_argument("engine", choices=("chromium", "firefox", "webkit"))
-    parser.add_argument("suite", choices=("contrast", "editing", "media", "permissions"))
+    parser.add_argument("suite", choices=("contrast", "editing", "media", "permissions", "library", "reader", "drafts", "recovery", "settings", "identity"))
     parser.add_argument("--version", choices=("both", "legacy", "candidate"), default="both")
     args = parser.parse_args()
+    if args.suite == "identity" and args.version != "candidate":
+        parser.error("The identity suite requires --version candidate")
     verify_lab()
     assert re.fullmatch(r"compass-flow-[a-z0-9][a-z0-9-]{0,40}", args.evidence)
     lab_dir = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True)

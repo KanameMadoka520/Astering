@@ -1,7 +1,17 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import type { Session } from '../core/session'
 import { route, library, empty, parse, filters, normalizeSpace, normalizeEntry, can, envelope } from './model'
-import { clearDeviceDrafts, countDeviceDrafts, identity, draftLease, localDraftKey } from './storage'
+import {
+	clearDeviceDrafts,
+	compassReadingPrefsKey,
+	countDeviceDrafts,
+	identity,
+	draftLease,
+	lastCompassSpaceKey,
+	localCompassKey,
+	readLastCompassSpace,
+	rememberCompassSpace,
+} from './storage'
 import {
 	compassDraftKey,
 	emptyCompassDraftFields,
@@ -108,11 +118,33 @@ describe('Revision and draft boundaries', () => {
 			savedAt: 'now',
 			fields: emptyCompassDraftFields('memory'),
 		})
-		expect(localDraftKey(session, key)).toBe(legacy)
+		expect(localCompassKey(session, key)).toBe(legacy)
 		expect(loadCompassDraft(legacy, 3, 8)?.fields.kind).toBe('memory')
 		expect(loadCompassDraft(legacy, 3, 9)).toBeNull()
 		expect(loadCompassDraft(legacy, 5, 8)).toBeNull()
 		expect(countDeviceDrafts(8)).toBe(0)
+	})
+	it('reads earlier same-origin space and reading settings without adopting another account or server', () => {
+		device()
+		const { session } = owner(7)
+		const local = identity(session)
+		const earlier = encodeURIComponent(location.origin + '/api/v2') + ':7'
+		const localReading = compassReadingPrefsKey(local)
+		const earlierReading = compassReadingPrefsKey(earlier)
+		localStorage.setItem(
+			lastCompassSpaceKey(encodeURIComponent('https://other.example.test/api/v2') + ':7'),
+			'18',
+		)
+		localStorage.setItem(lastCompassSpaceKey(encodeURIComponent(location.origin + '/api/v2') + ':8'), '19')
+		expect(readLastCompassSpace(session)).toBe(0)
+		localStorage.setItem(lastCompassSpaceKey(earlier), '21')
+		localStorage.setItem(earlierReading, '{"font":"sans","size":"large"}')
+		expect(readLastCompassSpace(session)).toBe(21)
+		expect(localCompassKey(session, localReading)).toBe(earlierReading)
+		rememberCompassSpace(local, 27)
+		localStorage.setItem(localReading, '{"font":"serif","size":"small"}')
+		expect(readLastCompassSpace(session)).toBe(27)
+		expect(localCompassKey(session, localReading)).toBe(localReading)
 	})
 	it('expires editors after explicit clear or logout and leaves other accounts untouched', () => {
 		device()
