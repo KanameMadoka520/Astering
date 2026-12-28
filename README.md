@@ -9,9 +9,11 @@
 
 > 记录行动，让一路走来的点滴渐成星群。
 
-**Astering 基于 Vikunja 改造而来**，以 [Vikunja 官方 v2.7.1](https://github.com/go-vikunja/vikunja/releases/tag/v2.7.1) 为上游基础，为个人与团队扩展项目管理、日程、长期记录和原生 AI 助手。由 **KanameMadoka520** 维护，遵循 **AGPL-3.0-or-later**；保留上游版权、许可证及来源，参见 [LICENSE](LICENSE) 和 [上游 README](README.upstream.md)。
+**Astering · Aster的AI集成工业系统** 将项目、日程、笔记和个人知识放在同一个工作空间。你可以从一段口述开始，让阿罗娜把想法整理成任务，在看板和日历里跟进，再沿着时间线回看当时的决定与成果。
 
-我们赋予 **Astering**「像星星闪烁、使之星光熠熠」的意象：一次行动、一段研究、一条值得记住的原则，逐渐连接成自己的星群。**Aster的AI集成工业系统**（Aster’s AI-integrated industrial system）是项目的副标题；工具与积累服务于更自由的创造。
+项目、会话和模型连接各有自己的权限。你可以把任务交给团队，单独分享一条模型连接，或让阿罗娜通过 MCP 和计划任务处理重复工作。星图用来留下支撑这些行动的原则、目标与记录。
+
+本分支正在开发 Rust、Axum、PostgreSQL 和 Svelte 5 组成的新版本。[重构验收记录](docs/rewrite/STATUS.md)列出了实测结果与未完成项。下列已发布版本的部署和升级说明仍适用于原版本。
 
 - 服务端版本：`v2.7.1-aster.81`；Android 客户端：`2.7.1-aster.78`
 - 源码与问题反馈：[KanameMadoka520/Astering](https://github.com/KanameMadoka520/Astering)
@@ -208,3 +210,9 @@ mage build
 Go 测试通过 `mage test:filter <测试名过滤器>`，浏览器测试通过 `mage test:e2e <spec路径>`；共享数据库测试串行运行。API v2 的客户端通过 `mage generate:frontend-client` 生成，不手改 SDK。仅修改文档时检查链接与差异，无需重建生产服务。
 
 提交使用中文 Conventional Commits，作者为 `KanameMadoka520 <90090108+KanameMadoka520@users.noreply.github.com>`。不提交生产数据、访问令牌、模型密钥或 SMTP 凭据。安全报告见[本仓库政策](.github/SECURITY.md)。
+
+## 致谢与许可
+
+感谢参考项目 [Vikunja](https://github.com/go-vikunja/vikunja/releases/tag/v2.7.1) 和社区贡献者。感谢 [YHMX](https://github.com/KanameMadoka520/YHMX) 提供工业视觉与三维设计参考。[美术及组件来源](docs/rewrite/ARTWORK.md)列出了各项素材和适用许可。
+
+Astering 由 **KanameMadoka520** 维护，遵循 [AGPL-3.0-or-later](LICENSE)。保留[原项目说明](README.upstream.md)、源文件版权标记及第三方许可。

@@ -85,8 +85,8 @@
 				</h2>
 				<p>
 					{zh
-						? 'Astering 从 Vikunja 改造而来。项目、笔记与阿罗娜在同一处协作，星图留住行动背后的每个想法。'
-						: 'Built on Vikunja. Keep projects, notes and Arona together, and save the ideas behind your work in Compass.'}
+						? '用语音告诉阿罗娜下一步的安排，在项目和日历里跟进，在笔记和星图里留住发现。'
+						: 'Talk through your next steps with Arona. Track them in projects and the calendar, and keep your insights in Notes and Compass.'}
 				</p>
 			</div>
 			<dl>
@@ -99,14 +99,13 @@
 						</button>
 					{:else if api.isPending}…{:else}{api.data?.version || (zh ? '未提供' : 'Not reported')}{/if}
 				</dd>
-				{#if !api.isError && api.data?.enabled_pro_features?.length}<dt>
-						{zh ? '专业版功能' : 'Pro features'}
-					</dt>
-					<dd>{zh ? '已启用' : 'Enabled'}</dd>{/if}
 			</dl>
 		</div>
 		<footer>
 			<a href={repo + '/blob/main/LICENSE'} target="_blank" rel="noopener noreferrer">{license}</a>
+			<a href="https://github.com/go-vikunja/vikunja" target="_blank" rel="noopener noreferrer">
+				{zh ? '感谢参考项目 Vikunja' : 'Thanks to Vikunja for inspiration'}
+			</a>
 			<span>{zh ? '美术与组件署名' : 'Artwork and components'}</span>
 			{#each credits as item}
 				<a href={'/credits/' + item[1] + '.txt'} target="_blank" rel="noopener noreferrer">{item[0]}</a>
