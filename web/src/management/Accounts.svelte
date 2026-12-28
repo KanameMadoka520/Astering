@@ -31,10 +31,12 @@
 		lang,
 		managed,
 		checking,
+		checkUsage,
 		denied,
 	}: Pick<PanelProps, 'session' | 'lang'> & {
 		managed: boolean
 		checking: boolean
+		checkUsage: () => Promise<boolean>
 		denied: () => void
 	} = $props()
 	let zh = $derived(lang === 'zh-CN')
@@ -58,6 +60,8 @@
 	let receipt = $state<HTMLParagraphElement>()
 	let advanced = $state(false)
 	let top = $state<HTMLDivElement>()
+	let online = $state(true)
+	let refreshing = $state(false)
 	const users = createQuery(() => {
 		const owner = session,
 			q = query,
@@ -65,6 +69,14 @@
 		return {
 			...sensitive,
 			enabled: log === undefined,
+			...(admin
+				? {}
+				: ({
+						networkMode: 'online',
+						refetchOnReconnect: 'always',
+						refetchInterval: 60_000,
+						refetchIntervalInBackground: false,
+					} as const)),
 			queryKey: ['management', 'users', owner.user.id, admin, q],
 			queryFn: async ({ signal }): Promise<AccountUsageSnapshot> => {
 				const opts = { client: owner.client, signal, query: q }
@@ -78,6 +90,22 @@
 		if (users.isError && users.error instanceof Failure && users.error.status === 403) denied()
 	})
 	let stats = $derived(users.data?.overview)
+	let verifying = $derived(
+		!managed && (checking || refreshing || users.isFetching || users.isPaused || !online),
+	)
+	async function refresh() {
+		if (verifying || users.isFetching) return
+		if (managed) {
+			void users.refetch()
+			return
+		}
+		refreshing = true
+		try {
+			if (await checkUsage()) await users.refetch({ cancelRefetch: false })
+		} finally {
+			refreshing = false
+		}
+	}
 	async function close(refresh = false) {
 		const trigger = selected?.trigger
 		selected = undefined
@@ -129,6 +157,8 @@
 	}
 </script>
 
+<svelte:window bind:online />
+
 {#if managed && log !== undefined}
 	<Events {session} {lang} {denied} target={log} back={() => (log = undefined)} />
 {:else}
@@ -139,15 +169,25 @@
 				{#if managed}<button class="action" onclick={() => (log = null)}>
 						<ScrollText size={15} />{zh ? '管理记录' : 'Administrative log'}
 					</button>{/if}
-				<button class="action" onclick={() => users.refetch()} disabled={users.isFetching}>
+				<button class="action" onclick={refresh} disabled={users.isFetching || verifying}>
 					<RotateCw size={15} />{zh ? '刷新' : 'Refresh'}
 				</button>
 			</div>
 		</div>
-		{#if users.isError}
+		{#if verifying}
+			<p role="status">
+				{online
+					? zh
+						? '正在核对用量…'
+						: 'Checking usage…'
+					: zh
+						? '网络已断开。重新连接后可查看用量。'
+						: 'Offline. Reconnect to view usage.'}
+			</p>
+		{:else if users.isError}
 			<div class="mg-error mg-line">
 				<p role="alert">{readFailure(users.error, zh)}</p>
-				<button class="action" onclick={() => users.refetch()} disabled={users.isFetching}>
+				<button class="action" onclick={refresh} disabled={users.isFetching}>
 					{zh ? '重试' : 'Retry'}
 				</button>
 			</div>
@@ -289,7 +329,7 @@
 						result.event_id}
 			</p>{/if}
 		<div bind:this={top} class="mg-stack results">
-			{#if users.data && !users.isError && !users.isFetching}
+			{#if users.data && !users.isError && !users.isFetching && !verifying}
 				<Pager {zh} page={query.page} total={users.data.total} pages={users.data.total_pages} {go} />
 				<div class="mg-items">
 					{#each users.data.items ?? [] as row (row.id)}

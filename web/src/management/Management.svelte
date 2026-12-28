@@ -12,7 +12,11 @@
 		page = $derived(pageAt(nav.url))
 	const rights = createQuery(() => {
 		const check = access(session)
-		return { ...check, queryKey: [...check.queryKey, page] }
+		return {
+			...check,
+			...(page === 'usage' ? ({ networkMode: 'online', refetchOnReconnect: 'always' } as const) : {}),
+			queryKey: [...check.queryKey, page],
+		}
 	})
 	let blocked = $state<Page>()
 	let checking = $derived(!session.guest && !rights.isFetchedAfterMount)
@@ -31,10 +35,12 @@
 	async function retry() {
 		const requested = page
 		const owner = session
-		const result = await rights.refetch()
+		const result = await rights.refetch({ cancelRefetch: requested !== 'usage' })
 		// Revocation can tear down the entire shell while this read is pending.
-		if (owner.signal.aborted || owner !== session || page !== requested) return
-		if (result.isSuccess && result.data.id === owner.user.id) blocked = undefined
+		if (owner.signal.aborted || owner !== session || page !== requested) return false
+		if (!result.isSuccess || result.data.id !== owner.user.id) return false
+		blocked = undefined
+		return requested === 'usage' && result.data.usage
 	}
 	$effect(() => {
 		if (page) viewport?.scrollTo({ top: 0, behavior: 'instant' })
@@ -106,6 +112,7 @@
 					{lang}
 					managed={page === 'accounts'}
 					checking={rights.isFetching}
+					checkUsage={retry}
 					{denied}
 				/>
 			{:else if page}
