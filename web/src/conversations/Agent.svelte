@@ -216,6 +216,7 @@
 	const earlier = $derived(draft.keepEarlier && draft.attempt && draft.text !== draft.attempt.text)
 	let allow = $derived(
 		!lock &&
+			!chat.compacting &&
 			!earlier &&
 			stored !== undefined &&
 			(draft.text.trim().length > 0 || (!running && fileIds.length > 0)) &&
@@ -807,19 +808,23 @@
 				{#if chat.compact_progress}
 					· {chat.compact_progress.batch ?? '—'}/{chat.compact_progress.batches ?? '—'}
 				{/if}
+				{zh
+					? '可以继续编辑，压缩完成后即可发送。'
+					: 'You can keep editing and send after the summary is ready.'}
 			</span>
 			<button class="action" disabled={lock} onclick={() => perform({ stop: true })}>
 				<Square size={13} fill="currentColor" />{zh ? '停止压缩' : 'Stop'}
 			</button>
 		</div>
 		{#if chat.compact_text}<small class="ar-compact-text">{chat.compact_text.slice(-200)}</small>{/if}
-	{:else if resume.stop}
+	{/if}
+	{#if !chat.compacting && resume.stop}
 		<div class="ar-row ar-waiting">
 			<button class="action" disabled={lock} onclick={() => perform({ stop: true })}>
 				<Square size={13} fill="currentColor" />{zh ? '结束本回合并保留记录' : 'End turn and keep record'}
 			</button>
 		</div>
-	{:else if last?.status === 'awaiting_input'}
+	{:else if !chat.compacting && last?.status === 'awaiting_input'}
 		{#key last.id}
 			<Clarify
 				{zh}
@@ -829,7 +834,7 @@
 				onstop={() => perform({ stop: true })}
 			/>
 		{/key}
-	{:else if operation}
+	{:else if !chat.compacting && operation}
 		<div class="ar-row ar-waiting">
 			<strong>{zh ? '等待你审核' : 'Needs review'} · {reviewTitle}</strong>
 			{#if resume.recheck}<button class="action" disabled={lock} onclick={() => perform({ stop: true })}>
@@ -846,7 +851,7 @@
 				{zh ? '查看变更' : 'Review changes'}
 			</button>
 		</div>
-	{:else if paused}
+	{:else if !chat.compacting && paused}
 		<div class="ar-row ar-waiting">
 			<span><Pause size={15} />{zh ? '已达到本段预算上限' : 'Segment limit reached'}</span>
 			{#if resume.recheck}<button class="action" disabled={lock} onclick={() => perform({ stop: true })}>
@@ -856,13 +861,13 @@
 				{zh ? '继续执行' : 'Continue'}
 			</button>
 		</div>
-	{:else if full}
+	{:else if !chat.compacting && full}
 		<div class="ar-row ar-waiting">
 			<span>{zh ? '已达到本会话的轮数上限。' : 'This conversation reached its turn limit.'}</span>
 			<button class="action" onclick={create}>{zh ? '新建对话' : 'New chat'}</button>
 		</div>
 	{:else}
-		{#if restricted}
+		{#if !chat.compacting && restricted}
 			<div class="ar-warning" role="status" data-profile-restricted>
 				{running
 					? zh
@@ -876,13 +881,13 @@
 				</button>
 			</div>
 		{/if}
-		{#if !running && !pending && (childStale || fileIds.length > 16)}
+		{#if !chat.compacting && !running && !pending && (childStale || fileIds.length > 16)}
 			<p class="ar-warning" role="status">
 				{zh
 					? '请打开模板，检查本轮子代理授权和附件数量。'
 					: 'Open the profile to review child access and attachment count.'}
 			</p>
-		{:else if incompatible || unsupportedProfile}
+		{:else if !chat.compacting && (incompatible || unsupportedProfile)}
 			<p class="ar-warning">
 				{policy === 'required' && !model?.search
 					? zh
@@ -897,7 +902,7 @@
 							: 'This profile requires unavailable tools. Choose another profile.'}
 			</p>
 		{/if}
-		{#if !running && (grants || context.project_id || (options.approval === 'unattended' && options.mode === 'write'))}
+		{#if !chat.compacting && !running && (grants || context.project_id || (options.approval === 'unattended' && options.mode === 'write'))}
 			<button class="ar-scope" disabled={lock || !list.length} onclick={() => dialog?.showModal()}>
 				{#if grants}<strong data-child-indicator>
 						{zh ? '子代理' : 'Subagents'} · MCP × {grants.mcp_server_ids.length} · {zh ? '图片' : 'Images'} × {grants
@@ -912,7 +917,7 @@
 		{/if}
 		<TidyStatus {tidy} {zh} />
 		<div class="ar-composer">
-			{#if running || list.length || draft.text}
+			{#if chat.compacting || running || list.length || draft.text}
 				<textarea
 					rows="1"
 					bind:this={box}
@@ -935,7 +940,7 @@
 							: 'Message Arona…'}></textarea>
 			{/if}
 			<div class="ar-row">
-				{#if visible}<Control
+				{#if visible && !chat.compacting}<Control
 						{session}
 						{nav}
 						lang={zh ? 'zh-CN' : 'en'}
@@ -943,8 +948,8 @@
 						{tidy}
 						disabled={lock}
 					/>{/if}
-				{#if !running}
-					<AttachmentMenu {zh} disabled={lock || !!chat.compacting} {pick} {drive} />
+				{#if !chat.compacting && !running}
+					<AttachmentMenu {zh} disabled={lock} {pick} {drive} />
 					{#if services.isPending}
 						<small>{zh ? '加载模型…' : 'Loading models…'}</small>
 					{:else if !list.length}
@@ -979,7 +984,7 @@
 							</span><ChevronDown size={14} />
 						</button>
 					{/if}
-				{:else}
+				{:else if running}
 					<small role="status">
 						{last?.result?.stage === 'compacting'
 							? zh
@@ -999,7 +1004,7 @@
 						<Square size={13} fill="currentColor" />
 					</button>
 				{/if}
-				{#if running || list.length}
+				{#if chat.compacting || running || list.length}
 					<button
 						class="ar-send"
 						disabled={!allow}

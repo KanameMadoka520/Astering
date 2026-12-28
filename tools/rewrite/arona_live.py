@@ -79,6 +79,11 @@ CHECKPOINTS = {
         "ready", "waiting to write in the first conversation", "independent conversation streaming",
         "separate project write refused", "only the first project received a verified task write",
     ],
+    "parallel-compact": [
+        "ready", "first checkpoint", "second checkpoint reused the first turn",
+        "source conversation summary started", "separate conversation still able to generate",
+        "summary produced from stored turns", "compacted checkpoint reused",
+    ],
     "web-background": [
         "ready", "loopback image omitted from safe source list", "unlisted source rejected before a project or Drive write",
     ],
@@ -154,7 +159,7 @@ def main(suite):
         secret = secrets.token_hex(32)
         documents = {"token": secret.encode()}
         program = PEER.read_text()
-        if suite in ("files", "landscape", "scope", "sources", "dock", "aloud", "shared-chat", "compass-edit", "note-create", "note-delete", "parallel", "web-background"):
+        if suite in ("files", "landscape", "scope", "sources", "dock", "aloud", "shared-chat", "compass-edit", "note-create", "note-delete", "parallel", "web-background", "parallel-compact"):
             documents["common"] = program.encode()
             program = Path(__file__).with_name(f"arona_{suite.replace('-', '_')}_peer.py").read_text()
         with private_peer(work, DOMAIN, program, documents) as (
