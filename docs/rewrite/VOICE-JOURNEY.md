@@ -26,6 +26,7 @@ flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run \
 | `keyboard` · E055/E056 | 英文桌面。Alt+J 可直接输入指令，账户的两个真实笔记按日期返回。方向键在指令框和候选之间移动，IME 组合事件不移动焦点，只有 Enter 打开选择的笔记。 |
 | `passage` · E057 | 390px 中文。实际录入五条独立录音分段，按账户日期和下午时段打开给定文字的原分段并使其可点击。查找上一次录音按采集时间排序，晚导入的早期分段不取得优先。查找用同源 POST，地址不带原文与搜索词。 |
 | `decline` · E054/E056 | 390px 中文。站点识别从两个真实笔记查找结果中听到「不是这个」，移除候选并提示已经取消。保留同一麦克风和站点 WS，下一句打开网盘。明确说「停止录音」时关闭面板、释放设备。全程没有模型导航或整段转写回退。 |
+| `hold` · E016 | 320px 英文。Chromium 以真实触屏指针打开语音面板，短按等待用户启动。长按时真实本站识别提供预览，松手只追加一句，释放设备后关闭面板。再次长按并上滑会丢弃预览，保留原稿。松手后才返回的麦克风授权会释放音轨，不建立识别连接。无聊天消息或整段 HTTP 转写。 |
 
 使用 Rust `gate127` 和网页构建 `voice-journey-ui1`，前六项合跑通过。隔离日志 `voice-journey-ui1-final.log` 和退出码 `voice-journey-ui1-final.exit` 对应截图目录 `voice-journey-0iawqhg4`。`voice-journey-unit.log` 记录语音目录 15 个测试文件、543 个用例通过。网页构建、Worker 类型检查和 Svelte 类型检查退出码均为 0。
 
@@ -40,6 +41,8 @@ flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run \
 旧版 `arona-voice-input.spec.ts` 从聊天语音选项开启自动朗读。候选基线 `arona-aloud-base2.exit` 为 1，聊天听写设置缺少开关。修复后，开关仍默认关闭，聊天听写设置与全局语音设置使用同一账号偏好。
 
 用 `tools/rewrite/arona_live.py aloud` 通过 Rust gate138、隔离 TLS 模型与 Chromium 320 的浮窗走两条真实 SSE。第一条仅在最终回执后读出，选择本地语音并排除链接 URL 和代码。手动停止、重播以及最小化后停止重播均由浏览器可观测；第二条在隐藏时结束，重新展开没有重复朗读。浏览器回放接口使用替身观察文字、语音类型和停止次数，未播放设备音频。`arona-aloud-live2.log` 和 `.exit` 记录通过，构建 `arona-aloud-ui1` 的网页和类型检查均为 0。
+
+`voice-hold-live3.log` 和 `.exit` 对应 `hold`，退出码为 0。使用 Rust `gate138` 与 `model-mobile-ui2`，触屏手势经 Chromium 的输入事件通道，合成 PCM 走实际 AudioWorklet 与本站识别。麦克风权限接口可控以验证迟到授权，实体触屏和硬件麦克风仍需独立验证。旧版短按直接起录，此处短按打开可手动启动的面板。
 
 ## 对照记录
 

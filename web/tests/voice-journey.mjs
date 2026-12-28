@@ -946,6 +946,86 @@ async function dock() {
 	}
 }
 
+async function hold() {
+	const { context, page, panel, start, tap, trackStates, errors, sockets, requests } = await open('en', 320)
+	const floating = page.getByRole('dialog', { name: 'Arona panel', exact: true })
+	const trigger = floating.getByRole('button', { name: 'Dictate', exact: true })
+	const draft = floating.locator('.ar-composer textarea')
+	const cdp = await context.newCDPSession(page)
+	const touch = (type, touchPoints = []) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints })
+	async function press() {
+		await trigger.scrollIntoViewIfNeeded()
+		const box = await trigger.boundingBox()
+		assert.ok(box)
+		const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+		await touch('touchStart', [point])
+		return point
+	}
+	async function listen(index, tracks) {
+		await expect.poll(trackStates).toEqual(tracks)
+		await expect(panel.getByRole('status')).toContainText('Release to insert')
+		await page.evaluate(() => window.voiceRig.play(0))
+		await expect.poll(() => sockets[index]?.events.includes('transcript')).toBe(true)
+		assert.deepEqual(sockets[index].finals, [])
+	}
+	try {
+		await page.goto(base + '/drive')
+		await tap(page.getByRole('button', { name: 'Open Arona panel', exact: true }))
+		await expect(draft).toHaveCount(0)
+		await tap(trigger)
+		await expect(start).toBeVisible()
+		assert.deepEqual(await trackStates(), [])
+		await tap(panel.getByRole('button', { name: 'Close voice panel', exact: true }))
+
+		await press()
+		await listen(0, ['live'])
+		await expect(draft).toHaveCount(0)
+		await touch('touchEnd')
+		await expect
+			.poll(async () => normalize(await draft.inputValue()))
+			.toMatch(new RegExp(`^${normalize(notes)}吧?$`))
+		const confirmed = await draft.inputValue()
+		await expect(panel).not.toBeVisible()
+		await expect.poll(trackStates).toEqual(['ended'])
+		await expect.poll(() => sockets[0].closed).toBe(true)
+		assert.equal(sockets[0].finals.length, 1)
+
+		const point = await press()
+		await listen(1, ['ended', 'live'])
+		await touch('touchMove', [{ ...point, y: point.y - 100 }])
+		await touch('touchEnd')
+		await expect(panel).not.toBeVisible()
+		await expect.poll(trackStates).toEqual(['ended', 'ended'])
+		await expect.poll(() => sockets[1].closed).toBe(true)
+		assert.deepEqual(sockets[1].finals, [])
+		await expect(draft).toHaveValue(confirmed)
+
+		await page.evaluate(() => (window.voiceRig.defer = true))
+		await press()
+		await expect.poll(() => page.evaluate(() => typeof window.voiceRig.allow)).toBe('function')
+		await touch('touchEnd')
+		await page.evaluate(() => window.voiceRig.allow())
+		await expect(panel).not.toBeVisible()
+		await expect.poll(trackStates).toEqual(['ended', 'ended', 'ended'])
+		await expect(draft).toHaveValue(confirmed)
+		assert.equal(sockets.length, 2)
+		assert.ok(
+			!requests.some(([method, path]) => method === 'POST' && /messages|intent|transcribe/.test(path)),
+		)
+		assert.deepEqual(errors, [])
+		console.log(
+			'hold en 320 PASS release appended once, swipe and late permission discarded, all tracks ended',
+		)
+	} catch (error) {
+		await page.screenshot({ path: join(evidence, 'hold-dictation-failure.png') }).catch(() => {})
+		console.error('hold public socket status', sockets)
+		throw error
+	} finally {
+		await cdp.detach()
+		await context.close()
+	}
+}
+
 try {
 	const cases = {
 		recovery,
@@ -959,6 +1039,7 @@ try {
 		keyboard,
 		passage,
 		decline,
+		hold,
 	}
 	const failures = []
 	for (const name of config.cases) {

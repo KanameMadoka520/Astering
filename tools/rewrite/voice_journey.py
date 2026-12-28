@@ -20,7 +20,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("web", type=Path)
     parser.add_argument(
-        "cases", nargs="+", choices=("recovery", "aliases", "sentences", "device", "routing", "account", "quiet", "dock", "keyboard", "passage", "decline")
+        "cases", nargs="+",
+        choices=("recovery", "aliases", "sentences", "device", "routing", "account",
+                 "quiet", "dock", "keyboard", "passage", "decline", "hold"),
     )
     args = parser.parse_args()
     os.umask(0o077)
