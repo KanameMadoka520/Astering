@@ -38,6 +38,12 @@ Chromium 1440 与 390 像素从对话打开模板面板，检查默认笔记与�
 
 设置默认并重载后，工具目录只包含获准的读写能力。真实发出的请求使用同一模板预算、审核方式和模块选项。普通 gate116 的本机准入规则拒绝了合成模型地址，最终没有工具动作。另一账户只读到自己的空模板。见 `${ASTERING_LAB_DIR}/arona-profiles-chromium-1.log` 和同名截图目录。此批没有改动共享模型和设置页，也未覆盖真实后台无人值守写入。
 
+## E008、E012 后台看板更新和切回手动排序
+
+`arona_flow.py board` 在 Chromium 1440 与 390 像素检查列表排序。审批先显示目标列表和拟移动的任务，实际列表在收到已核验结果后仍按标题排序。点回执中的手动顺序链接，搜索词仍在，列表切到服务端已保存的位置顺序。用旧版本重新提交排序返回真实 409。另在桌面从完整对话页开始创建卡片的已审核运行，继续浏览器返回原看板，浮窗保持关闭时新卡片只出现一次，全程无整页重载。
+
+排序与任务创建走真实 gate116 资源 API，模型、会话审核及 SSE 使用确定夹具。日志为 `${ASTERING_LAB_DIR}/arona-board-chromium-2.log`，同名目录有三组截图。长列双分页加载、完成与删除更新的其余组合另见 [看板审核和回执](ASSISTANT-BOARD.md)。
+
 ## 复跑
 
 在仓库根使用已启动的合成实验室、预构建 Svelte 静态文件和本机浏览器。`A3_WEB` 与 `ARONA_EVIDENCE` 均指向实验目录中的子路径，脚本只部署到随机回环端口。测试结束后回收临时数据库和文件。
@@ -51,4 +57,4 @@ export ARONA_EVIDENCE="$ASTERING_LAB_DIR/arona-files-recheck" ENGINE=chromium
 flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu tools/rewrite/arona_flow.py files
 ```
 
-将最后一个参数换成 `review`、`reading`、`receipts` 或 `profiles` 可执行对应场景。使用包含相应改动的构建，例如 `arona-flow-build-3` 对应审核，`arona-flow-build-5` 对应会话阅读、压缩与手机布局，`arona-flow-build-6` 对应笔记、星图回执与对话模板。每次复跑可使用新的证据目录。
+将最后一个参数换成 `review`、`reading`、`receipts`、`profiles` 或 `board` 可执行对应场景。使用包含相应改动的构建，例如 `arona-flow-build-3` 对应审核，`arona-flow-build-5` 对应会话阅读、压缩与手机布局，`arona-flow-build-6` 对应笔记、星图回执、对话模板与看板。每次复跑可使用新的证据目录。
