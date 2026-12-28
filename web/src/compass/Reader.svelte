@@ -16,7 +16,7 @@
 		RotateCcw,
 		AArrowUp,
 	} from '@lucide/svelte'
-	import { saveEntry, purge, revoke } from './api'
+	import { saveEntry, purge } from './api'
 	import {
 		can,
 		denied,
@@ -26,7 +26,7 @@
 		kindName,
 		bins,
 		envelope,
-		type Context,
+		type SectionContext,
 		type Entry,
 		type Space,
 	} from './model'
@@ -48,7 +48,8 @@
 	import { zoneFor } from '../history/dates'
 	import Modal from '../drive/Modal.svelte'
 	import Article from './Article.svelte'
-	let { lang, session, nav, space, item }: Context & { space?: Space; item?: Entry } = $props()
+	let { lang, session, nav, verifyAccess, space, item }: SectionContext & { space?: Space; item?: Entry } =
+		$props()
 	const life = new AbortController()
 	const key = untrack(() => compassReadingPrefsKey(identity(session)))
 	const initial = untrack(() => item!)
@@ -92,7 +93,17 @@
 			(selected.action === 'trash' ? acl.write : acl.manage && confirmName === row.title),
 	)
 	let blocked = $state(false)
+	let checkingAccess = $state(false)
 	let headings: NodeListOf<HTMLElement> | undefined
+	const deniedPurge = () =>
+		zh ? '已失去永久删除权限。' : 'You no longer have permission to delete this entry forever.'
+	$effect(() => {
+		if (selected?.action !== 'purge' || acl.manage || busy) return
+		selected = undefined
+		confirmName = ''
+		error = deniedPurge()
+		void tick().then(() => title?.focus())
+	})
 	$effect(() => {
 		void prepared
 		const root = node
@@ -180,15 +191,31 @@
 				}
 			}
 		} catch (e) {
+			if (life.signal.aborted || session.signal.aborted) return
 			error = problem(e, zh)
 			if (denied(e)) {
-				blocked = true
-				revoke(session, initial.space_id, initial.id)
+				if (action === 'purge' && (e as { status?: number }).status === 403) error = deniedPurge()
+				await checkReadingAccess()
 			} else if ((e as { status: number })?.status === 409)
 				void session.cache.invalidateQueries({ queryKey: ['compass', 'entry', initial.id] })
 		} finally {
 			selected = undefined
 			busy = false
+		}
+	}
+	async function checkReadingAccess() {
+		if (checkingAccess || life.signal.aborted || session.signal.aborted) return
+		blocked = true
+		checkingAccess = true
+		try {
+			const readable = await verifyAccess(initial.space_id, initial.id)
+			if (!readable || life.signal.aborted || session.signal.aborted) return
+			selected = undefined
+			blocked = false
+			await tick()
+			title?.focus()
+		} finally {
+			checkingAccess = false
 		}
 	}
 	async function print() {
@@ -217,7 +244,15 @@
 	}}
 />
 
-{#if blocked}<p class="issue">{error}</p>
+{#if blocked}
+	<div class="stage">
+		{#if checkingAccess}
+			<p role="status">{zh ? '正在重新检查访问权限…' : 'Checking access again…'}</p>
+		{:else}
+			<p class="issue" role="alert">{zh ? '暂时无法确认访问权限。' : 'Could not verify access.'}</p>
+			<button class="action solid" onclick={checkReadingAccess}>{zh ? '重试' : 'Retry'}</button>
+		{/if}
+	</div>
 {:else}
 	<div class="commands line">
 		<button class="action" aria-label={zh ? '书库' : 'Library'} onclick={back}>

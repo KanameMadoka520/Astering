@@ -18,6 +18,7 @@ import type { Session } from '../core/session'
 import type { Lang } from '../board/types'
 
 export type Context = { session: Session; lang: Lang; nav: Navigation }
+export type SectionContext = Context & { verifyAccess: (space: number, entry?: number) => Promise<boolean> }
 export const id = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0
 export const page = (raw: string | null) => {
 	const n = Number(raw)

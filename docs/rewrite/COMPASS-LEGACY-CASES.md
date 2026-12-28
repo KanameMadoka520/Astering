@@ -112,6 +112,24 @@
 | E025.14 | 他人空间和缺失空间同样不可见、无重试                                                        | settings-guard H，独立账号访问他人设置与不存在空间时同一拒绝提示，无重试与标题 | —                            |
 | E025.15 | 暂时读取失败时可重试                                                                        | settings-guard H，回环响应替换为 503，手动重试恢复原设置                       | —                            |
 
+## 打开的编辑器和阅读页遇到撤权 · E022.17、E024.06/.09/.10
+
+| 路径 | `.81` | 候选 |
+| --- | --- | --- |
+| 320 触屏已打开编辑器，管理员移除成员，成员点保存 | 一次真实拒绝，编辑器仍可见。随后打开阅读即提示不可访问。管理员回读服务端原修订和原题。 | 一次真实拒绝后立即核验空间，收起标题、正文、原图、表单及书库标题，无重试写入。 |
+| 320 触屏已打开永久删除确认，另一账号降其为成员 | DELETE 403，重开后可读原文原图，永久删除入口消失。 | DELETE 403 后第一次权限读取故意返回 503，期间隐藏旧标题和正文。点重试只读取，保留仍获授权的内容及归档、恢复能力，并把焦点交给文章标题。 |
+| 普通成员实际归档并读取，随后被移出团队，再按恢复 | 真实 GET 先被拒绝，因此没有额外 PUT。已开的文章仍可见，重开后隐藏。 | 拒绝一次真实 PUT 后，在当前路由收起正文、题名、空间标题、原图与操作。成员仍不能直接读取原图，管理员回读证实归档状态与修订未变。 |
+
+双版 Chromium 的 `compass-active-{writer,reader}-access-c.log/.exit` 均为 0。实图位于 `compass-flow-active-{writer,reader}-access-c/{legacy,candidate}/320-*.png`，候选 `320-reader-access-check-failed.png` 记录 503 期间的空白权限状态。采用 320×844 触屏模拟、减弱动态和独立合成账户。初次 A 对照 `compass-active-reader-a.log` 记录修复前候选降权后的正文消失，旧版的初次恢复请求钩子误等待 PUT。B 已测出旧版保留打开的编辑器，入拒绝页的英文文案定位后在 C 通过。
+
+候选 WebKit 的 `compass-flow-active-writer-access-dw` 和 `compass-flow-active-reader-access-dw` 均退出 0。Chromium 的 `compass-flow-orphan-access-d` 另证实，空间仍可访问、仅条目被永久删除时仍保留草稿，用户明确另存才创建一次新条目。构建 `compass-active-b` 全量类型检查为 0 错误、0 警告，日志 `compass-active-b-build.log`。
+
+## 设置更新不能转交空间或更换共享团队 · E025.10/.13/.14
+
+E025 的原用例是空间设置，条目归档属于 E024。两版空间设置均未提供转交和归档空间操作。`locked-space-scope` 验证本人提交有效文案，并在同一次 PUT 中替换 `owner_id`、注入另一 `team_id`。文案和修订真实生效，私人空间原主人和不共享属性保留，另一账号无法列出或读到空间及原条目。团队空间更新也保留原主人和团队。普通成员直接尝试改范围收到 403，管理员回读修订不变。本人与成员分别在 1440 桌面、320 触屏打开真实设置，成员可读团队设置、看不到保存按钮或私人信息。
+
+`compass-flow-locked-space-scope-e.log/.exit` 双版均通过，实图在 `compass-flow-locked-space-scope-e/{legacy,candidate}/` 的 `1440-settings-private-ownership-preserved.png`、`320-settings-team-member-read-only.png` 和 `320-settings-private-scope-denied.png`。C 轮 `.81` 首次打开出现页面连接故障，D 的旧设置拒绝提示定位范围过窄。E 使用旧设置原提示定位通过。
+
 ## 本轮复验名称
 
 从工作区载入隔离实验配置，使用 gate193。每项测试使用两个独立临时库比较旧版与候选，所有素材来自合成账号。测试截图位于证据目录下的 `legacy/` 和 `candidate/`。
@@ -148,6 +166,10 @@ done
 for suite in library-paths library-paths-access; do
   flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 tools/rewrite/lab run \
     python3 -Bu tools/rewrite/compass_flow.py compass-library-paths-b "compass-flow-$suite-local" chromium "$suite"
+done
+for suite in active-writer-access active-reader-access locked-space-scope; do
+  flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 tools/rewrite/lab run \
+    python3 -Bu tools/rewrite/compass_flow.py compass-active-b "compass-flow-$suite-local" chromium "$suite"
 done
 ```
 

@@ -16,7 +16,7 @@
 	import Modal from '../drive/Modal.svelte'
 	import { library, newURL, entryURL, route, can, denied, type Context } from './model'
 	import { readLastCompassSpace, rememberCompassSpace, identity } from './storage'
-	import { spaces, spaceQuery, entryQuery, saveBook, revoke } from './api'
+	import { spaces, spaceQuery, entryQuery, saveBook, revoke, recheckAccess } from './api'
 	import Library from './Library.svelte'
 	import Poster from './Poster.svelte'
 	import './compass.css'
@@ -38,6 +38,9 @@
 	// header poll. Hide the old title and write actions at the same time.
 	let deniedSpace = $state<number>()
 	let deniedHeader = $derived(selected === deniedSpace || denied(header.error) || denied(row.error))
+	let verifyingPath = $state('')
+	let verification = 0
+	let obscure = $derived(deniedHeader || verifyingPath === path)
 	let unavailable = $derived(current.screen === 'missing' || deniedHeader)
 	let bad = $derived(unavailable || (header.isError && !space) || (row.isError && !item))
 	let ready = $derived(!bad && !!space && (!current.entry || !!item))
@@ -49,7 +52,7 @@
 	let enabled = $derived(can(space?.max_permission ?? 0))
 	let open = $derived(current.screen === 'space')
 	let back = $derived(
-		space
+		space && !obscure
 			? current.screen === 'history' || current.screen === 'edit'
 				? entryURL(current.id)
 				: library(space.id)
@@ -57,7 +60,8 @@
 	)
 	let candidates = $derived(
 		listing.filter(
-			(s) => s.id !== deniedSpace && s.title.toLocaleLowerCase().includes(q.trim().toLocaleLowerCase()),
+			(s) =>
+				!(obscure && s.id === selected) && s.title.toLocaleLowerCase().includes(q.trim().toLocaleLowerCase()),
 		),
 	)
 	let attempt = $state(0)
@@ -65,6 +69,8 @@
 		void path
 		picker = false
 		q = ''
+		verifyingPath = ''
+		verification++
 	})
 	$effect(() => {
 		if (deniedSpace && selected !== deniedSpace) deniedSpace = undefined
@@ -85,6 +91,16 @@
 		if (unavailable) return
 		if (current.entry && row.isError) void row.refetch({ cancelRefetch: false })
 		if (selected && header.isError) void header.refetch({ cancelRefetch: false })
+	}
+	async function verifyAccess(sid: number, entry?: number) {
+		if (sid !== selected || (entry && entry !== current.entry) || session.signal.aborted) return false
+		const route = path
+		const attempt = ++verification
+		verifyingPath = route
+		const readable = await recheckAccess(session, sid, entry)
+		if (verification !== attempt || path !== route || session.signal.aborted) return false
+		if (readable) verifyingPath = ''
+		return readable
 	}
 	async function reloadSpaces() {
 		const result = await index.refetch({ cancelRefetch: false })
@@ -109,7 +125,7 @@
 	}
 </script>
 
-<section class="cs" data-theme={space?.theme || 'aurora'} aria-label={zh ? '星图' : 'Compass'}>
+<section class="cs" data-theme={(!obscure && space?.theme) || 'aurora'} aria-label={zh ? '星图' : 'Compass'}>
 	{#if !home}
 		<header class="cs-head">
 			{#if !open}
@@ -119,7 +135,7 @@
 			{/if}
 			<button class="cs-browse" onclick={() => (picker = true)} aria-expanded={picker}>
 				<BookOpen size={16} />
-				<span>{space && !deniedHeader ? space.title : zh ? '星图' : 'Compass'}</span><ChevronDown size={14} />
+				<span>{space && !obscure ? space.title : zh ? '星图' : 'Compass'}</span><ChevronDown size={14} />
 			</button>
 			{#if ready && open && space}
 				<small class="digits">{space.team_id ? (zh ? '团队共享' : 'Team') : zh ? '私人' : 'Private'}</small>
@@ -210,7 +226,7 @@
 	{:else if !newBook && !ready}
 		<div class="stage" role="status">{zh ? '读取条目和空间授权…' : 'Loading writing and space access…'}</div>
 	{:else}
-		{#if header.isError || row.isError}
+		{#if !obscure && (header.isError || row.isError)}
 			<button class="cs-stale" onclick={retry}>
 				{zh
 					? '更新失败，当前显示上次读取的内容。点击重试。'
@@ -233,7 +249,7 @@
 					{#await openView('compass/Section', () => import('./Section.svelte'))}
 						<div class="stage" role="status">{zh ? '正在准备工作区…' : 'Opening…'}</div>
 					{:then page}
-						<page.default {session} {lang} {nav} {space} {item} screen={current.screen} />
+						<page.default {session} {lang} {nav} {space} {item} {verifyAccess} screen={current.screen} />
 					{:catch}
 						<div class="stage">
 							<button class="action frame" onclick={() => attempt++}>

@@ -126,6 +126,11 @@ export function entryQuery(session: Session, entry: number) {
 		},
 	}
 }
+export async function recheckAccess(session: Session, space: number, entry?: number) {
+	const keys = [spaceQuery(session, space).queryKey, ...(entry ? [entryQuery(session, entry).queryKey] : [])]
+	await Promise.all(keys.map((queryKey) => session.cache.invalidateQueries({ queryKey, exact: true })))
+	return keys.every((queryKey) => session.cache.getQueryState(queryKey)?.status === 'success')
+}
 export function entries(session: Session, space: number, book: Book = empty) {
 	const query = filters(book)
 	return {

@@ -12,6 +12,7 @@ import {
 	writerTouch,
 } from './compass-flow-legacy-cases.mjs'
 import { writerScope } from './compass-flow-writer-scope.mjs'
+import { activeReaderAccess, activeWriterAccess, lockedSpaceScope } from './compass-flow-active-access.mjs'
 import { historyPages } from './compass-flow-history-pages.mjs'
 import { libraryRestore } from './compass-flow-library-restore.mjs'
 import { libraryPaths, privateArchive } from './compass-flow-library-paths.mjs'
@@ -1127,6 +1128,9 @@ try {
 		'library-navigation': (person) => libraryNavigation(person, journey),
 		'writer-touch': (person) => writerTouch(person, journey),
 		'writer-scope': (person) => writerScope(person, journey),
+		'active-reader-access': (person) => activeReaderAccess(person, journey),
+		'active-writer-access': (person) => activeWriterAccess(person, journey),
+		'locked-space-scope': (person) => lockedSpaceScope(person, journey),
 		'history-pages': (person) => historyPages(person, journey),
 		'library-restore': (person) => libraryRestore(person, journey),
 		'library-paths': (person) => libraryPaths(person, journey),

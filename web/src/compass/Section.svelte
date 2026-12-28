@@ -1,8 +1,19 @@
 <script lang="ts">
 	import { openView } from '../core/viewLoader'
-	import type { Context, Space, Entry } from './model'
-	let { lang, session, nav, space, item, screen }: Context & { space?: Space; item?: Entry; screen: string } =
-		$props()
+	import type { SectionContext, Space, Entry } from './model'
+	let {
+		lang,
+		session,
+		nav,
+		verifyAccess,
+		space,
+		item,
+		screen,
+	}: SectionContext & {
+		space?: Space
+		item?: Entry
+		screen: string
+	} = $props()
 	let zh = $derived(lang === 'zh-CN')
 	const open = (name: string) =>
 		name === 'settings' || name === 'new'
@@ -19,7 +30,7 @@
 	{#await open(screen)}<div class="stage" role="status">{zh ? '正在打开…' : 'Opening…'}</div>
 	{:then part}
 		{#if space || screen === 'new'}
-			<part.default {lang} {session} {nav} {space} {item} />
+			<part.default {lang} {session} {nav} {space} {item} {verifyAccess} />
 		{/if}
 	{:catch}
 		<div class="stage">

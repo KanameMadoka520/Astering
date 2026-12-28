@@ -4,6 +4,7 @@
 	import { BookOpen, Save, Pin, PinOff, Eye, PenLine, Trash2, X } from '@lucide/svelte'
 	import {
 		can,
+		denied,
 		kindName,
 		themes,
 		entryURL,
@@ -12,7 +13,7 @@
 		problem,
 		fields,
 		writing,
-		type Context,
+		type SectionContext,
 		type Entry,
 		type Space,
 	} from './model'
@@ -42,7 +43,8 @@
 	import Writing from './Writing.svelte'
 	import Article from './Article.svelte'
 	import Modal from '../drive/Modal.svelte'
-	let { lang, session, nav, space, item }: Context & { space?: Space; item?: Entry } = $props()
+	let { lang, session, nav, verifyAccess, space, item }: SectionContext & { space?: Space; item?: Entry } =
+		$props()
 	const detailId = $props.id()
 	const sid = untrack(() => space!.id)
 	const original = untrack(() => item)
@@ -81,11 +83,13 @@
 		notice = $state(''),
 		stored = $state<'edited' | 'memory' | 'stored' | 'restored' | 'clean'>(recovered ? 'restored' : 'clean')
 	let savedRevision = $state(0)
+	let accessUnverified = $state(false)
+	let checkingAccess = $state(false)
 	let bypass = false
 
 	let remote = $derived(base && item && base.revision > item.revision ? base : item)
 	let blocked = $derived(
-		!can(space?.max_permission ?? 0).write || (!!item && !can(item.max_permission).write),
+		accessUnverified || !can(space?.max_permission ?? 0).write || (!!item && !can(item.max_permission).write),
 	)
 	let stale = $derived(!!remote && remote.revision !== version)
 	let comparing = $derived(!!remote && stale && !busy && !blocked)
@@ -263,6 +267,7 @@
 		} catch (e) {
 			if (life.signal.aborted) return
 			error = problem(e, zh)
+			if (denied(e)) await checkWritingAccess()
 			if ((e as { status?: number })?.status === 409)
 				void session.cache.invalidateQueries({ queryKey: entryQuery(session, source.id).queryKey })
 		} finally {
@@ -270,6 +275,18 @@
 		}
 		await tick()
 		titleInput?.focus()
+	}
+	async function checkWritingAccess() {
+		if (checkingAccess || life.signal.aborted || session.signal.aborted) return
+		accessUnverified = true
+		checkingAccess = true
+		try {
+			// Check the space first. A deleted entry can still be saved as a new entry in an accessible space.
+			const readable = await verifyAccess(sid)
+			if (readable && !life.signal.aborted && !session.signal.aborted) accessUnverified = false
+		} finally {
+			checkingAccess = false
+		}
 	}
 	async function considerLeaving(target: string) {
 		if (working || busy || life.signal.aborted || session.signal.aborted) return
@@ -354,6 +371,7 @@
 					? '原条目已不可用。草稿仍在此处，可以另存为新条目。'
 					: 'The original entry is unavailable. Your draft is still here. You can save it as a new entry.'
 			}
+			if (denied(e)) await checkWritingAccess()
 		} finally {
 			busy = false
 		}
@@ -384,7 +402,7 @@
 			if (bypass || life.signal.aborted || session.signal.aborted || (!dirty && !working && !busy))
 				return true
 			if (working || busy) return false
-			const saved = store()
+			const saved = accessUnverified ? owned() && last !== null && stored === 'stored' : store()
 			if (leaving) return false
 			return window.confirm(
 				saved
@@ -412,7 +430,16 @@
 <svelte:window onkeydown={shortcut} />
 <div class="cs-page">
 	<div class="cs-inner">
-		{#if blocked}<p class="issue">{zh ? '没有写作权限。' : 'You cannot edit this writing.'}</p>
+		{#if accessUnverified}
+			<section class="cs-paper">
+				{#if checkingAccess}
+					<p role="status">{zh ? '正在重新检查访问权限…' : 'Checking access again…'}</p>
+				{:else}
+					<p class="issue" role="alert">{zh ? '暂时无法确认访问权限。' : 'Could not verify access.'}</p>
+					<button class="action solid" onclick={checkWritingAccess}>{zh ? '重试' : 'Retry'}</button>
+				{/if}
+			</section>
+		{:else if blocked}<p class="issue">{zh ? '没有写作权限。' : 'You cannot edit this writing.'}</p>
 		{:else if remote?.state === 'trashed'}
 			<section class="cs-paper">
 				<h1 class="cs-title">{zh ? '条目已移入回收站' : 'This entry is in the trash'}</h1>
