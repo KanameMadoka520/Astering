@@ -1,6 +1,28 @@
 import type { Project } from '@sdk/types.gen'
 
 export const railSize = 24
+export function projectBranches(projects: Project[], collapsed: ReadonlySet<number>) {
+	const ids = new Set(projects.map((project) => project.id))
+	const children = new Map<number, number[]>()
+	for (const { id, parent_project_id: parent } of projects) {
+		if (!id) continue
+		const key = parent && parent !== id && ids.has(parent) ? parent : 0
+		const group = children.get(key)
+		if (group) group.push(id)
+		else children.set(key, [id])
+	}
+	const branches = new Map<number, { depth: number; hidden: boolean; hasChildren: boolean }>()
+	const queue = (children.get(0) ?? []).map((id) => ({ id, depth: 0, hidden: false }))
+	for (const { id, depth, hidden } of queue) {
+		if (branches.has(id)) continue
+		const descendants = children.get(id)
+		branches.set(id, { depth, hidden, hasChildren: !!descendants?.length })
+		for (const child of descendants ?? [])
+			queue.push({ id: child, depth: depth + 1, hidden: hidden || collapsed.has(id) })
+	}
+	return branches
+}
+
 export function projectOrder(projects: Project[], from: number, to: number) {
 	if (from < 0 || to < 0 || from >= projects.length || to >= projects.length || from === to) return
 	const source = projects[from]

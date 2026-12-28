@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { projectOrder, railPage, railSize } from './rail'
+import { projectBranches, projectOrder, railPage, railSize } from './rail'
 
 describe('Project navigation', () => {
 	it('fits a shared project between visible neighbours across pages without changing its parent', () => {
@@ -38,5 +38,25 @@ describe('Project navigation', () => {
 	it('shrinking or empty directories never strand the user on an empty page', () => {
 		expect(railPage(rows.slice(0, 30), 5002, '', 12).rows).toHaveLength(6)
 		expect(railPage([], undefined, '')).toEqual({ selected: 0, pages: 1, count: 0, rows: [] })
+	})
+	it('folds descendants independently of catalog order and leaves unavailable ancestors out', () => {
+		const catalog = [
+			{ id: 3, parent_project_id: 2 },
+			{ id: 1 },
+			{ id: 5, parent_project_id: 9000 },
+			{ id: 2, parent_project_id: 1 },
+			{ id: 4, parent_project_id: 4 },
+			{ id: 6, parent_project_id: 7 },
+			{ id: 7, parent_project_id: 6 },
+		]
+		const folded = projectBranches(catalog, new Set([1]))
+		expect(folded.get(1)).toEqual({ depth: 0, hidden: false, hasChildren: true })
+		expect(folded.get(2)).toEqual({ depth: 1, hidden: true, hasChildren: true })
+		expect(folded.get(3)).toEqual({ depth: 2, hidden: true, hasChildren: false })
+		expect(folded.get(5)).toEqual({ depth: 0, hidden: false, hasChildren: false })
+		expect(folded.get(4)).toEqual({ depth: 0, hidden: false, hasChildren: false })
+		expect(folded.has(6)).toBe(false)
+		expect(projectBranches(catalog, new Set([2])).get(2)?.hidden).toBe(false)
+		expect(projectBranches(catalog, new Set([2])).get(3)?.hidden).toBe(true)
 	})
 })

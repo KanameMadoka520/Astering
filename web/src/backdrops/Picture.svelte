@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { projectsBackgroundGet } from '@sdk/sdk.gen'
 	import type { Session } from '../core/session'
@@ -37,15 +38,16 @@
 			},
 		}
 	})
+	// Navigation may supply another snapshot of the same project. Keep the
+	// decoded image while the authorised response is still the same Blob.
+	const file = $derived(!source.isError && hasImage(project) && !session.guest ? source.data : undefined)
 	let url = $state(''),
 		bad = $state(false)
 	$effect(() => {
-		const file = source.data
-		const src =
-			file && !source.isError && hasImage(project) && !session.guest ? URL.createObjectURL(file) : ''
+		const src = file ? URL.createObjectURL(file) : ''
 		url = src
 		bad = false
-		onready?.(false)
+		untrack(() => onready?.(false))
 		return () => {
 			if (src) URL.revokeObjectURL(src)
 			onready?.(false)
