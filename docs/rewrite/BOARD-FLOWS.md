@@ -43,3 +43,15 @@ tools/rewrite/lab run flock "$L/interactive.lock" nice -n15 python3 -Bu tools/re
 ```
 
 每次运行创建新输出目录。请为最后一个参数指定对应的前端构建，脚本保留其 manifest 哈希。执行步骤见 [board-parity-flows.mjs](../../web/tests/board-parity-flows.mjs)。
+
+## E085 重叠筛选列与任务来源权限
+
+`board-hierarchy-columns-base2` 使用 `.81` Go 与 gate169 Rust，两个独立临时库均通过。1440 Chromium 在真实规则列 `Open` 和 `All` 各显示同一张匹配卡，已完成卡只在 `All`，两列均无手动移动控件。实际完成子任务后，`Open` 移除卡片，`All` 保留它，父项显示两项均完成。`.81` 要等下一次看板读取才移除，候选在同一页面即时更新。
+
+390 触屏通过真实个人筛选混合本人任务与读者项目的任务。两版允许完成本人的任务，保留只读任务及其状态，来源项目拥有者复读确认只读任务未改变。真实撤权后再次读看板，旧卡移除，而且原读者直接读取被拒。测试仅在临时库补入旧专案使用的手动列位置。证据各含 1440 规则列和 390 混合权限截图。使用 [board_parity_hierarchy.py](../../tools/rewrite/board_parity_hierarchy.py) 的 `--case columns`，参数为新证据目录和候选构建目录。未覆盖实体设备及其他引擎。
+
+## E113 列表中的直属上级
+
+`board-hierarchy-relations-base2` 中 `.81` 的两种宽度可直接打开任一直属上级；修复前的候选只有无操作的 `Parents 2`，截图留在 `candidate/parents-in-list-1440.png`。候选列表为单项提供打开按钮，多项放在可展开的父项列表里。名称取自已授权关系。对源任务可访问、父项不可访问的旧关系，真实读取返回 403 或 404，UI 未显示名称或入口。
+
+`board-hierarchy-relations-final3` 双版均退出 0。1440 键盘、390 触屏打开第二父项，候选按 Escape 返回来源标题。子项只出现一次，收起主要分组后普通关联保持在原层。标记孙项完成后，直接进度更新，中间任务维持未完成；320 及不同引擎未复跑。生产构建与类型检查见 `board-hierarchy-build3`，Svelte 零错误和零警告。使用同一 runner 的 `--case relations`。

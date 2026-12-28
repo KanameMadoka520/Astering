@@ -19,7 +19,7 @@
 	} from '@lucide/svelte'
 	import { projectViewTasksList, tasksPositionUpdate } from '@sdk/sdk.gen'
 	import { visibleRange } from './window.svelte'
-	import { localParents, parentInfo, projectLabel } from './tree'
+	import { localParents, projectLabel } from './tree'
 	import { groupRows, plainRow, hasId, trail, type Card } from '../board/hierarchy'
 	import { dueTime, completed, safeColor } from '../board/cards'
 	import { clearProject, dropProject, highlightProject } from '../board/projectDrop'
@@ -29,6 +29,7 @@
 	import { between } from './order'
 	import Drawer from '../board/Drawer.svelte'
 	import State from './State.svelte'
+	import ParentLinks from './ParentLinks.svelte'
 	import TitleEdit from '../board/TitleEdit.svelte'
 	let {
 		board,
@@ -356,12 +357,8 @@
 						<div class="top">
 							<span class="id">{task.identifier || '#' + task.index}</span>
 							{#if row.context}<small>{t('context')}</small>{/if}
-							{#if path && (!grouped || !row.depth)}<small><GitBranch size={13} /> {path}</small>{/if}
-							{const parents = $derived(parentInfo(board.index, task.id, zh))}
-							{#if parents}<small title={parents.label} aria-label={parents.label}>
-									{zh ? '上级' : 'Parents'}
-									{parents.count}
-								</small>{/if}
+							{#if path.includes(' › ') && (!grouped || !row.depth)}<small><GitBranch size={13} /> {path}</small>{/if}
+							{#if board.index.parents.has(task.id)}<ParentLinks {board} {task} />{/if}
 							{#if pid < 0}<small class="origin">
 									{projectLabel(task, board.props.project, board.props.scope?.sources)}
 								</small>
@@ -387,7 +384,7 @@
 										class="ba-control ba-icon"
 										onclick={() => toggle(task.id)}
 										aria-expanded={!closed}
-										aria-label={t(closed ? 'expand' : 'collapse')}
+										aria-label={t(closed ? 'expand' : 'collapse') + ' ' + task.title}
 									>
 										{#if closed}<ChevronRight size={16} />{:else}<ChevronDown size={16} />{/if}
 									</button>

@@ -1,0 +1,124 @@
+"""Check overlapping grouped columns and source permissions in two disposable applications."""
+
+import argparse
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+
+from browser_apps import app_copy, terminate
+from browser_env import browser_env
+from restore import ROOT, verify_lab
+from roundtrip import clients
+from traffic_http import sql
+
+
+def fixture(origin, db):
+    req, owner, other = clients(origin + '/api', ('reader', 'editor'))
+    with owner, other:
+        source = req('/projects', {'title': 'Hierarchy permissions'}, status=201)['id']
+        auxiliary = req('/projects', {'title': 'Shared read-only hierarchy'}, who=other, status=201)['id']
+        req(f'/projects/{auxiliary}/users', {'username': 'reader', 'permission': 0}, who=other, status=201)
+
+        def task(project, title, who=owner, done=False):
+            return req(f'/projects/{project}/tasks', {'title': title, 'done': done}, who=who, status=201)['id']
+
+        parent = task(source, 'Matching parent')
+        active = task(source, 'Matching active child')
+        finished = task(source, 'Matching finished child', done=True)
+        shared = task(auxiliary, 'Matching read-only child', who=other)
+        for child in (active, finished):
+            req(f'/tasks/{parent}/relations', {'other_task_id': child, 'relation_kind': 'subtask'}, status=201)
+        view = req(f'/projects/{source}/views', {'title': 'Overlap', 'view_kind': 'kanban',
+                                               'bucket_configuration_mode': 'filter', 'bucket_configuration': [
+                                                   {'title': 'Open', 'filter': {'filter': 'done = false'}},
+                                                   {'title': 'All', 'filter': {'filter': 'done = true || done = false'}},
+                                               ]}, status=201)['id']
+        record = req('/filters', {'title': 'Hierarchy sources', 'filters': {
+            'filter': f'done = false && (project = {source} || project = {auxiliary})',
+        }}, status=201)
+        virtual = -int(record['id']) - 1
+        saved = next(row for row in req(f'/projects/{virtual}')['views'] if row['view_kind'] == 'kanban')
+        # The old test imports placements for the personal board. Let both
+        # applications read the same explicit memberships through their API.
+        assert sql(db, f'''WITH placement AS (
+            INSERT INTO task_buckets (task_id,bucket_id,project_view_id)
+            SELECT t.id, b.id, b.project_view_id FROM tasks t JOIN buckets b ON b.project_view_id={int(saved['id'])}
+            WHERE t.id IN ({int(active)},{int(shared)}) AND b.id={int(saved['default_bucket_id'])}
+            ON CONFLICT (task_id,project_view_id) DO UPDATE SET bucket_id=EXCLUDED.bucket_id
+            RETURNING 1
+        ) SELECT count(*) FROM placement''') == '2'
+    return dict(source=source, view=view, parent=parent, active=active, finished=finished,
+                auxiliary=auxiliary, shared=shared, virtual=virtual, saved=saved['id'])
+
+
+def relations(origin, db):
+    req, owner, other = clients(origin + '/api', ('reader', 'editor'))
+    with owner, other:
+        source = req('/projects', {'title': 'Project relation route'}, status=201)['id']
+        private = req('/projects', {'title': 'Private relation route'}, who=other, status=201)['id']
+
+        def make(project, title, who=owner):
+            return req(f'/projects/{project}/tasks', {'title': title}, who=who, status=201)['id']
+
+        primary = make(source, 'Launch plan')
+        alternate = make(source, 'Second parent plan')
+        child = make(source, 'Design work')
+        leaf = make(source, 'Review draft')
+        plain = make(source, 'Ordinary relation')
+        hidden = make(private, 'Private parent sentinel', other)
+        for parent, member, kind in ((primary, child, 'subtask'), (alternate, child, 'subtask'),
+                                     (child, leaf, 'subtask'), (primary, plain, 'related')):
+            req(f'/tasks/{parent}/relations', {'other_task_id': member, 'relation_kind': kind}, status=201)
+        # A stored relation can survive a grant being removed. Preserve those
+        # two rows in the synthetic clone without granting access to the parent.
+        assert sql(db, f'''WITH relation AS (
+            INSERT INTO task_relations (task_id,other_task_id,relation_kind,created_by_id,created)
+            SELECT source.task, source.other, source.kind, u.id, now()
+            FROM (VALUES ({int(child)},{int(hidden)},'parenttask'),({int(hidden)},{int(child)},'subtask'))
+                AS source(task,other,kind)
+            CROSS JOIN users u WHERE u.username='editor' RETURNING 1
+        ) SELECT count(*) FROM relation''') == '2'
+        list_view = next(row for row in req(f'/projects/{source}')['views'] if row['view_kind'] == 'list')
+    return dict(source=source, view=list_view['id'], primary=primary, alternate=alternate,
+                active=child, leaf=leaf, plain=plain, hidden=hidden)
+
+
+def main():
+    options = argparse.ArgumentParser(description=__doc__)
+    options.add_argument('output', type=Path)
+    options.add_argument('web', type=Path)
+    options.add_argument('--version', choices=('both', 'legacy', 'candidate'), default='both')
+    options.add_argument('--case', choices=('columns', 'relations'), default='columns')
+    args = options.parse_args()
+    verify_lab()
+    os.umask(0o077)
+    lab = Path(os.environ['ASTERING_LAB_DIR']).resolve(strict=True)
+    output = args.output.resolve()
+    web = args.web.resolve(strict=True)
+    assert output.is_relative_to(lab) and web.is_relative_to(lab)
+    script = ROOT / 'web/tests/board-parity-hierarchy.mjs'
+    print('Web', sha256((web / '.vite/manifest.json').read_bytes()).hexdigest(), flush=True)
+    print('Browser steps', sha256(script.read_bytes()).hexdigest(), flush=True)
+    output.mkdir(exist_ok=False)
+    codes = []
+    for version in ('legacy', 'candidate') if args.version == 'both' else (args.version,):
+        evidence = output / version
+        evidence.mkdir()
+        with app_copy(version, web) as (origin, db):
+            env = browser_env(lab, 'chromium')
+            setup = fixture if args.case == 'columns' else relations
+            env.update(LAB_ORIGIN=origin, LAB_DATABASE=db, APP_EVIDENCE=str(evidence),
+                       APP_VERSION=version, BOARD_HIERARCHY_CASE=args.case, BOARD_FIXTURE=json.dumps(setup(origin, db)),
+                       SYNTHETIC_LAB_LOGIN=os.environ['LAB_LOGIN'])
+            result = subprocess.run(['node', 'tests/' + script.name], cwd=ROOT / 'web', env=env, timeout=160)
+            codes.append(result.returncode)
+            print('Result', version, result.returncode, flush=True)
+    return int(any(codes))
+
+
+if __name__ == '__main__':
+    signal.signal(signal.SIGTERM, terminate)
+    raise SystemExit(main())
