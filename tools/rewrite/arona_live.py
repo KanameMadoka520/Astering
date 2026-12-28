@@ -26,7 +26,7 @@ def main(suite):
     web = Path(os.environ["A3_WEB"]).resolve(strict=True)
     evidence = Path(os.environ["ARONA_EVIDENCE"]).resolve()
     engine = os.environ.get("ENGINE", "chromium")
-    assert suite in ("tools", "branch")
+    assert suite in ("tools", "branch", "steer")
     assert engine in ("chromium", "firefox", "webkit")
     assert web != lab and web.is_relative_to(lab) and (web / ".vite/manifest.json").is_file()
     assert not any(path.is_symlink() for path in web.rglob("*"))
@@ -86,13 +86,19 @@ def main(suite):
                 if suite == "tools":
                     assert trace == ["ready", "note discovery", "proposal", "verified note receipt"], trace
                     print("PASS private TLS request binding, note proposal and returned tool receipt", flush=True)
-                else:
+                elif suite == "branch":
                     assert trace == [
                         "ready", "first checkpoint", "second checkpoint reused the first turn",
                         "summary produced from stored turns", "compacted checkpoint reused",
                         "recoverable model interruption", "branch streamed after retry",
                     ], trace
                     print("PASS provider observed summary reuse and only the allowed history on the branch", flush=True)
+                else:
+                    assert trace == [
+                        "ready", "original model stream held for steering",
+                        "ordered instructions each reached the model once",
+                    ], trace
+                    print("PASS provider received ordered steering exactly once", flush=True)
 
 
 if __name__ == "__main__":

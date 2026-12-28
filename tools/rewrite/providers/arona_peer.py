@@ -20,6 +20,10 @@ SECOND_REPLY = "Checkpoint two records the cobalt river."
 SUMMARY = "Compact trail summary includes amber and cobalt checkpoints."
 LONG_START = "Streaming the recovered branch answer."
 LONG_END = "End of the long branch answer."
+STEER = "Start the steerable survey briefing."
+STEER_FIRST = "Use the north trail for the survey."
+STEER_SECOND = "Keep the original timing and budget."
+STEER_FINAL = "The final survey keeps the timing and budget and uses the north trail."
 
 
 def tool_call(call_id, name, arguments):
@@ -85,7 +89,7 @@ class Peer(BaseHTTPRequestHandler):
             return
         messages = request["messages"]
         prompt = next((msg["content"] for msg in reversed(messages) if msg["role"] == "user"), "")
-        if self.branch_request(request, messages, prompt):
+        if self.branch_request(request, messages, prompt) or self.steering_request(request, messages, prompt):
             return
         match = re.search(r"Update fixture note (\d+) from revision (\d+)\.", prompt)
         if not match:
@@ -187,31 +191,60 @@ class Peer(BaseHTTPRequestHandler):
             self.send_error(400)
         return True
 
-    def long_reply(self):
-        def delta(text):
-            chunk = {"choices": [{"index": 0, "delta": {"role": "assistant", "content": text}}]}
-            self.wfile.write(b"data: " + json.dumps(chunk).encode() + b"\n\n")
-            self.wfile.flush()
+    def steering_request(self, request, messages, prompt):
+        if prompt == STEER and request.get("stream"):
+            print("original model stream held for steering", flush=True)
+            self.open_stream()
+            self.delta("Preparing the original survey scope.\n\n")
+            if await_mode("release-steer"):
+                self.end_stream(18)
+            return True
+        if prompt != STEER_SECOND:
+            return False
+        history = [message["content"] for message in messages if message["role"] == "user"]
+        if not (
+            STEER in history and history[-2:] == [STEER_FIRST, STEER_SECOND]
+            and history.count(STEER_FIRST) == 1 and history.count(STEER_SECOND) == 1
+            and "Private draft in the adjacent conversation." not in history
+        ):
+            print("unexpected steering sequence", flush=True)
+            self.send_error(400)
+            return True
+        print("ordered instructions each reached the model once", flush=True)
+        self.reply(request, STEER_FINAL)
+        return True
 
+    def open_stream(self):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Connection", "close")
         self.end_headers()
-        delta(LONG_START + "\n\n")
+
+    def delta(self, text):
+        chunk = {"choices": [{"index": 0, "delta": {"role": "assistant", "content": text}}]}
+        self.wfile.write(b"data: " + json.dumps(chunk).encode() + b"\n\n")
+        self.wfile.flush()
+
+    def end_stream(self, tokens):
+        chunk = {
+            "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 240, "completion_tokens": tokens, "total_tokens": 240 + tokens},
+        }
+        self.wfile.write(b"data: " + json.dumps(chunk).encode() + b"\n\ndata: [DONE]\n\n")
+
+    def long_reply(self):
+        self.open_stream()
+        self.delta(LONG_START + "\n\n")
         if not await_mode("finish-long"):
             return
         for number in range(1, 94):
-            delta(f"Field observation {number}. " + (
+            self.delta(f"Field observation {number}. " + (
                 "Synthetic observations describe the drainage conditions along the amber trail, "
                 "the survey timing, and the practical checklist for returning to this checkpoint. "
                 "These details are included for continuous reading on a narrow screen.\n\n"
             ))
-        delta(LONG_END)
-        chunk = {
-            "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
-            "usage": {"prompt_tokens": 240, "completion_tokens": 4600, "total_tokens": 4840},
-        }
-        self.wfile.write(b"data: " + json.dumps(chunk).encode() + b"\n\ndata: [DONE]\n\n")
+        self.delta(LONG_END)
+        self.end_stream(4600)
 
 
 def check_sni(sock, name, _context):

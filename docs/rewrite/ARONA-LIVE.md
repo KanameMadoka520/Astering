@@ -14,6 +14,12 @@ Chromium 390 像素先完成两轮普通对话。第二轮模型请求仍包含�
 
 从首轮分支只带原来的首轮，源会话仍保留两轮历史、后续回复及摘要。另一账户发起分支被服务端拒绝。分支第一次请求收到模型的真实 HTTPS 503，点重试后继续同一回合和请求编号。隔离模型仅看到首轮及分支问题。收到开头的流式文字后，测试用浏览器模拟键盘将可见高度缩至 410 像素。后续通过 Rust SSE 显示逾 18,000 字符，能滚动至结尾，原输入节点和未发送草稿仍可用。见 `${ASTERING_LAB_DIR}/arona-live-branch-chromium-2.log` 和同名截图目录。
 
+## 插话、回执丢失和同编号核验
+
+Chromium 390 像素在普通服务的活动回合中连续输入两条补充。首条等待送达时，后一条在原会话内排队，切到另一个会话再返回仍保留两条。浏览器转发首条真实请求，服务端返回 201 后中断向页面交付的应答。应用通过实际会话状态确认首条后才发送后一条。真实接口接受相同编号和原内容，拒绝用同一编号替换文字。普通账户只能操作本人会话，回合结束后新指令返回 409。
+
+释放第一段模型响应后，实际模型请求按原顺序收到两条补充，每条仅出现一次。同一回合保存两条已应用记录，另一会话的未发送草稿仍可编辑。见 `${ASTERING_LAB_DIR}/arona-live-steer-chromium-2.log` 和同名截图目录。
+
 ## 复跑
 
 使用实验室里包含对话改动的预构建 Svelte 文件。脚本自行建立并清理数据库、文件和隔离服务，浏览器只访问回环站点。
@@ -27,4 +33,29 @@ export ARONA_EVIDENCE="$ASTERING_LAB_DIR/arona-live-recheck" ENGINE=chromium
 flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu tools/rewrite/arona_live.py tools
 ```
 
-将 `tools` 换为 `branch` 可复跑压缩、分支与长回复。
+将 `tools` 换为 `branch` 可复跑压缩、分支与长回复。使用 `steer` 可复跑插话。
+
+## .81 浏览器用例覆盖核对
+
+对照 `frontend/tests/e2e` 中 18 个阿罗娜相关用例文件。下表的新专项日志位于 `${ASTERING_LAB_DIR}`。历史浏览器日志在 `server/target`。受控模型验证普通服务的集成。由浏览器替换执行回执的流程只验证界面和真实资源接口的联动。
+
+| 编号 | 已有实测 | 待复验或现有差异 |
+| --- | --- | --- |
+| E005 | 三引擎 `conversations-browser-*-upload{3,4}.log` 验证批量图片只问一次格式、拖贴、单文件失败重传。Chromium 与 WebKit `arona-files-*-8.log` 验证键盘入口、网盘引用、图片预览失败恢复与原件字节。 | 两组使用不同候选构建。当前普通进程未串行重演批量上传和键盘网盘引用的全部组合。 |
+| E006 | `arona-receipts-chromium-3.log` 在 390 验证真实条目更新和同页保留草稿，回执及审批用夹具。 | .81 在 1440 和 390 都验证新建条目实时出现在打开的资料库及条目计数。当前专项缺少这两次创建路径和 1440 的草稿冲突。 |
+| E007 | `conversations-browser-chromium-dock6.log`、`firefox-dock5.log`、`webkit-dock4.log` 验证桌面键盘移动、调整大小、取消与复位，320 验证浮窗限制、最小化后草稿、单 SSE。 | 390 触屏滚动和刷新后恢复几何的旧组合未在当前构建复跑。 |
+| E008 | [看板联测](ASSISTANT-BOARD.md) 中应用级改名经实际工具执行，保留看板栏目节点。`arona-board-chromium-2.log` 验证从全页返回看板后卡片只出现一次，资源接口真实。`arona-live-tools-chromium-5.log` 验证普通服务的真实回执和返回运行页。 | 仍缺同一套看板上的增卡双分页、完成后移动到完成列及离开待办列表、打开任务详情时删除和两会话并行提交的逐项复演。 |
+| E009 | `arona-reading-chromium-6.log`、`arona-review-chromium-1.log`、`arona-live-branch-chromium-2.log` 验证 320/390 窄屏审核、模拟键盘仅缩小可见视口、长流式正文、输入节点和草稿。 | 768 横屏、浮窗软键盘、每种对话框遮挡未读和历史前进组合仍待复验。实机软键盘和触摸还需设备测试。 |
+| E010 | `arona-receipts-chromium-3.log` 核对 1440/390 的同页刷新，默认工具关闭另见模板专项。`arona-live-tools-chromium-5.log` 在普通服务执行真实 `update_note` 并保护草稿。 | 旧用例中的删除后关闭干净编辑器、笔记库新建与工具只读/禁用全组合未在正常模型链路复演。 |
+| E011 | `arona-review-chromium-1.log` 验证 1440/320 栏目删除预览、访问权限修订和批准按钮。`arona-live-tools-chromium-5.log` 验证普通服务的真实审批与写入。 | 项目背景图片预览到批准后出现网盘链接仍缺相同两种宽度的浏览器整链。 |
+| E012 | `arona-board-chromium-2.log` 在 1440/390 确认标题排序不跳变，点手动顺序后保留搜索词，并核对真实排序旧版本 409。 | `.81` 的两页均已加载、排序后保持栏目和滚动位置仍缺专项。旧用例另有窄屏中文场景。 |
+| E013 | `arona-timeline-chromium-3.log` 验证图片回执正反例、活动与最终外链、浮窗站内跳转及真实删除后原件保留。`conversations-tape-{chromium,webkit}-new2.log` 验证长回复节点、选区和横滚。 | 新版呈现常规资料来源链接。提供方搜索卡片的原始 SVG、HTML 与私有推理保持不可见。 |
+| E014 | `arona-profiles-chromium-1.log` 验证 1440/390 保存后重开，并核对可用工具目录和实际发出的请求。`arona-live-tools-chromium-5.log` 验证只授权笔记工具时发生真实笔记修改。 | 中文 390 的星图读/写、同轮切换到项目和笔记后，对每一种目录组合的普通模型调用仍未逐个执行。 |
+| E015 | `arona-reading-chromium-6.log` 在 1440/390 实测后台未读、过期回执 409、一次回执故障后恢复。`arona-live-tools-chromium-5.log` 在 390 确认正常回复后台到达、返回后阅读才清除。 | 不同遮挡层、不同引擎的后台流式成功路径还未逐项复跑。 |
+| E016 | `conversations-browser-chromium-speech-review2.log`、`conversations-browser-webkit-switch9.log` 与 [语音复验](VOICE.md) 含合成录音、实际 AudioWorklet、套接字、草稿、后台释放及换号组合。 | .81 的手势取消、权限拒绝、自动清理与编辑竞争、朗读和蓝牙设备组合未逐项重演。当前未测实体设备与真实模型。 |
+| E063 | `arona-files-{chromium,webkit}-8.log` 核对实际网盘引用、ZIP 原字节和打印文档。Chromium 生成实际 PDF 并检查嵌入图片。`arona-timeline-chromium-3.log` 进一步验证删除会话后原件保留。 | WebKit 验到应用打印文档，系统打印窗口和 Android 打印宿主另需设备验证。 |
+| E064 | `arona-live-branch-chromium-2.log` 核对真正的摘要、分支、模型 503 同回合重试和长答。`arona-reading-chromium-6.log` 验证摘要失败保存历史。[规模检查](CONVERSATION-SCALE.md) 审核深历史和窗口尺寸。 | 创建中的二次输入、代理返回 HTML、旧移动初访、按键逐项管理及完整权限组合仍缺同一候选的回归矩阵。历史私有推理保持不公开。 |
+| E065 | `arona-profiles-chromium-1.log` 核对默认项、设置 503、新旧版本竞争和同名精确目标。`conversations-browser-{chromium-display1,webkit-display2}.log` 验证设备外观偏好更新与恢复。 | 普通模型链路里显式无人值守持久化后实际写入、并行子任务与分段暂停组合仍待跑。 |
+| E134 | `arona-profiles-chromium-1.log` 在两个宽度用实际服务与原编号更新同名模板，重载后读到保存值，拒绝旧版本覆盖。 | .81 设置页入口由共享设置专项维护。此证据从对话入口发起编辑。 |
+| E135 | `arona-steering-chromium-4.log` 验证双故障的同 ID 重试及浏览器内存政策。`arona-live-steer-chromium-2.log` 使用普通服务和隔离模型确认顺序及幂等。 | .81 两条未送达指令在整页重载后仍可继续重试。3.0 保持只在本页内存存放未确认项，重载仅恢复服务端已接收记录。 |
+| E136 | [自动化契约](AUTOMATION-CHECKS.md) Gate92 两轮各 15 组、计划与回执跨代复读、租约与强停。`automations.mjs` 浏览器场景走真实提醒。 | .81 专项要求后台执行实际模型写工具。现有正常浏览器与跨代调度证据尚缺这一组合。 |
