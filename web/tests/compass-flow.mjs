@@ -14,6 +14,7 @@ import {
 import { writerScope } from './compass-flow-writer-scope.mjs'
 import { historyPages } from './compass-flow-history-pages.mjs'
 import { libraryRestore } from './compass-flow-library-restore.mjs'
+import { libraryPaths, privateArchive } from './compass-flow-library-paths.mjs'
 import { markdownJourney } from './compass-flow-exports.mjs'
 import {
 	draftJourney,
@@ -1108,7 +1109,7 @@ async function media(owner) {
 }
 
 try {
-	const owner = await actor('mapper')
+	const owner = await actor('mapper', suite === 'library-paths' ? 320 : 390)
 	const journey = { legacy, expect, button, entry, shot, visit, decoded, actor, password, output }
 	const check = {
 		contrast,
@@ -1128,6 +1129,8 @@ try {
 		'writer-scope': (person) => writerScope(person, journey),
 		'history-pages': (person) => historyPages(person, journey),
 		'library-restore': (person) => libraryRestore(person, journey),
+		'library-paths': (person) => libraryPaths(person, journey),
+		'library-paths-access': (person) => privateArchive(person, journey),
 		'settings-guard': (person) => settingsGuard(person, journey),
 		'team-contribution': (person) => teamContribution(person, journey),
 		'reader-continuity': (person) => readerContinuity(person, journey),

@@ -566,6 +566,20 @@
 							</div>
 						{/each}
 					</div>
+				{:else if listing.isSuccess && !narrowed && listing.data.total === 0 && (space.entry_count ?? 0) > 0}
+					<div class="archive-empty">
+						<p>{zh ? '此空间还有归档条目。' : 'Archived entries are available in this space.'}</p>
+						<button
+							class="action frame"
+							onclick={async () => {
+								move({ state: 'archived' })
+								await tick()
+								resultsHeading?.focus({ preventScroll: true })
+							}}
+						>
+							<Archive size={16} />{zh ? '查看归档' : 'Show the archive'}
+						</button>
+					</div>
 				{:else if listing.data && !listing.isError && !narrowed && access.write}
 					<div class="starting">
 						{#each COMPASS_KINDS as k (k)}
@@ -710,6 +724,17 @@
 	.library-status {
 		margin: 0 0 9px;
 		color: var(--muted);
+	}
+	.archive-empty {
+		padding: 16px;
+		border-inline-start: 2px solid var(--cs-accent);
+		background: var(--surface);
+	}
+	.archive-empty p {
+		margin-block: 0 10px;
+	}
+	.archive-empty button {
+		min-height: 44px;
 	}
 	.cs-inner.atlas {
 		padding-top: clamp(8px, 1.1cqw, 20px);

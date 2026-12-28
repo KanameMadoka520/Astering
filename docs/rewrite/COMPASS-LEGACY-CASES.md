@@ -19,9 +19,9 @@
 | E023.09 | 已访问分类立即显示，其间后台刷新                           | library-recovery-b，慢请求受控                                                                                        | —                             |
 | E023.10 | 缓存刷新失败保留旧行，手动重试                             | library-recovery-b，真实回环读中模拟 503                                                                              | —                             |
 | E023.11 | 三条置顶、文字采用题记/副标题/正文开头、按序进入文章       | library-navigation H/J 验证题记优先、无题记看副标题、只含正文取开头、按置顶排序并点开阅读                             | —                             |
-| E023.12 | 七条置顶先显示六条，查看所有、刷新及清除                   | library-fix-d2                                                                                                        | 置顶 URL 刷新和移除后完整列表 |
+| E023.12 | 七条置顶先显示六条，查看所有、刷新及清除                   | library-paths F 双版在 320 与 1440 像素刷新保留七条及筛选锚点，清除后恢复八条和六条指引 | — |
 | E023.13 | 长序言可展开并折回                                         | space-switch-c 展开后读到第 24 段、折回并量化高度，settings-review-i 保存及重载                                       | —                             |
-| E023.14 | 归档、回收、恢复，手工确认永久删除                         | recovery-fix-b，回收和删除由真实 UI 发请求                                                                            | 由两类列表进入文章的返回 URL  |
+| E023.14 | 归档、回收、恢复，手工确认永久删除                         | recovery-fix-b 真实写入。library-paths F 核对归档入口、两种状态阅读及原 URL 返回。library-paths-access F 双版拒绝另一账户读或恢复 | — |
 | E023.15 | 全库与归档的 Markdown 下载，取消零下载                     | markdown-export-after，下载真实 Markdown，取消零下载并复位焦点                                                        | —                             |
 | E023.16 | 普通队员可写、不可改设置或永久删除                         | team-contribution C 验证权限，library-restore B 双版在 320 像素直接恢复，成员 DELETE 403、保留完整正文 | — |
 | E023.17 | 另一人私人空间与不存在空间显示同一结果                     | library-navigation H/J，另一个合成账号打开他人空间与不存在空间，同提示且没有私人标题                                  | —                             |
@@ -133,6 +133,10 @@
 
 `history-pages` 在 390 像素对真实修订翻页。旧版读取 52 条中的 50 条，候选读取 26 条中的 24 条。第二页各有两条，浏览器注入的 503 暂时阻止读取。两版手工重试后打开最初版本，完整核对正文，再回到第 2 页和列表标题焦点，浏览器零写入。A 的候选通过，旧版测试误要求当前版本卡片重复显示文章标题，驱动合计退出 1。B 依据两版实际标题展示通过，旧版启动导航遇到一次 `ERR_NETWORK_CHANGED` 后重试成功。日志 `compass-history-pages-{a,b}.log`，双版截图 `compass-flow-history-pages-b/{legacy,candidate}/390-history-*.png`。
 
+`library-paths` 在 320 触屏与 1440 桌面验证七条置顶中的六条指引。进入全部置顶列表刷新后保留 `pinned=1#compass-library` 及七条真实结果，清除后精确恢复八条。另一空间只有已归档的在库条目。候选 A 把它当空书库，显示新写作入口。修后与 .81 一样可直接进入归档，候选操作后焦点落到归档标题。两版均从归档和回收列表打开文章，读取完整正文，再回到原列表的完整地址。旧版使用浏览器后退，候选使用阅读页的书库按钮。真实独立读回状态保持，浏览器全程零业务写入。F 双版通过并退出 0，日志 `compass-library-paths-f.log`，截图 `compass-flow-library-paths-f/{legacy,candidate}/{320,1440}-*.png`。A 的旧版断言误要求置顶筛选后移除指引区域，A 合计退出 1。B 双版在实际 390 像素通过，初稿截图文件名仍标 `320`。C 重复设置已生效的语言收到 304，D、E 的候选通过，旧版两宽操作完成后因第三次登录被限流为 429。F 将权限单独放到另一临时库。候选修复前截图 `compass-flow-library-paths-a/candidate/failure.png`。
+
+`library-paths-access` 在 1440 像素使用另一个登录账号。真实服务分别拒绝归档、回收列表读取、文章读取和恢复 PUT。页面对同样的深链使用无权限状态，隐藏空间标题、文章标题、正文和归档入口。拥有者独立核对两条记录的状态与修订号没有变化。F 双版通过并退出 0。日志 `compass-library-paths-access-f.log`，截图 `compass-flow-library-paths-access-f/{legacy,candidate}/1440-private-archive-article-denied.png`。
+
 以下命令使用 `compass-archive-history-b` 构建和 gate193 隔离库。使用新的证据目录复跑。
 
 ```sh
@@ -140,6 +144,10 @@ export ASTERING_TEST_PROFILE=gate193
 for suite in library-restore history-pages; do
   flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 tools/rewrite/lab run \
     python3 -Bu tools/rewrite/compass_flow.py compass-archive-history-b "compass-flow-$suite-local" chromium "$suite"
+done
+for suite in library-paths library-paths-access; do
+  flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 tools/rewrite/lab run \
+    python3 -Bu tools/rewrite/compass_flow.py compass-library-paths-b "compass-flow-$suite-local" chromium "$suite"
 done
 ```
 
