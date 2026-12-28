@@ -151,6 +151,7 @@ const labels = {
 	latest: ['使用最新标题', 'Use latest title'],
 	keep: ['保留我的草稿', 'Keep my draft'],
 	gone: ['任务已移除或未加载。请返回看板。', 'Task removed or not loaded. Return to the board.'],
+	deleteMissing: ['找不到该任务。请在项目中核对。', 'The task could not be found. Check the project.'],
 	forbidden: ['当前没有操作权限。请返回并重新检查权限。', 'No access. Go back and check your permissions.'],
 	uncertain: [
 		'未收到保存回执，请先核对结果，避免重复提交。',

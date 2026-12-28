@@ -1,12 +1,12 @@
 <script lang="ts">
 	import { shortcut } from '../board/shortcut'
-	import { onMount } from 'svelte'
+	import { onDestroy, onMount } from 'svelte'
 	import { takeProject } from '../board/projectDrop'
 	import { CopyPlus, FolderInput, Trash2 } from '@lucide/svelte'
 	import { patchTasksRead, tasksDelete, tasksDuplicate } from '@sdk/sdk.gen'
 	import OnDemand from './OnDemand.svelte'
 	import { Failure, type Session } from '../core/session'
-	import { projectIndex } from '../core/projects'
+	import { projectIndex, taskQuery } from '../core/projects'
 	import type { Card } from '../board/hierarchy'
 	import type { BoardModel } from '../board/model.svelte'
 	import Modal from '../drive/Modal.svelte'
@@ -20,7 +20,9 @@
 	let lang = $derived(board.props.lang),
 		zh = $derived(lang === 'zh-CN')
 	let busy = $state(false),
-		message = $state('')
+		message = $state(''),
+		retryDelete = $state(false)
+	let alive = true
 	let target = $state.raw<{
 		action: 'move' | 'delete' | 'duplicate'
 		id: number
@@ -34,6 +36,7 @@
 	let chosen = $state(0),
 		search = $state('')
 	let dropped = $state(0)
+	onDestroy(() => (alive = false))
 	onMount(() => {
 		const destination = takeProject(board, task)
 		if (!destination) return
@@ -42,6 +45,7 @@
 	})
 	function prepare(action: 'move' | 'delete' | 'duplicate') {
 		message = ''
+		retryDelete = false
 		if (busy || !board.editableDetail(task) || (action === 'move' && session.guest)) return
 		if (editing || board.pending.size || board.drafts.has(task.id) || board.props.clean?.() === false) {
 			message = zh
@@ -62,6 +66,13 @@
 		target = undefined
 		message = ''
 	}
+	function deletionUnavailable(id: number, status: number) {
+		if (board.closed || board.props.selection !== id || session.signal.aborted) return
+		const label = status === 404 ? 'deleteMissing' : 'forbidden'
+		target = undefined
+		message = board.t(label)
+		board.inform(label)
+	}
 	async function submit(next?: number) {
 		if (busy || !target || !board.editableDetail(task) || target.id !== task.id) return
 		const { id, updated, project, action } = target
@@ -72,6 +83,7 @@
 		const release = board.props.guard?.(() => false)
 		busy = true
 		message = ''
+		retryDelete = false
 		try {
 			const call = { client: session.client, path: { task: id } }
 			if (action === 'move') {
@@ -111,14 +123,38 @@
 			} else if (error instanceof Failure && error.status === 412) {
 				message = zh ? '目标项目的栏目已满。' : 'The destination column is full.'
 			} else if (error instanceof Failure && [401, 403, 404].includes(error.status)) {
-				message = zh
-					? '任务或项目不可用，请检查访问权限。'
-					: 'Task or project unavailable. Check your access.'
+				if (action === 'delete') {
+					deletionUnavailable(id, error.status)
+					void session.cache.invalidateQueries({ queryKey: ['task', id] })
+				} else
+					message = zh
+						? '任务或项目不可用，请检查访问权限。'
+						: 'Task or project unavailable. Check your access.'
 				void session.cache.invalidateQueries({ queryKey: ['projects'] })
 			} else {
 				message = zh
 					? '无法确认操作结果。请重新打开任务核对状态。'
 					: 'Action unconfirmed. Reopen this task to check its status.'
+				if (action === 'delete' && alive && !session.signal.aborted) {
+					try {
+						const current = await taskQuery(session, id).queryFn({ signal: session.signal })
+						if (!alive || target?.id !== id) return
+						const same = current.id === id && current.project_id === project && current.updated === updated
+						if (same && board.editable(current)) {
+							retryDelete = true
+							message = zh
+								? '任务仍在，可以重试删除。'
+								: 'The task is still there. You can retry deleting it.'
+						} else {
+							target = undefined
+							message = board.t(same ? 'forbidden' : 'stale')
+							void session.cache.invalidateQueries({ queryKey: ['task', id] })
+						}
+					} catch (check) {
+						if (check instanceof Failure && [401, 403, 404].includes(check.status))
+							deletionUnavailable(id, check.status)
+					}
+				}
 			}
 			return
 		} finally {
@@ -126,7 +162,7 @@
 			release?.()
 		}
 		target = undefined
-		if (!board.closed && board.props.selection === id) {
+		if (alive && !board.closed && board.props.selection === id) {
 			if (!duplicate) board.forgetRemovedCard(id)
 			board.props.onselect(duplicate ?? null, true)
 		}
@@ -291,7 +327,7 @@
 					<button class="action" onclick={cancel} disabled={busy}>{zh ? '取消' : 'Cancel'}</button>
 					<button
 						class={['action', { danger: target?.action === 'delete' }]}
-						disabled={busy || !!message || (moving && !destination)}
+						disabled={busy || (!!message && !retryDelete) || (moving && !destination)}
 						onclick={() => submit(destination?.id)}
 					>
 						{#if duplicating}
@@ -299,7 +335,17 @@
 						{:else if moving}
 							{busy ? (zh ? '正在移动…' : 'Moving…') : zh ? '确认移动' : 'Move task'}
 						{:else}
-							{busy ? (zh ? '正在删除…' : 'Deleting…') : zh ? '确认删除' : 'Delete task'}
+							{busy
+								? zh
+									? '正在删除…'
+									: 'Deleting…'
+								: retryDelete
+									? zh
+										? '重试删除'
+										: 'Retry delete'
+									: zh
+										? '确认删除'
+										: 'Delete task'}
 						{/if}
 					</button>
 				{/snippet}
