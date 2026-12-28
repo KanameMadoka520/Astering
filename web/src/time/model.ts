@@ -24,6 +24,26 @@ export interface Draft {
 	description: string
 	live: boolean
 }
+export function draftFrom(row: Entry, clock: Clock): Draft {
+	return {
+		task: row.task_id,
+		project: row.project_id,
+		start: clock.local(row.start_time),
+		end: clock.local(row.end_time ?? undefined),
+		live: !row.end_time,
+		description: row.comment,
+	}
+}
+export function pendingDraft(submitted: Draft, latest: Draft, saved: Draft): Draft | undefined {
+	if (JSON.stringify(submitted) === JSON.stringify(latest)) return
+	// Preserve changes made in flight. A blank end previously meant "now".
+	// Replaying it for a later comment change would silently extend this entry.
+	return {
+		...latest,
+		start: submitted.start === latest.start ? saved.start : latest.start,
+		end: submitted.end === latest.end && submitted.live === latest.live ? saved.end : latest.end,
+	}
+}
 function valid(value?: number) {
 	return value && value > 0 && Number.isSafeInteger(value) ? value : 0
 }

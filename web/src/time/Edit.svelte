@@ -8,7 +8,7 @@
 	import type { Clock } from '../views/schedule'
 	import Modal from '../drive/Modal.svelte'
 	import { frontend } from '../settings/preferred'
-	import { fill, prepare, type Draft, type Entry, type Filters } from './model'
+	import { draftFrom, fill, pendingDraft, prepare, type Draft, type Entry, type Filters } from './model'
 	import { save, refresh } from './service'
 	import Find from './Find.svelte'
 
@@ -19,7 +19,7 @@
 		projects,
 		clock,
 		filters,
-		row,
+		row: original,
 		active,
 		rows,
 		labels,
@@ -40,20 +40,22 @@
 		close: (status?: string) => void
 	} = $props()
 	let zh = $derived(lang === 'zh-CN')
-	const initial = untrack(() => {
-		const task = row?.task_id ?? filters.task
-		const project = task ? 0 : (row?.project_id ?? filters.project)
-		const start = clock.local(row?.start_time ?? new Date().toISOString())
-		return {
-			task,
-			project,
-			start,
-			end: clock.local(row?.end_time ?? undefined),
-			live: !!row && !row.end_time,
-			description: row?.comment ?? '',
-		}
-	})
-	let draft = $state<Draft>({ ...initial })
+	let row = $state.raw(untrack(() => original))
+	let initial = $state.raw<Draft>(
+		untrack(() => {
+			if (row) return draftFrom(row, clock)
+			return {
+				task: filters.task,
+				project: filters.task ? 0 : filters.project,
+				start: clock.local(new Date().toISOString()),
+				end: '',
+				live: false,
+				description: '',
+			}
+		}),
+	)
+	let draft = $state<Draft>(untrack(() => ({ ...initial })))
+	let unsaved = $state(false)
 	let confirmedTimer = $state.raw<Entry>()
 	let title = $state(untrack(() => labels.get(initial.task) || ''))
 	let action = $state<'confirm' | 'check'>(),
@@ -95,16 +97,29 @@
 				: 'Check times, time zone and daylight transitions. A timer cannot start in the future.'
 			return
 		}
-		if (mode === 'new' && draft.live && active && !action) {
+		if (!row && draft.live && active && !action) {
 			confirmedTimer = active
 			action = 'confirm'
 			return
 		}
 		problem = ''
 		busy = true
+		const submitted = { ...draft }
 		try {
-			await save(session, row, body, action === 'confirm' ? confirmedTimer : active)
-			await refresh(session, [row?.task_id ?? 0, draft.task])
+			const written = await save(session, row, body, action === 'confirm' ? confirmedTimer : active)
+			await refresh(session, [row?.task_id ?? 0, submitted.task])
+			if (written) {
+				const saved = draftFrom(written, clock)
+				const newer = pendingDraft(submitted, draft, saved)
+				if (newer) {
+					initial = saved
+					row = written
+					draft = newer
+					action = undefined
+					unsaved = true
+					return
+				}
+			}
 			close(
 				mode === 'delete'
 					? zh
@@ -204,7 +219,7 @@
 					: 'Choose either a project or a task. Anyone who can read it can see these entries.'}
 			</p>
 			{#if !row || !row.end_time}<label class="check">
-					<input type="checkbox" bind:checked={draft.live} />{zh
+					<input type="checkbox" disabled={busy} bind:checked={draft.live} />{zh
 						? '持续计时，稍后手动停止'
 						: 'Run timer and stop it later'}
 				</label>{/if}
@@ -233,6 +248,13 @@
 			<label class="field">
 				{zh ? '备注' : 'Comment'}<textarea rows="3" bind:value={draft.description}></textarea>
 			</label>
+		{/if}
+		{#if unsaved && !problem}
+			<p class="notice" role="status">
+				{zh
+					? '先前的修改已保存。后续修改仍在草稿中，请确认后再次保存。'
+					: 'The earlier changes were saved. Review your newer edits and save again.'}
+			</p>
 		{/if}
 		{#if problem}<p role="alert" class="issue">{problem}</p>{/if}
 	</div>

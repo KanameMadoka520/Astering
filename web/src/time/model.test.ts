@@ -4,6 +4,8 @@ import {
 	normalize,
 	display,
 	duration,
+	draftFrom,
+	pendingDraft,
 	sameEntry,
 	fill,
 	defaults,
@@ -59,6 +61,15 @@ describe('Time tracking module', () => {
 	})
 })
 describe('Tracking clock and filters', () => {
+	it('preserves new edits without extending the end time of an earlier save', () => {
+		const saved = draftFrom(record, sh)
+		const sent = { ...saved, end: '' }
+		expect(pendingDraft(sent, { ...sent }, saved)).toBeUndefined()
+		const latest = { ...sent, description: 'later draft' }
+		expect(pendingDraft(sent, latest, saved)).toEqual({ ...saved, description: latest.description })
+		const moved = { ...latest, task: 0, project: 4, end: '2026-03-10T12:05' }
+		expect(pendingDraft(sent, moved, saved)).toEqual(moved)
+	})
 	it('filters only by validated IDs and strict dates', () => {
 		const f = parse(new URLSearchParams('task=5&project=3&user=me&from=now-7d&to=now&page=2'))!
 		expect(expression(f, 17)).toBe(

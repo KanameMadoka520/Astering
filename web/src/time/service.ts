@@ -118,10 +118,11 @@ export async function refresh(s: Session, targets: number[] = []) {
 export async function save(s: Session, entry?: Entry, body?: TimeEntryWritable, active?: Entry | null) {
 	check(s)
 	const client = s.client
+	let written: Entry | undefined
 	if (entry) {
 		const headers = await freshEntry(s, entry)
 		const path = { id: entry.id }
-		if (body) await sdk.timeEntriesUpdate({ client, path, headers, body })
+		if (body) written = normalize((await sdk.timeEntriesUpdate({ client, path, headers, body })).data)
 		else await sdk.timeEntriesDelete({ client, path, headers })
 	} else if (body) {
 		let headers: Record<string, string> | undefined
@@ -130,9 +131,13 @@ export async function save(s: Session, entry?: Entry, body?: TimeEntryWritable, 
 			if (active ? !sameEntry(active, current ?? undefined) : !!current) throw new Failure(412)
 			headers = active ? await freshEntry(s, active) : { 'If-None-Match': '*' }
 		}
-		await sdk.timeEntriesCreate({ client, body, headers })
+		written = normalize((await sdk.timeEntriesCreate({ client, body, headers })).data)
 	} else throw new Failure(422)
 	check(s)
+	if (body && (!written || written.user_id !== s.user.id || (entry && written.id !== entry.id))) {
+		throw new Failure(500)
+	}
+	return written
 }
 export async function stop(s: Session, entry: Entry) {
 	check(s)
