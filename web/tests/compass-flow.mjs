@@ -467,6 +467,146 @@ async function editing(owner) {
 	)
 }
 
+async function firstDraft(owner) {
+	const { page, context } = owner
+	const space = await owner.call('/compass/spaces', { title: 'Winter isobars', theme: 'aurora' }, 'POST', 201)
+	const other = await owner.call('/compass/spaces', { title: 'Surface samples', theme: 'solar' }, 'POST', 201)
+	const path = `/compass/spaces/${space.id}`
+	const write = path + '/write'
+	const endpoint = '/api/v2' + path + '/entries'
+	const name = 'Wind readings to keep'
+	const text = 'Repeat the reading after the temperature drops. 静下来再读一次。'
+	const title = page.getByRole('textbox', { name: legacy ? 'Title' : 'Entry title', exact: true })
+	const body = page.locator('.ProseMirror[contenteditable="true"]').last()
+	const save = legacy ? page.locator('.compass-desk__save') : button(page, 'Save')
+	const back = legacy ? page.locator('.compass-desk__back') : button(page, 'Back to library')
+	const writes = []
+	const receipt = (request) => new URL(request.url()).pathname === endpoint && request.method() === 'POST'
+	page.on('request', (request) => {
+		if (receipt(request)) writes.push(request)
+	})
+	await page.setViewportSize({ width: 320, height: 690 })
+	await visit(page, write + '?kind=principle')
+	await title.fill(name)
+	await body.fill(text)
+	const firstDocument = await page.evaluate(() => performance.timeOrigin)
+	await back.click()
+	const leaving = page.getByRole('dialog', { name: 'Leave without saving?', exact: true })
+	await shot(page, '320-first-draft-leave')
+	await button(leaving, 'Leave and keep the draft').click()
+	await expect(page).toHaveURL(origin + path)
+	assert.equal(await page.evaluate(() => performance.timeOrigin), firstDocument)
+	await expect(page.getByText('An unsaved new entry is waiting on this device.')).toBeVisible()
+	assert.equal(writes.length, 0)
+	assert.equal((await owner.call(path + '/entries')).total, 0)
+
+	await visit(page, `/compass/spaces/${other.id}/write`)
+	await expect(title).toHaveValue('')
+	await expect(body).toHaveText('')
+	assert.equal((await owner.call(`/compass/spaces/${other.id}/entries`)).total, 0)
+	await visit(page, write)
+	await expect(title).toHaveValue(name)
+	await expect(body).toHaveText(text)
+	await shot(page, '320-first-draft-reopened')
+
+	await context.setOffline(true)
+	try {
+		await save.click()
+		await expect(page.getByText(/offline|connection|network/i).first()).toBeVisible()
+		await expect(title).toHaveValue(name)
+		await expect(body).toHaveText(text)
+		await shot(page, '320-first-draft-offline')
+	} finally {
+		await context.setOffline(false)
+	}
+	await page.waitForFunction(() => navigator.onLine)
+	assert.equal((await owner.call(path + '/entries')).total, 0)
+	const attempted = writes.length
+	const created = page.waitForResponse((response) => receipt(response.request()))
+	void created.catch(() => {})
+	await save.click()
+	const response = await created
+	assert.equal(response.status(), 201)
+	const published = await response.json()
+	const item = `/compass/entries/${published.id}`
+	await expect(page).toHaveURL(origin + item + '/edit')
+	await expect(title).toHaveValue(name)
+	await expect(body).toHaveText(text)
+	assert.equal(writes.length, attempted + 1)
+	const kept = await owner.call(item)
+	assert.equal(kept.title, name)
+	assert.equal(kept.kind, 'principle')
+	assert.ok(kept.content.includes(text))
+	assert.equal((await owner.call(path + '/entries')).total, 1)
+	await shot(page, '320-first-draft-published')
+	assert.deepEqual(owner.errors, [])
+	await context.close()
+	console.log(
+		version,
+		'first draft survives leaving, crossing spaces, reopening and offline before one create',
+	)
+}
+
+async function writerLimits(owner) {
+	const { page, context } = owner
+	const space = await owner.call('/compass/spaces', { title: 'Field sketches', theme: 'aurora' }, 'POST', 201)
+	const path = `/compass/spaces/${space.id}`
+	const title = page.getByRole('textbox', { name: legacy ? 'Title' : 'Entry title', exact: true })
+	const subtitle = page.getByRole('textbox', { name: 'Subtitle', exact: true })
+	const save = legacy ? page.locator('.compass-desk__save') : button(page, 'Save')
+	const endpoint = '/api/v2' + path + '/entries'
+	const receipt = (request) => new URL(request.url()).pathname === endpoint && request.method() === 'POST'
+	const creates = []
+	page.on('request', (request) => {
+		if (receipt(request)) creates.push(request)
+	})
+	await visit(page, path + '/write')
+	const body = page.locator('.ProseMirror[contenteditable="true"]').last()
+	await body.fill('These observations need an accessible title.')
+	await shot(page, '390-writer-invalid-baseline')
+	await save.click()
+	await expect(title).toBeFocused()
+	await expect(title).toHaveAttribute('aria-invalid', 'true')
+	await expect(title).toHaveAccessibleDescription('Give this entry a title before saving.')
+	await title.fill('c'.repeat(160))
+	await expect(page.getByText('160 / 200', { exact: true })).toBeVisible()
+	await expect(title).not.toHaveAttribute('aria-invalid')
+	await title.fill('c'.repeat(203))
+	await expect(title).toHaveAttribute('aria-invalid', 'true')
+	await expect(page.getByText('203 / 200', { exact: true })).toBeVisible()
+	await expect(page.getByText('3 characters over the limit of 200.', { exact: true })).toBeVisible()
+	await subtitle.focus()
+	await page.keyboard.press('Control+s')
+	await expect(title).toBeFocused()
+	assert.equal(creates.length, 0)
+	assert.equal((await owner.call(path + '/entries')).total, 0)
+	await shot(page, '390-writer-title-over-limit')
+	await title.fill('A corrected field sketch')
+	await expect(title).not.toHaveAttribute('aria-invalid')
+	await subtitle.fill('b'.repeat(601))
+	await expect(page.getByText('601 / 600', { exact: true })).toBeVisible()
+	await save.click()
+	await expect(subtitle).toBeFocused()
+	await expect(subtitle).toHaveAttribute('aria-invalid', 'true')
+	assert.equal(creates.length, 0)
+	await subtitle.fill('Rechecked before sunrise')
+	await expect(subtitle).not.toHaveAttribute('aria-invalid')
+	const created = page.waitForResponse((response) => receipt(response.request()))
+	void created.catch(() => {})
+	await save.click()
+	const response = await created
+	assert.equal(response.status(), 201)
+	const item = `/compass/entries/${(await response.json()).id}`
+	await expect(page).toHaveURL(origin + item + '/edit')
+	const stored = await owner.call(item)
+	assert.equal(stored.title, 'A corrected field sketch')
+	assert.equal(stored.subtitle, 'Rechecked before sunrise')
+	assert.equal(creates.length, 1)
+	assert.deepEqual(owner.errors, [])
+	await context.close()
+	console.log(version, 'blank and over-limit title holds focus and submits once after correction')
+}
+
 async function permissions(owner) {
 	const member = await actor('reader')
 	const { page, context } = member
@@ -680,6 +820,8 @@ try {
 	const check = {
 		contrast,
 		editing,
+		'first-draft': firstDraft,
+		'writer-limits': writerLimits,
 		media,
 		permissions,
 		library: (person) => libraryJourney(person, journey),

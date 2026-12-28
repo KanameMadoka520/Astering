@@ -5,6 +5,7 @@
 ## 操作和画面
 
 - 在编辑页保存条目时，已经打开的写作台会保留。首篇保存后进入它的编辑地址。操作区提供阅读入口。键盘保存当前条目后可在原正文位置继续输入。保存状态带上已提交的修订号。手机上，状态单独占一行，详情折叠在正文下面。标签接受回车和中英文逗号，输入法组合期间保持原键盘行为。
+- 缺少标题时，点击保存或使用保存快捷键会定位标题，并将错误说明关联到输入框。标题和副标题达到字数上限的八成时显示计数，超过时显示多出的字数，并在保存时聚焦相应字段。字段通过验证后才发送请求。
 - 背景保存后停留在设置页，可以继续调焦或立即清除。焦点可以通过触摸取样，也可用方向键每次调整 5%，Shift 加方向键调整 10%，Home 回中。光标位置按画框尺寸计算，按钮名称报出实际坐标。重新打开时回读服务端设置。使用最新设置结束冲突后，保存按钮恢复到无待提交改动状态。
 - 目录跳转到正文标题后把键盘焦点交给该标题，阅读地址保持原样。减少动态偏好使用即时跳转。正文保留按空间鉴权的图像加载，导出的 ZIP 由浏览器下载，图片可以与授权接口返回的字节逐一核对。
 - 宽屏阅读时目录随正文滚动，标出当前小节。窄屏按需打开目录。分类和标签直接打开带对应筛选的书库。空正文可以从阅读页开始写作。归档和回收条目会明确显示状态，恢复后键盘焦点回到标题；从回收条目的编辑地址恢复时可以直接继续编辑。
@@ -33,6 +34,7 @@
 | E023、W041、W043       | 等待分类响应时保留同一空间的列表，越界页回落，只清除一个筛选。320 像素下断网切换类别、重连、输入中文搜索、按 Escape 只清除搜索。七条置顶显示六张卡并可打开完整列表 | `compass-flow-lib-base-a` 中 .81 保留 3 条并标记忙碌，原 3.0 显示 0 条。`compass-flow-library-fix-c2` 发现候选断网后没在重连时补读。`compass-flow-library-fix-d2` 双版通过，320 与 1366 像素的延迟筛选各只发 1 次新分类请求，对照 `320-library-offline-category.png`、`320-library-guiding-lights.png` 和 `1366-library-filter-held.png`。 |
 | E024、W046             | 超长文中定位正文末段，标题接收键盘焦点，地址不变，使用两张授权图片、长链接和表格。空条目可起笔，只有题记时正常阅读。阅读改用大号无衬线字体后重新打开仍生效         | `compass-flow-read-base-b` 中 .81 有分类/标签深链、命名文章区域和起笔提示，原 3.0 缺三项。`compass-flow-reader-fix-d2` 双版均为打开只读 1 张图，定位到末段累计 2 张。对照 `320-reader-opening.png`、`1366-reader-opening.png`、`1366-reader-contents-jump.png`。                                                                           |
 | E018、E022、W045、W047 | 留下草稿、继续编辑、放弃，真实新版本到达后比较中文草稿，确认丢弃时保持服务端较新内容                                                                               | `compass-flow-drafts-fix-b` 双版通过，冲突时的 Ctrl+S 和两步放弃零服务端写入。对照 `390-draft-leave-choices.png` 与 `390-draft-conflicting-revision.png`。这里的较早草稿指基于旧修订的草稿。                                                                                                                                               |
+| E018、W045             | 首篇草稿保留正文和类型，同文档离开写作台。跨到另一空间看到空白编辑器，回原空间时未在地址指定类型也能恢复。断线保存保留文字，重连后才提交                           | `compass-flow-first-draft-a` 的 .81 与 pw170 均为 0。重连前库内无条目，手动重试各只多发一次 POST，返回 201，服务端保留中英正文和原类型。对照 `320-first-draft-{leave,reopened,offline,published}.png`。.81 遇到一次网络变更，重试初始读取。                                                                                                |
 | E023、E024、W046、W047 | 归档、恢复、取消回收、从编辑地址恢复，以及回收后永久删除保护                                                                                                       | `compass-flow-recovery-fix-b` 双版通过。取消回收零写入，恢复没有恢复原置顶。风险确认通过后各只发送 1 次 DELETE，API 验证条目和历史返回 404。旧版要求勾选确认，3.0 要求键入完整标题。对照 `390-reader-in-trash.png` 与 `390-reader-permanent-delete-confirmation.png`。                                                                     |
 | E025、W042、W044       | 预览切换到日冕后创建私人空间，取消或无效表单零写入。另一账号读取私人空间被拒绝。将管理者降为成员后提交旧表单，服务端拒绝并保留客户端上原来的输入                   | `compass-flow-settings-fix-d2` 双版通过，实际写入被拒绝返回 403，空间仍可读，服务端座右铭与修订未变。对照 `390-settings-private-solar-preview.png` 和 `390-settings-after-team-demotion.png`。                                                                                                                                             |
 | E022、E024、W046、W047 | 同一文档从有本机草稿的条目切到另一篇。真实退出并登录另一个有访问权的成员，再打开同一共享条目                                                                       | `compass-flow-identity-fix-d2` 候选通过，同一账号的字体在切条目后保持，草稿提示按条目变化。换号后不能看到前一个人的草稿或采用其字体。对照 `390-reader-after-account-change.png`。                                                                                                                                                          |
@@ -40,6 +42,8 @@
 `compass-flow-reading-types-d` 的全量前端类型检查为 0 错误、0 警告，星图专项单测 10 项通过。`compass-flow-{editing,media,permissions,contrast}-fix-c2` 另用双版复验了既有的艺术主题、读写、历史、背景及附件权限。设置和编辑复验曾遇到 .81 的 `ERR_NETWORK_CHANGED`，同一轮只重做读导航，创建和降权后的拒绝写入各一次。输入法覆盖浏览器 `composition*` 事件，未使用物理设备的输入法。
 
 Firefox 和 WebKit 的候选对照同样在 390、1366 像素通过正文、背景、历史图像、目录落点、搜索刷新、暗色和 ZIP 下载，见 `compass-flow-contrast-final-firefox.log/.exit` 与 `compass-flow-contrast-final-webkit.log/.exit`。最终写作构建的清单 SHA-256 为 `d2a5079a00bc885fcb7c03ff6a72ef9c571ce9b54cfdf9c4266e94b943c7ef62`。
+
+E022、W045 和 W047 的 `compass-flow-writer-limits-before` 在 390 对照中记录原候选禁用空标题的保存操作且缺少字段提示。.81 通过。`compass-flow-writer-limits-after` 双版均通过空标题提示、160 字计数、203 字标题超额、Ctrl+S 回到标题，以及 601 字副标题保存时回焦。修正前零次创建，修正后 1 次 201 实际回读两字段。`390-writer-invalid-baseline.png` 与 `390-writer-title-over-limit.png` 保留前后画面。`compass-flow-writer-editing-after` 在同一候选构建复验已有草稿、409、连写时正文焦点和选区、历史恢复及离线重试。构建和类型检查均为 0，Svelte 无警告。
 
 ## 复跑
 
@@ -52,7 +56,7 @@ source "$L/pw-env"
 cd web
 flock "$L/heavy.lock" nice -n15 pnpm build --outDir "$L/board/bundles/compass-flow-local"
 cd ..
-for suite in contrast media editing permissions library reader drafts recovery settings; do
+for suite in contrast media editing first-draft writer-limits permissions library reader drafts recovery settings; do
   flock "$L/heavy.lock" nice -n15 tools/rewrite/lab run \
     python3 -Bu tools/rewrite/compass_flow.py compass-flow-local "compass-flow-local-$suite" chromium "$suite"
 done
@@ -65,7 +69,7 @@ flock "$L/heavy.lock" nice -n15 tools/rewrite/lab run \
 | 旧版矩阵 | 可复验证据                                                                                                                                               | 本轮边界                                                 |
 | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
 | E017     | `compass-flow-media-fix-c` 验证网盘背景选择、焦点、保存、重开与清除                                                                                      | 旧根路径样式组合未逐项复演                               |
-| E018     | `compass-flow-editing-final-d` 验证草稿、409 后继续写作、Ctrl+S、历史恢复和离线保存                                                                      | 离线场景为浏览器网络中断                                 |
+| E018     | `compass-flow-editing-final-d` 验证草稿、409 后继续写作、Ctrl+S、历史恢复和离线保存。`compass-flow-first-draft-a` 补双版首次草稿跨页返回和跨空间隔离     | 离线场景为浏览器网络中断                                 |
 | E019     | `compass-flow-media-fix-c` 验证一次格式选择、两张 WebP 及 ZIP 条目字节                                                                                   | 合成图未覆盖所有输入格式                                 |
 | E020     | `compass-flow-media-fix-c` 与 `compass-flow-contrast-fix-c` 验证授权图像读写、正文和保留原件                                                             | 采样为 PNG 和 WebP                                       |
 | E021     | `compass-flow-contrast-fix-c` 对照两个宽度的章页、暗色、背景和打印，另有候选 Firefox 与 WebKit 证据                                                      | A4 经浏览器打印预览，物理打印机未测                      |

@@ -66,10 +66,12 @@
 		preview = $state(false),
 		confirming = $state(false),
 		orphan = $state(false),
-		showMeta = $state(false)
+		showMeta = $state(false),
+		checkedTitle = $state(false)
 	let leaveFor = $state('')
 	let leaveChoice = $state<HTMLButtonElement>()
 	let titleInput = $state<HTMLInputElement>()
+	let subtitleInput = $state<HTMLInputElement>()
 	let tag = $state(''),
 		error = $state(''),
 		notice = $state(''),
@@ -98,15 +100,29 @@
 			form.tags.some((t) => runeLength(t) > COMPASS_LIMITS.tag),
 	)
 	let detailsOpen = $derived(showMeta || invalidDetails)
-	let valid = $derived(
-		form.title.trim() !== '' &&
-			runeLength(form.title.trim()) <= COMPASS_LIMITS.entryTitle &&
-			runeLength(form.subtitle) <= COMPASS_LIMITS.subtitle &&
-			!invalidDetails &&
-			bodyBytes <= COMPASS_LIMITS.contentBytes &&
-			photos <= 100,
+	const titleNote = detailId + '-title-note'
+	const subtitleNote = detailId + '-subtitle-note'
+	let titleCount = $derived(runeLength(form.title.trim()))
+	let subtitleCount = $derived(runeLength(form.subtitle))
+	let titleIssue = $derived(
+		checkedTitle && !titleCount
+			? zh
+				? '请填写条目标题后再保存。'
+				: 'Give this entry a title before saving.'
+			: overrun(titleCount, COMPASS_LIMITS.entryTitle),
 	)
-	let ready = $derived(!working && !busy && !blocked && !stale && valid && (dirty || !!tag.trim()))
+	let subtitleIssue = $derived(overrun(subtitleCount, COMPASS_LIMITS.subtitle))
+	let invalidBody = $derived(bodyBytes > COMPASS_LIMITS.contentBytes || photos > 100)
+	let ready = $derived(
+		!working && !busy && !blocked && !stale && !invalidDetails && !invalidBody && (dirty || !!tag.trim()),
+	)
+	function overrun(count: number, limit: number) {
+		const excess = count - limit
+		if (excess <= 0) return ''
+		return zh
+			? `超过 ${limit} 字的限制，多出 ${excess} 字。`
+			: `${excess} ${excess === 1 ? 'character' : 'characters'} over the limit of ${limit}.`
+	}
 	let labels = $derived({
 		clean:
 			savedRevision && savedRevision === version
@@ -247,7 +263,16 @@
 		bypass = false
 	}
 	async function write(copy = false) {
-		if (!ready || !addTag() || !dirty) return
+		if (!ready) return
+		checkedTitle = true
+		if (titleIssue || subtitleIssue) {
+			preview = false
+			await tick()
+			if (titleIssue) titleInput?.focus()
+			else subtitleInput?.focus()
+			return
+		}
+		if (!addTag() || !dirty) return
 		const existing = copy ? undefined : remote
 		if (existing?.state === 'trashed') return
 		const target = existing?.id
@@ -335,6 +360,15 @@
 	)
 	onDestroy(() => life.abort())
 </script>
+
+{#snippet fieldNote(note: string, count: number, limit: number, issue: string)}
+	{#if issue || count >= limit * 0.8}
+		<div class="field-note" id={note}>
+			{#if issue}<small class="field-error">{issue}</small>{/if}
+			{#if count >= limit * 0.8}<small class="digits">{count} / {limit}</small>{/if}
+		</div>
+	{/if}
+{/snippet}
 
 <svelte:window onkeydown={shortcut} />
 <div class="cs-page">
@@ -460,19 +494,30 @@
 							class="title"
 							type="text"
 							aria-label={zh ? '条目标题' : 'Entry title'}
+							aria-invalid={titleIssue ? true : undefined}
+							aria-describedby={titleIssue || titleCount >= COMPASS_LIMITS.entryTitle * 0.8
+								? titleNote
+								: undefined}
 							placeholder={zh ? '写下标题' : 'Title'}
 							disabled={busy}
 							bind:value={form.title}
 							bind:this={titleInput}
 						/>
+						{@render fieldNote(titleNote, titleCount, COMPASS_LIMITS.entryTitle, titleIssue)}
 						<input
 							class="subtitle"
 							type="text"
 							aria-label={zh ? '副标题' : 'Subtitle'}
+							aria-invalid={subtitleIssue ? true : undefined}
+							aria-describedby={subtitleIssue || subtitleCount >= COMPASS_LIMITS.subtitle * 0.8
+								? subtitleNote
+								: undefined}
 							placeholder={zh ? '副标题（可选）' : 'Subtitle (optional)'}
 							disabled={busy}
 							bind:value={form.subtitle}
+							bind:this={subtitleInput}
 						/>
+						{@render fieldNote(subtitleNote, subtitleCount, COMPASS_LIMITS.subtitle, subtitleIssue)}
 						{#key editKey}
 							<Writing
 								{lang}
@@ -485,10 +530,10 @@
 							/>
 						{/key}
 					</div>
-					{#if !valid}<small class="calm">
+					{#if invalidDetails || invalidBody}<small class="calm">
 							{zh
-								? '标题 1–200 字，副标题最多 600 字，题记 1000 字，分类 80 字，正文最多 2 MiB，图片最多 100 张。'
-								: 'Use a 1–200 character title. Limits are 600 for subtitles, 1000 for epigraphs, 80 for categories, 2 MiB of text and 100 images.'}
+								? '题记最多 1000 字，分类最多 80 字，正文最多 2 MiB，图片最多 100 张。'
+								: 'Limits are 1000 characters for epigraphs, 80 for categories, 2 MiB of text and 100 images.'}
 						</small>{/if}
 				</div>
 				<div>
@@ -620,6 +665,24 @@
 		width: 100%;
 		background: var(--surface);
 		padding: 10px 0;
+	}
+	.title,
+	.subtitle {
+		scroll-margin-top: 6rem;
+	}
+	.field-note {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: space-between;
+		gap: 4px 12px;
+		margin: 2px 0 8px;
+		color: var(--muted);
+	}
+	.field-note .digits {
+		margin-inline-start: auto;
+	}
+	.field-error {
+		color: var(--warn);
 	}
 	.title {
 		font: 740 clamp(1.4rem, 2.4cqw, 2.6rem)/1.4 var(--book);
