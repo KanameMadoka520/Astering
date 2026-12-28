@@ -67,6 +67,12 @@ W065 的 `project-views-order-before1` 使用实际 .81 与 gate169，1440 Chrom
 
 `project-views-background-final5` 双版 Chromium 1440 和 390 像素均通过。从项目菜单进入设置，上传本机合成 PNG，实际背景接口回读的字节与文件一致。关闭设置后重载项目，项目背景仍可见。进入目录后确认旧版卡片背景、新版展开的项目预览均显示该图片。实际移除后，两个页面重新打开均没有旧背景，项目接口也不再返回背景信息。候选确认框取消时原图仍可见。移除前后的截图为 `background-{before,after}-removal-{1440,390}.png`。首次脚本的旧关闭按钮定位过宽，随后也误选了目录中多个项目标题；最终使用页脚按钮和真实项目标题。图片来源是本机上传，外部图源另见[媒体流程](MEDIA-FLOWS.md)。
 
+`project-background-before3` 在修复前的候选 Chromium 1440 与 390 均复现覆盖。服务端真实接收上传并回 200，另一客户端保存不同图片后，原浏览器收到一次合成网络中断。旧界面自动更新到后来的版本，仍允许应用原图，第二次 200 覆盖了后保存的图片。两次更改均对实际接口返回的图片核对字节。
+
+`project-background-after3` 在相同 gate169 与两个视口退出 0。选图及打开移除确认时各保存当时的版本。上传回执不明后暂停所有写入，重复 Enter 不重发。第一次核对经注入的 503 失败，再点一次读回真正的当前背景、逐字节核对预览，键盘焦点回到当前背景标题。此前的预览被撤下，用户再次明确选图才能写入。两个视口还在另一页换图后从旧确认对话框尝试删除，真实 412 保住新图。390 实际撤权后上传和核对均返回 403，清除题名、预览及对象 URL，返回项目目录可用。[浏览器脚本](../../web/tests/project-background.mjs) · [隔离启动器](../../tools/rewrite/project_background.py)
+
+`project-background-build2` 的构建、Worker 类型、25 项后台与任务单测通过，Svelte 检查零错误和警告。折叠重读和权限证据位于同名截图中，包括 `candidate-awaiting-check-390.png`、`candidate-checked-background-390.png` 与 `candidate-revoked-writer-390.png`。新竞态只在候选和本机图片重演，旧版普通上传移除沿用 `project-views-background-final5`。另一次复跑 `project-background-original1` 的旧版在返回目录时遇到 `ERR_NETWORK_CHANGED`，候选两种宽度通过。真实第三方图源、设备及后端写入幂等不在这轮范围内。
+
 ## 侧栏个人筛选与收藏
 
 `project-views-filter-rail-base1` 的 .81 通过侧栏收藏、刷新与取消。旧版在收藏分组及原位置同时显示该条目。早期候选的授权项目集合已返回本人筛选，从项目目录打开侧栏仍无此入口，保留 `candidate/filters-rail-missing-1440.png`。最终 `project-views-filter-rail-final3` 双版退出 0。候选保留一个可操作条目，收藏置于该分组前方。

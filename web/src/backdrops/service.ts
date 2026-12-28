@@ -102,14 +102,11 @@ export async function save(
 	)
 	await refresh(s, project)
 }
-export async function refresh(s: Session, id: number) {
+export async function refresh(s: Session, id: number, refetchEditor = true) {
 	if (s.signal.aborted) return
-	await Promise.all([
-		invalidateDrive(s),
-		...[['backdrop', id], ['projects'], ['background-editor', id]].map((queryKey) =>
-			s.cache.invalidateQueries({ queryKey }),
-		),
-	])
+	const keys = [['backdrop', id], ['projects']]
+	if (refetchEditor) keys.push(['background-editor', id])
+	await Promise.all([invalidateDrive(s), ...keys.map((queryKey) => s.cache.invalidateQueries({ queryKey }))])
 }
 export async function photo(s: Session, id: string, signal: AbortSignal, thumb = true) {
 	if (!imageId(id)) throw new Failure(400)

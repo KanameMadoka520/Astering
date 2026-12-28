@@ -1,0 +1,236 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { chromium, expect as baseExpect } from '@playwright/test'
+
+const {
+	LAB_ORIGIN: base, LAB_DATABASE: database, APP_EVIDENCE: folder,
+	BACKGROUND_OBSERVE: observe, SYNTHETIC_LAB_LOGIN: password, BROWSER_PATH: executablePath,
+} = process.env
+assert.match(base, /^http:\/\/127\.0\.0\.1:[1-9]\d+$/)
+assert.match(database, /^rehearsal_[0-9a-f]{12}_b$/)
+assert(password && !process.env.DATABASE_URL)
+const api = base + '/api/v2'
+const expect = baseExpect.configure({ timeout: 9000 })
+const browser = await chromium.launch({ executablePath })
+const remote = []
+const first = { name: 'first.jpg', mimeType: 'image/jpeg', buffer: await fixture('image.jpg') }
+const second = { name: 'second.png', mimeType: 'image/png', buffer: await fixture('image-blue.png') }
+
+function fixture(name) {
+	return readFile(new URL('../../frontend/tests/fixtures/' + name, import.meta.url))
+}
+const digest = (data) => createHash('sha256').update(data).digest('hex')
+
+async function actor(width, username = 'mapper') {
+	const phone = width === 390
+	const ctx = await browser.newContext({ locale: 'en-US', viewport: { width, height: 844 },
+		hasTouch: phone, isMobile: phone, serviceWorkers: 'block' })
+	await ctx.route('**/*', (route) => {
+		if (new URL(route.request().url()).origin === base) return route.continue()
+		remote.push('outbound browser request')
+		return route.abort()
+	})
+	const login = await ctx.request.post(api + '/login', { data: { username, password } })
+	assert.equal(login.status(), 200)
+	const { token } = await login.json()
+	const send = (path, options = {}) => ctx.request.fetch(api + path, {
+		...options, headers: { Authorization: 'Bearer ' + token, ...options.headers },
+	})
+	const who = await send('/user')
+	assert.equal(who.status(), 200)
+	const { id } = await who.json()
+	const p = await ctx.newPage()
+	p.setDefaultTimeout(9000)
+	await p.addInitScript(({ base, id }) => {
+		localStorage.setItem('API_URL', base)
+		for (const suffix of ['auto', 'zh-CN', 'en'])
+			localStorage.setItem('astering.ui.person.' + id + '.lang.' + suffix, 'en')
+	}, { base, id })
+	const press = (node) => phone ? node.tap() : node.click()
+	const shot = (name) => p.screenshot({ path: join(folder, name + '-' + width + '.png') })
+	return { ctx, p, send, press, shot }
+}
+
+async function prepare(owner, width, title) {
+	const created = await owner.send('/projects', { method: 'POST', data: { title: title + ' ' + width } })
+	assert.equal(created.status(), 201)
+	return '/projects/' + (await created.json()).id
+}
+
+async function begin(user, path) {
+	const { p } = user
+	await p.goto(base + path + '/settings/background')
+	await expect(p.getByRole('heading', { name: 'Project background' })).toBeVisible()
+}
+
+async function upload(user, file) {
+	const { p } = user
+	await expect(p.getByRole('button', { name: 'From device' })).toBeVisible()
+	await p.getByLabel('Image file').setInputFiles(file)
+	await expect(p.getByRole('button', { name: 'Apply background' })).toBeEnabled()
+}
+
+async function hasBytes(owner, path, file) {
+	const response = await owner.send(path + '/background')
+	assert.equal(response.status(), 200)
+	assert.equal(digest(await response.body()), digest(file.buffer), 'stored background differs from ' + file.name)
+}
+
+async function replace(owner, path, file) {
+	const reread = await owner.send(path)
+	const tag = reread.headers()['x-astering-background-etag']
+	assert(tag)
+	const changed = await owner.send(path + '/backgrounds/upload', { method: 'PUT',
+		multipart: { background: file }, headers: { 'If-Match': tag, 'X-Vikunja-Image-Mode': 'original' } })
+	assert.equal(changed.status(), 200)
+}
+
+async function missingReceipt(width) {
+	const owner = await actor(width)
+	const { p, press, shot } = owner
+	const path = await prepare(owner, width, 'Concurrent landscape')
+	const endpoint = api + path + '/backgrounds/upload'
+	let writes = 0
+	let unblock
+	let didWrite
+	const written = new Promise((resolve) => { didWrite = resolve })
+	const deliver = new Promise((resolve) => { unblock = resolve })
+	await begin(owner, path)
+	await p.route(endpoint, async (route) => {
+		if (++writes !== 1) return route.continue()
+		const result = await route.fetch()
+		didWrite(result.status())
+		await deliver
+		await route.abort('failed')
+	})
+	try {
+		await upload(owner, first)
+		const apply = p.getByRole('button', { name: 'Apply background' })
+		await press(apply)
+		assert.equal(await written, 200)
+		await hasBytes(owner, path, first)
+		await replace(owner, path, second)
+		await hasBytes(owner, path, second)
+		unblock()
+		if (observe === '1') {
+			await expect(apply).toBeEnabled()
+			await shot('baseline-apply-available')
+			const overwritten = p.waitForResponse((response) => response.url() === endpoint && response.request().method() === 'PUT')
+			await press(apply)
+			assert.equal((await overwritten).status(), 200)
+			await hasBytes(owner, path, first)
+			assert.equal(writes, 2)
+			console.log(width, 'observed missing acknowledgement allowed a second write and overwrote the newer image')
+			return
+		}
+		const status = p.getByRole('alert').filter({ hasText: 'Could not confirm the background change.' })
+		await expect(status).toBeVisible()
+		await expect(apply).toBeDisabled()
+		await expect(p.getByRole('button', { name: 'From device' })).toBeDisabled()
+		await p.keyboard.press('Enter')
+		assert.equal(writes, 1)
+		await hasBytes(owner, path, second)
+		await shot('candidate-awaiting-check')
+		const check = p.getByRole('button', { name: 'Check current background' })
+		let checks = 0
+		await p.route(api + path, (route) => {
+			if (route.request().method() === 'GET' && ++checks === 1)
+				return route.fulfill({ status: 503, json: { message: 'Temporary read failure' } })
+			return route.continue()
+		})
+		await press(check)
+		await expect(p.getByRole('alert').filter({ hasText: 'Could not check the current background.' })).toBeVisible()
+		await expect(apply).toBeDisabled()
+		const actual = p.waitForResponse((response) => response.url() === api + path && response.status() === 200)
+		await check.focus()
+		await check.press('Enter')
+		await actual
+		await expect(p.getByText('Current background checked.', { exact: false })).toBeVisible()
+		await expect(p.getByRole('heading', { name: 'Current background', exact: true })).toBeFocused()
+		await expect(apply).toHaveCount(0)
+		const visible = p.getByRole('img', { name: 'Project background', exact: true })
+		await expect(visible).toBeVisible()
+		const url = await visible.getAttribute('src')
+		const displayed = Buffer.from(await p.evaluate(async (source) => Array.from(new Uint8Array(
+			await (await fetch(source)).arrayBuffer())), url))
+		assert.equal(digest(displayed), digest(second.buffer), 'checked preview differs from stored background')
+		await expect(p.getByRole('button', { name: 'From device' })).toBeEnabled()
+		assert.equal(writes, 1)
+		await shot('candidate-checked-background')
+		await upload(owner, first)
+		const deliberate = p.waitForResponse((response) => response.url() === endpoint && response.status() === 200)
+		await press(apply)
+		await deliberate
+		await hasBytes(owner, path, first)
+		assert.equal(writes, 2)
+		console.log(width, 'genuine upload, missing response, newer bytes preserved through failed and successful checks, explicit new selection PASS')
+		const remove = p.getByRole('button', { name: 'Remove background' })
+		await press(remove)
+		const confirmation = p.getByRole('dialog', { name: 'Remove this background?' })
+		await expect(confirmation).toBeVisible()
+		await replace(owner, path, second)
+		const rejected = p.waitForResponse((response) => response.url() === api + path + '/background'
+			&& response.request().method() === 'DELETE')
+		await press(confirmation.getByRole('button', { name: 'Confirm removal' }))
+		assert.equal((await rejected).status(), 412)
+		await expect(p.getByRole('alert').filter({ hasText: 'Nothing was overwritten.' })).toBeVisible()
+		await expect(remove).toBeDisabled()
+		await hasBytes(owner, path, second)
+		await shot('candidate-stale-removal')
+		await press(check)
+		await expect(remove).toBeEnabled()
+		await hasBytes(owner, path, second)
+		console.log(width, 'removal confirmation kept its original revision and genuine 412 protected the newer image PASS')
+	} finally {
+		unblock()
+		await owner.ctx.close()
+	}
+}
+
+async function revokedWriter() {
+	const owner = await actor(390)
+	const writer = await actor(390, 'reader')
+	const { p, press, shot } = writer
+	try {
+		const path = await prepare(owner, 390, 'Shared landscape')
+		const granted = await owner.send(path + '/users', { method: 'POST', data: { username: 'reader', permission: 1 } })
+		assert.equal(granted.status(), 201)
+		await replace(owner, path, second)
+		await begin(writer, path)
+		await upload(writer, first)
+		const preview = p.getByRole('img', { name: 'Selected image' })
+		const oldUrl = await preview.getAttribute('src')
+		const revoked = await owner.send(path + '/users/reader', { method: 'DELETE' })
+		assert.equal(revoked.status(), 204)
+		const denied = p.waitForResponse((response) => response.url() === api + path + '/backgrounds/upload'
+			&& response.request().method() === 'PUT')
+		await press(p.getByRole('button', { name: 'Apply background' }))
+		assert.equal((await denied).status(), 403)
+		const checked = p.waitForResponse((response) => response.url() === api + path && response.status() === 403)
+		await press(p.getByRole('button', { name: 'Check current background' }))
+		await checked
+		await expect(p.getByText('This project background is unavailable.')).toBeVisible()
+		await expect(preview).toHaveCount(0)
+		await expect(p.getByRole('button', { name: 'Apply background' })).toHaveCount(0)
+		await expect(p.getByText('Shared landscape 390', { exact: false })).toHaveCount(0)
+		assert.equal(await p.evaluate((url) => fetch(url).then(() => true, () => false), oldUrl), false)
+		await hasBytes(owner, path, second)
+		await shot('candidate-revoked-writer')
+		await press(p.locator('.art-panel').getByRole('button', { name: 'Projects', exact: true }))
+		await expect(p).toHaveURL(base + '/projects')
+		console.log('390 revoked writer, genuine upload and project 403, object URL released, owner bytes unchanged PASS')
+	} finally {
+		await writer.ctx.close()
+		await owner.ctx.close()
+	}
+}
+
+try {
+	for (const width of [1440, 390]) await missingReceipt(width)
+	if (observe !== '1') await revokedWriter()
+	assert.deepEqual(remote, [])
+} finally {
+	await browser.close()
+}

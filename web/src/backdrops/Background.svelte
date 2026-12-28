@@ -13,8 +13,8 @@
 	import Modal from '../drive/Modal.svelte'
 	import Picture from './Picture.svelte'
 	import Unsplash from './Unsplash.svelte'
-	import { hasImage, writable, raster, brightness, unsplash, author } from './model'
-	import { photo, save, snapshot, refresh, type Source } from './service'
+	import { hasImage, writable, raster, brightness, unsplash, author, sameImage } from './model'
+	import { photo, save, snapshot, refresh, type Snapshot, type Source } from './service'
 	import { plates, type Plate, preset, draw } from './presets'
 	let { nav, session, project, lang }: { nav: Navigation; session: Session; project: Project; lang: Lang } =
 		$props()
@@ -31,6 +31,10 @@
 	}))
 	let existing = $derived(record.data?.project ?? project)
 	let by = $derived(unsplash(existing))
+	function inaccessible(error: unknown) {
+		return error instanceof Failure && [401, 403, 404].includes(error.status)
+	}
+	let unavailable = $derived(inaccessible(record.error))
 	let allowed = $derived(
 		!session.guest && writable(existing) && writable(project) && !record.isError && !!record.data,
 	)
@@ -38,19 +42,21 @@
 	let upload = $derived(supported.includes('upload'))
 	let waiting = $state(false),
 		busy = $state(false),
-		picker = $state(false),
-		erase = $state(false)
+		picker = $state(false)
+	let erase = $state.raw<Snapshot>()
 	let notice = $state(''),
 		issue = $state(''),
 		source = $state.raw<Source>(),
 		object = $state('')
+	let chosenAgainst = $state.raw<Snapshot>()
 	let image = $state(false),
 		pending = $state(false),
-		webp = $state(false),
-		changed = $state(false)
+		webp = $state(false)
+	let recovery = $state(false)
 	let now = $derived(source?.kind === 'unsplash' ? author(source.image.info) : undefined)
 	let previewBox = $state<HTMLElement>(),
-		ownFile = $state<HTMLInputElement>()
+		ownFile = $state<HTMLInputElement>(),
+		currentHeading = $state<HTMLHeadingElement>()
 	let operation = $state.raw<AbortController>()
 	let locked = $derived(busy || waiting || record.isFetching || info.isFetching)
 	let loaded = $state(0),
@@ -80,12 +86,13 @@
 		if (object) URL.revokeObjectURL(object)
 		object = ''
 		source = undefined
+		chosenAgainst = undefined
 		selected = undefined
 		image = false
 		webp = false
 	}
-	function choose(choice: Source, data: Blob, plate?: Plate) {
-		if (life.signal.aborted) return
+	function choose(choice: Source, data: Blob, before: Snapshot, plate?: Plate) {
+		if (life.signal.aborted || session.signal.aborted || unavailable) return
 		notice = issue = ''
 		if (!raster(data)) {
 			issue = zh ? '所选文件的图片格式无法预览。' : 'This image type is not supported.'
@@ -94,6 +101,7 @@
 		clear()
 		object = URL.createObjectURL(data)
 		source = choice
+		chosenAgainst = before
 		selected = plate?.id
 		webp = !!plate
 		void tick().then(() => previewBox?.scrollIntoView({ block: 'nearest' }))
@@ -101,25 +109,30 @@
 	function file(input: HTMLInputElement) {
 		const selected = input.files?.[0]
 		input.value = ''
-		if (selected) choose({ kind: 'upload', file: selected, webp: false }, selected)
+		const before = record.data
+		if (selected && before && allowed && !recovery && !locked)
+			choose({ kind: 'upload', file: selected, webp: false }, selected, before)
 	}
 	async function fromDrive(items: DriveFile[]) {
+		const before = record.data
+		if (locked || recovery || !allowed || !before || !items.length) return
 		waiting = true
 		try {
 			const item = entry(items[0])
 			const data = await preview(session, item.file_id, life.signal)
 			if (!(data instanceof Blob)) throw new Failure(422)
-			choose({ kind: 'drive', item }, data)
+			choose({ kind: 'drive', item }, data, before)
 		} finally {
 			waiting = false
 		}
 	}
 	async function fromPreset(item: Plate) {
-		if (locked) return
+		const before = record.data
+		if (locked || recovery || !allowed || !before) return
 		waiting = true
 		try {
 			const file = await preset(item)
-			choose({ kind: 'upload', file, webp: true }, file, item)
+			choose({ kind: 'upload', file, webp: true }, file, before, item)
 		} catch {
 			issue = zh ? '无法在此浏览器生成图片。' : 'Your browser could not generate the image.'
 		} finally {
@@ -127,30 +140,64 @@
 		}
 	}
 	async function fromSearch(item: Image) {
-		if (locked) return
+		const before = record.data
+		if (locked || recovery || !allowed || !before) return
 		waiting = true
 		try {
 			const file = await photo(session, item.id!, life.signal, false)
-			choose({ kind: 'unsplash', image: item }, file)
+			choose({ kind: 'unsplash', image: item }, file, before)
 		} catch {
 			issue = zh ? '预览加载失败，请检查连接。' : 'Could not load the preview. Check your connection.'
 		} finally {
 			waiting = false
 		}
 	}
-	async function reload() {
+	async function reload(trigger: HTMLButtonElement) {
+		if (locked) return
 		notice = issue = ''
 		waiting = true
 		try {
-			await refresh(session, project.id!)
-			changed = false
+			await record.refetch({ throwOnError: true })
+			if (life.signal.aborted || session.signal.aborted) return
+			if (recovery) {
+				clear()
+				notice = zh
+					? '已核对当前背景。如需修改，请重新选图。'
+					: 'Current background checked. Choose an image to make another change.'
+			}
+			const restoreFocus = document.activeElement === trigger || document.activeElement === document.body
+			recovery = false
+			await tick()
+			if (restoreFocus && !trigger.isConnected && document.activeElement === document.body)
+				currentHeading?.focus({ preventScroll: true })
+			await refresh(session, project.id!, false)
+		} catch (error) {
+			if (life.signal.aborted || session.signal.aborted) return
+			if (inaccessible(error)) clear()
+			else
+				issue = zh
+					? '无法核对当前背景。请重试读取。'
+					: 'Could not check the current background. Try checking again.'
 		} finally {
 			waiting = false
 		}
 	}
-	async function write(candidate: Source) {
+	function conflict() {
+		recovery = true
+		issue = zh
+			? '背景已被更改。本次没有覆盖。请核对当前背景。'
+			: 'The background changed. Nothing was overwritten. Check the current background.'
+	}
+	async function write(candidate: Source, before?: Snapshot) {
 		const current = record.data
-		if (locked || !allowed || !current || changed) return
+		if (locked || !allowed || !current || !before || recovery) return
+		if (
+			before.tag && current.tag ? before.tag !== current.tag : !sameImage(before.project, current.project)
+		) {
+			conflict()
+			erase = undefined
+			return
+		}
 		if (candidate.kind === 'upload') candidate = { ...candidate, webp }
 		notice = issue = ''
 		busy = true
@@ -161,7 +208,7 @@
 		operation = work
 		const start = performance.now()
 		try {
-			await save(session, current, candidate, work.signal, (n, bytes) => {
+			await save(session, before, candidate, work.signal, (n, bytes) => {
 				loaded = n
 				total = bytes
 				rate = (n * 1000) / Math.max(1, performance.now() - start)
@@ -179,23 +226,24 @@
 						: 'Background updated.'
 		} catch (e) {
 			if (life.signal.aborted) return
-			if (e instanceof Failure && e.status === 412) {
-				changed = true
-				issue = zh
-					? '背景已被更改。本次没有覆盖。请重新读取并核对后再应用。'
-					: 'The background changed. Nothing was overwritten. Refresh before applying.'
-			} else if (e instanceof Failure && e.status === 409) {
+			if (e instanceof Failure && e.status === 412) conflict()
+			else if (e instanceof Failure && e.status === 409 && candidate.kind === 'drive') {
 				issue = zh ? '网盘文件已变化，请重新选择。' : 'The Drive file changed. Select it again.'
-			} else if (work.signal.aborted) {
-				issue = zh
-					? '已停止上传。请检查当前背景后再决定是否重试。'
-					: 'Upload stopped. Check the current background before retrying.'
-			} else issue = message(e, zh)
-			if (!changed) await refresh(session, project.id!)
+			} else if (e instanceof Failure && [400, 413, 415, 422, 429].includes(e.status)) issue = message(e, zh)
+			else {
+				recovery = true
+				issue = inaccessible(e)
+					? zh
+						? '当前无法修改背景。请核对是否仍能访问此项目背景。'
+						: 'The background cannot be changed here. Check whether the project background is still available.'
+					: zh
+						? '无法确认背景修改结果。请先核对当前背景。'
+						: 'Could not confirm the background change. Check the current background.'
+			}
 		} finally {
 			operation = undefined
 			busy = false
-			erase = false
+			erase = undefined
 		}
 	}
 </script>
@@ -204,18 +252,33 @@
 	<div class="page">
 		<header>
 			<div>
-				<span class="digits">ASTERING / {project.identifier || '#' + project.id}</span>
+				{#if !unavailable}<span class="digits">ASTERING / {project.identifier || '#' + project.id}</span>{/if}
 				<h1>{zh ? '项目背景' : 'Project background'}</h1>
 			</div>
-			<button class="action frame" onclick={() => nav.go(projectURL(project, session.user.settings))}>
-				<ArrowLeft size={16} />{zh ? '返回项目' : 'Back to project'}
+			<button
+				class="action frame"
+				onclick={() => nav.go(unavailable ? '/projects' : projectURL(project, session.user.settings))}
+			>
+				<ArrowLeft size={16} />{unavailable
+					? zh
+						? '项目列表'
+						: 'Projects'
+					: zh
+						? '返回项目'
+						: 'Back to project'}
 			</button>
 		</header>
 		<div class="layout">
 			<section class="live" bind:this={previewBox}>
-				<h2>{source ? (zh ? '预览' : 'Preview') : zh ? '当前背景' : 'Current background'}</h2>
+				<h2 bind:this={currentHeading} tabindex="-1">
+					{source && !unavailable ? (zh ? '预览' : 'Preview') : zh ? '当前背景' : 'Current background'}
+				</h2>
 				<div class="hero">
-					{#if object}
+					{#if unavailable}
+						<div class="empty" role="status">
+							{zh ? '当前无法访问此项目背景。' : 'This project background is unavailable.'}
+						</div>
+					{:else if object}
 						{#key object}
 							<img
 								src={object}
@@ -242,13 +305,17 @@
 							</b>
 						</div>
 					{/if}
-					<div class="caption"><strong>{project.title}</strong><span class="digits">#{project.id}</span></div>
+					{#if !unavailable}
+						<div class="caption">
+							<strong>{project.title}</strong><span class="digits">#{project.id}</span>
+						</div>
+					{/if}
 				</div>
-				{#if source?.kind === 'upload'}
+				{#if !unavailable && source?.kind === 'upload'}
 					<p class="hint"><bdi>{source.file.name}</bdi> · {size(source.file.size)}</p>
 					{#if imageInput(source.file)}
 						<label class="check">
-							<input type="checkbox" disabled={busy} bind:checked={webp} />{zh
+							<input type="checkbox" disabled={busy || recovery} bind:checked={webp} />{zh
 								? '压缩为 WebP'
 								: 'Compress as WebP'}
 						</label>
@@ -266,14 +333,16 @@
 										: 'Keep the original file and metadata, which may include location.'}
 						</p>
 					{/if}
-				{:else if source?.kind === 'drive'}
+				{:else if !unavailable && source?.kind === 'drive'}
 					<p class="hint">
 						<bdi>{source.item.file.name}</bdi> · {zh
 							? '复用网盘原件，预览为缩略图。'
 							: 'Uses the original Drive file. Thumbnail shown.'}
 					</p>
-				{:else if now}<a href={now.url} rel="noreferrer noopener" target="_blank">{now.name} · Unsplash ↗</a>
-				{:else if by}<a href={by.url} rel="noreferrer noopener" target="_blank">
+				{:else if !unavailable && now}<a href={now.url} rel="noreferrer noopener" target="_blank">
+						{now.name} · Unsplash ↗
+					</a>
+				{:else if !unavailable && by}<a href={by.url} rel="noreferrer noopener" target="_blank">
 						{by.name} · Unsplash ↗
 					</a>{/if}
 				{#if busy}
@@ -304,12 +373,12 @@
 				{/if}
 				{#if notice}<p class="notice" role="status">{notice}</p>{/if}
 				{#if issue}<p class="notice critical" role="alert">{issue}</p>{/if}
-				{#if changed || record.isError}
-					<button class="action frame" disabled={locked} onclick={reload}>
-						<RefreshCw size={16} />{zh ? '重新读取' : 'Refresh'}
+				{#if recovery || record.isError}
+					<button class="action frame" disabled={locked} onclick={(event) => reload(event.currentTarget)}>
+						<RefreshCw size={16} />{zh ? '核对当前背景' : 'Check current background'}
 					</button>
 				{/if}
-				{#if allowed}
+				{#if allowed || (!unavailable && recovery && source)}
 					<p class="hint">
 						{zh
 							? '背景对项目成员可见，成员可以查看原图。替换或移除背景会保留网盘原件。'
@@ -319,8 +388,8 @@
 						{#if source}
 							<button
 								class="action solid"
-								disabled={locked || !image || changed}
-								onclick={() => source && write(source)}
+								disabled={locked || !image || recovery || !allowed}
+								onclick={() => source && write(source, chosenAgainst)}
 							>
 								<Check size={16} />{zh ? '应用背景' : 'Apply background'}
 							</button>
@@ -329,7 +398,7 @@
 								disabled={locked}
 								onclick={() => {
 									clear()
-									issue = ''
+									if (!recovery) issue = ''
 								}}
 							>
 								<X size={15} />{zh ? '放弃更改' : 'Discard'}
@@ -337,8 +406,8 @@
 						{:else if hasImage(existing)}
 							<button
 								class="action frame critical"
-								disabled={locked || changed}
-								onclick={() => (erase = true)}
+								disabled={locked || recovery}
+								onclick={() => (erase = record.data)}
 							>
 								<Trash2 size={16} />{zh ? '移除背景' : 'Remove background'}
 							</button>
@@ -346,7 +415,7 @@
 					</div>
 				{/if}
 			</section>
-			<section class="materials">
+			<section class="materials" hidden={unavailable}>
 				{#if record.isError}
 					<p class="notice critical" role="alert">{message(record.error, zh)}</p>
 				{:else if !writable(project) || !writable(existing)}
@@ -361,7 +430,7 @@
 					{#if upload}
 						<h2>{zh ? '选择图片' : 'Choose an image'}</h2>
 						<div class="actions">
-							<button class="action solid" disabled={locked} onclick={() => ownFile?.click()}>
+							<button class="action solid" disabled={locked || recovery} onclick={() => ownFile?.click()}>
 								<Upload size={17} />{zh ? '本地图片' : 'From device'}
 							</button>
 							<input
@@ -372,7 +441,7 @@
 								bind:this={ownFile}
 								onchange={(e) => file(e.currentTarget)}
 							/>
-							<button class="action frame" disabled={locked} onclick={() => (picker = true)}>
+							<button class="action frame" disabled={locked || recovery} onclick={() => (picker = true)}>
 								<HardDrive size={17} />{zh ? '从网盘选择' : 'Choose from Drive'}
 							</button>
 						</div>
@@ -385,7 +454,7 @@
 							{#each plates as item, i (item.id)}
 								<button
 									aria-pressed={selected === item.id}
-									disabled={locked}
+									disabled={locked || recovery}
 									onclick={() => fromPreset(item)}
 								>
 									<canvas
@@ -400,7 +469,7 @@
 						</div>
 					{/if}
 					{#if supported.includes('unsplash')}
-						<Unsplash {session} {lang} select={fromSearch} disabled={locked} />
+						<Unsplash {session} {lang} select={fromSearch} disabled={locked || recovery} />
 					{:else if !upload}<p class="notice">
 							{zh ? '本站未启用背景来源。' : 'No background provider is enabled on this site.'}
 						</p>{/if}
@@ -429,7 +498,7 @@
 		{lang}
 		title={zh ? '移除当前项目背景？' : 'Remove this background?'}
 		kicker={project.title ?? ''}
-		close={() => (erase = false)}
+		close={() => (erase = undefined)}
 		locked={busy}
 	>
 		<p>
@@ -438,10 +507,14 @@
 				: 'The change affects everyone. The original remains in Drive.'}
 		</p>
 		{#snippet footer()}
-			<button class="action frame" disabled={busy} onclick={() => (erase = false)}>
+			<button class="action frame" disabled={busy} onclick={() => (erase = undefined)}>
 				{zh ? '取消' : 'Cancel'}
 			</button>
-			<button class="action danger" disabled={busy} onclick={() => write({ kind: 'remove' })}>
+			<button
+				class="action danger"
+				disabled={locked || recovery || !allowed}
+				onclick={() => write({ kind: 'remove' }, erase)}
+			>
 				{zh ? '确认移除' : 'Confirm removal'}
 			</button>
 		{/snippet}
@@ -507,6 +580,9 @@
 	}
 	.materials {
 		gap: 16px;
+	}
+	.materials[hidden] {
+		display: none;
 	}
 	.hero {
 		position: relative;
