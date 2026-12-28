@@ -48,6 +48,9 @@ CHECKPOINTS = {
         "the continued segment reused both findings",
     ],
     "site-menu": ["ready"],
+    "chat-navigation": [
+        "ready", "returned the link to the second conversation", "returned the link to the first conversation",
+    ],
     "steer": [
         "ready", "original model stream held for steering",
         "ordered instructions each reached the model once",
@@ -74,6 +77,10 @@ CHECKPOINTS = {
     "list-order": [
         "ready", "Preview proposed a real list order", "verified the order proposal was declined",
         "Approve proposed a real list order", "verified the list order receipt",
+    ],
+    "column-delete": [
+        "ready", "Preview discovered the real column removal tool", "verified the owner declined the column removal",
+        "Approve discovered the real column removal tool", "verified the refreshed three-task movement receipt",
     ],
     "compass": [
         "ready", "compass discovery", "compass proposal", "verified compass receipt",
@@ -235,7 +242,7 @@ def main(suite):
             "files", "pdf", "landscape", "scope", "sources", "dock", "aloud", "shared-chat",
             "compass-edit", "note-create", "note-delete", "parallel", "web-background",
             "parallel-compact", "board-background", "automation-clock", "steer-recover", "runtime-timeline", "configuration",
-            "project-grant", "segment-profile", "unread-race", "list-order",
+            "project-grant", "segment-profile", "unread-race", "list-order", "column-delete", "chat-navigation",
         ):
             documents["common"] = program.encode()
             program = Path(__file__).with_name(f"arona_{model_suite.replace('-', '_')}_peer.py").read_text()
