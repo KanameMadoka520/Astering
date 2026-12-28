@@ -1,9 +1,49 @@
+<script module lang="ts">
+	import type { Session } from '../core/session'
+
+	type PendingUpload = { name: string; size: number; digest?: string; id: number }
+	const unconfirmedTasks = new WeakMap<Session, Map<number, PendingUpload[]>>()
+	let nextUpload = 0
+
+	async function uploadIdentity(file: File): Promise<PendingUpload> {
+		const identity: PendingUpload = { name: file.name, size: file.size, id: ++nextUpload }
+		// Avoid an additional large allocation just to show a recovery prompt.
+		if (!globalThis.crypto?.subtle || file.size > 32 * 1024 * 1024) return identity
+		try {
+			const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer())
+			identity.digest = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join(
+				'',
+			)
+		} catch {
+			// A browser without a readable blob can still offer a name and size check.
+		}
+		return identity
+	}
+
+	const sameSizeAndName = (a: PendingUpload, b: { name: string; size: number }) =>
+		a.name === b.name && a.size === b.size
+
+	function rememberTaskUpload(session: Session, task: number, entry: PendingUpload) {
+		if (session.signal.aborted) return
+		let tasks = unconfirmedTasks.get(session)
+		if (!tasks) unconfirmedTasks.set(session, (tasks = new Map()))
+		const entries = tasks.get(task) ?? []
+		if (!entries.some((candidate) => candidate.id === entry.id)) tasks.set(task, [...entries, entry])
+	}
+
+	function finishTaskUpload(session: Session, task: number, entry: PendingUpload) {
+		const tasks = unconfirmedTasks.get(session)
+		const remaining = tasks?.get(task)?.filter((candidate) => candidate.id !== entry.id)
+		if (remaining?.length) tasks?.set(task, remaining)
+		else tasks?.delete(task)
+	}
+</script>
+
 <script lang="ts">
 	import { onDestroy } from 'svelte'
 	import { ArrowUpFromLine, Check, X } from '@lucide/svelte'
-	import { driveUpload, taskAttachmentsUpload } from '@sdk/sdk.gen'
+	import { driveUpload, taskAttachmentsUpload, tasksRead } from '@sdk/sdk.gen'
 	import type { TaskAttachment } from '@sdk/types.gen'
-	import type { Session } from '../core/session'
 	import type { Navigation } from '../core/navigation.svelte'
 	import type { Lang } from '../board/types'
 	import { encode } from './image'
@@ -37,7 +77,14 @@
 		onattached?: (attachment: TaskAttachment) => void
 		onclose: (items: Entry[]) => void
 	} = $props()
-	type Outcome = { item?: Entry; attachment?: TaskAttachment; error?: Reason | 'encoding' | 'stopped' }
+	type Outcome = {
+		item?: Entry
+		attachment?: TaskAttachment
+		error?: Reason | 'encoding' | 'stopped'
+		uncertain?: PendingUpload
+		previous?: boolean
+		average?: number
+	}
 	let zh = $derived(lang === 'zh-CN')
 	let title = $derived(
 		taskId !== undefined
@@ -62,6 +109,10 @@
 	let rows = $state<Outcome[]>([])
 	let completed = $derived(rows.flatMap((r) => (r?.item ? [r.item] : [])))
 	let unconfirmed = $derived(rows.some((r) => r?.error === 'unknown'))
+	let taskReview = $derived(rows.some((r) => r?.uncertain))
+	let attachments = $state.raw<TaskAttachment[]>()
+	let checking = $state(false)
+	let checkError = $state('')
 	let locked = $derived(stage === 'active')
 	const target = $derived({ session, taskId, files })
 	$effect(() => {
@@ -88,7 +139,7 @@
 		request?.abort()
 	}
 	function close() {
-		if (!locked) onclose(completed)
+		if (!locked && !checking) onclose(completed)
 	}
 	function leaving(e: BeforeUnloadEvent) {
 		if (!nav && locked) {
@@ -96,18 +147,53 @@
 			e.returnValue = true
 		}
 	}
-	async function start(retry = false) {
-		if (locked) return
+	async function checkTaskUploads() {
+		if (taskId === undefined || !taskReview || checking || locked) return
+		const origin = target
+		const signal = AbortSignal.any([lifetime.signal, origin.session.signal])
+		checking = true
+		checkError = ''
+		attachments = undefined
+		try {
+			const { data } = await tasksRead({ client: origin.session.client, path: { task: taskId }, signal })
+			guard(origin.session, signal)
+			if (origin !== target) return
+			if (data.id !== taskId) throw Error('Wrong task')
+			attachments = data.attachments ?? []
+		} catch (error) {
+			if (origin === target && !signal.aborted) checkError = explain(failure(error, false), lang)
+		} finally {
+			checking = false
+		}
+	}
+	function matchedAttachments(entry: PendingUpload) {
+		return (
+			attachments?.filter(
+				(item) =>
+					item.file &&
+					sameSizeAndName(entry, {
+						name: item.file.name ?? '',
+						size: item.file.size ?? -1,
+					}),
+			) ?? []
+		)
+	}
+	async function start(retry = false, repeat?: number) {
+		if (locked || checking || (repeat !== undefined && !attachments)) return
 		const origin = target
 		const task = origin.taskId
 		stage = 'active'
 		cancelled = false
+		attachments = undefined
+		checkError = ''
 		request = new AbortController()
 		const signal = AbortSignal.any([request.signal, lifetime.signal, session.signal])
 		try {
 			for (let i = 0; i < files.length; i++) {
 				if (signal.aborted || target !== origin) break
+				if (repeat !== undefined && (i !== repeat || !rows[i]?.uncertain)) continue
 				if (retry && (!rows[i]?.error || rows[i].error === 'unknown')) continue
+				const reviewed = repeat === i ? rows[i].uncertain : undefined
 				index = i
 				preparing = true
 				rows[i] = {}
@@ -125,6 +211,25 @@
 				if (signal.aborted || target !== origin) {
 					rows[i] = { error: 'stopped' }
 					break
+				}
+				if (task !== undefined) {
+					const candidates =
+						unconfirmedTasks
+							.get(origin.session)
+							?.get(task)
+							?.filter((entry) => sameSizeAndName(entry, output)) ?? []
+					const identity = candidates.length ? await uploadIdentity(output) : undefined
+					if (signal.aborted || target !== origin) {
+						rows[i] = { error: 'stopped' }
+						break
+					}
+					const earlier = candidates.find(
+						(entry) => !entry.digest || !identity?.digest || entry.digest === identity.digest,
+					)
+					if (earlier && earlier.id !== reviewed?.id) {
+						rows[i] = { error: 'unknown', uncertain: earlier, previous: true }
+						continue
+					}
 				}
 				preparing = false
 				const begin = performance.now()
@@ -150,7 +255,11 @@
 						if (target !== origin) return
 						const result = receipt(data, task)
 						rows[i] = result
-						if (result.attachment) onattached?.(result.attachment)
+						if (result.attachment) {
+							if (reviewed) finishTaskUpload(origin.session, task, reviewed)
+							if (speed > 0) rows[i].average = speed
+							onattached?.(result.attachment)
+						}
 					} else {
 						const { data } = await driveUpload({ ...options, body: { file: output } })
 						guard(session, signal)
@@ -159,6 +268,11 @@
 					}
 				} catch (err) {
 					rows[i] = { error: failure(err) }
+				}
+				if (task !== undefined && rows[i].error === 'unknown' && !origin.session.signal.aborted) {
+					const entry = reviewed ?? (await uploadIdentity(output))
+					rememberTaskUpload(origin.session, task, entry)
+					if (origin === target) rows[i].uncertain = entry
 				}
 			}
 			if (cancelled) for (let i = 0; i < files.length; i++) rows[i] ??= { error: 'stopped' }
@@ -173,7 +287,7 @@
 <Modal
 	{title}
 	{lang}
-	{locked}
+	locked={locked || checking}
 	{close}
 	kicker={'UPLOAD / ' + files.length + ' · ' + size(files.reduce((a, f) => a + f.size, 0))}
 >
@@ -242,6 +356,18 @@
 				· {zh ? '已停止后续上传。' : 'Remaining uploads stopped.'}{/if}
 		</p>
 	{/if}
+	{#if stage === 'review' && taskReview}
+		<button class="action" disabled={checking} onclick={checkTaskUploads}>
+			{checking
+				? zh
+					? '正在核对任务附件…'
+					: 'Checking task attachments…'
+				: zh
+					? '核对任务附件'
+					: 'Check task attachments'}
+		</button>
+		{#if checkError}<p role="alert">{checkError}</p>{/if}
+	{/if}
 	<ul>
 		{#each files as file, i}
 			{const result = $derived(rows[i])}
@@ -250,18 +376,39 @@
 				{#if saved}<Check size={16} />{:else if result?.error}<X size={16} />{/if}
 				<span class="row-name" dir="auto">{saved?.name ?? file.name}</span>
 				<small>{size(saved?.size ?? file.size)}</small>
+				{#if result?.average}
+					<small class="average">100% · {zh ? '平均' : 'Average'} {size(result.average)}/s</small>
+				{/if}
 				{#if result?.error}
 					<div>
-						{result.error === 'encoding'
+						{result.previous
 							? zh
-								? '图片转换失败，可选择原图重试。'
-								: 'Conversion failed. Retry with original.'
-							: result.error === 'stopped'
+								? '此前有匹配文件的上传需要核对。'
+								: 'An earlier upload of this file needs checking.'
+							: result.error === 'encoding'
 								? zh
-									? '未上传'
-									: 'Not uploaded'
-								: explain(result.error, lang)}
+									? '图片转换失败，可选择原图重试。'
+									: 'Conversion failed. Retry with original.'
+								: result.error === 'stopped'
+									? zh
+										? '未上传'
+										: 'Not uploaded'
+									: explain(result.error, lang)}
 					</div>
+					{#if result.uncertain && attachments}
+					{const matches = $derived(matchedAttachments(result.uncertain))}
+						<div role="status">
+							{#if matches.length}
+								{zh ? '名称与大小相符的附件' : 'Attachments with this name and size'}
+								{matches.map((item) => '#' + item.id).join(', ')}
+							{:else}
+								{zh ? '任务中没有名称和大小都相符的附件。' : 'No task attachments match this name and size.'}
+							{/if}
+						</div>
+						<button class="action" onclick={() => start(false, i)}>
+							{zh ? '仍要再次上传此文件' : 'Upload this file again anyway'}
+						</button>
+					{/if}
 				{/if}
 			</li>
 		{/each}
@@ -272,7 +419,7 @@
 				{zh ? '停止上传' : 'Stop upload'}
 			</button>
 		{:else}
-			<button class="action frame" onclick={close}>
+			<button class="action frame" disabled={checking} onclick={close}>
 				{stage === 'review' ? (zh ? '完成' : 'Done') : zh ? '取消' : 'Cancel'}
 			</button>
 			{#if stage === 'confirm'}
@@ -280,7 +427,7 @@
 					<ArrowUpFromLine size={17} />{zh ? '开始上传' : 'Start upload'}
 				</button>
 			{:else if rows.some((r) => r?.error && r.error !== 'unknown')}
-				<button class="action solid" onclick={() => start(true)}>
+				<button class="action solid" disabled={checking} onclick={() => start(true)}>
 					{zh ? '重试未上传的文件' : 'Retry files not uploaded'}
 				</button>
 			{/if}
@@ -342,6 +489,9 @@
 	}
 	.complete {
 		color: var(--success);
+	}
+	.average {
+		flex-basis: 100%;
 	}
 	li + li {
 		border-top: 1px solid var(--dim);
