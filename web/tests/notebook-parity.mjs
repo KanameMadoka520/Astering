@@ -694,6 +694,88 @@ async function jobs(owner, other) {
 	)
 }
 
+async function applyReceipt(owner) {
+	const { page, call, errors } = owner
+	const { note, path, activity, reopen, content, phrase, raw } = await setupJob(owner, 'tide')
+	writeFileSync(peer.mode, 'release')
+	await expect.poll(async () => (await activity())?.status, { timeout: 35000 }).toBe('completed')
+	const completed = await activity()
+	let panel = await reopen()
+	await expect(panel.getByText(phrase, { exact: true })).toBeVisible()
+	const endpoint = '/api/v2' + path + '/organization/' + completed.id + '/apply'
+	const confirmation = page.getByRole('dialog')
+	const writes = []
+	let articleReads = 0
+	let intercept = 'lose-receipt'
+	let serviceStatus = 0
+	page.on('request', (request) => {
+		const url = new URL(request.url())
+		if (url.pathname === endpoint && request.method() === 'POST') writes.push(request.postDataJSON())
+		if (url.pathname === '/api/v2' + path && request.method() === 'GET') articleReads++
+	})
+	await page.route(
+		(url) => url.pathname === endpoint,
+		async (route) => {
+			if (intercept === 'unavailable') return route.fulfill({ status: 503 })
+			if (intercept !== 'lose-receipt') return route.continue()
+			const response = await route.fetch({ maxRetries: 0 })
+			serviceStatus = response.status()
+			await route.abort('failed')
+		},
+	)
+	await button(panel, legacy ? 'Append to article' : 'Append').tap()
+	const readsBefore = articleReads
+	await button(confirmation, legacy ? 'Apply this preview' : 'Confirm').tap()
+	const appliedContent = `${content}\n\n${completed.result}`
+	await expect.poll(async () => (await call(path)).content).toBe(appliedContent)
+	assert.equal(serviceStatus, 201)
+	if (legacy) {
+		await expect(page.getByRole('alert')).toBeVisible()
+		await picture(page, '390-legacy-apply-waits-for-review-after-lost-response')
+		await visit(owner, path, output)
+	} else {
+		await expect(confirmation).toHaveCount(0)
+		assert.equal(articleReads - readsBefore, 1)
+	}
+	const editor = page.getByRole('textbox', { name: legacy ? 'Article in Markdown' : 'Article', exact: true })
+	await expect(editor).toHaveValue(appliedContent)
+	assert.deepEqual(writes, [{ expected_revision: note.revision, mode: 'append' }])
+	assert.equal((await call(path)).revision, note.revision + 1)
+	await picture(page, '390-article-verified-after-lost-apply-response')
+	if (!legacy) {
+		await button(page, 'Organize').tap()
+		panel = confirmation
+		intercept = 'unavailable'
+		await button(panel, 'Replace').tap()
+		await button(confirmation, 'Confirm').tap()
+		await expect(panel.getByRole('alert')).toContainText('Could not confirm')
+		await expect(button(panel, 'Confirm')).toHaveCount(0)
+		await expect(button(panel, 'Replace')).toBeDisabled()
+		await expect(button(panel, 'Append')).toBeDisabled()
+		assert.equal(writes.length, 2)
+		assert.equal((await call(path)).content, appliedContent)
+		await picture(page, '390-unknown-apply-review-required')
+		await button(panel, 'Review article').tap()
+		await expect(editor).toHaveValue(appliedContent)
+		await button(page, 'Organize').tap()
+		intercept = 'allow'
+		await button(confirmation, 'Replace').tap()
+		await button(confirmation, 'Confirm').tap()
+		await expect(editor).toHaveValue(completed.result)
+		assert.deepEqual(writes.at(-1), { expected_revision: note.revision + 1, mode: 'replace' })
+		assert.equal(writes.length, 3)
+		assert.equal((await call(path)).revision, note.revision + 2)
+	}
+	assert.equal((await activity()).status, 'completed')
+	const transcript = await call(path + '/segments')
+	assert.deepEqual(
+		transcript.items.map((row) => row.text),
+		[raw],
+	)
+	assert.deepEqual(errors, [])
+	output('PASS real apply with a disrupted response, verified saved article, and original segments retained')
+}
+
 try {
 	if (suite === 'diagnostics') {
 		await diagnosticsJourney({ actor, legacy, picture, output })
@@ -705,6 +787,8 @@ try {
 		await transcriptPages({ actor, legacy, open, picture, transcript, output })
 	} else if (suite === 'checkpoint') {
 		await checkpoint(await actor('mapper', 390))
+	} else if (suite === 'apply-receipt') {
+		await applyReceipt(await actor('mapper', 390))
 	} else if (suite === 'shared-job') {
 		await sharedJobJourney(await actor('mapper', 1440), await actor('reader', 390), {
 			legacy,

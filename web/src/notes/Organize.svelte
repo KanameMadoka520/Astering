@@ -63,6 +63,8 @@
 	let missing = $derived(source === 'transcript' ? !note.segment_count : !note.content.trim())
 	let busy = $state(false),
 		error = $state('')
+	let checkingArticle = $state(false),
+		reviewArticle = $state(false)
 	let action = $state<'discard' | 'replace' | 'append'>()
 	let revision = $state(0)
 	let chosen = $state('')
@@ -89,7 +91,12 @@
 			writing = command === 'append' || command === 'replace'
 		const job_id = job?.id ?? 0
 		if ((creating && (active || missing || !selected || locked)) || (!creating && !job_id)) return
-		if (writing && (locked || revision !== note.revision || job?.status !== 'completed')) return
+		if (writing && (locked || reviewArticle || revision !== note.revision || job?.status !== 'completed'))
+			return
+		const expectedRevision = revision
+		const result = writing ? job?.result : undefined
+		const expectedContent =
+			command === 'append' && note.content && result ? `${note.content}\n\n${result}` : result
 		const request = { client, signal: life.signal }
 		error = ''
 		busy = true
@@ -100,7 +107,7 @@
 				const { data } = await noteOrganizationApply({
 					...request,
 					path: { id, job_id },
-					body: { expected_revision: revision, mode: command },
+					body: { expected_revision: expectedRevision, mode: command },
 				})
 				if (life.signal.aborted) return
 				await publish(session, article(data, id))
@@ -119,8 +126,30 @@
 			}
 			action = undefined
 		} catch (e) {
-			const status = (e as { status: number })?.status
-			if (status === 409 && writing && !life.signal.aborted && !session.signal.aborted) {
+			if (life.signal.aborted || session.signal.aborted) return
+			const status = (e as { status?: number })?.status
+			if (writing && (!status || status >= 500)) {
+				action = undefined
+				checkingArticle = true
+				const articleKey = record(id)
+				const checked = await session.cache
+					.refetchQueries({ queryKey: articleKey, exact: true }, { throwOnError: true })
+					.then(
+						() => session.cache.getQueryData<Article>(articleKey),
+						() => undefined,
+					)
+				if (life.signal.aborted || session.signal.aborted) return
+				if (checked?.revision === expectedRevision + 1 && checked.content === expectedContent) {
+					close()
+					return
+				}
+				reviewArticle = true
+				error = zh
+					? '未能确认是否已写入，请检查正文后再决定是否重试。'
+					: 'Could not confirm the change. Review the article before trying again.'
+				return
+			}
+			if (status === 409 && writing) {
 				action = undefined
 				void session.cache.invalidateQueries({ queryKey: record(id), exact: true })
 			}
@@ -137,6 +166,7 @@
 							? '请求未确认，请核对整理状态。'
 							: 'Could not confirm. Check the current job.'
 		} finally {
+			checkingArticle = false
 			busy = false
 			applying = false
 			if (!life.signal.aborted && !session.signal.aborted) void jobQuery.refetch()
@@ -156,7 +186,9 @@
 	{close}
 >
 	<div class="organize">
-		{#if jobQuery.isError}
+		{#if checkingArticle}
+			<p role="status">{zh ? '正在核对已保存的正文…' : 'Checking the saved article…'}</p>
+		{:else if jobQuery.isError}
 			<p role="alert">
 				{zh ? '未能读取整理状态，笔记仍可正常编辑。' : 'Could not read the job. Editing remains available.'}
 			</p>
@@ -248,10 +280,18 @@
 						{zh ? '删除整理记录' : 'Discard job'}
 					</button>
 					{#if job.status === 'completed' && job.result}
-						<button class="action frame" disabled={busy || locked} onclick={() => ask('replace')}>
+						<button
+							class="action frame"
+							disabled={busy || locked || reviewArticle}
+							onclick={() => ask('replace')}
+						>
 							{zh ? '替换正文' : 'Replace'}
 						</button>
-						<button class="action solid" disabled={busy || locked} onclick={() => ask('append')}>
+						<button
+							class="action solid"
+							disabled={busy || locked || reviewArticle}
+							onclick={() => ask('append')}
+						>
 							{zh ? '追加到正文' : 'Append'}
 						</button>
 					{:else}<button class="action solid" disabled={busy || locked} onclick={() => run('retry')}>
@@ -301,6 +341,9 @@
 				{zh ? '请先结束录音并确认正文保存。' : 'Stop recording and save the article first.'}
 			</p>{/if}
 		{#if error}<p role="alert" class="issue">{error}</p>{/if}
+		{#if reviewArticle}<button class="action solid" onclick={close}>
+				{zh ? '检查正文' : 'Review article'}
+			</button>{/if}
 	</div>
 </Modal>
 

@@ -66,7 +66,7 @@ done
 | E059     | `notebook-clock-b` 双版验证旧分段时间未知、采集时区、导入时间戳和幂等追加。候选 `notebook-workflows-d` 验证亚秒和正文冲突                                                                                                      | 采集源的硬件时钟漂移未测                                          |
 | E060     | `notebook-parity-capture-fix1` 双版验证静音、断线、自动入正文与跨账号拒绝。`notebook-parity-capture-tail-a` 追加验证点击停止后、服务端确认结束前收到的末句。`notebook-parity-catchup-fix1` 验证尾页慢响应与新回执交错。`notebook-parity-diagnostics-final` 双版核对取消授权等待、低电平、识别等待和诊断脱敏 | 合成 PCM 和本机协议替身。真实设备中断、WebView 和外部识别服务未测 |
 | E061     | `notebook-parity-append-fix1` 双版验证选段入正文、并发编辑及跨账号拒绝。`notebook-parity-handoff-final` 验证 Markdown、未发送的草稿和桌面定位。`notebook-parity-pages-selected-b` 双版验证两设备、103 段翻页与失败恢复，第二页选中的三段进入草稿预览、追加与实际保存 | 物理设备及屏幕阅读器未测 |
-| E062     | `notebook-parity-jobs-f` 双版验证双账户长作业、离页、越权拒绝、修订冲突和重新确认。`notebook-parity-shared-job-final` 新增真实共享模型授权、采用、用量、删除整理记录和撤权                                                     | 模型为隔离的本地 TLS SSE 夹具。模型质量和其他断线组合未测         |
+| E062     | `notebook-parity-jobs-f` 双版验证双账户长作业、离页、越权拒绝、修订冲突和重新确认。`notebook-parity-shared-job-final` 核对共享模型与撤权。`notebook-parity-apply-receipt-b` 验证实际采用后丢失回执及明确重试 | 模型为隔离的本地 TLS SSE 夹具。模型质量和其他断线组合未测 |
 
 ### 双版原文与整理联测
 
@@ -95,6 +95,8 @@ done
 W005 / E061 的 `notebook-parity-editing-before` 在 320 像素触屏录下候选空白正文仍提示 Ctrl / ⌘ + S。`notebook-parity-editing-a` 用 .81 和 gate138 的独立合成账户，在 320 中文、390 英文触屏实际点按顶部保存，两版都写入一次并精确读回 Markdown。3.0 按主要输入方式提供双语点按提示，1440 英文桌面仍提示键盘快捷键。双版桌面复验从真正的并发修订打开比较界面，保留本机草稿时服务端正文不变，再按 Ctrl+S 才写入，重载后读回原稿。两版各有一次冲突请求和一次明确保存。`notebook-parity-editing-a.exit` 为 0，日志为 `site-notes-final-a.log`，截图包括 `320-empty-article.png`、`390-empty-article.png`、`1440-empty-article.png` 和 `1440-explicit-draft-choice.png`。触屏使用 Chromium 输入模拟。
 
 W005 / E062 的 `notebook-parity-checkpoint-d` 在 390 像素以本地 HTTPS SSE 响应完成一个真实检查点，再暂缓后续模型请求。两版一次停止后都保留作业编号、已完成步数和处理字节。离开后重新进入，用户明确选择继续，从同一检查点开始新尝试。模型收到六个请求，服务端完成五步，只有未完成的请求重发。完成后出现预览，正文修订、原话和分段都未改变。候选补齐检查点说明与英文单数步数。早期复验分别遇到一次旧版入口未出现、一次候选全页离返显示登录、一次断言判错换行。候选最终由笔记目录组件实际站内离返。最终退出码 0，日志 `notebook-library-d.log`。两版可查看 `04-cancelled-checkpoint.png`、`05-resumed-checkpoint.png` 和 `06-resumed-preview.png`。本轮没有使用外部服务商或硬件。
+
+W005 / E062 的 `notebook-parity-apply-receipt-b` 在 390 像素使用 .81 和 gate193 的本地 TLS 流式整理。两版真实追加返回 201，浏览器夹具丢弃该响应。旧版显示错误，重载后读回正文。候选通过一次正文读取核对内容与修订，确认追加已落盘后回到更新后的编辑器。另在候选阻断一次替换请求并返回 503，用户看到需先核对正文的提示，原确认按钮关闭且正文保持不变。用户返回并核对正文后重新打开整理，明确执行替换，只新增一个修订，原转录仍完整。追加丢回执和替换故障均未自动重发。`notebook-apply-receipt-a.log` 旧版通过，首次导航遇到 `ERR_NETWORK_CHANGED` 后安全重试，原候选确认框停留导致合计退出 1。`notebook-apply-receipt-b.log` 两版均通过，退出 0。截图 `notebook-parity-apply-receipt-b/{legacy,candidate}/390-article-verified-after-lost-apply-response.png` 和候选 `390-unknown-apply-review-required.png`。两版的合成模型各处理五步，证据文件只保存标记及字节数。
 
 以 gate138 为例，构建后在一个空证据目录下复跑。以下构建名与诊断、草稿交接和共享模型的正式复验相同。[双版驱动](../../tools/rewrite/notebook_parity.py) · [浏览器断言](../../web/tests/notebook-parity.mjs) · [本地模型夹具](../../tools/rewrite/notebook/organization_peer.py)
 

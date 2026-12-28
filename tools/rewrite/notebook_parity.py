@@ -105,7 +105,7 @@ def run_version(version, args, evidence):
         archive.unlink()
         files = root / "files"
         files.mkdir()
-        is_jobs = args.suite in ("jobs", "shared-job", "checkpoint")
+        is_jobs = args.suite in ("jobs", "shared-job", "checkpoint", "apply-receipt")
         token = secrets.token_hex(32) if is_jobs else None
         fixture = (
             private_peer(root, DOMAIN, Path(__file__).with_name("notebook").joinpath("organization_peer.py").read_text(),
@@ -127,7 +127,7 @@ def run_version(version, args, evidence):
                 (output / "provider.txt").write_text("\n".join(trace) + "\n")
                 if result:
                     return result
-                markers = ("tide",) if args.suite in ("shared-job", "checkpoint") else ("tide", "ridge")
+                markers = ("tide",) if args.suite != "jobs" else ("tide", "ridge")
                 if (any(line.startswith("unexpected-") for line in trace) or
                         any(sum(line.startswith(marker + " ") for line in trace) < 3 for marker in markers)):
                     print(version, "provider checkpoints:", ", ".join(trace), flush=True)
@@ -149,7 +149,7 @@ if __name__ == "__main__":
     parser.add_argument("evidence")
     parser.add_argument("suite", choices=(
         "capture", "capture-tail", "catchup", "append", "jobs", "diagnostics", "handoff", "editing", "pages",
-        "shared-job", "checkpoint",
+        "shared-job", "checkpoint", "apply-receipt",
     ))
     parser.add_argument("--version", choices=("both", "legacy", "candidate"), default="both")
     args = parser.parse_args()
