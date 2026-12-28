@@ -70,6 +70,11 @@ def canonical(doc):
         return schemas[key]["properties"]
 
     assert props("ShareControl")["revoke_only"]["type"]=="boolean"
+    assert props("VikunjaInfos")["routine_check_in_guards"]["readOnly"] is True
+    conditional = props("Task-routine-check-inRequest")
+    assert conditional["expected_current_amount"]["maximum"] == 2**53-1
+    assert conditional["expected_completed_at"]["format"] == "date-time"
+    assert set(schemas["Task-routine-check-inRequest"]["required"]) == {"completed", "date"}
     assert props("VikunjaInfos")["enabled_pro_features"]["maxItems"] == 0
     assert props("VikunjaInfos")["enabled_pro_features"]["deprecated"]
     modules = props("VikunjaInfos")["astering_modules"]
@@ -310,6 +315,7 @@ def exercise(db, host, uid, operator, spec):
     send = checked_request(host, spec, token)
     info = send("/info")
     assert not info["enabled_pro_features"]
+    assert info["routine_check_in_guards"] is True
     assert info["astering_modules"] == ["administration", "invitations", "time_tracking"]
     assert request(host, "/api/v1/info").json()["astering_modules"] == info["astering_modules"]
     overview = send("/admin/overview")

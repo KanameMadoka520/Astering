@@ -54,6 +54,7 @@ def summary(user, url, params):
             if resp.status_code==200:
                 if url.endswith('/info') and 'astering_modules' in doc:
                     assert sorted(doc['astering_modules']) == ['administration','invitations','time_tracking']
+                    assert doc['routine_check_in_guards'] is True
                     assert doc.get('enabled_pro_features') == []
                 if url.endswith('/routes'):
                     item['scopes']=sorted(route_catalog(doc))
@@ -104,7 +105,7 @@ def compare(before, after):
         assert right['status']<500,(pattern,role,right['status'])
         allowed=set()
         if (pattern=='/info' and left['status']==right['status']==200
-            and set(right['keys'])==set(left['keys'])|{'astering_modules'}):
+            and set(right['keys'])==set(left['keys'])|{'astering_modules','routine_check_in_guards'}):
             allowed.add('keys')
         if role!='guest' and left['status']==right['status']==200:
             if pattern=='/routes':

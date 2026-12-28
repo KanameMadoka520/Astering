@@ -14,6 +14,7 @@ def check(restricted):
     for data in [old,current]:
         assert data.pop('$schema') and data.pop('version') and data.pop('frontend_url')
     assert current.pop('astering_modules')==['administration','invitations','time_tracking']
+    assert current.pop('routine_check_in_guards') is True
     assert current['auth']['local']['registration_enabled'] is False
     old['auth']['local']['registration_enabled'] = False
     if restricted:
