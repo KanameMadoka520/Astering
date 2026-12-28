@@ -39,9 +39,9 @@ async function actor(width) {
 		for (const hint of ['auto', 'en', 'zh-CN']) localStorage.setItem('astering.ui.person.' + id + '.lang.' + hint, 'en')
 	}, { base, token: legacy ? token : '', id })
 	const press = (locator) => phone ? locator.tap() : locator.click()
-	async function open(path, target) {
-		await page.goto(base + path)
-		const retry = page.getByRole('button', { name: /Reload (this )?page/ })
+	async function ready(target) {
+		const reload = page.getByRole('button', { name: /Reload (this )?page|重新加载/ })
+		const retry = reload.or(page.locator('.kanban-view > .load-error').getByRole('button', { name: /^(Retry|重试)$/ })).filter({ visible: true }).first()
 		await expect(target.or(retry).filter({ visible: true }).first()).toBeVisible()
 		if (await retry.isVisible()) {
 			console.log(version, width, 'used the startup reload control once')
@@ -49,8 +49,12 @@ async function actor(width) {
 		}
 		await expect(target).toBeVisible()
 	}
+	async function open(path, target) {
+		await page.goto(base + path)
+		await ready(target)
+	}
 	const shot = (name) => page.screenshot({ path: join(folder, name + '-' + width + '.png') })
-	return { ctx, page, read, press, open, shot }
+	return { ctx, page, read, press, open, ready, shot }
 }
 
 const listPath = `/projects/${fixture.project}/${fixture.list_view}`
@@ -180,9 +184,82 @@ async function columnPicker() {
 	console.log(version, width, 'no picker with no Kanban view, verified assignees and action controls after a real move')
 }
 
+async function filteredDeletion(width) {
+	const { ctx, page, read, press, open, ready, shot } = await actor(width)
+	const { project, view, lane, tasks: [removed, kept, excluded] } = fixture[width]
+	const board = `/projects/${project}/${view}?s=Ferry#main-content`
+	const columns = page.locator(legacy ? '.kanban .bucket[data-bucket-id]' : '[data-lane]')
+	const row = (task) => taskLink(page, task.id, task.title)
+	const endpoint = '/tasks/' + removed.id
+	const dialog = detail(page)
+	async function locate() {
+		if (width >= 500) return
+		if (legacy) await page.getByRole('combobox', { name: /^(Jump to column|跳转到栏目)$/ }).selectOption(String(lane))
+		else await press(page.locator(`[data-station="${lane}"]`))
+	}
+	try {
+		await open(board, columns.first())
+		await expect(columns).toHaveCount(5)
+		await locate()
+		await expect(row(removed)).toBeInViewport()
+		await expect(row(kept)).toBeVisible()
+		await expect(row(excluded)).toHaveCount(0)
+		await press(row(removed))
+		await expect(dialog).toBeVisible()
+		const remove = legacy
+			? dialog.locator('.action-buttons').getByRole('button', { name: 'Delete', exact: true })
+			: dialog.getByRole('button', { name: 'Delete task', exact: true })
+		await press(remove)
+		const confirm = page.getByRole('dialog', { name: legacy ? 'Delete this task' : 'Delete this task?', exact: true })
+		await expect(confirm).toBeVisible()
+		await press(confirm.getByRole('button', { name: 'Cancel', exact: true }))
+		await expect(confirm).toHaveCount(0)
+		assert.equal((await read(endpoint)).id, removed.id)
+		await press(remove)
+		await expect(confirm).toBeVisible()
+		const replies = []
+		page.on('response', (response) => {
+			if (new URL(response.url()).pathname === '/api/v2' + endpoint && response.request().method() === 'DELETE')
+				replies.push(response.status())
+		})
+		await press(confirm.getByRole('button', { name: 'Delete task', exact: true }))
+		await expect.poll(() => replies).toEqual([204])
+		await expect(dialog).toHaveCount(0)
+		await expect(page).toHaveURL(base + board)
+		await expect(columns).toHaveCount(5)
+		await expect(row(removed)).toHaveCount(0)
+		await expect(row(excluded)).toHaveCount(0)
+		await read(endpoint, 404)
+		assert.equal((await read('/tasks/' + kept.id)).title, kept.title)
+		assert.equal((await read('/tasks/' + excluded.id)).title, excluded.title)
+		await shot('filtered-board-after-deletion')
+		await page.reload()
+		await expect(page).toHaveURL(base + board)
+		await ready(columns.first())
+		await expect(columns).toHaveCount(5)
+		await locate()
+		await expect(row(kept)).toBeVisible()
+		await expect(row(removed)).toHaveCount(0)
+		await page.goBack()
+		await expect(page).toHaveURL(base + board)
+		await ready(columns.first())
+		await expect(columns).toHaveCount(5)
+		await expect(dialog).toHaveCount(0)
+		await expect(row(removed)).toHaveCount(0)
+		assert.deepEqual(replies, [204])
+		console.log(version, width, 'cancel preserved task, actual single 204 kept filtered board URL on return/reload/back, other tasks persisted')
+	} finally {
+		await ctx.close()
+	}
+}
+
 try {
-	if (scenario !== 'columns') await listBoundary()
-	if (scenario !== 'list') await columnPicker()
+	if (scenario === 'deletion') {
+		for (const width of [1440, 390]) await filteredDeletion(width)
+	} else {
+		if (scenario !== 'columns') await listBoundary()
+		if (scenario !== 'list') await columnPicker()
+	}
 	assert.deepEqual(outside, [])
 } finally {
 	await browser.close()

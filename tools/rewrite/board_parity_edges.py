@@ -1,4 +1,4 @@
-"""Compare project list boundaries and task column controls in isolated browsers."""
+"""Compare project list boundaries, task column controls, and filtered deletion."""
 
 import argparse
 from hashlib import sha256
@@ -58,12 +58,33 @@ def prepare(origin, db):
                 destination=destination['id'], destination_title=destination['title'])
 
 
+def prepare_deletion(origin):
+    req, owner = clients(origin + '/api', ('reader',))
+    fixtures = {}
+    with owner:
+        for width in (1440, 390):
+            project = req('/projects', {'title': f'Filtered ferry board {width}'}, status=201)['id']
+            view = next(row for row in req(f'/projects/{project}')['views'] if row['view_kind'] == 'kanban')
+            route = f'/projects/{project}/views/{view["id"]}/buckets'
+            lanes = req(route)['items']
+            while len(lanes) < 5:
+                lanes.append(req(route, {'title': f'Quay {len(lanes) + 1}'}, status=201))
+            target = next(lane for lane in lanes if lane['id'] not in (view['default_bucket_id'], view['done_bucket_id']))
+            items = req(f'/projects/{project}/tasks/bulk', {'tasks': [
+                {'title': 'Ferry manifest to delete', 'bucket_id': target['id']},
+                {'title': 'Ferry route to retain', 'bucket_id': target['id']},
+                {'title': 'Inspect the jetty to retain', 'bucket_id': target['id']},
+            ]}, status=201)['tasks']
+            fixtures[str(width)] = {'project': project, 'view': view['id'], 'lane': target['id'], 'tasks': items}
+    return fixtures
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
     parser.add_argument('web', type=Path)
     parser.add_argument('--version', choices=('legacy', 'candidate', 'both'), default='both')
-    parser.add_argument('--scenario', choices=('columns', 'list', 'all'), default='all')
+    parser.add_argument('--scenario', choices=('columns', 'list', 'deletion', 'all'), default='all')
     args = parser.parse_args()
     verify_lab()
     os.umask(0o077)
@@ -80,9 +101,10 @@ def main():
         evidence = output / version
         evidence.mkdir()
         with app_copy(version, web) as (origin, db):
+            fixture = prepare_deletion(origin) if args.scenario == 'deletion' else prepare(origin, db)
             env = browser_env(lab, 'chromium')
             env.update(LAB_ORIGIN=origin, LAB_DATABASE=db, APP_EVIDENCE=str(evidence),
-                       APP_VERSION=version, BOARD_EDGES_CASE=args.scenario, BOARD_FIXTURE=json.dumps(prepare(origin, db)),
+                       APP_VERSION=version, BOARD_EDGES_CASE=args.scenario, BOARD_FIXTURE=json.dumps(fixture),
                        SYNTHETIC_LAB_LOGIN=os.environ['LAB_LOGIN'])
             result = subprocess.run(['node', 'tests/' + browser.name], cwd=ROOT / 'web', env=env, timeout=160)
         codes.append(result.returncode)

@@ -34,12 +34,34 @@ def prepare(origin):
             'shared': shared, 'shared_view': shared_view['id']}
 
 
+def prepare_lifecycle(origin):
+    req, owner = clients(origin + '/api', ('reader',))
+    with owner:
+        def board(label):
+            project = req('/projects', {'title': f'Column lifecycle {label}'}, status=201)['id']
+            view = next(row for row in req(f'/projects/{project}')['views'] if row['view_kind'] == 'kanban')
+            columns = f'/projects/{project}/views/{view["id"]}/buckets'
+            lanes = req(columns)['items']
+            while len(lanes) < 5:
+                lanes.append(req(columns, {'title': f'Initial lane {len(lanes) + 1}'}, status=201))
+            assert len(lanes) == 5
+            first = view['default_bucket_id']
+            req(f'/projects/{project}/tasks/bulk', {'tasks': [
+                {'title': f'First lane entry {i:02}', 'bucket_id': first} for i in range(1, 32)
+            ]}, status=201)
+            req(f'/projects/{project}/users', {'username': 'editor', 'permission': 0}, status=201)
+            return {'project': project, 'view': view['id'], 'first': first}
+
+        return {'1440': board('desktop'), '390': board('phone')}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
     parser.add_argument('web', type=Path)
     parser.add_argument('--version', choices=('legacy', 'candidate', 'both'), default='both')
     parser.add_argument('--observe', action='store_true')
+    parser.add_argument('--case', choices=('creation', 'lifecycle', 'lifecycle-readonly'), default='creation')
     args = parser.parse_args()
     verify_lab()
     os.umask(0o077)
@@ -47,7 +69,9 @@ def main():
     output = args.output.resolve()
     web = args.web.resolve(strict=True)
     assert output.is_relative_to(lab) and web.is_relative_to(lab)
-    script = ROOT / 'web/tests/board-parity-lanes.mjs'
+    lifecycle = args.case.startswith('lifecycle')
+    script = ROOT / 'web/tests' / ('board-parity-lifecycle.mjs' if lifecycle else 'board-parity-lanes.mjs')
+    seed = prepare_lifecycle if lifecycle else prepare
     print('Web', sha256((web / '.vite/manifest.json').read_bytes()).hexdigest(), flush=True)
     print('Browser steps', sha256(script.read_bytes()).hexdigest(), flush=True)
     output.mkdir()
@@ -58,8 +82,9 @@ def main():
         with app_copy(version, web) as (origin, db):
             env = browser_env(lab, 'chromium')
             env.update(LAB_ORIGIN=origin, LAB_DATABASE=db, APP_EVIDENCE=str(evidence),
-                       APP_VERSION=version, BOARD_FIXTURE=json.dumps(prepare(origin)),
-                       BOARD_OBSERVE=str(int(args.observe)), SYNTHETIC_LAB_LOGIN=os.environ['LAB_LOGIN'])
+                       APP_VERSION=version, BOARD_FIXTURE=json.dumps(seed(origin)),
+                       BOARD_OBSERVE=str(int(args.observe)), BOARD_LANE_CASE=args.case,
+                       SYNTHETIC_LAB_LOGIN=os.environ['LAB_LOGIN'])
             result = subprocess.run(['node', 'tests/' + script.name], cwd=ROOT / 'web', env=env, timeout=160)
         codes.append(result.returncode)
         print('Result', version, result.returncode, flush=True)
