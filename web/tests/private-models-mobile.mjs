@@ -1,0 +1,214 @@
+import assert from 'node:assert/strict'
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { expect as baseExpect } from '@playwright/test'
+import { api, base, browser, engine, english, evidence, login, sameOrigin, users } from './arona-flow-lab.mjs'
+
+const expect = baseExpect.configure({ timeout: 12_000 })
+const width = Number(process.env.MODEL_MOBILE_WIDTH)
+const mode = process.env.MODEL_MOBILE_MODE
+assert.ok([320, 360, 390].includes(width) && mode?.endsWith('/peer/mode'))
+const context = await browser.newContext({
+	baseURL: base,
+	locale: 'en',
+	viewport: { width, height: 730 },
+	serviceWorkers: 'block',
+	hasTouch: true,
+	isMobile: engine !== 'firefox',
+})
+const issues = []
+await sameOrigin(context, issues)
+await context.routeWebSocket(
+	(url) => url.host !== new URL(base).host,
+	(socket) => {
+		issues.push('external socket')
+		void socket.close()
+	},
+)
+const page = await context.newPage()
+page.setDefaultTimeout(12_000)
+page.on('pageerror', (err) => issues.push(err.name))
+const confirmations = []
+page.on('dialog', (event) => {
+	confirmations.push(
+		event.type() === 'confirm' && event.message() === 'Discard the unsaved connection settings?',
+	)
+	void event.dismiss()
+})
+await english(page, users[0].uid)
+const dialog = page.locator('dialog[open]')
+const btn = (loc, name) => loc.getByRole('button', { name, exact: true })
+const form = 'input[autocomplete=username]'
+const role = (role) => page.locator(`[data-default-role=${role}]`)
+const edit = (name) => page.locator(`[data-arona-connection=${name}] [data-edit]`)
+const tab = (tab) => page.locator(`[data-ai-tab] button[data-tab=${tab}]`)
+const search = dialog.getByRole('searchbox', { name: 'Search models', exact: true })
+const fetch = dialog.locator('[data-list-models]')
+const model = dialog.locator('input[name=model]')
+const password = dialog.locator('input[name=api_key]')
+const listed = dialog.locator('[data-listed-model]')
+const settings = `${api}/ai/settings`
+
+const request = (name) =>
+	page.waitForResponse(
+		(response) => response.request().method() === 'POST' && new URL(response.url()).pathname === name,
+	)
+async function catalog(target, keyboard, status) {
+	await writeFile(mode, target)
+	const expected = request(`${api}/ai/models`)
+	if (keyboard) await fetch.press('Enter')
+	else await fetch.tap()
+	const response = await expected
+	assert.equal(response.status(), status)
+	return response.json()
+}
+async function save() {
+	const expected = request(settings)
+	await dialog.locator('[data-connection-save]').tap()
+	const response = await expected
+	assert.equal(response.status(), 200)
+	const data = await response.json()
+	assert.ok(data.connections.every((connection) => !Object.hasOwn(connection, 'api_key')))
+	await expect(dialog).toHaveCount(0)
+}
+async function fits() {
+	assert.ok(
+		await page.evaluate(() => {
+			const panels = Array.from(document.querySelectorAll('dialog[open], .ar-dialog-body, .ar-candidates'))
+			return (
+				document.documentElement.scrollWidth <= innerWidth + 1 &&
+				panels.every((node) => !node.clientWidth || node.scrollWidth <= node.clientWidth + 1)
+			)
+		}),
+	)
+}
+
+try {
+	const headers = await login(context, users[0])
+	await page.goto('/user/settings/ai')
+	await page.locator(form).or(role('assistant')).waitFor()
+	if (await page.locator(form).isVisible()) {
+		await page.locator(form).fill(users[0].username)
+		await page.locator('#password').fill(users[0].password)
+		await page.locator('button[type=submit]').click()
+	}
+	await expect(role('assistant')).toHaveValue('')
+	await edit('catalog-text').tap()
+	await expect(password).toHaveValue('')
+	const protocol = dialog.locator('select:not([data-search-protocol])').filter({
+		has: page.locator('option[value=openai-chat], option[value=openai-transcription]'),
+	})
+	for (const value of ['openai-chat', 'openai-responses', 'gemini', 'anthropic']) {
+		await protocol.selectOption(value)
+		await expect(model).toHaveValue('given-text')
+		await fits()
+	}
+	const rejection = await catalog('reject', true, 502)
+	assert.ok(JSON.stringify(rejection).includes('provider_credentials_rejected'))
+	await expect(dialog.getByRole('alert')).toContainText(
+		'Provider rejected authentication. Check your key and model access.',
+	)
+	await expect(fetch).toBeFocused()
+	await expect(model).toHaveValue('given-text')
+	await expect(password).toHaveValue('')
+	const { models } = await catalog('normal', true, 200)
+	assert.equal(models.length, 65)
+	await expect(search).toBeFocused()
+	await expect(listed).toHaveCount(30)
+	const next = btn(dialog, 'Next')
+	await next.press('Enter')
+	await expect(listed.first()).toHaveAttribute('data-listed-model', 'catalog-031')
+	await expect(listed.first()).toBeFocused()
+	await next.press('Enter')
+	await expect(listed).toHaveCount(5)
+	await expect(listed.first()).toBeFocused()
+	await expect(next).toBeDisabled()
+	await search.fill('series 005')
+	await expect(listed).toHaveCount(1)
+	await listed.first().press('Enter')
+	await expect(model).toHaveValue('catalog-005')
+	await expect(fetch).toBeFocused()
+	await model.fill('manual-text')
+	await save()
+	await role('assistant').selectOption('catalog-text')
+	await expect(role('assistant')).toHaveValue('catalog-text')
+
+	await tab('transcription').tap()
+	await expect(page).toHaveURL(/tab=transcription/)
+	await edit('catalog-speech').tap()
+	await expect(protocol).toHaveValue('openai-transcription')
+	const limited = await catalog('throttle', false, 429)
+	assert.ok(JSON.stringify(limited).includes('provider_busy'))
+	await expect(dialog.getByRole('alert')).toContainText('Rate limited by the provider. Retry later.')
+	await expect(model).toHaveValue('given-speech')
+	await catalog('normal', false, 200)
+	await expect(search).not.toBeFocused()
+	await search.fill('extended')
+	await expect(listed).toHaveCount(1)
+	await expect(listed).toHaveAttribute('data-listed-model', 'catalog-065')
+	await fits()
+	await page.screenshot({
+		path: join(evidence, `model-catalog-speech-${width}.png`),
+		mask: [password, dialog.locator('[name=endpoint]')],
+	})
+	await listed.tap()
+	await expect(model).toHaveValue('catalog-065')
+	await expect(fetch).toBeFocused()
+	await model.fill('manual-speech')
+	await save()
+	await role('transcription').selectOption('catalog-speech')
+	await expect(role('transcription')).toHaveValue('catalog-speech')
+	await page.reload()
+	await expect(page).toHaveURL(/tab=transcription/)
+	await expect(role('transcription')).toHaveValue('catalog-speech')
+	await edit('catalog-speech').tap()
+	await expect(model).toHaveValue('manual-speech')
+	await expect(password).toHaveValue('')
+	await btn(dialog, 'Close').tap()
+	await expect.poll(() => confirmations).toEqual([])
+	await expect(dialog).toHaveCount(0)
+	await edit('catalog-speech').tap()
+	const language = dialog.getByLabel('Language hint', { exact: true })
+	await expect(language).toHaveValue('en')
+	await language.fill('')
+	await btn(dialog, 'Close').tap()
+	await expect.poll(() => confirmations).toEqual([true])
+	await expect(language).toHaveValue('')
+	await language.fill('en')
+	await btn(dialog, 'Close').tap()
+	await expect(dialog).toHaveCount(0)
+	await tab('chat').tap()
+	await expect(role('assistant')).toHaveValue('catalog-text')
+	await edit('catalog-text').tap()
+	await expect(protocol).toHaveValue('anthropic')
+	await expect(model).toHaveValue('manual-text')
+	await fits()
+	await password.fill('unsent-test-value')
+	await btn(dialog, 'Close').tap()
+	await expect.poll(() => confirmations).toEqual([true, true])
+	await expect(dialog).toBeVisible()
+	await password.clear()
+	await btn(dialog, 'Close').tap()
+	await expect(dialog).toHaveCount(0)
+	const configured = await context.request.get(settings, { headers })
+	assert.equal(configured.status(), 200)
+	const info = await configured.json()
+	assert.equal(info.assistant, 'catalog-text')
+	assert.equal(info.transcription, 'catalog-speech')
+	assert.deepEqual(issues, [])
+	console.log(
+		'PASS real mobile catalog refusal and pagination, keyboard and touch focus, separate defaults persist',
+		engine,
+		width,
+	)
+} catch (error) {
+	await page
+		.screenshot({
+			path: join(evidence, 'mobile-catalog-failure.png'),
+			mask: [password, dialog.locator('[name=endpoint]')],
+		})
+		.catch(() => {})
+	throw error
+} finally {
+	await browser.close()
+}

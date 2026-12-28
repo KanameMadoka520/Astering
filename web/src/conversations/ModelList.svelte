@@ -2,6 +2,7 @@
 	import { ListFilter, RefreshCw, X } from '@lucide/svelte'
 	import { tcyAiModels } from '@sdk/sdk.gen'
 	import type { ListedModel, ModelList } from '@sdk/types.gen'
+	import { tick } from 'svelte'
 	import type { Session } from '../core/session'
 	import { reported, type Capabilities } from './capabilities'
 	import { diagnose, type Entry } from './model-settings'
@@ -32,6 +33,9 @@
 		page = $state(0)
 	let result = $state.raw<ModelList>()
 	let catalog = $state.raw<ListedModel[]>([])
+	let fetchButton = $state<HTMLButtonElement>()
+	let searchField = $state<HTMLInputElement>()
+	let candidates = $state<HTMLDivElement>()
 	const hints = $derived(
 		form.kind === 'chat'
 			? reported(catalog.find((item) => item.id && item.id === form.model?.trim()))
@@ -74,7 +78,20 @@
 		clear()
 		return () => request?.abort()
 	})
-	async function refresh() {
+	function closeCatalog() {
+		clear()
+		fetchButton?.focus()
+	}
+	async function turnPage(next: number, event: MouseEvent) {
+		page = next
+		if (event.detail === 0) {
+			await tick()
+			candidates?.querySelector<HTMLButtonElement>('[data-listed-model]:not(:disabled)')?.focus()
+		}
+	}
+	async function refresh(event: MouseEvent) {
+		if (loading || busy || !body.base_url) return
+		const keyboard = event.detail === 0
 		catalog = []
 		clear()
 		const owner = session
@@ -87,6 +104,12 @@
 			if (!signal.aborted && owner === session) {
 				result = data
 				catalog = data.details ?? []
+				if (keyboard) {
+					await tick()
+					if (!signal.aborted && owner === session && document.activeElement === fetchButton) {
+						searchField?.focus()
+					}
+				}
 			}
 		} catch (e) {
 			if (!signal.aborted && owner === session) error = diagnose(e, zh)
@@ -102,14 +125,18 @@
 			type="button"
 			class="action"
 			data-list-models
+			bind:this={fetchButton}
 			onclick={refresh}
-			disabled={loading || busy || !body.base_url}
+			disabled={busy || !body.base_url}
+			aria-disabled={loading}
 		>
 			{#if result}<RefreshCw size={15} />{:else}<ListFilter size={15} />{/if}
 			{loading ? (zh ? '获取中…' : 'Fetching…') : zh ? '获取模型列表' : 'Fetch model list'}
 		</button>
 		{#if result || loading}
-			<button class="action" type="button" onclick={clear}><X size={15} />{zh ? '收起' : 'Close'}</button>
+			<button class="action" type="button" onclick={closeCatalog}>
+				<X size={15} />{zh ? '收起' : 'Close'}
+			</button>
 		{:else}
 			<small>{zh ? '也可直接填写模型 ID。' : 'Or type a model ID above.'}</small>
 		{/if}
@@ -156,6 +183,7 @@
 		<input
 			type="search"
 			data-model-search
+			bind:this={searchField}
 			placeholder={zh ? '搜索模型名称或 ID' : 'Search models by name or ID'}
 			aria-label={zh ? '搜索模型' : 'Search models'}
 			value={term}
@@ -173,21 +201,21 @@
 				{rows.length} · {page + 1} / {Math.max(1, Math.ceil(rows.length / limit))}
 			</small>
 			{#if rows.length > limit}
-				<button type="button" class="action" disabled={page === 0} onclick={() => page--}>
+				<button type="button" class="action" disabled={page === 0} onclick={(e) => turnPage(page - 1, e)}>
 					{zh ? '上一页' : 'Previous'}
 				</button>
 				<button
 					type="button"
 					class="action"
 					disabled={(page + 1) * limit >= rows.length}
-					onclick={() => page++}
+					onclick={(e) => turnPage(page + 1, e)}
 				>
 					{zh ? '下一页' : 'Next'}
 				</button>
 			{/if}
 		</div>
 		{#key page}
-			<div class="ar-candidates">
+			<div class="ar-candidates" bind:this={candidates}>
 				{#each rows.slice(page * limit, (page + 1) * limit) as m}
 					<button
 						type="button"
@@ -197,7 +225,7 @@
 						onclick={() => {
 							if (m.id) {
 								onpick(m.id)
-								clear()
+								closeCatalog()
 							}
 						}}
 					>

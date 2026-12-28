@@ -331,9 +331,11 @@
 						/>
 					</label>
 					<label class="ar-switch">
-						<input type="checkbox" bind:checked={speech.disabled} />{zh
-							? '禁用此连接并解除其默认设置'
-							: 'Disable and clear matching defaults'}
+						<input
+							type="checkbox"
+							checked={speech.disabled}
+							onchange={(e) => (speech.disabled = e.currentTarget.checked)}
+						/>{zh ? '禁用此连接并解除其默认设置' : 'Disable and clear matching defaults'}
 					</label>
 					{#if form.protocol === 'openai-realtime'}
 						<label>
@@ -394,9 +396,11 @@
 						</select>
 					</label>
 					<label class="ar-switch">
-						<input type="checkbox" bind:checked={form.non_streaming} />{zh
-							? '使用非流式回复'
-							: 'Disable streaming'}
+						<input
+							type="checkbox"
+							checked={form.non_streaming}
+							onchange={(e) => (form.non_streaming = e.currentTarget.checked)}
+						/>{zh ? '使用非流式回复' : 'Disable streaming'}
 					</label>
 					<details class="ar-wide">
 						<summary>{zh ? '上下文、输出与压缩' : 'Context, output & compaction'}</summary>
@@ -448,9 +452,11 @@
 									: 'Values are in tokens. Zero uses the default policy.'}
 							</small>
 							<label class="ar-switch ar-wide">
-								<input type="checkbox" bind:checked={form.disable_auto_compact} />{zh
-									? '禁用自动压缩'
-									: 'Disable automatic compaction'}
+								<input
+									type="checkbox"
+									checked={form.disable_auto_compact}
+									onchange={(e) => (form.disable_auto_compact = e.currentTarget.checked)}
+								/>{zh ? '禁用自动压缩' : 'Disable automatic compaction'}
 							</label>
 						</div>
 					</details>
