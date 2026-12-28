@@ -1,0 +1,147 @@
+# 星图旧测试逐项对照
+
+键按旧文件中声明顺序编号。E023 有 18 组，其中第 07 组分别在 1440 和 320 像素运行。E024 的 22 组包括 7 组历史操作。实证栏使用[流程证据](COMPASS-FLOWS.md)中的编号或现有浏览器取证目录。尾项栏的「—」表示已有证据覆盖这一组的业务操作。样式或文字变化单列，设备模拟与临时故障会明确标明。
+
+## 书库 · W041–043
+
+旧断言见[书库测试](../../frontend/tests/e2e/compass/library.spec.ts)。
+
+| 键      | 旧步骤                                                     | 已有实证                                                                                                              | 尾项                          |
+| ------- | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | ----------------------------- |
+| E023.01 | 空账号通过欢迎页快速建私人星图，五类起笔，再进打开已建空间 | library-navigation H/J，欢迎隐私说明、五种入口、真实创建、再次进入仍只有一个空间。候选模拟丢失回执后重读，零重复 POST | —                             |
+| E023.02 | 未记忆时首选私人空间，切到团队后根路径记住团队空间         | library-navigation H/J 和 space-switch-c，分别验证首选私人、打开团队并记忆、独立账号只看到获授权的空间、撤权后回私人  | —                             |
+| E023.03 | 查询、分类和排序写入地址，刷新及后退仍有效                 | library-fix-d2 合并筛选、320 中文搜索及 Escape。library-navigation H/J 点分类/标签深链，后退，修改排序后刷新仍在      | —                             |
+| E023.04 | 分类和标签交集，逐一移除筛选                               | library-fix-d2 组合、移除分类并保留标签                                                                               | 清除剩余标签对列表的效果      |
+| E023.05 | 越界页回落                                                 | library-fix-d2                                                                                                        | —                             |
+| E023.06 | 新筛选等待时保留旧结果及 busy，完成后回读                  | library-fix-d2 320、1366，各一次读取                                                                                  | —                             |
+| E023.07 | 1440 和 320 离线换分类，在线恢复                           | library-fix-d2 320 实际断网恢复                                                                                       | 1440 宽度变体                 |
+| E023.08 | 首次读失败、提示重试、恢复                                 | library-recovery-b，路由模拟响应失败                                                                                  | —                             |
+| E023.09 | 已访问分类立即显示，其间后台刷新                           | library-recovery-b，慢请求受控                                                                                        | —                             |
+| E023.10 | 缓存刷新失败保留旧行，手动重试                             | library-recovery-b，真实回环读中模拟 503                                                                              | —                             |
+| E023.11 | 三条置顶、文字采用题记/副标题/正文开头、按序进入文章       | library-navigation H/J 验证题记优先、无题记看副标题、只含正文取开头、按置顶排序并点开阅读                             | —                             |
+| E023.12 | 七条置顶先显示六条，查看所有、刷新及清除                   | library-fix-d2                                                                                                        | 置顶 URL 刷新和移除后完整列表 |
+| E023.13 | 长序言可展开并折回                                         | space-switch-c 展开后读到第 24 段、折回并量化高度，settings-review-i 保存及重载                                       | —                             |
+| E023.14 | 归档、回收、恢复，手工确认永久删除                         | recovery-fix-b，回收和删除由真实 UI 发请求                                                                            | 由两类列表进入文章的返回 URL  |
+| E023.15 | 全库与归档的 Markdown 下载，取消零下载                     | markdown-export-after，下载真实 Markdown，取消零下载并复位焦点                                                        | —                             |
+| E023.16 | 普通队员可写、不可改设置或永久删除                         | team-contribution C，320 成员真写、回收、恢复，管理员见独有删除操作，成员 DELETE 403                                  | 从回收列表直接恢复的入口      |
+| E023.17 | 另一人私人空间与不存在空间显示同一结果                     | library-navigation H/J，另一个合成账号打开他人空间与不存在空间，同提示且没有私人标题                                  | —                             |
+| E023.18 | 390 明暗主题，长标题、分类、回收区可用                     | contrast-fix-c，library-fix-d2 包含 320 书库                                                                          | 极长连续字符、主题里的回收区  |
+
+## 阅读 · W046–047 与历史入口
+
+旧断言见[阅读测试](../../frontend/tests/e2e/compass/reader.spec.ts)。
+
+| 键      | 旧步骤                                               | 已有实证                                                                                                         | 尾项                                                |
+| ------- | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| E024.01 | 正文、题记、元信息、分类标签、个人署名省略、返回空间 | reader-fix-d2 长文、图、命名文章、分类标签深链                                                                   | 实际点分类/标签后返回、单标题免目录、版本和署名差异 |
+| E024.02 | 空文章邀请起笔，有题记时正常展示                     | reader-fix-d2                                                                                                    | —                                                   |
+| E024.03 | 桌面目录跳转且 URL 不变                              | reader-fix-d2，焦点落到正文标题                                                                                  | —                                                   |
+| E024.04 | 手机目录可展开，长文本和操作无横溢                   | reader-fix-d2 320 跳转及双图                                                                                     | 实际手势滚动与触屏操作                              |
+| E024.05 | 真置顶、重载后仍置顶、取消且正文不变                 | reader-continuity D，置顶、刷新、取消，各生成一个修订，正文相同                                                  | —                                                   |
+| E024.06 | 归档后可读，恢复后回书库                             | recovery-fix-b 真写入                                                                                            | —                                                   |
+| E024.07 | 回收要确认、移除置顶、只读至恢复                     | recovery-fix-b 真写入、取消零写入                                                                                | —                                                   |
+| E024.08 | 仅回收条目可永久删除，明确确认后到回收区             | recovery-fix-b，候选以标题确认                                                                                   | —                                                   |
+| E024.09 | 团队署名、队员可回收、仅队管员永久删除               | team-contribution C，成员与管理员两身份保存、署名、回收、恢复、拒绝永久删除、重新授权                            | —                                                   |
+| E024.10 | 私人文章、不存在文章和历史同样拒绝                   | reader-continuity D，两个账号实查，私人、缺失、历史同用拒绝提示，无正文和无效重试。history-revoke-h 验证撤权清理 | —                                                   |
+| E024.11 | 首次文章读取失败，提示重试后成功                     | reader-continuity D，GET 经回环返回受控 503，点 Retry 读取正文                                                   | —                                                   |
+| E024.12 | 置顶已落盘，背景 GET 失败保留正文和提示              | reader-continuity D，置顶真 PUT 后模拟 503，保留正文和置顶，重试无额外 PUT                                       | —                                                   |
+| E024.13 | 纯 Markdown 包含完整正文和元数据，关闭后还焦点       | markdown-export-after 核对单篇文件名、完整 Markdown、front matter 及焦点。media-fix-c 核对单篇图文 ZIP           | —                                                   |
+| E024.14 | 浏览器打印只含文章                                   | contrast-fix-c 候选真实 A4                                                                                       | 原打印检查是浏览器媒体模拟，实体打印机未测          |
+| E024.15 | 字体字号切换并记忆                                   | reader-fix-d2 无衬线、大号及重开                                                                                 | 小号变体                                            |
+| E024.16 | 所有修订及最初/当前内容                              | version-conflict-after-b 旧版/远端字段，history-revoke-h 历史原图，history-navigation A 两版列表/快照            | 超过一页的修订列表                                  |
+| E024.17 | 恢复旧版生成新修订、保留置顶和当前状态及正文         | history-navigation A，另测已归档置顶条目恢复，原正文回读并新增一个修订                                           | —                                                   |
+| E024.18 | 远端修改导致 409，复查再由用户确认                   | version-conflict-after-b 真实 409、单次请求、保留本机草稿                                                        | —                                                   |
+| E024.19 | 还原前提醒本机存在草稿                               | version-conflict-after-b 对草稿提醒及处置取证                                                                    | —                                                   |
+| E024.20 | 条目在回收区时版本不可恢复，先回到条目               | history-navigation A，回收条目的历史深链拒绝恢复并保留原修订                                                     | —                                                   |
+| E024.21 | 不存在的修订明确提示，当前修订仍列出                 | history-navigation A，真实缺失修订 404，列表保留当前版本且无恢复动作                                             | —                                                   |
+| E024.22 | 390 历史列表与快照单栏，前进后退跟地址和焦点         | history-navigation A，390 触屏、列表/快照切换、焦点和浏览器后退                                                  | —                                                   |
+
+## 写作台 · W045、W047
+
+旧断言见[根路径操作](../../frontend/tests/e2e/compass/compass-core-root.spec.ts)和[编辑器测试](../../frontend/tests/e2e/compass/editor.spec.ts)。
+
+| 键      | 旧步骤                                                     | 已有实证                                                                                           | 尾项                             |
+| ------- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | -------------------------------- |
+| E018.01 | 新建成功，另端修改产生 409，保留本机后再保存，恢复首个版本 | editing-final-d                                                                                    | —                                |
+| E018.02 | 首稿离开、重开，离线保存失败后手动重试                     | first-draft-a                                                                                      | —                                |
+| E022.01 | 新条目详情与正文用 Ctrl+S 持久化，停留编辑台               | editing-final-d 连续 Ctrl+S 保持焦点。team-contribution C 在 320 触控建档并由独立账号回读          | 物理手机长按选区与软键盘         |
+| E022.02 | 改旧条目新增修订并保留归档和置顶                           | writer-touch G/I，320 触控真写已归档置顶条目，修订增加且两种状态均保留                             | —                                |
+| E022.03 | 空标题或超字数聚焦字段，零提交                             | writer-limits-after，客户端表单                                                                    | —                                |
+| E022.04 | 回车、逗号、重复、数量及长度、顺序                         | editing-final-d 中英逗号和去重，writer-limits-after 字段边界                                       | 标签总数和长度拒绝、输入法组合键 |
+| E022.05 | 刷新恢复本机草稿，确认丢弃                                 | drafts-fix-d2、first-draft-a                                                                       | —                                |
+| E022.06 | 过期草稿暂停，继续可覆盖已阅读的新版本                     | editing-final-d、drafts-fix-d2                                                                     | —                                |
+| E022.07 | 放弃过期草稿读取最新版本                                   | drafts-fix-d2                                                                                      | —                                |
+| E022.08 | 离开时继续编辑、保留草稿或丢弃                             | drafts-fix-d2、first-draft-a                                                                       | —                                |
+| E022.09 | 阅读和空间能继续本机草稿                                   | drafts-fix-d2、first-draft-a                                                                       | —                                |
+| E022.10 | 图片待提交不显示已保存，离开有提示                         | writer-touch G/I，两个桌面 Chromium 模拟 320 触屏，用真 PNG 验证上传中保护、继续编辑和回读附件字节 | 操作系统文件选择器及物理触屏     |
+| E022.11 | 先确认放弃，再回服务端已保存正文                           | drafts-fix-d2                                                                                      | —                                |
+| E022.12 | 另一端真实 409，保留本地后显式提交                         | editing-final-d                                                                                    | —                                |
+| E022.13 | 团队冲突具名，确认后采用队友保存的内容                     | editing-final-d 个人真实 409                                                                       | 双人真实冲突及作者               |
+| E022.14 | 保存失联保留文字，重连后重试                               | first-draft-a                                                                                      | —                                |
+| E022.15 | 条目被永久删除后保留文字，可明确另存                       | orphan-after-a，两版查实际 404 与一次新增                                                          | —                                |
+| E022.16 | 回收状态只读提示，恢复进入编辑                             | recovery-fix-b                                                                                     | —                                |
+| E022.17 | 不可给另一人的私人空间或条目写作                           | permissions-fix-c 私人读取和写权限基础                                                             | 两个写作深链的正式 UI            |
+| E022.18 | 首次编辑读取等待、失败和重试                               | 文章/书库有读取故障对照，编辑入口待测                                                              | 受控输入数据 GET                 |
+
+旧编辑器文件另有一个 390 像素测试。它按实际声明第 19 组记录。
+
+| 键      | 旧步骤                                 | 已有实证                                                             | 尾项                     |
+| ------- | -------------------------------------- | -------------------------------------------------------------------- | ------------------------ |
+| E022.19 | 详情折叠，详情有错误时展开，无横向溢出 | writer-touch G/I，320 详情折叠后保存，打开并聚焦超限分类，修正后 200 | 物理设备软键盘和长按选区 |
+
+## 跨页面画面与设置 · W042、W044
+
+旧断言见[画面测试](../../frontend/tests/e2e/compass/compass-visual-root.spec.ts)和[设置测试](../../frontend/tests/e2e/compass/settings.spec.ts)。
+
+| 键      | 旧步骤                                                                                      | 已有实证                                                                       | 尾项                         |
+| ------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ | ---------------------------- |
+| E021.01 | 中英长正文，桌面/手机两主题，阅读、书库、编辑可用，打印隐藏框架，从项目进星图不保留项目标题 | contrast-fix-c 两种宽度及打印，space-switch-c 核对封面                         | 从真实项目入口跳转后顶栏状态 |
+| E025.01 | 私人空间新建、选择主题随表单预览、保存后回读                                                | settings-final                                                                 | —                            |
+| E025.02 | 名称、选团队验证，零写入                                                                    | settings-final、team-settings-final                                            | —                            |
+| E025.03 | 直接开新建页后取消，回书库且零写入                                                          | settings-fix-d2                                                                | —                            |
+| E025.04 | 只有可管理的团队可选，创建后团队可读                                                        | team-settings-final                                                            | —                            |
+| E025.05 | 填完后失去管理权，保存失败不创建                                                            | team-settings-final，真实降权                                                  | —                            |
+| E025.06 | 改名称、座右铭、序言和主题，刷新保留                                                        | settings-review-i，加实际背景解码                                              | —                            |
+| E025.07 | 序言超 64 KiB 拦截，缩短后写入                                                              | settings-guard H，22,000 个汉字超 64 KiB，触发后零提交，缩短后真实保存         | —                            |
+| E025.08 | 跨会话 409 比较，保留本地再显式写入                                                         | settings-review-i                                                              | —                            |
+| E025.09 | 跨会话 409 比较，使用服务器版且无新写入                                                     | settings-review-i                                                              | —                            |
+| E025.10 | 失去管理员时保留尚未提交的表单                                                              | settings-fix-d2，403 且不改远端版本                                            | —                            |
+| E025.11 | 有改动时用链接或浏览器后退均需确认                                                          | settings-guard H，书库点设置，取消浏览器返回后保留原输入，服务端修订未变       | —                            |
+| E025.12 | 关闭修改中的标签页触发浏览器确认                                                            | settings-guard H，实际关闭标签页触发浏览器确认，服务端原修订保持               | —                            |
+| E025.13 | 队员读取只读设置                                                                            | team-settings-final                                                            | —                            |
+| E025.14 | 他人空间和缺失空间同样不可见、无重试                                                        | settings-guard H，独立账号访问他人设置与不存在空间时同一拒绝提示，无重试与标题 | —                            |
+| E025.15 | 暂时读取失败时可重试                                                                        | settings-guard H，回环响应替换为 503，手动重试恢复原设置                       | —                            |
+
+## 本轮复验名称
+
+从工作区载入隔离实验配置，使用 gate193。每项测试使用两个独立临时库比较旧版与候选，所有素材来自合成账号。测试截图位于证据目录下的 `legacy/` 和 `candidate/`。
+
+| 复验                 | 日志和退出码                                                                                                                                                                                                                                            | 截图                                                                                                                                                                                                                                                         |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `history-navigation` | `compass-old-assertions-a-history-navigation.log/.exit`                                                                                                                                                                                                 | `compass-flow-legacy-a-history-navigation` 的 `390-history-old-revision.png`、`1440-history-missing-revision.png` 与 `1440-history-trashed.png`                                                                                                              |
+| `reader-continuity`  | `compass-old-assertions-d-reader-continuity.log/.exit`                                                                                                                                                                                                  | `compass-flow-legacy-d-reader-continuity` 的 `320-reader-first-load-failed.png`、`320-reader-pinned-refresh-failed.png`、`320-reader-account-denied.png`                                                                                                     |
+| `team-contribution`  | `compass-old-assertions-c-team-contribution.log/.exit`                                                                                                                                                                                                  | `compass-flow-legacy-c-team-contribution` 的 `320-compass-member-written.png` 和 `320-compass-member-trash.png`                                                                                                                                              |
+| `library-navigation` | H 的旧版成功，J 仅复跑候选成功。H 汇总为 1，候选排序字段的定位规则过窄。日志为 `compass-old-assertions-h-library-navigation.log` 和 `compass-old-assertions-j-library-navigation.log/.exit`                                                             | `compass-flow-legacy-h-library-navigation/legacy/` 与 `compass-flow-legacy-j-library-navigation/candidate/` 的 `320-compass-welcome.png`、`320-compass-empty-library.png` 和 `320-compass-library-order.png`。候选另有 `320-compass-create-receipt-lost.png` |
+| `settings-guard`     | `compass-old-assertions-h-settings-guard.log/.exit`                                                                                                                                                                                                     | `compass-flow-legacy-h-settings-guard` 的 `1100-settings-preface-byte-cap.png`                                                                                                                                                                               |
+| `writer-touch`       | G 候选成功，I 仅复跑旧版成功。G 汇总退出码为 1，旧版测试曾把原生详情点成关闭，随后因字段不可见失败。I 只在旧版原生详情打开时先关闭，退出码为 0。日志为 `compass-old-assertions-g-writer-touch.log` 和 `compass-old-assertions-i-writer-touch.log/.exit` | `compass-flow-legacy-g-writer-touch/candidate/` 与 `compass-flow-legacy-i-writer-touch/legacy/` 的 `320-writer-details-error.png`、`320-writer-image-pending.png`、`320-writer-saved-photo.png`                                                              |
+
+阅读试验的 503 来自拦截真实回环 GET 后替换响应。两版各产生两次真实 PUT，先置顶再取消，各增长一个修订。候选共六次文章 GET，.81 十次，包含首次故障、人工重试、写入后刷新和全页重载。使用同一动作序列。此计数不测公网性能。
+
+团队试验旧版初始化遇到一次 `ERR_NETWORK_CHANGED`，只重试初始导航。成员初次保存和管理员复核各自回读，成员收到 403 后保留原修订。重新授予权限后同一账号可重新打开编辑台。
+
+设置的初次候选实图为 `compass-flow-legacy-e-settings-guard/candidate/failure.png`。取消后退后地址还在设置页，文字丢失。H 轮断言同一文档和同一个表单节点，文字还在，服务端修订不变。修订后再用 Ctrl+S 持久化。测试用 22,000 个汉字，跨过的是 64 KiB UTF-8 字节上限。
+
+写作的原候选实图为 `compass-flow-legacy-e-writer-touch/candidate/320-writer-details-before.png`。详情中的分类过长时保存按钮禁用。现在显式保存展开详情、聚焦分类并显示超出五个字符，本次尝试零写入。两版其后各提交两次 200，一次改文字及分类，一次关联真实 PNG。文档均保持归档与置顶。含图片的后一次提交之前，使用 Playwright 延迟同一路径的真实上传。上传期间旧版提供离开确认，候选在 Drive 对话框中报告进度并保留停止操作。
+
+J 的快速创建在真实服务端返回 201 后由浏览器测试丢弃回执。界面要求先刷新空间列表，刷新只读，重新打开唯一新空间。候选保持既有的默认名称「我的星图」或 “My compass”。书库对照同时检查排序变更后的真实结果及全页刷新，采用两账号和同账号的独立浏览器环境。
+
+同一候选包另行通过既有的 `space-switch`、`editing` 和星图十项单元测试，日志及退出码为 `compass-old-assertions-k-{space-switch,editing,unit}.log/.exit`。覆盖此次改动可能影响的五类入口、团队切换、长序言、写作焦点、草稿复原和 409。
+
+复验使用 [Compass 浏览器启动器](../../tools/rewrite/compass_flow.py)。已构建包名为 `compass-old-assertions-h`，候选构建和全量类型检查退出码为 0，Svelte 为 0 错误、0 警告。将下列套件传入既有隔离命令即可复验。阅读与历史两套的操作范围仍由上表限定。
+
+```sh
+export ASTERING_TEST_PROFILE=gate193
+for suite in library-navigation reader-continuity history-navigation team-contribution writer-touch settings-guard; do
+  flock "$L/interactive.lock" nice -n15 tools/rewrite/lab run python3 -Bu tools/rewrite/compass_flow.py compass-old-assertions-h "compass-flow-cases-$suite" chromium "$suite"
+done
+```

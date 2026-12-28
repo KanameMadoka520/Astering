@@ -176,6 +176,11 @@
 			nav.go(next, replace)
 		}
 	}
+	function follow(event: MouseEvent, href: string) {
+		if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.button !== 0) return
+		event.preventDefault()
+		nav.go(href)
+	}
 	function open(n: number, lens?: LensLocation) {
 		stash(lens)
 		nav.go(entryURL(n))
@@ -263,6 +268,11 @@
 					<summary>{zh ? '序言' : 'Preface'}</summary>
 					<div><Article {lang} {session} space={sid} article={guide} /></div>
 				</details>
+			{:else if access.manage}
+				{const href = library(sid) + '/settings'}
+				<a class="action frame preface-start" {href} onclick={(event) => follow(event, href)}>
+					{zh ? '写序言' : 'Write a preface'}
+				</a>
 			{/if}
 			{#if localDraft && access.write}
 				<div class="line draft-note">
@@ -491,10 +501,11 @@
 					</div>
 				{:else if listing.data && !listing.isError && !narrowed && access.write}
 					<div class="starting">
-						{#each COMPASS_KINDS as k}
-							<button onclick={() => nav.go(newURL(sid, k))}>
+						{#each COMPASS_KINDS as k (k)}
+							{const href = newURL(sid, k)}
+							<a {href} onclick={(event) => follow(event, href)}>
 								<small>{kindName(k, zh)}</small><strong>{kinds[k][zh ? 2 : 3]}</strong><Plus size={18} />
-							</button>
+							</a>
 						{/each}
 					</div>
 				{:else if listing.data && !listing.isError}<p class="calm">
@@ -600,6 +611,9 @@
 	}
 	.guides li {
 		min-width: 0;
+	}
+	.preface-start {
+		justify-self: start;
 	}
 	.draft-note {
 		justify-content: space-between;
@@ -845,8 +859,10 @@
 		grid-template-columns: repeat(auto-fit, minmax(min(175px, 100%), 1fr));
 		gap: 10px;
 	}
-	.starting button {
+	.starting a {
 		display: flex;
+		color: inherit;
+		text-decoration: none;
 		flex-direction: column;
 		text-align: left;
 		gap: 17px;
@@ -854,7 +870,7 @@
 		background: var(--surface);
 		border-top: 3px solid var(--ink);
 	}
-	.starting button:hover {
+	.starting a:hover {
 		background: var(--ink);
 		color: var(--surface);
 	}

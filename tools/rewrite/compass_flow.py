@@ -98,7 +98,9 @@ if __name__ == "__main__":
     parser.add_argument("suite", choices=("contrast", "editing", "first-draft", "media", "permissions", "library",
                                           "reader", "drafts", "recovery", "settings", "identity", "writer-limits",
                                           "space-switch", "markdown-export", "team-settings", "version-conflict",
-                                          "settings-conflict", "library-recovery", "orphan-draft", "history-revocation"))
+                                          "settings-conflict", "library-recovery", "orphan-draft", "history-revocation",
+                                          "reader-continuity", "history-navigation", "library-navigation",
+                                          "team-contribution", "writer-touch", "settings-guard"))
     parser.add_argument("--version", choices=("both", "legacy", "candidate"), default="both")
     args = parser.parse_args()
     if args.suite == "identity" and args.version != "candidate":

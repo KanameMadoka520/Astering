@@ -36,6 +36,7 @@
 	const focusHint = `${stamp}-focus`
 	const teamHint = `${stamp}-team`
 	const conflictTitle = `${stamp}-conflict`
+	const prefaceHint = `${stamp}-preface-hint`
 	const starting = untrack(() => ({
 		...spaceForm(initial),
 		title: initial?.title ?? (zh ? '星图' : 'Compass'),
@@ -62,12 +63,17 @@
 	let shared = $derived(initial ? !!original.team_id : team)
 	let allow = $derived((!initial || can(space?.max_permission ?? 0).manage) && !lostWrite)
 	const heldForm = untrack(() => !initial || can(initial.max_permission).manage)
+	let prefaceBytes = $derived(utf8Bytes(fields.introduction))
+	let oversizedPreface = $derived(prefaceBytes > COMPASS_LIMITS.introductionBytes)
+	let prefaceSize = $derived(
+		new Intl.NumberFormat(lang, { maximumFractionDigits: 1 }).format(prefaceBytes / 1024),
+	)
 	let invalid = $derived(
 		!fields.title.trim() || runeLength(fields.title.trim()) > COMPASS_LIMITS.spaceTitle
 			? 'title'
 			: runeLength(fields.motto) > COMPASS_LIMITS.motto
 				? 'motto'
-				: utf8Bytes(fields.introduction) > COMPASS_LIMITS.introductionBytes
+				: oversizedPreface
 					? 'preface'
 					: shared && !fields.team_id
 						? 'team'
@@ -194,6 +200,18 @@
 		else return
 		e.preventDefault()
 	}
+	function shortcut(event: KeyboardEvent) {
+		if (
+			!(event.ctrlKey || event.metaKey) ||
+			event.key.toLowerCase() !== 's' ||
+			event.isComposing ||
+			event.repeat
+		)
+			return
+		if (!allow || document.querySelector('dialog[open]')) return
+		event.preventDefault()
+		void save()
+	}
 	async function save() {
 		if (!allow || busy || stale || awaitingLatest || badFocus || (initial && !changed)) return
 		attempted = true
@@ -306,6 +324,8 @@
 	}
 </script>
 
+<svelte:window onkeydown={shortcut} />
+
 <div class="cs-page">
 	<div class="cs-inner editor-page">
 		<h1 class="cs-title">{initial ? (zh ? '空间设置' : 'Space settings') : zh ? '新建空间' : 'New space'}</h1>
@@ -332,7 +352,21 @@
 							{#each COMPASS_THEMES as t}<option value={t}>{themes[t][zh ? 0 : 1]}</option>{/each}
 						</select>
 					</label>
-					<div tabindex="-1" bind:this={prefatory}>{zh ? '序言' : 'Preface'}</div>
+					<div
+						tabindex="-1"
+						bind:this={prefatory}
+						aria-describedby={oversizedPreface ? prefaceHint : undefined}
+					>
+						{zh ? '序言' : 'Preface'}
+					</div>
+					{#if oversizedPreface}
+						<p class="issue" role="alert" id={prefaceHint}>
+							{zh ? '序言不得超过 64 KiB。' : 'Use a preface up to 64 KiB.'}
+							{prefaceSize} / 64 KiB
+						</p>
+					{:else if prefaceBytes >= COMPASS_LIMITS.introductionBytes * 0.8}
+						<small class="calm">{prefaceSize} / 64 KiB</small>
+					{/if}
 					{#key key}
 						<Deferred
 							{lang}
@@ -571,7 +605,7 @@
 				{:else if decision === 'latest' && !changed}<span role="status">
 						{zh ? '已采用最新设置。' : 'Latest settings loaded.'}
 					</span>
-				{:else if attempted && invalid}<span class="issue" role="alert">
+				{:else if attempted && invalid && invalid !== 'preface'}<span class="issue" role="alert">
 						{invalid === 'title'
 							? zh
 								? '请输入 1–80 字的空间名称。'
@@ -580,13 +614,9 @@
 								? zh
 									? '座右铭最多 600 字。'
 									: 'Use a motto up to 600 characters.'
-								: invalid === 'preface'
-									? zh
-										? '序言不得超过 64 KiB。'
-										: 'Use a preface up to 64 KiB.'
-									: zh
-										? '请选择团队，或创建私人空间。'
-										: 'Choose a team, or keep the space private.'}
+								: zh
+									? '请选择团队，或创建私人空间。'
+									: 'Choose a team, or keep the space private.'}
 					</span>{/if}
 				<div class="grow"></div>
 				{#if !initial}<button

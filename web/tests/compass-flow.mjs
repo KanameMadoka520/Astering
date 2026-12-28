@@ -3,6 +3,14 @@ import { execFileSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chromium, firefox, webkit, expect as baseExpect } from '@playwright/test'
+import {
+	historyNavigation,
+	libraryNavigation,
+	readerContinuity,
+	settingsGuard,
+	teamContribution,
+	writerTouch,
+} from './compass-flow-legacy-cases.mjs'
 import { markdownJourney } from './compass-flow-exports.mjs'
 import {
 	draftJourney,
@@ -46,7 +54,7 @@ const articleContent = (file) =>
 	`<img data-compass-image="${file}" alt="Blue reference photograph" width="96" height="64">` +
 	'<h3>Return to the harbor</h3><p>Measure again when the wind changes direction.</p>'
 
-async function actor(username, width = 390, height = 844) {
+async function actor(username, width = 390, height = 844, configureLanguage = true) {
 	const context = await browser.newContext({
 		locale: 'en-US',
 		viewport: { width, height },
@@ -103,9 +111,10 @@ async function actor(username, width = 390, height = 844) {
 		return response
 	}
 	const call = async (path, data, method, status) => (await request(path, data, method, status)).json()
-	await request('/user/settings/general', { language: 'en' }, 'PATCH', [200, 204], {
-		'content-type': 'application/merge-patch+json',
-	})
+	if (configureLanguage)
+		await request('/user/settings/general', { language: 'en' }, 'PATCH', [200, 204], {
+			'content-type': 'application/merge-patch+json',
+		})
 	async function upload(bytes = seedImage, name = 'blue-reference.png', mimeType = 'image/png') {
 		const response = await context.request.post(origin + '/api/v2/drive/files', {
 			headers: { authorization: 'Bearer ' + token },
@@ -779,7 +788,7 @@ async function switchSpaces(owner) {
 	await owner.request(firstPath, undefined, 'GET', [403, 404])
 	const firstPrinciple = legacy
 		? first.page.getByRole('link', { name: 'Write a principle', exact: true })
-		: first.page.locator('.starting button').filter({ hasText: 'Principle' })
+		: first.page.locator('.starting a').filter({ hasText: 'Principle' })
 	await firstPrinciple.click()
 	await expect(first.page).toHaveURL(origin + firstPath + '/write?kind=principle')
 	await visit(first.page, '/compass')
@@ -1111,6 +1120,12 @@ try {
 		'history-revocation': historyRevocation,
 		library: (person) => libraryJourney(person, journey),
 		'library-recovery': (person) => libraryRecoveryJourney(person, journey),
+		'library-navigation': (person) => libraryNavigation(person, journey),
+		'writer-touch': (person) => writerTouch(person, journey),
+		'settings-guard': (person) => settingsGuard(person, journey),
+		'team-contribution': (person) => teamContribution(person, journey),
+		'reader-continuity': (person) => readerContinuity(person, journey),
+		'history-navigation': (person) => historyNavigation(person, journey),
 		reader: (person) => readerJourney(person, journey),
 		drafts: (person) => draftJourney(person, journey),
 		'orphan-draft': (person) => orphanDraftJourney(person, journey),

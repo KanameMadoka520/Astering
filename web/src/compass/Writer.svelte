@@ -72,6 +72,9 @@
 	let leaveChoice = $state<HTMLButtonElement>()
 	let titleInput = $state<HTMLInputElement>()
 	let subtitleInput = $state<HTMLInputElement>()
+	let categoryInput = $state<HTMLInputElement>()
+	let quoteInput = $state<HTMLTextAreaElement>()
+	let tagInput = $state<HTMLInputElement>()
 	let tag = $state(''),
 		error = $state(''),
 		notice = $state(''),
@@ -93,13 +96,22 @@
 	let dirty = $derived(!!changes.length)
 	let bodyBytes = $derived(utf8Bytes(form.content))
 	let photos = $derived(compassImageIds(form.content).length)
-	let invalidDetails = $derived(
-		runeLength(form.quote) > COMPASS_LIMITS.quote ||
-			runeLength(form.category) > COMPASS_LIMITS.category ||
-			form.tags.length > COMPASS_LIMITS.tags ||
-			form.tags.some((t) => runeLength(t) > COMPASS_LIMITS.tag),
+	let quoteIssue = $derived(overrun(runeLength(form.quote), COMPASS_LIMITS.quote))
+	let categoryIssue = $derived(overrun(runeLength(form.category), COMPASS_LIMITS.category))
+	let invalidTags = $derived(
+		form.tags.length > COMPASS_LIMITS.tags || form.tags.some((t) => runeLength(t) > COMPASS_LIMITS.tag),
 	)
-	let detailsOpen = $derived(showMeta || invalidDetails)
+	let pendingTag = $derived(tag.replace(/^[#\s]+/, '').trim())
+	let pendingTagInvalid = $derived(
+		!!pendingTag &&
+			!form.tags.includes(pendingTag) &&
+			(runeLength(pendingTag) > COMPASS_LIMITS.tag ||
+				form.tags.length >= COMPASS_LIMITS.tags ||
+				/[\r\n]/.test(pendingTag)),
+	)
+	const categoryNote = detailId + '-category-note'
+	const quoteNote = detailId + '-quote-note'
+	const tagNote = detailId + '-tag-note'
 	const titleNote = detailId + '-title-note'
 	const subtitleNote = detailId + '-subtitle-note'
 	let titleCount = $derived(runeLength(form.title.trim()))
@@ -113,9 +125,7 @@
 	)
 	let subtitleIssue = $derived(overrun(subtitleCount, COMPASS_LIMITS.subtitle))
 	let invalidBody = $derived(bodyBytes > COMPASS_LIMITS.contentBytes || photos > 100)
-	let ready = $derived(
-		!working && !busy && !blocked && !stale && !invalidDetails && !invalidBody && (dirty || !!tag.trim()),
-	)
+	let ready = $derived(!working && !busy && !blocked && !stale && !invalidBody && (dirty || !!tag.trim()))
 	function overrun(count: number, limit: number) {
 		const excess = count - limit
 		if (excess <= 0) return ''
@@ -174,12 +184,9 @@
 		return () => clearTimeout(timer)
 	})
 	function addTag() {
-		const value = tag.replace(/^[#\s]+/, '').trim()
-		if (!value) return true
-		if (!form.tags.includes(value)) {
-			if (runeLength(value) > 40 || form.tags.length >= 24 || /[\r\n]/.test(value)) return false
-			form.tags.push(value)
-		}
+		if (!pendingTag) return true
+		if (pendingTagInvalid) return false
+		if (!form.tags.includes(pendingTag)) form.tags.push(pendingTag)
 		tag = ''
 		return true
 	}
@@ -272,7 +279,15 @@
 			else subtitleInput?.focus()
 			return
 		}
-		if (!addTag() || !dirty) return
+		if (quoteIssue || categoryIssue || invalidTags || !addTag()) {
+			showMeta = true
+			await tick()
+			if (quoteIssue) quoteInput?.focus()
+			else if (categoryIssue) categoryInput?.focus()
+			else tagInput?.focus()
+			return
+		}
+		if (!dirty) return
 		const existing = copy ? undefined : remote
 		if (existing?.state === 'trashed') return
 		const target = existing?.id
@@ -435,7 +450,17 @@
 			</section>
 		{:else}
 			<div class="line controls">
-				<small role="status">{busy ? (zh ? '保存中…' : 'Saving…') : labels[stored]}</small>
+				<small role="status">
+					{busy
+						? zh
+							? '保存中…'
+							: 'Saving…'
+						: working
+							? zh
+								? '正在处理图片…'
+								: 'Processing images…'
+							: labels[stored]}
+				</small>
 				<div class="grow"></div>
 				<button
 					class="action read"
@@ -535,29 +560,44 @@
 							/>
 						{/key}
 					</div>
-					{#if invalidDetails || invalidBody}<small class="calm">
-							{zh
-								? '题记最多 1000 字，分类最多 80 字，正文最多 2 MiB，图片最多 100 张。'
-								: 'Limits are 1000 characters for epigraphs, 80 for categories, 2 MiB of text and 100 images.'}
+					{#if invalidBody}<small class="calm">
+							{zh ? '正文最多 2 MiB，图片最多 100 张。' : 'Use up to 2 MiB of text and 100 images.'}
 						</small>{/if}
 				</div>
 				<div>
 					<button
 						class="action frame detail-toggle"
-						aria-expanded={detailsOpen}
+						aria-expanded={showMeta}
 						aria-controls={detailId}
 						onclick={() => (showMeta = !showMeta)}
 					>
 						{zh ? '条目详情' : 'Entry details'}
 					</button>
-					<fieldset class={['cs-paper details', { revealed: detailsOpen }]} id={detailId} disabled={busy}>
+					<fieldset class={['cs-paper details', { revealed: showMeta }]} id={detailId} disabled={busy}>
 						<label class="cs-label">
-							{zh ? '题记' : 'Epigraph'}<textarea rows="4" bind:value={form.quote}></textarea>
+							{zh ? '题记' : 'Epigraph'}<textarea
+								rows="4"
+								aria-invalid={quoteIssue ? true : undefined}
+								aria-describedby={quoteIssue ? quoteNote : undefined}
+								bind:value={form.quote}
+								bind:this={quoteInput}></textarea>
 						</label>
-						<label class="cs-label">{zh ? '分类' : 'Category'}<input bind:value={form.category} /></label>
+						{#if quoteIssue}<small class="issue" id={quoteNote}>{quoteIssue}</small>{/if}
+						<label class="cs-label">
+							{zh ? '分类' : 'Category'}<input
+								aria-invalid={categoryIssue ? true : undefined}
+								aria-describedby={categoryIssue ? categoryNote : undefined}
+								bind:value={form.category}
+								bind:this={categoryInput}
+							/>
+						</label>
+						{#if categoryIssue}<small class="issue" id={categoryNote}>{categoryIssue}</small>{/if}
 						<label class="cs-label">
 							{zh ? '标签' : 'Tags'} ({form.tags.length}/24)<input
 								bind:value={tag}
+								bind:this={tagInput}
+								aria-invalid={pendingTagInvalid || invalidTags ? true : undefined}
+								aria-describedby={pendingTagInvalid || invalidTags ? tagNote : undefined}
 								placeholder={zh ? '最多 40 字，回车确认' : '40 chars, press Enter'}
 								onkeydown={(e) => {
 									if (['Enter', ',', '，'].includes(e.key) && !e.isComposing) {
@@ -568,7 +608,7 @@
 								onblur={addTag}
 							/>
 						</label>
-						{#if runeLength(tag.trim()) > 40 || (tag.trim() && form.tags.length >= 24)}<small class="issue">
+						{#if pendingTagInvalid || invalidTags}<small id={tagNote} class="issue">
 								{zh ? '最多 24 个标签，每个 40 字。' : 'Up to 24 tags, 40 characters each.'}
 							</small>{/if}
 						<div class="line">

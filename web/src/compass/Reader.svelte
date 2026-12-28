@@ -315,7 +315,13 @@
 				<p class="byline">
 					{dateTime(row.updated, zone, lang, true)}
 					{#if space?.team_id}
-						· {row.updated_by_id === session.user.id ? (zh ? '我' : 'Me') : '#' + row.updated_by_id}{/if}
+						· {row.updated_by_id === session.user.id
+							? zh
+								? '由你保存'
+								: 'By you'
+							: zh
+								? `由成员 #${row.updated_by_id} 保存`
+								: `By member #${row.updated_by_id}`}{/if}
 					{#if reading}
 						· {zh ? '约 ' + reading + ' 分钟' : reading + ' min read'}{/if}
 				</p>

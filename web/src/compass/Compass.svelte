@@ -22,8 +22,10 @@
 	import './compass.css'
 	let { lang, session, nav }: Context = $props()
 	let zh = $derived(lang === 'zh-CN')
+	let privateTitle = $derived(zh ? '我的星图' : 'My compass')
 	const owner = untrack(() => identity(session))
-	let current = $derived(route(nav.url.pathname))
+	let path = $derived(nav.url.pathname)
+	let current = $derived(route(path))
 	let home = $derived(current.screen === 'home'),
 		newBook = $derived(current.screen === 'new')
 	const index = createQuery(() => spaces(session))
@@ -36,9 +38,8 @@
 	// header poll. Hide the old title and write actions at the same time.
 	let deniedSpace = $state<number>()
 	let deniedHeader = $derived(selected === deniedSpace || denied(header.error) || denied(row.error))
-	let bad = $derived(
-		current.screen === 'missing' || deniedHeader || (header.isError && !space) || (row.isError && !item),
-	)
+	let unavailable = $derived(current.screen === 'missing' || deniedHeader)
+	let bad = $derived(unavailable || (header.isError && !space) || (row.isError && !item))
 	let ready = $derived(!bad && !!space && (!current.entry || !!item))
 	let listing = $derived(!index.isError ? (index.data ?? []) : [])
 	let picker = $state(false),
@@ -46,7 +47,6 @@
 		failed = $state(false),
 		q = $state('')
 	let enabled = $derived(can(space?.max_permission ?? 0))
-	let path = $derived(nav.url.pathname)
 	let open = $derived(current.screen === 'space')
 	let back = $derived(
 		space
@@ -67,6 +67,9 @@
 		q = ''
 	})
 	$effect(() => {
+		if (deniedSpace && selected !== deniedSpace) deniedSpace = undefined
+	})
+	$effect(() => {
 		if (!home || index.isFetching || index.isError || creating || !listing.length) return
 		const to =
 			listing.find((s) => s.id === readLastCompassSpace(session)) ??
@@ -78,23 +81,23 @@
 		if (deniedHeader) untrack(() => revoke(session, selected, current.entry))
 		else if (space && ready) rememberCompassSpace(owner, space.id)
 	})
-	async function retry() {
-		if (current.entry) void row.refetch()
-		void index.refetch()
-		const sid = selected
-		if (!sid) return
-		const result = await header.refetch()
-		if (result.isSuccess && result.data?.id === sid && sid === selected && sid === deniedSpace)
-			deniedSpace = undefined
+	function retry() {
+		if (unavailable) return
+		if (current.entry && row.isError) void row.refetch({ cancelRefetch: false })
+		if (selected && header.isError) void header.refetch({ cancelRefetch: false })
+	}
+	async function reloadSpaces() {
+		const result = await index.refetch({ cancelRefetch: false })
+		if (result.isSuccess) failed = false
 	}
 	async function create() {
+		if (creating || failed || !index.isSuccess || listing.length) return
 		creating = true
-		failed = false
 		const from = nav.url.href
 		try {
 			const next = await saveBook(
 				session,
-				{ title: zh ? '我的星图' : 'My compass', theme: 'aurora', team_id: 0 },
+				{ title: privateTitle, theme: 'aurora', team_id: 0 },
 				session.signal,
 			)
 			if (nav.url.href === from) nav.go(library(next.id), true)
@@ -135,7 +138,7 @@
 		</header>
 	{/if}
 	{#if home}
-		{#if index.isError}<Issue {lang} error={index.error} retry={() => index.refetch()} />
+		{#if index.isError}<Issue {lang} error={index.error} retry={reloadSpaces} />
 		{:else if index.isPending || listing.length}<div class="stage" role="status">
 				{zh ? '正在打开星图…' : 'Opening Compass…'}
 			</div>
@@ -155,32 +158,53 @@
 						: 'Collect principles, visions, actions, memories and notes in a private or team space.'}
 				</p>
 				<div class="line">
-					<button class="action yellow" disabled={creating} onclick={create}>
+					<button
+						class="action yellow"
+						disabled={creating || failed}
+						aria-describedby="compass-private-scope"
+						onclick={create}
+					>
 						<LockKeyhole size={16} />{zh ? '创建私人星图' : 'Start a private space'}
 					</button>
 					<button class="action frame" disabled={creating} onclick={() => nav.go('/compass/new')}>
 						<UsersRound size={16} />{zh ? '自定义或团队空间' : 'Custom or team space'}
 					</button>
 				</div>
-				{#if failed}<p class="issue">
-						{zh ? '未能确认创建结果，请先刷新目录。' : 'Could not confirm. Reload the library.'}
-					</p>{/if}
+				<p id="compass-private-scope">
+					{zh
+						? `快速创建会新增一个名为「${privateTitle}」的私人空间。只有本账号可以在 Astering 打开它。服务器运营者可访问存储的文字，星图未使用端到端加密。由你主动将文字分享给阿罗娜。`
+						: `Quick creation makes a private space named “${privateTitle}”. Only this account can open it in Astering. Server operators can access stored text because Compass stores it without end-to-end encryption. You choose which text to share with Arona.`}
+				</p>
+				{#if failed}
+					<p class="issue" role="alert">
+						{zh
+							? '未能确认创建结果，请先刷新目录。'
+							: 'Could not confirm creation. Refresh the list of spaces.'}
+					</p>
+					<button class="action frame" disabled={index.isFetching} onclick={reloadSpaces}>
+						{zh ? '刷新空间列表' : 'Refresh spaces'}
+					</button>
+				{/if}
 			</div>
 		{/if}
 	{:else if bad}
 		<div class="stage">
-			<p>
-				{deniedHeader || current.screen === 'missing'
+			<h1 class="cs-title">
+				{unavailable
 					? zh
 						? '内容不存在或当前账号没有访问权限。'
 						: 'This page is unavailable to this account.'
 					: zh
 						? '暂时无法读取。'
 						: 'Could not load this page.'}
-			</p>
+			</h1>
 			<div class="line">
-				<button class="action frame" onclick={() => nav.go('/compass')}>{zh ? '返回星图' : 'Back'}</button>
-				<button class="action solid" onclick={retry}>{zh ? '重试' : 'Retry'}</button>
+				<button class="action frame" onclick={() => nav.go('/compass')}>
+					{zh ? '返回星图' : 'Back to Compass'}
+				</button>
+				{#if !unavailable}
+					<button class="action solid" onclick={retry}>{zh ? '重试' : 'Retry'}</button>
+				{/if}
 			</div>
 		</div>
 	{:else if !newBook && !ready}
