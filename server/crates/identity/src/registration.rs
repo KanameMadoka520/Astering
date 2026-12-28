@@ -21,6 +21,16 @@ pub(super) const NAME_EXISTS: AuthError = AuthError::new(
     "A user with this username already exists.",
 );
 const NOT_FOUND: AuthError = AuthError::UNLISTED;
+const RESERVED: AuthError = AuthError::new(
+    StatusCode::BAD_REQUEST,
+    1026,
+    "This username is reserved and cannot be used.",
+);
+const INVALID_REGISTRATION: AuthError = AuthError::new(
+    StatusCode::UNPROCESSABLE_ENTITY,
+    2002,
+    "Invalid registration details.",
+);
 
 // Language identifiers from pkg/i18n/lang in .81.
 pub(super) const LANGUAGES: &[&str] = &[
@@ -59,11 +69,7 @@ pub(super) fn validate_name(name: &str) -> Result<(), AuthError> {
             .strip_prefix("link-share-")
             .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
     {
-        return Err(AuthError::new(
-            StatusCode::BAD_REQUEST,
-            1026,
-            "This username is reserved and cannot be used.",
-        ));
+        return Err(RESERVED);
     }
     Ok(())
 }
@@ -95,7 +101,26 @@ pub(super) async fn register(
     if username.is_empty() || password.is_empty() || email.is_empty() {
         return Err(AuthError::REQUIRED);
     }
-    let local = Local::prepare(&api, &username, password, &email, &language).await?;
+    // .81 v2 reports schema length errors separately from domain validation.
+    // In particular a password can be <= 72 characters but exceed 72 bytes.
+    // Keep provisioning, invitations and v1 on their existing error paths.
+    let domain = !api.legacy
+        && invite.is_none()
+        && (3..=250).contains(&username.chars().count())
+        && (8..=72).contains(&password.chars().count())
+        && email.chars().count() <= 250;
+    let local = Local::prepare(&api, &username, password, &email, &language)
+        .await
+        .map_err(|error| {
+            if domain
+                && (error == AuthError::VALIDATION
+                    || (error == RESERVED && username.starts_with("link-share-")))
+            {
+                INVALID_REGISTRATION
+            } else {
+                error
+            }
+        })?;
     let mut tx = api.pool.begin().await?;
     let claim = match invite {
         Some(hash) => Some(invites::claim(&mut tx, &hash).await?),

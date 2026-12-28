@@ -184,7 +184,10 @@ impl Api {
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Password {
+    #[serde(deserialize_with = "astering_partial::object::empty_if_null")]
     password: String,
+    #[serde(rename = "$schema")]
+    _schema: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -217,7 +220,13 @@ pub(super) async fn exchange(
         Password::default()
     } else {
         serde_json::from_slice::<Object<Password>>(&body)
-            .map_err(|_| AuthError::VALIDATION)?
+            .map_err(|err| {
+                if !api.legacy && (err.is_syntax() || err.is_eof()) {
+                    AuthError::new(StatusCode::BAD_REQUEST, 0, "Invalid request body.")
+                } else {
+                    AuthError::VALIDATION
+                }
+            })?
             .0
     };
     let prior = {
