@@ -4,7 +4,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { uploadJourney } from '../src/conversations/transfer-journey.mjs'
-import { api, base, browser, chats, english, evidence, login, sameOrigin, users } from './arona-flow-lab.mjs'
+import { api, base, browser, chats, engine, english, evidence, login, sameOrigin, users } from './arona-flow-lab.mjs'
 
 const drive = api + '/drive/files'
 const prompt = 'Review the attached fixture package.'
@@ -14,10 +14,13 @@ const image = Buffer.from(
 	'base64',
 )
 const survey = { name: 'survey.png', mimeType: 'image/png', buffer: image }
+const pngSignature = image.subarray(0, 8)
 const signature = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const context = await browser.newContext({
 	baseURL: base,
 	viewport: { width: 320, height: 844 },
+	isMobile: true,
+	hasTouch: true,
 	serviceWorkers: 'block',
 })
 const other = await browser.newContext({ baseURL: base })
@@ -66,6 +69,9 @@ try {
 		await expect(composer).toBeVisible()
 	}
 	await uploadJourney(page, base + '/', shots, 'package')
+	const changedExtension = await page.evaluate(() =>
+		document.createElement('canvas').toDataURL('image/webp').startsWith('data:image/webp') ? 'webp' : 'png',
+	)
 	let sends = 0
 	let streams = 0
 	page.on('request', (request) => {
@@ -94,8 +100,8 @@ try {
 	const packageFiles = saved.draft_attachments
 	assert.deepEqual(packageFiles.map(({ name }) => name).sort(), [
 		'proof-0.txt',
-		'proof-0.webp',
-		'proof-1.webp',
+		`proof-0.${changedExtension}`,
+		`proof-1.${changedExtension}`,
 		survey.name,
 	])
 	assert.equal(packageFiles.find((item) => item.name === survey.name).drive_file_id, remote.file_id)
@@ -108,6 +114,7 @@ try {
 		const bytes = await stored.body()
 		if (file.name === survey.name) assert.ok(bytes.equals(image))
 		else if (file.mime === 'image/webp') assert.equal(bytes.subarray(8, 12).toString('ascii'), 'WEBP')
+		else if (file.mime === 'image/png') assert.ok(bytes.subarray(0, 8).equals(pngSignature))
 		else assert.equal(bytes.toString('utf8'), 'proof 0')
 		hashes[file.name] = signature(bytes)
 		assert.ok([403, 404].includes((await other.request.get(path, { headers: others })).status()))
@@ -199,11 +206,15 @@ try {
 	await expect
 		.poll(() => frame.locator('img').evaluateAll((nodes) => nodes.every((node) => node.naturalWidth > 0)))
 		.toBe(true)
-	const printHtml = await frame.locator('html').evaluate((node) => node.outerHTML)
-	const print = await context.newPage()
-	await print.setContent(printHtml)
-	await print.pdf({ path: join(evidence, 'package.pdf'), preferCSSPageSize: true })
-	await print.close()
+	if (engine === 'chromium') {
+		const printHtml = await frame.locator('html').evaluate((node) => node.outerHTML)
+		const print = await context.newPage()
+		await print.setContent(printHtml)
+		const pdfPath = join(evidence, 'package.pdf')
+		await print.pdf({ path: pdfPath, preferCSSPageSize: true })
+		assert.ok((await readFile(pdfPath)).subarray(0, 5).equals(Buffer.from('%PDF-')))
+		await print.close()
+	}
 	await expect(menu).toBeHidden()
 	await openMenu()
 	await menu.getByRole('button', { name: 'Delete', exact: true }).click()
@@ -211,7 +222,6 @@ try {
 	await expect(menu).toBeHidden()
 	await expect.poll(async () => (await get(conversation)).status()).toBe(404)
 	assert.equal((await get(`${conversation}/attachments/${packageFiles[0].id}`)).status(), 404)
-	assert.ok((await readFile(join(evidence, 'package.pdf'))).subarray(0, 5).equals(Buffer.from('%PDF-')))
 	await library.reload({ waitUntil: 'domcontentloaded' })
 	await card.click()
 	await expect(inspector.getByRole('button', { name: 'Delete permanently', exact: true })).toBeEnabled()
@@ -223,7 +233,8 @@ try {
 	assert.ok((await original.body()).equals(image))
 	await library.close()
 	console.log(
-		'PASS one retried multimodal package, retained Trash reference, denied reuse, restoration, and original-byte export at 320px',
+		'PASS one retried multimodal package, retained Trash reference, denied reuse, restoration, original-byte export and print document at 320px',
+		engine,
 	)
 } catch (error) {
 	await shots(page, 'package-failure')
