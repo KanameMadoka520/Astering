@@ -256,3 +256,10 @@ witness82 使用有本地修改的 15632e84d 和 gate82 二进制（SHA-256 为 
 - witness95 固定 gate95（SHA-256 为 8b73afd36de077d6cdc64fb4fe8cc6443d2583e4e8f767fa4c4b36d730d92c8c，提交 71454d663 上有工作区差异）。135 组通过。333 个 SDK 方法取得过成功响应，36 个只有其他状态。回归结果不等于每个方法已验收。
 - `python3 -B tools/rewrite/verify_records.py witness95 --extended --identity --records --access --profiles --lifecycle --retirement --files --notifications --handshake --filters --compass --public --group content` 对独立保留的目录、脚本摘要与状态条件交叉核对。69 组中的 2,367 项要求满足，结合副作用和授权复核签收 191 项，余 178 项。SDK-218 是访客公开页，匿名读取已发布地址为 200，未知或已撤下地址为 404。管理发布的五个接口对匿名用户仍是 401。
 - 新增的 38 项包括 [自动化](AUTOMATION-CHECKS.md) 8 项、[笔记和转录](NOTE-CHECKS.md) 14 项、[公开日程](SHOWCASE.md) 6 项、项目分享 4 项、系统 4 项及公开健康和配置 2 项。离线报告使用运行开始时的目录，后续人工结论和例外保存在 PARITY.csv 中。报告的 1366、390、320 像素检查均通过。
+
+## 2026-12-28　工作区权限及跨版本变更
+
+- witness99 的 140 组对照中有 1 组失败。看板脚本把存在但属于另一项目的视图与不存在的视图视作同一种结果。单独在 .81 上复测，前者为 403，后者为 404 和业务码 3014。798a7b468 分别断言两条路径，未放宽访问控制。
+- witness103 记录了固定候选 gate103，SHA-256 为 `f06937ec9663f1c0424c3a808b42aa447c13a7ef1229cadda705d3930cd8b0ca`。启动时 Git 为 4fcba4b07，工作区有修改。140 组全过，333 个方法有成功响应，36 个只有其他状态。离线报告用 Chromium 在 1366、390、320 像素宽度下检查断网打开、按状态筛选、重置和按 SDK 序号检索。
+- `python3 -B tools/rewrite/verify_records.py witness103 --extended --identity --records --access --profiles --lifecycle --retirement --files --notifications --handshake --filters --compass --public --group content --group workspace` 校验 75 组中 2,905 条必需观测，连同独立核查的权限与业务副作用，累计确认 240 项。其余 129 项仍在验证。核验时保留该轮的实验目录和合成语音环境变量。
+- 新增 [MCP 5 项](MCP-CHECKS.md)、[账号及用量 7 项](ACCOUNTS-CHECKS.md)、[版本 12 项](VERSIONS-CHECKS.md)、[看板 16 项](BOARD-CHECKS.md) 和[例行打卡与重复任务 9 项](ROUTINE-CHECKS.md)。计划开关的有效 PATCH 在 .81 返回 422，Rust 支持条件更新，生成的数据可以由 .81 读回。个别旧端拒绝码、权限收紧和文件锁要求已在对应行列出。该轮没有验证之后的修改。
