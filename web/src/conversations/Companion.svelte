@@ -59,8 +59,11 @@
 			alive = false
 		}
 	})
-	function show() {
+	function load() {
 		panel = openView('conversations/Dock', () => import('./Dock.svelte'))
+	}
+	function show() {
+		if (!panel) load()
 		open = true
 	}
 	function minimize() {
@@ -102,21 +105,26 @@
 <div class="ar-holder">
 	<div class="ar-anchor" bind:this={anchor}>
 		{#if !full}
-			{#if open && panel}
+			{#if panel}
 				{#await panel}
-					<button class="ar-open" aria-label={zh ? '取消加载' : 'Cancel loading'} onclick={minimize}>
-						…
-					</button>
+					{#if open}<button
+							class="ar-open"
+							aria-label={zh ? '取消加载' : 'Cancel loading'}
+							onclick={minimize}
+						>
+							…
+						</button>{/if}
 				{:then content}
-					<content.default {session} {lang} {nav} {minimize} {expand} dock={{ id, select }} />
+					<content.default {session} {lang} {nav} {minimize} {expand} visible={open} dock={{ id, select }} />
 				{:catch}
-					<div class="ar-error" role="alert">
-						{zh ? '浮窗加载失败' : 'Panel failed to load'}<button class="action" onclick={show}>
-							{zh ? '重试' : 'Retry'}
-						</button><button class="action" onclick={minimize}>{zh ? '关闭' : 'Close'}</button>
-					</div>
+					{#if open}<div class="ar-error" role="alert">
+							{zh ? '浮窗加载失败' : 'Panel failed to load'}<button class="action" onclick={load}>
+								{zh ? '重试' : 'Retry'}
+							</button><button class="action" onclick={minimize}>{zh ? '关闭' : 'Close'}</button>
+						</div>{/if}
 				{/await}
-			{:else}
+			{/if}
+			{#if !open}
 				<button
 					class={['ar-open', { positioned: preferredTop !== undefined }]}
 					title={[label, description, hint].filter(Boolean).join(' · ')}

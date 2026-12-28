@@ -23,6 +23,7 @@
 		dock,
 		minimize,
 		expand,
+		visible,
 	}: {
 		session: Session
 		lang: 'zh-CN' | 'en'
@@ -30,9 +31,10 @@
 		dock: Dock
 		minimize: () => void
 		expand: () => void
+		visible: boolean
 	} = $props()
 	let zh = $derived(lang === 'zh-CN')
-	let panel: HTMLElement
+	let panel = $state<HTMLDivElement>()
 	let viewport = $state.raw(currentViewport())
 	let mobile = $derived(viewport.width <= 760)
 	let preferred = $state.raw(readGeometry())
@@ -122,7 +124,7 @@
 		rememberGeometry(preferred)
 	}
 	function escape(e: KeyboardEvent) {
-		if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return
+		if (!visible || !panel || e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return
 		if (!drag && document.querySelector('.voice-unit[open]')) return
 		if (
 			!drag &&
@@ -136,6 +138,9 @@
 		if (drag) stop()
 		else minimize()
 	}
+	$effect(() => {
+		if (visible) panel?.focus({ preventScroll: true })
+	})
 	onMount(() => {
 		const ctrl = new AbortController()
 		const opts = { signal: ctrl.signal }
@@ -152,7 +157,6 @@
 		window.addEventListener('pointercancel', (e) => stop(false, e), opts)
 		window.addEventListener('lostpointercapture', (e) => stop(false, e), opts)
 		window.addEventListener('keydown', escape, { ...opts, capture: true })
-		panel.focus({ preventScroll: true })
 		return () => {
 			ctrl.abort()
 			stop()
@@ -164,6 +168,8 @@
 	role="dialog"
 	aria-label={zh ? '阿罗娜浮窗' : 'Arona panel'}
 	class={['ar-dock', { mobile, adjusting }]}
+	hidden={!visible}
+	inert={!visible}
 	tabindex="-1"
 	bind:this={panel}
 	style:left={geometry.x + 'px'}
@@ -209,7 +215,7 @@
 			<Minus size={19} />
 		</button>
 	</header>
-	<Conversations {session} {lang} {nav} {dock} />
+	<Conversations {session} {lang} {nav} {dock} {visible} />
 	{#if !mobile}
 		{#each edges as edge (edge)}
 			<button
@@ -240,6 +246,9 @@
 		border: none;
 		padding-top: env(safe-area-inset-top);
 		padding-bottom: env(safe-area-inset-bottom);
+	}
+	.ar-dock[hidden] {
+		display: none;
 	}
 	.ar-dock > header {
 		display: flex;

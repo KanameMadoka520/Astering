@@ -57,6 +57,7 @@
 		chat,
 		zh,
 		busy,
+		visible,
 		pick,
 		drive,
 		create,
@@ -71,6 +72,7 @@
 		chat: Conversation
 		zh: boolean
 		busy: boolean
+		visible: boolean
 		pick: () => void
 		drive: () => void
 		create: () => void
@@ -833,7 +835,14 @@
 							: 'Message Arona…'}></textarea>
 			{/if}
 			<div class="ar-row">
-				<Control {session} {nav} lang={zh ? 'zh-CN' : 'en'} ondictate={dictate} {tidy} disabled={lock} />
+				{#if visible}<Control
+						{session}
+						{nav}
+						lang={zh ? 'zh-CN' : 'en'}
+						ondictate={dictate}
+						{tidy}
+						disabled={lock}
+					/>{/if}
 				{#if !running}
 					<AttachmentMenu {zh} disabled={lock || !!chat.compacting} {pick} {drive} />
 					{#if services.isPending}

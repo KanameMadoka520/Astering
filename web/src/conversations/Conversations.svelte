@@ -46,8 +46,15 @@
 		nav,
 		openMenu,
 		dock,
-	}: { dock?: Dock; session: Session; lang: 'zh-CN' | 'en'; nav: Navigation; openMenu?: () => void } =
-		$props()
+		visible = true,
+	}: {
+		dock?: Dock
+		session: Session
+		lang: 'zh-CN' | 'en'
+		nav: Navigation
+		openMenu?: () => void
+		visible?: boolean
+	} = $props()
 	let zh = $derived(lang === 'zh-CN')
 	let id = $derived(dock?.id ?? nav.url.searchParams.get('chat') ?? '')
 	let routeKey = $derived(dock ? id : nav.url.href)
@@ -365,6 +372,7 @@
 	}
 	function addFiles(selected: File[]) {
 		if (
+			!visible ||
 			!selected.length ||
 			working ||
 			opening ||
@@ -644,7 +652,7 @@
 						{zh}
 						{fork}
 						busy={working || active}
-						covered={covered || inHistory || choosing}
+						covered={!visible || covered || inHistory || choosing}
 					/>
 				{/if}
 				<Agent
@@ -654,7 +662,8 @@
 					{session}
 					chat={chat ?? { id: '' }}
 					{zh}
-					busy={working || choosing || covered}
+					{visible}
+					busy={!visible || working || choosing || covered}
 					pick={() => input?.click()}
 					drive={chooseFile}
 					{create}

@@ -31,6 +31,7 @@ CHECKPOINTS = {
         "ordered instructions each reached the model once",
     ],
     "steer-recover": ["ready", "original model stream held for steering"],
+    "dock": ["ready", "dock long stream started", "dock streamed all public paragraphs"],
     "background": [
         "ready", "read sent background image", "proposed the actual image source", "verified project background",
         "read sent background image", "proposed the actual image source", "background approval declined",
@@ -126,7 +127,7 @@ def main(suite):
         secret = secrets.token_hex(32)
         documents = {"token": secret.encode()}
         program = PEER.read_text()
-        if suite in ("files", "landscape", "scope", "sources"):
+        if suite in ("files", "landscape", "scope", "sources", "dock"):
             documents["common"] = program.encode()
             program = Path(__file__).with_name(f"arona_{suite}_peer.py").read_text()
         with private_peer(work, DOMAIN, program, documents) as (
