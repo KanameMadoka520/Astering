@@ -1,5 +1,5 @@
 use crate::{
-    Answer, Definition, Failure, Message, Result,
+    Answer, Definition, Failure, Message, Result, Usage,
     protocol::{Decoder, body},
 };
 use async_trait::async_trait;
@@ -12,6 +12,17 @@ use zeroize::Zeroizing;
 mod search;
 pub use search::{SearchProvider, SearchReport, Source, validate as validate_query};
 const MAX: usize = 32 * 1024 * 1024;
+
+/// Objective metadata from a model response, including responses rejected
+/// before a complete message was returned.
+pub struct ResponseDiagnostics {
+    pub usage: Usage,
+    pub stop_reason: Option<&'static str>,
+    pub streaming: bool,
+    pub first_text_ms: Option<u64>,
+    pub duration_ms: u64,
+    pub http_status: u16,
+}
 
 /// Non-serializable. The key is never included in an endpoint or error.
 pub struct Provider {
@@ -185,6 +196,14 @@ pub trait Gateway: Send + Sync {
         tools: &[Definition],
         delta: &mut (dyn FnMut(&str) + Send),
     ) -> Result<Answer>;
+    async fn request_with_diagnostics(
+        &self,
+        p: &Provider,
+        messages: &[Message],
+        delta: &mut (dyn FnMut(&str) + Send),
+    ) -> (Result<Answer>, Option<ResponseDiagnostics>) {
+        (self.request(p, messages, &[], delta).await, None)
+    }
 }
 /// Validate the entire answer set and force the connector to use only that
 /// pinned set. Redirects, system proxies and implicit HTTP retries are off.
@@ -270,7 +289,30 @@ impl Gateway for Network {
         delta: &mut (dyn FnMut(&str) + Send),
     ) -> Result<Answer> {
         let client = p.client().await?;
-        send(&client, p, p.url.clone(), messages, tools, delta).await
+        send(&client, p, p.url.clone(), messages, tools, delta, None).await
+    }
+    async fn request_with_diagnostics(
+        &self,
+        p: &Provider,
+        messages: &[Message],
+        delta: &mut (dyn FnMut(&str) + Send),
+    ) -> (Result<Answer>, Option<ResponseDiagnostics>) {
+        let client = match p.client().await {
+            Ok(client) => client,
+            Err(error) => return (Err(error), None),
+        };
+        let mut diagnostics = None;
+        let result = send(
+            &client,
+            p,
+            p.url.clone(),
+            messages,
+            &[],
+            delta,
+            Some(&mut diagnostics),
+        )
+        .await;
+        (result, diagnostics)
     }
 }
 
@@ -427,9 +469,10 @@ async fn send(
     messages: &[Message],
     tools: &[Definition],
     delta: &mut (dyn FnMut(&str) + Send),
+    diagnostics: Option<&mut Option<ResponseDiagnostics>>,
 ) -> Result<Answer> {
     let json = body(p, messages, tools)?;
-    wire(client, p, url, json, delta, None).await
+    wire(client, p, url, json, delta, None, diagnostics).await
 }
 
 async fn wire(
@@ -439,6 +482,7 @@ async fn wire(
     body: serde_json::Value,
     delta: &mut (dyn FnMut(&str) + Send),
     mut evidence: Option<&mut search::Evidence>,
+    diagnostics: Option<&mut Option<ResponseDiagnostics>>,
 ) -> Result<Answer> {
     let started = Instant::now();
     let req = authorize(client.post(url), &p.protocol, &p.secret)?;
@@ -448,6 +492,50 @@ async fn wire(
         .await
         .map_err(|_| Failure::Transport)?;
     drop(body);
+    let status = res.status().as_u16();
+    let stream = res
+        .headers()
+        .get("content-type")
+        .and_then(|h| h.to_str().ok())
+        .and_then(|s| s.split(';').next())
+        .is_some_and(|s| s.trim().eq_ignore_ascii_case("text/event-stream"));
+    let mut decoder = Decoder::new(diagnostics.is_some());
+    let result = decode_response(
+        &mut res,
+        p,
+        &mut decoder,
+        delta,
+        evidence.as_deref_mut(),
+        stream,
+        started,
+    )
+    .await;
+    if let Some(record) = diagnostics {
+        *record = Some(ResponseDiagnostics {
+            usage: decoder.answer.usage,
+            stop_reason: decoder.answer.diagnostic_stop(),
+            streaming: stream,
+            first_text_ms: decoder.answer.first_text_ms,
+            duration_ms: started.elapsed().as_millis() as u64,
+            http_status: status,
+        });
+    }
+    result?;
+    let mut a = decoder.finish(p, stream, evidence.is_some_and(|e| e.verified))?;
+    a.duration_ms = started.elapsed().as_millis() as u64;
+    a.http_status = status;
+    Ok(a)
+}
+
+async fn decode_response(
+    res: &mut reqwest::Response,
+    p: &Provider,
+    decoder: &mut Decoder,
+    delta: &mut (dyn FnMut(&str) + Send),
+    mut evidence: Option<&mut search::Evidence>,
+    stream: bool,
+    started: Instant,
+) -> Result<()> {
     if !res.status().is_success() {
         let status = res.status().as_u16();
         // Retry only an explicit context rejection. Never surface the
@@ -484,86 +572,113 @@ async fn wire(
         }
         return Err(Failure::Http(status));
     }
-    let stream = res
-        .headers()
-        .get("content-type")
-        .and_then(|h| h.to_str().ok())
-        .and_then(|s| s.split(';').next())
-        .is_some_and(|s| s.trim().eq_ignore_ascii_case("text/event-stream"));
-    let mut total = 0;
-    let mut raw = Vec::new();
-    let mut event = Vec::new();
-    let mut decoder = Decoder::default();
-    while let Some(bytes) = res.chunk().await.map_err(|_| Failure::Interrupted)? {
-        total += bytes.len();
-        if total > MAX {
-            return Err(Failure::Oversize);
-        }
-        if !stream {
-            raw.extend_from_slice(&bytes);
-            continue;
-        }
-        for part in bytes.split_inclusive(|b| *b == b'\n') {
-            raw.extend_from_slice(part);
-            if raw.last() != Some(&b'\n') {
+    let mut limit_trailer_deadline = None;
+    let result = async {
+        let mut total = 0;
+        let mut raw = Vec::new();
+        let mut event = Vec::new();
+        loop {
+            let next = match limit_trailer_deadline {
+                Some(deadline) => tokio::time::timeout_at(deadline, res.chunk())
+                    .await
+                    .map_err(|_| Failure::Limit)?,
+                None => res.chunk().await,
+            };
+            let Some(bytes) = next.map_err(|_| Failure::Interrupted)? else {
+                break;
+            };
+            total += bytes.len();
+            if total > MAX {
+                return Err(Failure::Oversize);
+            }
+            if !stream {
+                raw.extend_from_slice(&bytes);
                 continue;
             }
-            raw.pop();
-            if raw.last() == Some(&b'\r') {
+            for part in bytes.split_inclusive(|b| *b == b'\n') {
+                raw.extend_from_slice(part);
+                if raw.last() != Some(&b'\n') {
+                    continue;
+                }
                 raw.pop();
-            }
-            if raw.is_empty() && !event.is_empty() {
-                event.pop();
-                if event == b"[DONE]" {
-                    if p.protocol == "openai-chat" {
-                        decoder.complete = true;
-                    }
-                } else {
-                    let n = decoder.answer.message.content.len();
-                    let value = serde_json::from_slice(&event).map_err(|_| Failure::Malformed)?;
-                    if let Some(obs) = evidence.as_mut() {
-                        obs.observe(&p.protocol, &value)?;
-                        // Server search inputs never belong to application tool calls.
-                        if p.protocol == "anthropic" && value["delta"]["type"] == "input_json_delta"
-                        {
+                if raw.last() == Some(&b'\r') {
+                    raw.pop();
+                }
+                if raw.is_empty() && !event.is_empty() {
+                    event.pop();
+                    if event == b"[DONE]" {
+                        if p.protocol == "openai-chat" {
+                            decoder.complete = true;
+                        }
+                        if limit_trailer_deadline.is_some() {
+                            break;
+                        }
+                    } else {
+                        let value =
+                            serde_json::from_slice(&event).map_err(|_| Failure::Malformed)?;
+                        if limit_trailer_deadline.is_some() {
+                            decoder.chat_usage_trailer(&value);
                             event.clear();
-                            raw.clear();
                             continue;
                         }
-                    }
-                    decoder.parse(&p.protocol, value, true)?;
-                    if decoder.answer.message.content.len() > n {
-                        decoder
-                            .answer
-                            .first_text_ms
-                            .get_or_insert(started.elapsed().as_millis() as u64);
-                        if let Some(part) = decoder.answer.message.content.get(n..) {
-                            delta(part)
+                        if let Some(obs) = evidence.as_mut() {
+                            obs.observe(&p.protocol, &value)?;
+                            // Server search inputs never belong to application tool calls.
+                            if p.protocol == "anthropic"
+                                && value["delta"]["type"] == "input_json_delta"
+                            {
+                                event.clear();
+                                raw.clear();
+                                continue;
+                            }
+                        }
+                        let n = decoder.answer.message.content.len();
+                        match decoder.parse(&p.protocol, value, true) {
+                            Err(Failure::Limit)
+                                if p.protocol == "openai-chat" && decoder.observes_failure() =>
+                            {
+                                limit_trailer_deadline =
+                                    Some(tokio::time::Instant::now() + Duration::from_secs(1));
+                                event.clear();
+                                continue;
+                            }
+                            result => result?,
+                        }
+                        if decoder.answer.message.content.len() > n {
+                            decoder
+                                .answer
+                                .first_text_ms
+                                .get_or_insert(started.elapsed().as_millis() as u64);
+                            if let Some(part) = decoder.answer.message.content.get(n..) {
+                                delta(part)
+                            }
                         }
                     }
+                    event.clear();
+                } else if let Some(data) = raw.strip_prefix(b"data:") {
+                    event.extend_from_slice(data.strip_prefix(b" ").unwrap_or(data));
+                    event.push(b'\n');
                 }
-                event.clear();
-            } else if let Some(data) = raw.strip_prefix(b"data:") {
-                event.extend_from_slice(data.strip_prefix(b" ").unwrap_or(data));
-                event.push(b'\n');
+                raw.clear();
             }
-            raw.clear();
+            if decoder.complete && p.protocol != "gemini" {
+                break;
+            }
         }
-        if decoder.complete && p.protocol != "gemini" {
-            break;
+        if !stream {
+            let value = serde_json::from_slice(&raw).map_err(|_| Failure::Malformed)?;
+            if let Some(obs) = evidence.as_mut() {
+                obs.observe(&p.protocol, &value)?
+            }
+            decoder.parse(&p.protocol, value, false)?;
         }
+        Ok(())
     }
-    if !stream {
-        let value = serde_json::from_slice(&raw).map_err(|_| Failure::Malformed)?;
-        if let Some(obs) = evidence.as_mut() {
-            obs.observe(&p.protocol, &value)?
-        }
-        decoder.parse(&p.protocol, value, false)?;
+    .await;
+    if limit_trailer_deadline.is_some() {
+        return Err(Failure::Limit);
     }
-    let mut a = decoder.finish(p, stream, evidence.is_some_and(|e| e.verified))?;
-    a.duration_ms = started.elapsed().as_millis() as u64;
-    a.http_status = res.status().as_u16();
-    Ok(a)
+    result
 }
 
 /// Parse one operator-supplied root for one private HTTPS client only.

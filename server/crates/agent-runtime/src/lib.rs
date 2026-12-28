@@ -17,8 +17,9 @@ pub use policy::*;
 pub use protocol::{Answer, Call, Function, Message, Picture, Usage};
 use thiserror::Error;
 pub use transport::{
-    Gateway, Network, Provider, SearchProvider, SearchReport, Source, checked_get,
-    checked_planka_logout, checked_post, private_root_certificate, validate_query, webhook_request,
+    Gateway, Network, Provider, ResponseDiagnostics, SearchProvider, SearchReport, Source,
+    checked_get, checked_planka_logout, checked_post, private_root_certificate, validate_query,
+    webhook_request,
 };
 
 #[derive(Clone, Copy, Debug, Error, Eq, PartialEq)]

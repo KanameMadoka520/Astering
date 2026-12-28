@@ -1123,6 +1123,17 @@
 	max-width: 100%;
 	padding-inline: 6px;
 }
+.ar-compact-failure {
+	border-inline-start: 2px solid var(--error);
+	padding: 6px 10px;
+	overflow-wrap: anywhere;
+}
+.ar-compact-failure small {
+	display: block;
+}
+.ar-compact-failure .ar-line {
+	flex-wrap: wrap;
+}
 .ar-config summary {
 	cursor: pointer;
 	font-size: 0.94rem;

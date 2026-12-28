@@ -3,6 +3,7 @@
 	import { chooseRemotes, precondition } from './precondition'
 	import { continuation, scopeFailure } from './recovery'
 	import ReportButton from './ReportButton.svelte'
+	import { diagnosticStop, tokenCount } from './report'
 	import Control from '../speech/Control.svelte'
 	import { Tidier } from '../speech/tidy.svelte'
 	import TidyStatus from '../speech/TidyStatus.svelte'
@@ -146,6 +147,11 @@
 			!['awaiting_input', 'awaiting_approval', 'paused'].includes(last.status ?? '') &&
 			(chat.compactions?.at(-1)?.through ?? 0) < (chat.turns?.length ?? 0),
 	)
+	let compact = $derived(chat.compact_progress)
+	let compactStop = $derived(diagnosticStop(compact?.steps?.at(-1)?.stop_reason))
+	let compactInput = $derived(tokenCount(compact?.usage, 'input'))
+	let compactOutput = $derived(tokenCount(compact?.usage, 'output'))
+	let notReported = $derived(zh ? '未报告' : 'Not reported')
 	let resume = $derived(continuation(last, zh))
 	let boundary = $derived(
 		last?.status === 'failed' && scopeFailure(last.result?.error_code, zh)
@@ -520,6 +526,11 @@
 			draft.pending = false
 		}
 	}
+	function startSummary() {
+		if (!canCompact || lock || !model) return
+		dialog?.close()
+		void perform({ compact: model.id })
+	}
 	function restoreEarlier() {
 		if (lock || !earlier || !draft.attempt) return
 		draft.parked = draft.text
@@ -839,6 +850,41 @@
 			</button>
 		</div>
 		{#if chat.compact_text}<small class="ar-compact-text">{chat.compact_text.slice(-200)}</small>{/if}
+	{:else if chat.compact_error}
+		<div class="ar-compact-failure" data-compact-failure>
+			<div role="status">
+				<strong>
+					{chat.compact_error === 'OUTPUT_LIMIT' || chat.compact_error === 'MODEL_OUTPUT_LIMIT'
+						? zh ? '模型达到了摘要输出上限。' : 'The summary reached the model’s output limit.'
+						: chat.compact_error === 'STOPPED'
+							? zh ? '已停止压缩。' : 'Summary stopped.'
+							: zh ? '上次压缩未完成。' : 'The last summary failed.'}
+				</strong>
+				<small>{zh ? '对话历史已保留。' : 'Conversation history is preserved.'}</small>
+				{#if compact?.batch && compact.batches && compact.attempt}
+					<small>
+						{zh ? `批次 ${compact.batch}/${compact.batches} · 第 ${compact.attempt}/2 次尝试`
+							: `Batch ${compact.batch}/${compact.batches} · Attempt ${compact.attempt}/2`}
+					</small>
+				{/if}
+				<small>
+					{zh ? '输入' : 'Input'} {compactInput?.toLocaleString(zh ? 'zh-CN' : 'en') ?? notReported}
+					· {zh ? '输出' : 'Output'} {compactOutput?.toLocaleString(zh ? 'zh-CN' : 'en') ?? notReported}
+					{#if compact?.usage?.partial && (compactInput !== undefined || compactOutput !== undefined)}
+						· {zh ? '部分请求已报告' : 'Partial totals'}
+					{/if}
+				</small>
+				<small>{zh ? '停止原因' : 'Stop reason'} · {compactStop ?? notReported}</small>
+			</div>
+			<div class="ar-line">
+				<ReportButton {zh} snapshot={{ compact, failed: true }} />
+				{#if canCompact}
+					<button class="action" disabled={lock || !model} onclick={startSummary}>
+						<RotateCw size={15} />{zh ? '重试压缩' : 'Retry summary'}
+					</button>
+				{/if}
+			</div>
+		</div>
 	{/if}
 	{#if !chat.compacting && resume.stop}
 		<div class="ar-row ar-waiting">
@@ -1211,11 +1257,7 @@
 			? '发送后，支持图片的模型可查看图片。UTF-8 文本和 JSON 最多提供前 64,000 字节，其他文件只提供文件信息。'
 			: 'Vision models can see sent images. UTF-8 text and JSON may include up to 64,000 bytes. Other files provide metadata only.'}
 	</p>
-	{#if chat.compact_error}<small>
-			{zh ? '上次压缩未完成，旧记录已保留。' : 'The last summary failed. Existing records are preserved.'}
-			{chat.compact_error}
-		</small>{/if}
-	{#if chat.compact_progress || chat.compact_error}<ReportButton
+	{#if chat.compact_progress && !chat.compact_error}<ReportButton
 			{zh}
 			snapshot={{ compact: chat.compact_progress, failed: !!chat.compact_error }}
 		/>{/if}
@@ -1227,16 +1269,7 @@
 					? '使用所选模型总结现有消息，后续请求可以使用摘要。保留完整历史记录与附件。'
 					: 'Use this model to summarize prior messages for future requests. The original conversation and files stay intact.'}
 			</p>
-			<button
-				class="action ar-compact"
-				disabled={lock || !model}
-				onclick={() => {
-					if (model) {
-						dialog?.close()
-						void perform({ compact: model.id })
-					}
-				}}
-			>
+			<button class="action ar-compact" disabled={lock || !model} onclick={startSummary}>
 				{zh ? '开始压缩' : 'Start summary'}
 			</button>
 		</details>

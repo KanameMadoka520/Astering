@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import type { RunResult } from '@sdk/types.gen'
-import { cache, report, measured } from './report'
+import { cache, report, measured, tokenCount } from './report'
 
 it('preserves useful signals but excludes private text and arbitrary server strings', () => {
 	const secret = 'DO_NOT_EXPOSE'
@@ -67,6 +67,28 @@ it('caps histories and omits invalid trace identifiers', () => {
 	expect(metadata.steps).toHaveLength(48)
 	expect(metadata.steps[47].round).toBe(1400)
 	expect(metadata.actions).toHaveLength(64)
+})
+it('distinguishes measured zero from unreported compaction counters', () => {
+	const partial = { reported: true, input: 0, output: 0, output_reported: false }
+	expect(tokenCount(partial, 'input')).toBe(0)
+	expect(tokenCount(partial, 'output')).toBeUndefined()
+	expect(tokenCount({ reported: false, input: 0 }, 'input')).toBeUndefined()
+	const snapshot = {
+		failed: true,
+		compact: {
+			usage: { ...partial, partial: true },
+			steps: [
+				{ http_status: 200, stop_reason: 'max_output_tokens', usage: partial },
+				{ http_status: 0, usage: { reported: false } },
+				{ http_status: 200, stop_reason: 'max_tokens', usage: { reported: true, input: 0, output: 10 } },
+			],
+		},
+	}
+	const details = JSON.parse(report(snapshot)).entry.metadata
+	expect(details.usage).toEqual({ input: 0, partial: true })
+	expect(details.steps[0]).toMatchObject({ http_status: 200, stop_reason: 'max_output_tokens', usage: { input: 0 } })
+	expect(details.steps[1]).toEqual({})
+	expect(details.steps[2].usage).toEqual({ input: 0, output: 10 })
 })
 it('only computes uncached tokens with actual cache data', () => {
 	const usage = { reported: true, cache_reported: true, input: 200, cached: 127 }

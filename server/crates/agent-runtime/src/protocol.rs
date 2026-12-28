@@ -140,6 +140,10 @@ impl Message {
 pub struct Usage {
     pub input: u64,
     pub output: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_reported: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_reported: Option<bool>,
     pub cached: u64,
     /// Explicit writes only. Absence and a reported zero are different.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -151,7 +155,24 @@ pub struct Usage {
     pub reasoning_reported: bool,
 }
 impl Usage {
+    fn observed_counts(&self) -> (bool, bool) {
+        (
+            self.input_reported.unwrap_or(self.reported),
+            self.output_reported.unwrap_or(self.reported),
+        )
+    }
+
+    fn record_counts(&mut self, input: bool, output: bool) {
+        self.reported = input || output;
+        // Full records use the original wire shape. An explicit false
+        // distinguishes omitted counters from measured zero in partial ones.
+        self.input_reported = (self.reported && !input).then_some(false);
+        self.output_reported = (self.reported && !output).then_some(false);
+    }
+
     pub fn accumulate(&mut self, more: Self) {
+        let (input, output) = self.observed_counts();
+        let (more_input, more_output) = more.observed_counts();
         self.input = self.input.saturating_add(more.input);
         self.output = self.output.saturating_add(more.output);
         self.cached = self.cached.saturating_add(more.cached);
@@ -165,8 +186,8 @@ impl Usage {
             more.cache_created
         };
         self.reasoning = self.reasoning.saturating_add(more.reasoning);
-        self.partial |= more.partial || !more.reported;
-        self.reported |= more.reported;
+        self.partial |= more.partial || !more_input || !more_output;
+        self.record_counts(input || more_input, output || more_output);
         self.cache_reported |= more.cache_reported;
         self.reasoning_reported |= more.reasoning_reported;
     }
@@ -228,8 +249,43 @@ impl Usage {
             self.reasoning = v;
             self.reasoning_reported = true
         }
-        self.reported |= input.is_some() || output.is_some();
+        let (seen_input, seen_output) = self.observed_counts();
+        self.record_counts(
+            seen_input || input.is_some(),
+            seen_output || output.is_some(),
+        );
     }
+}
+
+#[cfg(test)]
+#[test]
+fn usage_observations_keep_measured_zero_and_partial_totals() {
+    let mut measurements = Usage::default();
+    measurements.update(&json!({"input_tokens":0}), None);
+    assert_eq!(measurements.observed_counts(), (true, false));
+    assert_eq!(
+        serde_json::to_value(measurements).unwrap()["output_reported"],
+        false
+    );
+    let mut totals = Usage::default();
+    totals.accumulate(measurements);
+    assert!(totals.partial);
+    assert_eq!(totals.observed_counts(), (true, false));
+    assert_eq!(totals.input, 0);
+    measurements.update(&json!({"output_tokens":4}), None);
+    assert_eq!(measurements.observed_counts(), (true, true));
+    assert_eq!(measurements.input, 0);
+    totals.accumulate(measurements);
+    assert!(totals.partial);
+    assert_eq!(totals.observed_counts(), (true, true));
+    assert_eq!(totals.output, 4);
+    assert_eq!(totals.input, 0);
+    assert!(
+        serde_json::to_value(totals)
+            .unwrap()
+            .get("output_reported")
+            .is_none()
+    );
 }
 
 #[derive(Default)]
@@ -242,6 +298,31 @@ pub struct Answer {
     pub first_text_ms: Option<u64>,
     pub duration_ms: u64,
     pub http_status: u16,
+}
+
+impl Answer {
+    /// Only known provider stop categories may enter diagnostic records.
+    pub fn diagnostic_stop(&self) -> Option<&'static str> {
+        Some(match self.stop_reason.as_str() {
+            "stop" => "stop",
+            "stop_sequence" => "stop_sequence",
+            "end_turn" => "end_turn",
+            "length" => "length",
+            "max_tokens" => "max_tokens",
+            "max_output_tokens" => "max_output_tokens",
+            "tool_calls" => "tool_calls",
+            "tool_use" => "tool_use",
+            "content_filter" => "content_filter",
+            "completed" => "completed",
+            "failed" => "failed",
+            "incomplete" => "incomplete",
+            "STOP" => "STOP",
+            "MAX_TOKENS" => "MAX_TOKENS",
+            "SAFETY" => "SAFETY",
+            "BLOCKLIST" => "BLOCKLIST",
+            _ => return None,
+        })
+    }
 }
 
 pub(crate) fn body(p: &Provider, messages: &[Message], tools: &[Definition]) -> Result<Value> {
@@ -418,6 +499,7 @@ pub(crate) fn body(p: &Provider, messages: &[Message], tools: &[Definition]) -> 
 pub(crate) struct Decoder {
     pub answer: Answer,
     pub complete: bool,
+    observe_failure: bool,
     uncached_input: Option<u64>,
     calls: std::collections::BTreeMap<u64, Call>,
 }
@@ -431,6 +513,15 @@ fn list<'a>(v: &'a Value, path: &str) -> &'a [Value] {
         .unwrap_or_default()
 }
 impl Decoder {
+    pub fn new(observe_failure: bool) -> Self {
+        Self {
+            observe_failure,
+            ..Self::default()
+        }
+    }
+    pub fn observes_failure(&self) -> bool {
+        self.observe_failure
+    }
     fn append_call(&mut self, index: u64, id: &str, name: &str, args: &str) -> Result<()> {
         if index >= 128 {
             return Err(Failure::Oversize);
@@ -458,6 +549,9 @@ impl Decoder {
         self.answer.message.content.push_str(s)
     }
     fn stop(&mut self, s: &str) -> Result<()> {
+        if !s.is_empty() {
+            self.answer.stop_reason = s.into()
+        }
         if matches!(
             s,
             "length" | "max_tokens" | "MAX_TOKENS" | "max_output_tokens"
@@ -470,12 +564,25 @@ impl Decoder {
         ) {
             return Err(Failure::Interrupted);
         }
-        if !s.is_empty() {
-            self.answer.stop_reason = s.into()
-        }
         Ok(())
     }
+    // Chat Completions can place billing in an empty-choices trailer after
+    // the terminal choice. Only inspect that trailer after rejecting output.
+    pub fn chat_usage_trailer(&mut self, value: &Value) {
+        if value["choices"].as_array().is_some_and(Vec::is_empty) {
+            self.answer.usage.update(&value["usage"], None);
+        }
+    }
     pub fn parse(&mut self, protocol: &str, v: Value, stream: bool) -> Result<()> {
+        if self.observe_failure
+            && protocol == "openai-responses"
+            && matches!(text(&v, "/type"), "response.failed" | "response.incomplete")
+        {
+            let result = &v["response"];
+            self.answer.usage.update(&result["usage"], None);
+            self.stop(text(result, "/incomplete_details/reason"))?;
+            self.stop(text(result, "/status"))?;
+        }
         if !v["error"].is_null()
             || matches!(
                 text(&v, "/type"),
@@ -527,9 +634,9 @@ impl Decoder {
                     }
                 }
                 let result = if stream { &v["response"] } else { &v };
+                self.answer.usage.update(&result["usage"], None);
                 self.stop(text(result, "/incomplete_details/reason"))?;
                 self.stop(text(result, "/status"))?;
-                self.answer.usage.update(&result["usage"], None);
                 if let Some(model) = result["model"].as_str() {
                     self.answer.model = model.into()
                 }

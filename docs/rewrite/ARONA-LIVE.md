@@ -82,6 +82,14 @@ gate126 的加测在已打开的待办列表完成另一任务，目标消失，
 
 修正后，`arona-parallel-compact-live1.log`（英文 Chromium 1440）和 `arona-parallel-compact-live2.log`（中文 WebKit 390，模拟触屏）验证 A 在压缩前后保留同一个输入节点，返回时保留原草稿，可继续编辑。压缩中发送按钮不可用，键盘发送也没有消息请求，仍能停止压缩。B 在真实 SSE 中持续运行并保留自己的草稿。压缩完成后 A 明确点击发送才提交一条，并实际使用压缩摘要。历史原消息保留，两个对话的结果仍各自独立，切换无需重载。模型和压缩输出均来自私网合成 TLS 服务。
 
+## 摘要到达模型输出上限
+
+.81 的 `frontend/tests/e2e/onboarding/assistant-chat.spec.ts:344` 将带输出上限、批次、尝试和用量的记录写入夹具，再检查重载后的摘要失败提示、诊断和显式重试。3.0 的 `arona-compact-diagnostic-base1.log` 使用 gate138 和普通私网 TLS 模型，两次真正返回 `length`。会话接口已经保存 `OUTPUT_LIMIT`，但输入区没有失败状态，收到的用量也没有保留。
+
+候选在输入区显示终止原因、批次、尝试、输入与输出用量，以及当前可执行的摘要重试。一步响应只报告输入时，诊断保留真实输入并省略输出；显示总数时标明部分汇总。显式上报的零仍是零。摘要失败后冷重载保留诊断，用户可在原输入区保留下一条未发稿并手动重试。可下载 JSON 仅含安全元数据，不含原消息、地址或断掉的摘要片段。成功后仍是原两个历史回合，下一条消息才使用新摘要。
+
+Gate196 的 `arona-compact-diagnostic-live4.log`（模拟触屏 WebKit 320）与 `arona-compact-diagnostic-live5.log`（Chromium 1440）均退出 0。两次上限失败中分别验证部分汇总及两轮完全不报用量的提示。重试和独立分支的模型 503 恢复也通过。浏览器使用 OpenAI Chat 兼容私网模型。其他协议由隔离 HTTP 协议测试覆盖，包括 Responses 的 `max_output_tokens`、Anthropic 的 `max_tokens` 和 Gemini 的 `MAX_TOKENS`。旧记录仍可读取原用量。复跑浏览器把套件设为 `branch-diagnostics`，使用 Gate196 或更新候选。
+
 ## 从全页离开后继续更新原看板
 
 `arona-board-background-live{3,4}.log` 在 Chromium 和 WebKit 的 1440 桌面复验普通 Rust 服务。操作从站点导航进入阿罗娜全页并选中会话，发送后沿浏览器历史回到普通看板，整次操作未打开浮窗。隔离 TLS 模型等看板恢复后才申请真实 `update_task`，只改授权项目里的目标任务。原卡片更新标题时最终答复仍未结束，栏目节点继续使用，看板只读一次首屏集合。看板上的会话历史目录读取为零，无整页导航，最终结束后真实 SSE 连接也结束。.81 原浏览器用例以任务 API 写入和脚本对话事件验证同一联动。

@@ -12,6 +12,7 @@ const allowedCodes = new Set([
 	'PROVIDER_RESPONSE_INVALID',
 	'PROVIDER_STREAM_INTERRUPTED',
 	'OUTPUT_LIMIT',
+	'MODEL_OUTPUT_LIMIT',
 	'PROVIDER_RESPONSE_TOO_LARGE',
 	'WEB_SEARCH_UNVERIFIED',
 	'TOOL_NOT_LOADED',
@@ -50,6 +51,26 @@ function count(value?: number | null) {
 function flag(value?: boolean) {
 	return typeof value === 'boolean' ? value : undefined
 }
+export function diagnosticStop(value?: string) {
+	return select(value, [
+		'stop',
+		'stop_sequence',
+		'end_turn',
+		'max_tokens',
+		'max_output_tokens',
+		'length',
+		'tool_calls',
+		'tool_use',
+		'content_filter',
+		'completed',
+		'failed',
+		'incomplete',
+		'STOP',
+		'MAX_TOKENS',
+		'SAFETY',
+		'BLOCKLIST',
+	])
+}
 function protocol(value?: string) {
 	return select(value, ['openai-chat', 'openai-responses', 'gemini', 'anthropic'])
 }
@@ -60,7 +81,7 @@ function trace(value?: string) {
 }
 
 export function cache(usage?: Usage) {
-	const input = count(usage?.input)
+	const input = tokenCount(usage, 'input')
 	const cached = count(usage?.cached)
 	if (!usage?.reported || !usage.cache_reported || !input || cached === undefined || cached > input) return
 	return { percentage: Math.round((cached / input) * 1000) / 10, uncached: input - cached }
@@ -86,7 +107,7 @@ export function measured(steps?: ModelStep[] | null) {
 			writes++
 		}
 		if (!usage.cache_reported) continue
-		const tokens = count(usage.input)
+		const tokens = tokenCount(usage, 'input')
 		const cached = count(usage.cached)
 		if (tokens === undefined || cached === undefined || cached > tokens) continue
 		input += tokens
@@ -110,8 +131,8 @@ export function measured(steps?: ModelStep[] | null) {
 function usage(value?: Usage, individual = false) {
 	if (value?.reported !== true) return
 	return {
-		input: count(value.input),
-		output: count(value.output),
+		input: tokenCount(value, 'input'),
+		output: tokenCount(value, 'output'),
 		partial: flag(value.partial),
 		cached: value.cache_reported === true ? count(value.cached) : undefined,
 		cache: individual ? cache(value) : undefined,
@@ -119,28 +140,23 @@ function usage(value?: Usage, individual = false) {
 		reasoning_tokens: value.reasoning_reported === true ? count(value.reasoning) : undefined,
 	}
 }
+type ObservedUsage = Usage & { input_reported?: boolean; output_reported?: boolean }
+
+export function tokenCount(value: ObservedUsage | undefined, field: 'input' | 'output') {
+	if (!value?.reported || value[`${field}_reported`] === false) return
+	return count(value[field])
+}
 function rounds(steps?: ModelStep[] | null) {
 	return steps?.slice(-48).map((s) => ({
 		round: count(s.round),
-		http_status: count(s.http_status),
+		http_status: s.http_status && s.http_status >= 100 && s.http_status <= 599 ? count(s.http_status) : undefined,
 		streaming: flag(s.streaming),
 		requested_streaming: flag(s.requested_streaming),
 		duration_ms: count(s.duration_ms),
 		first_token_ms: count(s.first_token_ms),
 		first_text_ms: count(s.first_text_ms),
 		usage: usage(s.usage, true),
-		stop_reason: select(s.stop_reason, [
-			'stop',
-			'stop_sequence',
-			'end_turn',
-			'max_tokens',
-			'length',
-			'tool_calls',
-			'tool_use',
-			'content_filter',
-			'STOP',
-			'MAX_TOKENS',
-		]),
+		stop_reason: diagnosticStop(s.stop_reason),
 		context_window: count(s.context_window),
 		max_output_tokens: count(s.max_output_tokens),
 		catalog_tool_count: count(s.catalog_tool_count),

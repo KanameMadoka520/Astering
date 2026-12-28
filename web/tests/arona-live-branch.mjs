@@ -15,11 +15,15 @@ const start = 'Streaming the recovered branch answer.'
 const tail = 'End of the long branch answer.'
 const mode = process.env.ARONA_PRIVATE_MODE
 assert.ok(mode?.endsWith('/peer/mode'))
+const diagnosing = process.env.ARONA_COMPACT_DIAGNOSTICS === '1'
+const touch = diagnosing && browser.browserType().name() === 'webkit'
+const width = diagnosing ? (touch ? 320 : 1440) : 390
 
 const context = await browser.newContext({
 	baseURL: base,
 	locale: 'en',
-	viewport: { width: 390, height: 900 },
+	viewport: { width, height: 900 },
+	hasTouch: touch,
 	serviceWorkers: 'block',
 })
 const outsider = await browser.newContext({ baseURL: base })
@@ -68,10 +72,70 @@ try {
 	const [first, second] = before.turns
 	const firstTurn = page.getByRole('article', { name: 'Turn 1', exact: true })
 	const fork = firstTurn.getByRole('button', { name: 'Branch from here' })
+	const startSummary = async () => {
+		await page.getByRole('button', { name: 'Choose profile and model' }).click()
+		await page.getByText('Compact conversation', { exact: true }).click()
+		await page.getByRole('button', { name: 'Start summary', exact: true }).click()
+	}
+	const failure = page.locator('[data-compact-failure]')
+	const laterDraft = 'Keep a new draft while retrying the summary.'
+	if (diagnosing) {
+		await writeFile(mode, 'limit-summary')
+		await startSummary()
+		await expect.poll(async () => (await record()).compact_error).toBe('OUTPUT_LIMIT')
+		await expect(failure).toBeVisible()
+		await expect(failure).toContainText('Batch 1/1 · Attempt 2/2')
+		await expect(failure).toContainText('Input 200 · Output 4,096 · Partial totals')
+		await expect(failure).toContainText('Stop reason · length')
+		const failed = await record()
+		assert.deepEqual(failed.turns, before.turns)
+		assert.equal(failed.latest_reply_id, before.latest_reply_id)
+		assert.equal(failed.compactions?.length ?? 0, 0)
+		assert.ok(!JSON.stringify(failed).includes('Undelivered synthetic summary fragment.'))
+		const progress = failed.compact_progress
+		assert.equal(progress.error_code, 'OUTPUT_LIMIT')
+		assert.equal(progress.attempt, 2)
+		assert.deepEqual(progress.steps.map((step) => [step.http_status, step.stop_reason]), [
+			[200, 'length'], [200, 'length'],
+		])
+		assert.equal(progress.steps[0].usage.input, 0)
+		assert.equal(progress.steps[0].usage.output, 4096)
+		assert.equal(progress.steps[1].usage.output_reported, false)
+		await page.reload()
+		await expect(failure).toContainText('Batch 1/1 · Attempt 2/2')
+		const report = page.getByRole('dialog', { name: 'Compaction diagnostics' })
+		await failure.getByRole('button', { name: 'Compaction diagnostics' }).click()
+		const text = await report.getByRole('textbox', { name: 'Diagnostic report' }).inputValue()
+		const publicReport = JSON.parse(text)
+		assert.equal(publicReport.includes_private_details, false)
+		const metadata = publicReport.entry.metadata
+		assert.equal(metadata.error_code, 'OUTPUT_LIMIT')
+		assert.equal(metadata.steps[0].usage.input, 0)
+		assert.equal(metadata.steps[1].usage.output, undefined)
+		assert.equal(metadata.steps[1].stop_reason, 'length')
+		assert.equal(metadata.steps[1].http_status, 200)
+		for (const marker of ['https://', exchanges[0][0], exchanges[0][1], 'Undelivered synthetic summary fragment.']) {
+			assert.ok(!text.includes(marker))
+		}
+		await page.keyboard.press('Escape')
+		await expect(report).toBeHidden()
+		assert.ok(await failure.evaluate((node) => node.scrollWidth <= node.clientWidth + 1))
+		await page.screenshot({ path: join(evidence, 'branch-summary-failed.png') })
+		await input.fill(laterDraft)
+		await writeFile(mode, 'no-summary-usage')
+		await failure.getByRole('button', { name: 'Retry summary', exact: true }).click()
+		await expect(failure).toContainText('Input Not reported · Output Not reported')
+		await expect(failure).toContainText('Stop reason · length')
+		const unreported = await record()
+		assert.equal(unreported.compact_progress.usage.reported, false)
+		assert.equal(unreported.compact_progress.steps.length, 2)
+		assert.ok(unreported.compact_progress.steps.every((step) => !step.usage.reported))
+		assert.deepEqual(unreported.turns, before.turns)
+		await expect(input).toHaveValue(laterDraft)
+	}
 	await writeFile(mode, 'hold-summary')
-	await page.getByRole('button', { name: 'Choose profile and model' }).click()
-	await page.getByText('Compact conversation', { exact: true }).click()
-	await page.getByRole('button', { name: 'Start summary', exact: true }).click()
+	if (diagnosing) await failure.getByRole('button', { name: 'Retry summary', exact: true }).click()
+	else await startSummary()
 	await expect(page.getByText(/Summarizing context/)).toBeVisible()
 	await expect(fork).toBeDisabled()
 	assert.equal((await record()).compacting, true)
@@ -84,6 +148,11 @@ try {
 	await writeFile(mode, 'release-summary')
 	await expect.poll(async () => (await record()).compactions?.at(-1)?.summary).toBe(brief)
 	const compacted = await record()
+	if (diagnosing) {
+		await expect(failure).toHaveCount(0)
+		await expect(input).toHaveValue(laterDraft)
+		assert.equal(compacted.compact_progress.steps.at(-1).stop_reason, 'stop')
+	}
 	assert.equal(compacted.compactions.at(-1).through, 2)
 	assert.deepEqual(compacted.turns, before.turns)
 	assert.equal(compacted.latest_reply_id, before.latest_reply_id)
@@ -128,17 +197,19 @@ try {
 	await expect(live).toBeVisible()
 	await input.fill(draft)
 	const original = await input.elementHandle()
-	await page.evaluate(() => {
-		const viewport = window.visualViewport
-		Object.defineProperties(viewport, {
-			height: { configurable: true, get: () => 410 },
-			offsetTop: { configurable: true, get: () => 27 },
-		})
-		viewport.dispatchEvent(new Event('resize'))
-	})
 	const reader = page.locator('.ar-viewport')
-	await expect.poll(() => reader.evaluate((node) => node.clientHeight)).toBeGreaterThan(170)
-	await expect.poll(() => reader.evaluate((node) => node.clientHeight)).toBeLessThan(430)
+	if (width <= 760) {
+		await page.evaluate(() => {
+			const viewport = window.visualViewport
+			Object.defineProperties(viewport, {
+				height: { configurable: true, get: () => 410 },
+				offsetTop: { configurable: true, get: () => 27 },
+			})
+			viewport.dispatchEvent(new Event('resize'))
+		})
+		await expect.poll(() => reader.evaluate((node) => node.clientHeight)).toBeGreaterThan(170)
+		await expect.poll(() => reader.evaluate((node) => node.clientHeight)).toBeLessThan(430)
+	}
 	await writeFile(mode, 'finish-long')
 	await expect.poll(async () => (await record(branch)).turns.at(-1)?.status).toBe('completed')
 	const result = await record(branch)
@@ -158,7 +229,7 @@ try {
 	await expect(page.getByText(tail, { exact: true })).toBeInViewport()
 	const fits = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)
 	assert.equal(fits, true)
-	await page.screenshot({ path: join(evidence, 'branch-long-mobile.png') })
+	await page.screenshot({ path: join(evidence, 'branch-long.png') })
 	const unchanged = await record()
 	assert.deepEqual(
 		unchanged.turns.slice(0, 2).map((turn) => turn.id),
@@ -168,8 +239,8 @@ try {
 	assert.equal(unchanged.compactions.at(-1).summary, brief)
 	assert.deepEqual(issues, [])
 	console.log(
-		'PASS real Rust summary reuse, authorized branch isolation, 503 retry, and long mobile response',
-		390,
+		'PASS real Rust summary reuse, authorized branch isolation, 503 retry, and long response',
+		browser.browserType().name(), width, diagnosing ? 'with failed summary diagnostics' : '',
 	)
 } catch (error) {
 	await page.screenshot({ path: join(evidence, 'branch-test-failure.png') })

@@ -51,9 +51,9 @@ class Peer(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
-    def reply(self, request, answer, tool=None):
+    def reply(self, request, answer, tool=None, *, finish_reason=None, usage_trailer=None):
         message = {"role": "assistant", "content": answer}
-        finish = "tool_calls" if tool else "stop"
+        finish = finish_reason or ("tool_calls" if tool else "stop")
         if request.get("stream"):
             if tool:
                 message["tool_calls"] = [dict(tool, index=0)]
@@ -61,9 +61,12 @@ class Peer(BaseHTTPRequestHandler):
                 {"choices": [{"index": 0, "delta": message}]},
                 {
                     "choices": [{"index": 0, "delta": {}, "finish_reason": finish}],
-                    "usage": {"prompt_tokens": 240, "completion_tokens": 22, "total_tokens": 262},
                 },
             ]
+            if usage_trailer is None:
+                frames[-1]["usage"] = {"prompt_tokens": 240, "completion_tokens": 22, "total_tokens": 262}
+            else:
+                frames.append({"choices": [], "usage": usage_trailer})
             payload = b"".join(b"data: " + json.dumps(frame).encode() + b"\n\n" for frame in frames)
             payload += b"data: [DONE]\n\n"
         else:
@@ -159,6 +162,15 @@ class Peer(BaseHTTPRequestHandler):
                 and all(part in history["batch"] for part in (FIRST, FIRST_REPLY, SECOND, SECOND_REPLY))
             ):
                 self.send_error(400)
+            elif (mode := Path("mode").read_text()) in ("limit-summary", "no-summary-usage"):
+                first = "12000 characters." in messages[0]["content"]
+                if mode == "no-summary-usage":
+                    print("summary hit the output limit without usage", flush=True)
+                    usage = {}
+                else:
+                    print("summary hit the output limit with " + ("both counters" if first else "input only"), flush=True)
+                    usage = {"prompt_tokens": 0, "completion_tokens": 4096} if first else {"prompt_tokens": 200}
+                self.reply(request, "Undelivered synthetic summary fragment.", finish_reason="length", usage_trailer=usage)
             elif await_mode("release-summary", "finish-long"):
                 print("summary produced from stored turns", flush=True)
                 self.reply(request, SUMMARY)

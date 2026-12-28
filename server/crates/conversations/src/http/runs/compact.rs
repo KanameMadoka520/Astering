@@ -314,13 +314,12 @@ impl<L: std::borrow::Borrow<Lease>> Job<L> {
                     }
                     slot.changed()
                 };
-                let answer = {
-                    let request =
-                        self.lease
-                            .borrow()
-                            .api
-                            .gateway
-                            .request(&p, &messages, &[], &mut progress);
+                let (answer, response) = {
+                    let request = self.lease.borrow().api.gateway.request_with_diagnostics(
+                        &p,
+                        &messages,
+                        &mut progress,
+                    );
                     tokio::pin!(request);
                     loop {
                         tokio::select! {
@@ -330,20 +329,42 @@ impl<L: std::borrow::Borrow<Lease>> Job<L> {
                     }
                 };
                 self.authorized().await?;
-                let answer = match answer {
-                    Ok(v) => v,
-                    Err(Failure::Limit) if attempt == 1 => continue,
-                    Err(e) => return Err(e.to_string()),
+                let usage = match (&answer, &response) {
+                    (Ok(answer), _) => answer.usage,
+                    (Err(_), Some(response)) => response.usage,
+                    (Err(_), None) => Usage::default(),
                 };
-                self.usage.accumulate(answer.usage);
+                self.usage.accumulate(usage);
                 self.progress["usage"] = json!(self.usage);
                 self.progress["duration_ms"] = self.elapsed().into();
                 let steps = self.progress["steps"]
                     .as_array_mut()
                     .ok_or("INVALID_PROGRESS")?;
-                steps.push(json!({"round":steps.len()+1,"model":answer.model,"started":started,"usage":answer.usage,
-                    "duration_ms":answer.duration_ms,"first_text_ms":answer.first_text_ms,"http_status":answer.http_status,
-                    "requested_streaming":p.streaming(),"streaming":answer.streaming,"output_characters":answer.message.content.chars().count()}));
+                let round = steps.len() + 1;
+                let step = match (&answer, response) {
+                    (Ok(answer), _) => json!({
+                        "round":round,"model":answer.model,"started":started,"usage":usage,
+                        "duration_ms":answer.duration_ms,"first_text_ms":answer.first_text_ms,"http_status":answer.http_status,
+                        "requested_streaming":p.streaming(),"streaming":answer.streaming,
+                        "stop_reason":answer.diagnostic_stop().unwrap_or_default(),
+                        "output_characters":answer.message.content.chars().count()
+                    }),
+                    (Err(_), Some(response)) => json!({
+                        "round":round,"started":started,"usage":usage,
+                        "duration_ms":response.duration_ms,"first_text_ms":response.first_text_ms,"http_status":response.http_status,
+                        "requested_streaming":p.streaming(),"streaming":response.streaming,
+                        "stop_reason":response.stop_reason.unwrap_or_default()
+                    }),
+                    (Err(_), None) => json!({
+                        "round":round,"started":started,"usage":usage,"requested_streaming":p.streaming()
+                    }),
+                };
+                steps.push(step);
+                let answer = match answer {
+                    Ok(v) => v,
+                    Err(Failure::Limit) if attempt == 1 => continue,
+                    Err(e) => return Err(e.to_string()),
+                };
                 if !answer.message.tool_calls.is_empty() {
                     return Err("UNEXPECTED_TOOL_CALL".into());
                 }

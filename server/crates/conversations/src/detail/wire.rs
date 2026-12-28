@@ -80,6 +80,35 @@ pub(crate) struct CompactProgress {
     pub steps: Vec<ModelStep>,
 }
 
+#[cfg(test)]
+#[test]
+fn compact_progress_round_trips_old_and_partial_observations() {
+    use serde_json::json;
+    for (usage, output_reported) in [
+        (json!({"reported":true,"input":0,"output":4}), None),
+        (
+            json!({"reported":true,"input":0,"output_reported":false,"partial":true}),
+            Some(false),
+        ),
+    ] {
+        let progress: CompactProgress = serde_json::from_value(json!({
+            "attempt":2,"error_code":"OUTPUT_LIMIT","usage":usage,
+            "steps":[{"usage":usage,"stop_reason":"length"},{"usage":{"reported":false}}]
+        }))
+        .unwrap();
+        assert_eq!(progress.usage.input, 0);
+        assert_eq!(progress.usage.output_reported, output_reported);
+        assert_eq!(progress.steps[0].usage.output_reported, output_reported);
+        assert_eq!(progress.steps[0].stop_reason, "length");
+        let encoded = serde_json::to_value(progress).unwrap();
+        assert_eq!(
+            encoded["usage"].get("output_reported"),
+            output_reported.map(serde_json::Value::from).as_ref()
+        );
+        assert_eq!(encoded["steps"][1]["usage"]["reported"], false);
+    }
+}
+
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default)]
 pub(crate) struct ChatTurn {
@@ -119,6 +148,10 @@ pub(crate) struct Usage {
     pub partial: bool,
     pub input: i64,
     pub output: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_reported: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_reported: Option<bool>,
     pub cached: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cache_created: Option<i64>,

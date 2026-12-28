@@ -178,6 +178,7 @@ async fn simulate(protocol: &'static str, stream: bool, case: u8) -> Result<(Ans
         &[user, plain],
         &[],
         &mut |text| delta.push_str(text),
+        None,
     )
     .await;
     server.abort();
@@ -204,5 +205,119 @@ async fn wire_fixture() {
         (5, Failure::Http(400)),
     ] {
         assert_eq!(simulate("openai-chat", true, case).await.err(), Some(error));
+    }
+}
+
+#[tokio::test]
+async fn rejected_output_retains_observed_billing_without_accepting_trailing_choices() {
+    let cases = [
+        (
+            "openai-chat",
+            vec![
+                json!({"choices":[{"delta":{"content":"partial"},"finish_reason":null}]}),
+                json!({"choices":[{"delta":{"content":"rejected"},"finish_reason":"length"}]}),
+                json!({"choices":[{"delta":{"content":"late"},"finish_reason":"stop"}],"usage":{"prompt_tokens":50,"completion_tokens":60}}),
+                json!({"choices":[],"usage":{"prompt_tokens":11,"completion_tokens":4}}),
+            ],
+            "length",
+            Some((11, 4)),
+            Failure::Limit,
+        ),
+        (
+            "openai-chat",
+            vec![json!({"choices":[{"finish_reason":"length"}]})],
+            "length",
+            None,
+            Failure::Limit,
+        ),
+        (
+            "openai-responses",
+            vec![
+                json!({"type":"response.incomplete","response":{"status":"incomplete",
+                "incomplete_details":{"reason":"max_output_tokens"},
+                "usage":{"input_tokens":11,"output_tokens":4}}}),
+            ],
+            "max_output_tokens",
+            Some((11, 4)),
+            Failure::Interrupted,
+        ),
+        (
+            "anthropic",
+            vec![
+                json!({"type":"message_start","message":{"usage":{"input_tokens":11}}}),
+                json!({"type":"message_delta","delta":{"stop_reason":"max_tokens"},"usage":{"output_tokens":4}}),
+            ],
+            "max_tokens",
+            Some((11, 4)),
+            Failure::Limit,
+        ),
+        (
+            "gemini",
+            vec![json!({"candidates":[{"finishReason":"MAX_TOKENS"}],
+                "usageMetadata":{"promptTokenCount":11,"candidatesTokenCount":4}})],
+            "MAX_TOKENS",
+            Some((11, 4)),
+            Failure::Limit,
+        ),
+    ];
+    for (protocol, frames, reason, usage, ordinary) in cases {
+        let wire_body: String = frames
+            .into_iter()
+            .map(|frame| format!("data: {frame}\n\n"))
+            .collect();
+        let wire_body = wire_body + "data: [DONE]\n\n";
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let app = Router::new().route(
+            "/",
+            post(move || async {
+                Response::builder()
+                    .header("content-type", "text/event-stream")
+                    .body(Body::from(wire_body))
+                    .unwrap()
+            }),
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let provider = Provider::new(
+            "https://synthetic.example.test",
+            protocol,
+            "demo",
+            String::new(),
+            true,
+        )
+        .unwrap();
+        let client = builder().build().unwrap();
+        let mut delta = String::new();
+        let mut diagnostics = None;
+        let observed = wire(
+            &client,
+            &provider,
+            url.clone(),
+            json!({}),
+            &mut |text| delta.push_str(text),
+            None,
+            Some(&mut diagnostics),
+        )
+        .await;
+        assert_eq!(observed.err(), Some(Failure::Limit));
+        assert!(!delta.contains("rejected") && !delta.contains("late"));
+        let diagnostics = diagnostics.unwrap();
+        assert!(diagnostics.streaming);
+        assert_eq!(diagnostics.http_status, 200);
+        assert_eq!(diagnostics.stop_reason, Some(reason));
+        assert_eq!(
+            diagnostics
+                .usage
+                .reported
+                .then_some((diagnostics.usage.input, diagnostics.usage.output)),
+            usage
+        );
+        assert_eq!(
+            wire(&client, &provider, url, json!({}), &mut |_| {}, None, None)
+                .await
+                .err(),
+            Some(ordinary)
+        );
+        server.abort();
     }
 }

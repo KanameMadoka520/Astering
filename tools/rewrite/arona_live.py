@@ -30,6 +30,13 @@ CHECKPOINTS = {
         "summary produced from stored turns", "compacted checkpoint reused",
         "recoverable model interruption", "branch streamed after retry",
     ],
+    "branch-diagnostics": [
+        "ready", "first checkpoint", "second checkpoint reused the first turn",
+        "summary hit the output limit with both counters", "summary hit the output limit with input only",
+        "summary hit the output limit without usage", "summary hit the output limit without usage",
+        "summary produced from stored turns", "compacted checkpoint reused",
+        "recoverable model interruption", "branch streamed after retry",
+    ],
     "steer": [
         "ready", "original model stream held for steering",
         "ordered instructions each reached the model once",
@@ -249,9 +256,12 @@ def main(suite):
                     call(base + "/api", "/user/settings/tcy-ai/mcp", token=token, method="PUT",
                          data=dict(revision=0, connections=[remote]))
                 env["ARONA_PRIVATE_MODE"] = str(mode)
+                script = "branch" if suite == "branch-diagnostics" else suite
+                if suite == "branch-diagnostics":
+                    env["ARONA_COMPACT_DIAGNOSTICS"] = "1"
                 try:
                     subprocess.run(
-                        ["node", f"tests/arona-live-{suite}.mjs"], cwd=ROOT / "web",
+                        ["node", f"tests/arona-live-{script}.mjs"], cwd=ROOT / "web",
                         input=json.dumps(dict(base=base, users=users, evidence=str(evidence),
                                               engine=engine)),
                         env=env, text=True, timeout=160, check=True,

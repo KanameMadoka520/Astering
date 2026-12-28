@@ -137,6 +137,7 @@ impl SearchProvider {
                 body,
                 &mut discard,
                 Some(&mut evidence),
+                None,
             )
             .await?;
             if !answer.message.tool_calls.is_empty() || answer.stop_reason == "pause_turn" {
