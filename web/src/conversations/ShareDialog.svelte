@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { Search, X, ChevronLeft, ChevronRight } from '@lucide/svelte'
+	import { untrack } from 'svelte'
 	import type {
 		Connection,
 		ShareControl,
@@ -15,6 +16,7 @@
 		lang,
 		entry,
 		control,
+		startWithGrants,
 		onclose,
 	}: {
 		session: Session
@@ -22,11 +24,12 @@
 		lang: string
 		entry: Connection
 		control: ShareControl
+		startWithGrants: boolean
 		onclose: () => void
 	} = $props()
 	let restricted = $derived(revokeOnly(control))
 	let q = $state(''),
-		sharedOnly = $state(false),
+		sharedOnly = $state(untrack(() => startWithGrants)),
 		page = $state(1),
 		revision = $state(0)
 	let data = $state.raw<PaginatedAiShareTarget>(),

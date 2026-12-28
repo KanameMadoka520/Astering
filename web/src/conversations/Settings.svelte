@@ -42,6 +42,7 @@
 	import ConnectionEditor from './ConnectionEditor.svelte'
 	import Diagnostic from './Diagnostic.svelte'
 	import ShareDialog from './ShareDialog.svelte'
+	import OutgoingShares from './OutgoingShares.svelte'
 	import McpSettings from './McpSettings.svelte'
 	import './settings.css'
 	let { session, lang, nav }: { session: Session; nav: Navigation; lang: 'zh-CN' | 'en' } = $props()
@@ -50,8 +51,8 @@
 	let tab = $derived(nav.url.searchParams.get('tab'))
 	let mcp = $derived(tab === 'mcp')
 	let kind = $derived<Kind>(tab === 'transcription' ? 'transcription' : 'chat')
-	function chooseTab(value: Kind | 'mcp') {
-		if (value === (mcp ? 'mcp' : kind)) return
+	function chooseTab(value: Kind | 'mcp' | 'sharing') {
+		if ((value === 'chat' ? null : value) === tab) return
 		const next = new URL(nav.url)
 		if (value === 'chat') next.searchParams.delete('tab')
 		else next.searchParams.set('tab', value)
@@ -74,8 +75,10 @@
 	}>()
 	let testing = $state.raw<Connection>()
 	let removing = $state.raw<Connection>()
-	let sharing = $state.raw<{ entry: Connection; control: ShareControl }>()
+	let sharing = $state.raw<{ entry: Connection; control: ShareControl; startWithGrants: boolean }>()
 	let info = $derived(snapshot?.data)
+	let shareControls = $derived(info?.share_controls)
+	let managing = $derived(tab === 'sharing' && !!shareControls)
 	let connections = $derived((info?.connections ?? []).filter((c) => c.kind === kind))
 	let shared = $derived((info?.shared_connections ?? []).filter((c) => c.kind === kind))
 	let voice = $derived(kind === 'transcription')
@@ -91,7 +94,11 @@
 	})
 	let limit = $derived((info?.connections?.length ?? 0) >= 20)
 	function control(id?: string) {
-		return info?.share_controls?.find((c) => c.connection_id === id)
+		return shareControls?.find((c) => c.connection_id === id)
+	}
+	function openSharing(entry: Connection, control: ShareControl, startWithGrants = false) {
+		reset()
+		sharing = { entry, control, startWithGrants }
 	}
 	function reset() {
 		error = ''
@@ -247,7 +254,7 @@
 		</header>
 		<div class="ar-ui-row ar-switcher">
 			<div class="ar-kind" data-ai-tab role="group" aria-label={zh ? '连接类别' : 'Connection type'}>
-				<button data-tab="chat" aria-pressed={!mcp && !voice} onclick={() => chooseTab('chat')}>
+				<button data-tab="chat" aria-pressed={!mcp && !voice && !managing} onclick={() => chooseTab('chat')}>
 					<BrainCircuit size={17} />{zh ? '语言模型' : 'Language'}
 				</button>
 				<button
@@ -260,6 +267,11 @@
 				<button data-mcp-tab aria-pressed={mcp} onclick={() => chooseTab('mcp')}>
 					<Plug size={17} />MCP
 				</button>
+				{#if shareControls}
+					<button data-sharing-tab aria-pressed={managing} onclick={() => chooseTab('sharing')}>
+						<Share2 size={17} />{zh ? '共享管理' : 'Sharing'}
+					</button>
+				{/if}
 			</div>
 		</div>
 		{#if mcp}{#key session}<McpSettings {session} {zh} {nav} />{/key}
@@ -269,7 +281,15 @@
 				</p>{/if}
 			{#if status}<p class="ar-saved" role="status"><Check size={16} /> {status}</p>{/if}
 			{#if busy && !snapshot}<p role="status">{zh ? '正在读取模型连接…' : 'Loading connections…'}</p>{/if}
-			{#if info}
+			{#if managing && shareControls}
+				<OutgoingShares
+					{lang}
+					entries={info?.connections ?? []}
+					controls={shareControls}
+					{busy}
+					onmanage={(entry, control) => openSharing(entry, control, true)}
+				/>
+			{:else if info}
 				<section class="ar-unit ar-defaults">
 					<div class="ar-ui-row">
 						<h2><SlidersHorizontal size={17} />{zh ? '默认连接' : 'Defaults'}</h2>
@@ -442,10 +462,7 @@
 									class="action"
 									data-share
 									disabled={busy || (revokeOnly(sharingInfo) && !sharingInfo.count)}
-									onclick={() => {
-										reset()
-										sharing = { entry: item, control: sharingInfo }
-									}}
+									onclick={() => openSharing(item, sharingInfo)}
 								>
 									<Share2 size={15} />{#if revokeOnly(sharingInfo)}
 										{sharingInfo.count

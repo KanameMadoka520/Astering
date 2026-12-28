@@ -141,6 +141,9 @@
 .ar-kind button[aria-pressed='true'] {
 	box-shadow: inset 0 -3px var(--accent);
 }
+.ar-kind:has([data-sharing-tab]) {
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+}
 .ar-defaults {
 	border-inline-start: 3px solid var(--ink);
 }

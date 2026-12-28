@@ -199,6 +199,48 @@ def same_origin():
     return dict(SERVICE_INTERFACE=address, SERVICE_PUBLICURL=f"http://{address}/")
 
 
+def outgoing_shares(web, out, engine, width):
+    language = "zh-CN" if width == 320 else "en"
+    with database("a") as db, TemporaryDirectory() as work:
+        root = Path(work)
+        pg, files = root / "seed", root / "files"
+        files.mkdir()
+        restore(db, pg, dump("reference", pg))
+        cli(db, files, "migrate", "up")
+        sql(db, f"UPDATE users SET language='{language}' WHERE username IN ('reader','editor','mapper')")
+        sql(db, "UPDATE users SET name='Fixture colleague' WHERE username IN ('reader','editor')")
+        owner = int(sql(db, "SELECT id FROM users WHERE username='mapper'"))
+        key = secrets.token_hex(32)
+        records = [
+            dict(id="text", name="Spectrum", model="lab-text", kind="chat", protocol="openai-chat",
+                 base_url=BASE, api_key=key),
+            dict(id="file", name="Ridge Voice", model="lab-file", kind="transcription",
+                 protocol="openai-transcription", base_url=BASE, api_key=key),
+        ]
+        with private_peer(root, DOMAIN, MOCK.read_text(), {"token": key.encode()}) as (addr, events, _):
+            rules = [
+                dict(user_id=owner, connection_id=c["id"], protocol=c["protocol"], base_url=BASE,
+                     address=addr, ca_pem=(root / "ca.crt").read_text(), allow_shared=True)
+                for c in records
+            ]
+            with candidate(db, files, WEB_ROOT=str(web), SUPERADMIN_IDS=str(owner),
+                           MODEL_PRIVATE_UPSTREAMS=json.dumps(rules), **same_origin()) as base:
+                call, person = clients(base + "/api", ("mapper",))
+                try:
+                    call(SETTINGS, {"connections": records, "assistant": "text", "transcription": "file"})
+                    sp.run(
+                        ["node", "tests/private-models-outgoing.mjs"], cwd=ROOT / "web",
+                        env=browser_env(Path(os.environ["ASTERING_LAB_DIR"]), engine),
+                        input=json.dumps(dict(base=base, password=os.environ["LAB_LOGIN"], output=str(out),
+                                              width=width, engine=engine, language=language)),
+                        text=True, check=True, timeout=120,
+                    )
+                    assert events() == ["ready"], "Settings unexpectedly contacted the provider"
+                    assert key not in str(call(SETTINGS)), "Settings revealed the provider credential"
+                finally:
+                    person.close()
+
+
 def model_editing(web, out, engine, width, suite):
     # Reuse the restricted provider transport and extend just the catalog shape.
     program = MOCK.read_text()
@@ -299,7 +341,8 @@ def main():
     parser.add_argument("out", type=Path)
     parser.add_argument("engine", choices=("chromium", "webkit", "firefox"))
     parser.add_argument("width", type=int, choices=(320, 390, 1366))
-    parser.add_argument("--suite", choices=("grants", "live-grant", "editing", "reproduce"), default="grants")
+    parser.add_argument("--suite", choices=("grants", "live-grant", "editing", "reproduce", "outgoing"),
+                        default="grants")
     args = parser.parse_args()
     os.umask(0o077)
     lab = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True)
@@ -311,7 +354,10 @@ def main():
     else:
         assert args.web.is_dir() and (args.web / "index.html").is_file()
         assert not any(entry.is_symlink() for entry in args.web.rglob("*"))
-        model_editing(args.web, args.out, args.engine, args.width, args.suite)
+        if args.suite == "outgoing":
+            outgoing_shares(args.web, args.out, args.engine, args.width)
+        else:
+            model_editing(args.web, args.out, args.engine, args.width, args.suite)
 
 
 if __name__ == "__main__":
