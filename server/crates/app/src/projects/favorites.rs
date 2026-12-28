@@ -1,4 +1,4 @@
-//! The read-only Favorites virtual project owns no rows or placements.
+//! The built-in, read-only Favorites views own no rows or placements.
 //! Authorize the real projects on every load, including after a revocation.
 use super::*;
 
@@ -18,6 +18,43 @@ pub(crate) fn view(id: ViewId) -> Result<Value> {
         .into_iter()
         .find(|row| row["id"] == id.0)
         .ok_or_else(Problem::no_view)
+}
+
+/// Some .81 databases have a manually seeded Kanban projection under -1.
+/// That project number is shared by *every* user. There is no view owner or
+/// project ACL to inherit. Serve an existing placement only to the human who
+/// created every column, in the same read snapshot as the tasks. Ambiguous
+/// rows (including empty or mixed-owner views) remain completely private.
+pub(crate) async fn stored_board_owner(
+    db: &mut PgConnection,
+    actor: &dyn Subject,
+    v: ViewId,
+) -> Result<i64> {
+    let uid = actor.human().ok_or_else(Problem::denied)?.id();
+    if v.0 <= 0 {
+        return Err(Problem::denied());
+    }
+    let owned: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+            SELECT 1 FROM project_views pv JOIN buckets b ON b.project_view_id = pv.id
+            WHERE pv.id = $1 AND pv.project_id = -1 AND pv.view_kind = 3
+                AND pv.bucket_configuration_mode = 1
+            GROUP BY pv.id HAVING bool_and(b.created_by_id IS NOT DISTINCT FROM $2)
+        )",
+    )
+    .bind(v)
+    .bind(uid)
+    .fetch_one(db)
+    .await?;
+    owned.then_some(uid).ok_or_else(Problem::denied)
+}
+
+pub(crate) fn restrict(q: &mut sqlx::QueryBuilder<'static, sqlx::Postgres>, uid: i64) {
+    q.push(
+        " AND EXISTS (SELECT FROM favorites f WHERE f.entity_id=t.id AND f.kind=1 AND f.user_id=",
+    )
+    .push_bind(uid)
+    .push(")");
 }
 
 pub(super) async fn project(

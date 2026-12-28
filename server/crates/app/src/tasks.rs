@@ -515,7 +515,7 @@ pub(crate) async fn listing(
             rule.apply(&mut q, v, &zone)?;
         }
         if let Some(uid) = favorite {
-            q.push(" AND EXISTS (SELECT FROM favorites f WHERE f.entity_id=t.id AND f.kind=1 AND f.user_id=").push_bind(uid).push(")");
+            crate::projects::favorites::restrict(&mut q, uid);
         }
         filter::add(
             &mut q,

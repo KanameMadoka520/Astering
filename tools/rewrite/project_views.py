@@ -12,6 +12,7 @@ import requests
 
 from browser_apps import app_copy, terminate
 from browser_env import browser_env
+from favorite_projection import check as check_favorite_board
 from restore import ROOT, verify_lab
 from traffic_http import sql
 
@@ -108,6 +109,8 @@ def main():
                        SYNTHETIC_LAB_LOGIN=os.environ['LAB_LOGIN'])
             if args.suite == 'projection':
                 env['APP_PROJECTION_FIXTURE'] = projection_fixture(origin, db, version)
+                if version == 'candidate':
+                    check_favorite_board(origin, db, json.loads(env['APP_PROJECTION_FIXTURE']))
             print('Starting', version, args.engine, args.suite, flush=True)
             result = subprocess.run(['node', 'tests/' + script.name], cwd=ROOT / 'web', env=env, timeout=220)
             codes.append(result.returncode)

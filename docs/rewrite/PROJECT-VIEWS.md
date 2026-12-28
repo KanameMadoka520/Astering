@@ -77,7 +77,11 @@
 
 `project-views-cached-projection3` 与 `project-views-cached-projection4` 的 .81 通过完整的 1440 桌面流程。候选相同场景的最终 `project-views-cached-projection5` 退出 0。两版从实际收藏列表改标题，刷新后保留。再从实际个人筛选看板编辑，收藏列表、源看板和个人看板的授权接口均读到新标题。直接从源看板移动到另一项目后，原看板客户端与服务端均移除原卡，收藏仍在。刷新收藏及重进原看板再次核对。截图为 `favorite-edit-1440.png`、`saved-board-edit-1440.png`、`favorite-after-move-1440.png`。
 
-旧断言还有一个使用数据库夹具设在 `-1` 下面的 Kanban。试验在两份隔离库创建相同视图、列和任务关系。.81 可以通过此夹具读回改名，3.0 对这个非标准收藏看板报 403，内建收藏列表的授权接口仍回读新标题。候选首轮脚本在未等候账户恢复时再次重载，触发旧会话失效，最后一轮改为等当前投影实际可见再重载。旧版数据夹具现存差异单独保留。跨页缓存、第二页无多余加载与移动后的规则范围另有候选专项。[旧版伪看板缓存用例](../../frontend/tests/e2e/project/task-cache-pseudo-boards.spec.ts) · [候选缓存与第二页](../../web/tests/ui-parity-projection.mjs)
+旧用例另用数据库夹具为收藏项目 `-1` 建立手动看板。早期候选仅允许三个内建视图，读该夹具返回 403。2026-12-29 的 gate169 与 pw168 联测通过。用 `tools/rewrite/lab run python3 -B tools/rewrite/project_views.py projection "$ASTERING_LAB_DIR/projection-review" "$ASTERING_LAB_DIR/pw168-web" --version both` 在两个临时库复验，输出目录每次使用新名称。记录 `proj169b` 中两版在编辑后都直接读取手动栏目里的任务并验证移动结果。候选还对照内建列表以及 [收藏看板权限用例](../../tools/rewrite/favorite_projection.py)。
+
+收藏仍只有列表、甘特图、表格三个内建入口。兼容读取已存手动栏目的前提是全部栏目均可归属当前登录用户。未归属、混合作者、他人视图、无栏目、规则看板和非用户身份均不开放。即使任务排过位置，仍须同时满足本人收藏和来源项目可读。测试覆盖另一用户收藏同一任务、取消收藏、撤销共享后残余映射、分页统计和拒绝写入。
+
+[旧版伪看板缓存用例](../../frontend/tests/e2e/project/task-cache-pseudo-boards.spec.ts) · [候选缓存与第二页](../../web/tests/ui-parity-projection.mjs)
 
 ## 复验方式
 

@@ -1,6 +1,7 @@
 //! Filter columns are virtual, indexed from zero. A task may belong to more
 //! than one column. They never participate in manual moves or WIP accounting.
 use super::*;
+use crate::projects::favorites;
 use sqlx::{Postgres, QueryBuilder};
 
 type Query = QueryBuilder<'static, Postgres>;
@@ -76,11 +77,19 @@ async fn select(
     subset: Slice,
 ) -> Result<(Value, Vec<Value>)> {
     let (mut tx, scope) = app.snapshot(actor).await?;
-    let saved = if p.0 < -1 {
-        Some(crate::filters::owned_rule(&mut tx, saved::owner(actor)?, p).await?)
-    } else {
-        scope.read_tasks(p)?;
-        None
+    let (saved, favorite) = match p.0 {
+        -1 => (
+            None,
+            Some(favorites::stored_board_owner(&mut tx, actor, v).await?),
+        ),
+        ..-1 => (
+            Some(crate::filters::owned_rule(&mut tx, saved::owner(actor)?, p).await?),
+            None,
+        ),
+        _ => {
+            scope.read_tasks(p)?;
+            (None, None)
+        }
     };
     let (mode,preset,config,title,default,done)=sqlx::query_as::<_,(i32,Option<Value>,Option<Value>,String,i64,i64)>(
         "SELECT coalesce(bucket_configuration_mode,0),filter,bucket_configuration,title,COALESCE(default_bucket_id,0),COALESCE(done_bucket_id,0) FROM project_views
@@ -169,12 +178,17 @@ async fn select(
         }
         _ => return Err(Problem::unsupported()),
     };
-    if let Some(rule) = saved {
+    if saved.is_some() || favorite.is_some() {
         query
             .push(" WHERE t.deleted_at IS NULL AND t.project_id=ANY(")
             .push_bind(scope.ids())
             .push(")");
-        rule.apply(&mut query, Some(v), &zone)?;
+        if let Some(rule) = saved {
+            rule.apply(&mut query, Some(v), &zone)?;
+        }
+        if let Some(uid) = favorite {
+            favorites::restrict(&mut query, uid);
+        }
     } else {
         query
             .push(" WHERE t.deleted_at IS NULL AND t.project_id=")

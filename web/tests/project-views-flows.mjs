@@ -1241,9 +1241,12 @@ async function savedProjection() {
 	const favoriteBoard = '/projects/-1/views/' + fakeBoard + '/buckets/tasks'
 	const bucketItem = async (path) => (await read(path)).items.flatMap((bucket) => bucket.tasks ?? []).find((item) => item.id === task)
 	const favoriteTitle = async () => {
-		if (legacy) return (await bucketItem(favoriteBoard))?.title
-		const favorites = await read('/projects/-1/views/-1/tasks')
-		return favorites.items.find((item) => item.id === task)?.title
+		const title = (await bucketItem(favoriteBoard))?.title
+		if (!legacy) {
+			const favorites = await read('/projects/-1/views/-1/tasks')
+			assert.equal(favorites.items.find((item) => item.id === task)?.title, title)
+		}
+		return title
 	}
 	const detail = p.getByRole('dialog', { name: 'Task details', exact: true })
 	const record = (title, board = false) => legacy
@@ -1271,7 +1274,7 @@ async function savedProjection() {
 		await expect.poll(async () => (await read('/tasks/' + task)).title).toBe(next)
 	}
 
-	if (!legacy) await send(favoriteBoard, { status: 403 })
+	assert.equal(await favoriteTitle(), oldTitle)
 	await openPage(p, base + favoritePath, record(oldTitle))
 	await rename(oldTitle, favoriteEdit)
 	assert.equal(await favoriteTitle(), favoriteEdit)
