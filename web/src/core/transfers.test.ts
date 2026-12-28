@@ -28,6 +28,33 @@ describe('network status', () => {
 		expect(resource('notifications')).toBeUndefined()
 		expect(label(image, true)).toBe('图片 #53')
 	})
+	it('reports actual SDK resources without persisting user-supplied route or query text', () => {
+		const routes = [
+			['projects/9/views/64/buckets/tasks?filter=private', '看板栏目与任务 #64'],
+			['projects/9/announcement', '项目公告 #9'],
+			['projects/9/users/search?s=private', '项目成员 #9'],
+			['tasks/calendar', '日历'],
+			['tasks/31/attachments', '任务附件 #31'],
+			['tasks/31/routine/history?from=private', '打卡记录 #31'],
+			['tasks/31/time-entries', '工时记录'],
+			['drive/files/3/usages', '文件引用 #3'],
+			['user/storage/files', '空间用量'],
+			['notes/live-connections', '语音连接'],
+			['notes/3/segments', '语音分段 #3'],
+			['compass/spaces/8/entries?kind=private', '星图内容 #8'],
+			['compass/spaces/8/images/private', '图片'],
+			['ai/settings', '模型连接'],
+			['ai/automations/private/runs/private', '执行记录'],
+			['ai/conversations/private/export?format=md', '会话导出'],
+		]
+		for (const [path, expected] of routes) {
+			const entry = resource(path)!
+			expect(label(entry, true)).toBe(expected)
+			expect(label(entry, false)).not.toContain('private')
+			expect(JSON.stringify(entry)).not.toContain('private')
+		}
+		expect(resource('ai/conversations/private/events')).toBeUndefined()
+	})
 	it('does not replace quick JSON responses or report fast requests', async () => {
 		const net = new Transfers(),
 			fn = vi.fn()

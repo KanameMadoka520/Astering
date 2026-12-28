@@ -6,6 +6,21 @@ const names = {
 	tasks: ['任务列表', 'Tasks'],
 	task: ['任务', 'Task'],
 	board: ['看板', 'Board'],
+	lanes: ['看板栏目与任务', 'Board columns and tasks'],
+	announcement: ['项目公告', 'Project announcement'],
+	members: ['项目成员', 'Project members'],
+	shares: ['分享链接', 'Shared links'],
+	time: ['工时记录', 'Time entries'],
+	routine: ['打卡记录', 'Check-ins'],
+	attachments: ['任务附件', 'Task attachments'],
+	usage: ['文件引用', 'File references'],
+	storage: ['空间用量', 'Storage usage'],
+	transcript: ['语音分段', 'Transcript segments'],
+	speech: ['语音连接', 'Speech connections'],
+	content: ['星图内容', 'Star map entries'],
+	export: ['会话导出', 'Conversation export'],
+	connections: ['模型连接', 'Model connections'],
+	runs: ['执行记录', 'Run history'],
 	comments: ['任务评论', 'Comments'],
 	labels: ['标签', 'Labels'],
 	teams: ['团队', 'Teams'],
@@ -37,30 +52,52 @@ export function resource(url: string): Label | undefined {
 	const item = id(first)
 	if (group === 'drive' && first === 'files') {
 		if (!id(part)) return { kind: 'drive' }
+		if (second === 'usages') return { kind: 'usage', id: id(part) }
 		return { kind: second === 'preview' ? 'image' : 'file', id: id(part) }
 	}
 	if (group === 'avatar' || group === 'avatars') return { kind: 'avatar' }
 	if (group === 'backgrounds') return { kind: 'cover' }
 	if (group === 'projects') {
 		if (part === 'background' || part === 'backgrounds') return { kind: 'cover', id: item }
-		if ((part === 'views' && action === 'tasks') || part === 'buckets') return { kind: 'board', id: item }
-		if (part === 'versions' || first === 'history') return { kind: 'history', id: item }
+		if (part === 'views' && action === 'buckets') return { kind: 'lanes', id: id(second) }
+		if ((part === 'views' && (action === 'tasks' || action === 'task-order')) || part === 'buckets')
+			return { kind: 'board', id: item }
+		if (part === 'announcement') return { kind: 'announcement', id: item }
+		if (part === 'users' || part === 'teams') return { kind: 'members', id: item }
+		if (part === 'shares') return { kind: 'shares', id: item }
+		if (part === 'time-entries') return { kind: 'time' }
+		if (part === 'versions' || first === 'history' || first === 'timeline')
+			return { kind: 'history', id: item }
 		if (part === 'tasks') return { kind: 'tasks', id: item }
 		return { kind: item ? 'project' : 'projects', id: item }
 	}
+	if (group === 'time-entries') return { kind: 'time' }
 	if (group === 'tasks') {
+		if (first === 'calendar') return { kind: 'calendar' }
+		if (part === 'time-entries') return { kind: 'time' }
+		if (part === 'routine') return { kind: 'routine', id: item }
+		if (part === 'attachments' && !second) return { kind: 'attachments', id: item }
 		if (part === 'attachments') return { kind: action === 'preview' ? 'image' : 'file', id: id(second) }
 		if (part === 'comments') return { kind: 'comments', id: item }
 		return { kind: item ? 'task' : 'tasks', id: item }
 	}
+	if (group === 'ai' && first === 'automations') return { kind: second === 'runs' ? 'runs' : 'automations' }
+	if (group === 'ai' && (first === 'connection-shares' || first === 'settings'))
+		return { kind: 'connections' }
+	if (group === 'ai' && first === 'speech') return { kind: 'speech' }
 	if (group === 'ai' && first === 'conversations') {
+		if (second === 'export') return { kind: 'export' }
 		if (second === 'attachments') return { kind: 'file' }
 		if (second) return
 		return { kind: part ? 'chat' : 'chats' }
 	}
+	if (group === 'notes' && part === 'segments') return { kind: 'transcript', id: item }
+	if (group === 'notes' && first === 'live-connections') return { kind: 'speech' }
+	if (group === 'user' && first === 'storage') return { kind: 'storage' }
 	if (group === 'notes') return { kind: item ? 'note' : 'notes', id: item }
 	if (group === 'compass') {
-		if (first === 'images' || part === 'images') return { kind: 'image' }
+		if (first === 'images' || part === 'images' || second === 'images') return { kind: 'image' }
+		if (first === 'spaces' && second === 'entries') return { kind: 'content', id: id(part) }
 		return { kind: first === 'entries' ? 'entry' : 'compass', id: id(part) }
 	}
 	if (group === 'teams' || group === 'labels' || group === 'calendar' || group === 'automations')
