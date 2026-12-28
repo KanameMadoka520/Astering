@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
-import { api, base, browser, chats, english, evidence, login, sameOrigin, users } from './arona-flow-lab.mjs'
+import { api, base, browser, chats, engine, english, evidence, login, sameOrigin, users } from './arona-flow-lab.mjs'
 
 const title = 'New fixture compass entry'
 const content = '<p>A verified observation from the isolated model.</p>'
@@ -11,8 +11,10 @@ const mode = process.env.ARONA_PRIVATE_MODE
 assert.ok(mode?.endsWith('/peer/mode'))
 
 async function checkLibrary(width) {
+	const mobile = width === 390
 	const context = await browser.newContext({
 		baseURL: base, locale: 'en', viewport: { width, height: 900 }, serviceWorkers: 'block',
+		isMobile: mobile, hasTouch: mobile,
 	})
 	const outsider = await browser.newContext({ baseURL: base })
 	const page = await context.newPage()
@@ -25,12 +27,20 @@ async function checkLibrary(width) {
 	try {
 		const headers = await login(context, users[0])
 		const otherHeaders = await login(outsider, users[1])
-		async function call(path, body) {
-			const response = await context.request.fetch(path, { headers, method: body ? 'POST' : 'GET', data: body })
+		async function call(path, body, asOwner = false) {
+			const client = asOwner ? outsider.request : context.request
+			const response = await client.fetch(path, {
+				headers: asOwner ? otherHeaders : headers, method: body ? 'POST' : 'GET', data: body,
+			})
 			assert.ok([200, 201].includes(response.status()), `${path} HTTP ${response.status()}`)
 			return response.json()
 		}
-		const space = await call(api + '/compass/spaces', { title: `Fixture observation library ${width}` })
+		const team = mobile ? await call(api + '/teams', { name: 'Isolated observing team' }, true) : undefined
+		const roster = team && `${api}/teams/${team.id}/members`
+		if (roster) await call(roster, { username: users[0].username }, true)
+		const space = await call(api + '/compass/spaces', {
+			title: `Fixture observation library ${width}`, ...(team && { team_id: team.id }),
+		}, !!team)
 		const path = `/compass/spaces/${space.id}`
 		const list = api + path + '/entries'
 		const original = await call(list, { title: 'Existing fixture compass entry', kind: 'note', content: '<p>Baseline.</p>' })
@@ -46,7 +56,7 @@ async function checkLibrary(width) {
 				tool_modules: { notes: 'off', compass: 'write', project_tasks: 'off' },
 			} }],
 		})
-		assert.ok([403, 404].includes((await outsider.request.get(api + path, { headers: otherHeaders })).status()))
+		if (!team) assert.ok([403, 404].includes((await outsider.request.get(api + path, { headers: otherHeaders })).status()))
 		await page.goto(base + path, { waitUntil: 'domcontentloaded' })
 		const existing = page.locator(`[data-entry="${original.id}"]`)
 		const form = page.locator('input[autocomplete=username]')
@@ -105,7 +115,7 @@ async function checkLibrary(width) {
 		const created = stored.items.find((row) => row.title === title)
 		assert.ok(created?.id)
 		const entry = `/compass/entries/${created.id}`
-		assert.ok([403, 404].includes((await outsider.request.get(api + entry, { headers: otherHeaders })).status()))
+		if (!team) assert.ok([403, 404].includes((await outsider.request.get(api + entry, { headers: otherHeaders })).status()))
 		await page.screenshot({ path: join(evidence, `compass-library-${width}.png`) })
 		await writeFile(mode, release)
 		await expect.poll(async () => (await turn()).status).toBe('completed')
@@ -117,8 +127,73 @@ async function checkLibrary(width) {
 		assert.equal(taskReads, 0)
 		assert.equal(navigations, 0)
 		assert.equal(stream, true)
+		console.log('PASS real Rust Compass review, stored entry, immediate library count and scoped reload', engine, width)
+
+		const originalLink = receipt.getByRole('link', { name: title })
+		const heading = page.getByRole('heading', { name: title, exact: true, level: 1 })
+		const body = page.getByText('A verified observation from the isolated model.', { exact: true })
+		const composer = dock.locator('.ar-composer textarea')
+		const draft = 'Keep this chat draft while checking the Compass entry.'
+		const showChat = async () => {
+			if (!(await dock.isVisible())) await open.click()
+		}
+		const hideChat = async () => {
+			if (await dock.isVisible()) await dock.getByRole('button', { name: 'Minimize', exact: true }).click()
+		}
+		await composer.fill(draft)
+		const authorized = page.waitForResponse((response) => response.url() === base + api + entry
+			&& response.request().method() === 'GET')
+		await originalLink.click()
+		await expect(page).toHaveURL(base + entry)
+		assert.equal((await authorized).status(), 200)
+		await hideChat()
+		await expect(heading).toBeVisible()
+		await expect(body).toBeVisible()
+		await page.screenshot({ path: join(evidence, `compass-receipt-${width}.png`) })
+		await page.goBack()
+		await expect(page).toHaveURL(base + path)
+		await showChat()
+		await expect(originalLink).toBeVisible()
+		await expect(composer).toHaveValue(draft)
+		assert.equal(navigations, 0)
+		console.log('PASS actual Compass receipt opens the stored article; Back keeps the conversation draft', engine, width)
+
+		if (roster) {
+			await dock.getByRole('button', { name: 'Open full page' }).click()
+			await expect(page).toHaveURL(new RegExp(`/ai\\?chat=${conversation.id}(?:&|$)`))
+			const fullReceipt = page.locator('[data-receipt="compass"]').getByRole('link', { name: title })
+			await expect(fullReceipt).toBeVisible()
+			const removed = await outsider.request.delete(`${roster}/${users[0].username}`, { headers: otherHeaders })
+			assert.ok([200, 204].includes(removed.status()), `revoke membership HTTP ${removed.status()}`)
+			assert.ok([403, 404].includes((await context.request.get(api + entry, { headers })).status()))
+			let freshDenial
+			const releaseDenied = Promise.withResolvers()
+			await page.route(base + api + entry, async (route) => {
+				const response = await route.fetch()
+				freshDenial = response.status()
+				await releaseDenied.promise
+				await route.fulfill({ response })
+			})
+			try {
+				await fullReceipt.click()
+				await expect(page).toHaveURL(base + entry)
+				await expect.poll(() => [403, 404].includes(freshDenial), { timeout: 5000 }).toBe(true)
+				await expect(heading).toHaveCount(0)
+				await expect(body).toHaveCount(0)
+			} finally {
+				releaseDenied.resolve()
+			}
+			await expect(page.getByRole('heading', { name: 'This page is unavailable to this account.' })).toBeVisible()
+			await expect(heading).toHaveCount(0)
+			await expect(body).toHaveCount(0)
+			await page.screenshot({ path: join(evidence, `compass-receipt-revoked-${width}.png`) })
+			await page.goBack()
+			await expect(fullReceipt).toBeVisible()
+			await expect(page.locator('.ar-composer textarea')).toHaveValue(draft)
+			assert.equal(navigations, 0)
+			console.log('PASS former team member rechecks the exact stored receipt after revocation and cannot see stale article content', engine, width)
+		}
 		assert.deepEqual(problems, [])
-		console.log('PASS real Rust Compass review, stored entry, immediate library count and scoped reload', width)
 	} catch (error) {
 		await page.screenshot({ path: join(evidence, `compass-failure-${width}.png`) })
 		throw error

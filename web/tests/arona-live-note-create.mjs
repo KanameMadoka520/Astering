@@ -220,12 +220,81 @@ try {
 	await page.reload()
 	await expect(label(1)).toBeVisible()
 	await expect(card.getByText(title, { exact: true })).toBeVisible()
-	assert.deepEqual(issues, [])
 	console.log(
 		'PASS real rejection then first private note before final reply; one library read and no unrelated task reads',
 		engine,
 		width,
 	)
+
+	// Following a receipt uses the normal Notes route and keeps the originating
+	// conversation and its still-unsent draft in the same login and browser tab.
+	navigations = 0
+	const item = notes + '/' + saved.id
+	const notePage = base + '/notes/' + saved.id
+	const originalLink = receipt.getByRole('link', { name: title })
+	const composer = dock.locator('.ar-composer textarea')
+	const draft = 'Keep this chat draft while checking the note.'
+	const article = page.getByRole('textbox', { name: 'Article', exact: true })
+	const showChat = async () => {
+		if (!(await dock.isVisible())) await open.click()
+	}
+	const hideChat = async () => {
+		if (await dock.isVisible()) await dock.getByRole('button', { name: 'Minimize', exact: true }).click()
+	}
+	await showChat()
+	await dock.getByRole('button', { name: 'Conversation history', exact: true }).click()
+	await dock.locator(`.ar-entry a[href*="${chat.id}"]`).click()
+	await expect(originalLink).toBeVisible()
+	await composer.fill(draft)
+	const authorized = page.waitForResponse((response) => response.url() === base + item
+		&& response.request().method() === 'GET')
+	await originalLink.click()
+	await expect(page).toHaveURL(notePage)
+	assert.equal((await authorized).status(), 200)
+	await hideChat()
+	await expect(article).toHaveValue(content)
+	await page.screenshot({ path: join(evidence, 'first-note-from-receipt.png') })
+	await page.goBack()
+	await expect(page).toHaveURL(base + '/notes')
+	await showChat()
+	await expect(originalLink).toBeVisible()
+	await expect(composer).toHaveValue(draft)
+	assert.equal(navigations, 0)
+
+	// An independent authenticated request removes the note. With the actual
+	// 404 response held, re-entering the same receipt must not show old content.
+	const removed = await context.request.delete(item + `?expected_revision=${saved.revision}`, { headers })
+	assert.ok([200, 204].includes(removed.status()), `independent deletion HTTP ${removed.status()}`)
+	assert.equal((await context.request.get(item, { headers })).status(), 404)
+	let missingStatus
+	const releaseMissing = Promise.withResolvers()
+	await page.route(base + item, async (route) => {
+		const response = await route.fetch()
+		missingStatus = response.status()
+		await releaseMissing.promise
+		await route.fulfill({ response })
+	})
+	try {
+		await originalLink.click()
+		await expect(page).toHaveURL(notePage)
+		await expect.poll(() => missingStatus).toBe(404)
+		await hideChat()
+		await expect(page.getByText('Loading note…', { exact: true })).toBeVisible()
+		await expect(article).toHaveCount(0)
+	} finally {
+		releaseMissing.resolve()
+	}
+	await expect(page.getByRole('alert').filter({ hasText: 'This note does not exist or is unavailable.' })).toBeVisible()
+	await expect(article).toHaveCount(0)
+	await expect(page.getByRole('textbox', { name: 'Draft article' })).toHaveCount(0)
+	await page.screenshot({ path: join(evidence, 'first-note-receipt-removed.png') })
+	await page.goBack()
+	await showChat()
+	await expect(originalLink).toBeVisible()
+	await expect(composer).toHaveValue(draft)
+	assert.equal(navigations, 0)
+	assert.deepEqual(issues, [])
+	console.log('PASS note receipt opens the saved article; Back keeps the draft; an independent deletion never replays old article content', engine, width)
 } catch (error) {
 	await page.screenshot({ path: join(evidence, 'new-note-failure.png') }).catch(() => {})
 	throw error
