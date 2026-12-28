@@ -23,12 +23,16 @@
 		total = $state(0),
 		phase = $state(''),
 		error = $state(''),
+		cancelled = $state(false),
 		missing = $state(0)
 	let request: AbortController | undefined
 	onDestroy(() => request?.abort())
 	function cancel() {
 		if (!busy) close()
-		else request?.abort()
+		else {
+			cancelled = true
+			request?.abort()
+		}
 	}
 	async function exportAll() {
 		if (busy) return
@@ -36,6 +40,7 @@
 		done = 0
 		total = 0
 		error = ''
+		cancelled = false
 		missing = 0
 		request = new AbortController()
 		const signal = AbortSignal.any([request.signal, session.signal])
@@ -161,7 +166,9 @@
 				? '仅下载 Markdown，图片位置保留网盘引用。'
 				: 'Download only Markdown, retaining Drive image references.'}
 	</p>
-	{#if busy}<p role="status">{phase} · {done} / {total}</p>{/if}
+	{#if busy}<p role="status">{phase} · {done} / {total}</p>{:else if cancelled}<p role="status">
+			{zh ? '已取消导出，未保存任何文件。' : 'Export cancelled. Nothing was saved.'}
+		</p>{/if}
 	{#if error}<p class="issue">{error}</p>{/if}
 	{#if missing}<p>
 			{zh ? '导出中缺失的图片已在原位置标明，数量' : 'Missing images marked in place'} · {missing}

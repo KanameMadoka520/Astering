@@ -529,6 +529,128 @@ export async function settingsJourney(owner, { legacy, expect, button, shot, vis
 	)
 }
 
+export async function teamSettingsJourney(owner, { legacy, expect, button, shot, visit, actor }) {
+	const { page, context } = owner
+	const guest = await actor('reader')
+	const observer = await actor('visitor')
+	const deniedTeam = await guest.call('/teams', { name: 'Alpine Reading' }, 'POST', [200, 201])
+	const demotedTeam = await guest.call('/teams', { name: 'Field Research' }, 'POST', [200, 201])
+	const backupTeam = await guest.call('/teams', { name: 'Survey Partners' }, 'POST', [200, 201])
+	for (const team of [deniedTeam, demotedTeam, backupTeam]) {
+		await guest.request(`/teams/${team.id}/members`, { username: 'mapper' }, 'POST', [200, 201])
+	}
+	const admin = (team) => `/teams/${team.id}/members/mapper/admin`
+	for (const team of [demotedTeam, backupTeam])
+		assert.equal((await guest.call(admin(team), {}, 'POST')).admin, true)
+	await page.setViewportSize({ width: 320, height: 844 })
+	await visit(page, '/compass/new')
+	const name = page.getByRole('textbox', { name: legacy ? 'Name' : 'Space name', exact: true })
+	const motto = page.getByRole('textbox', { name: 'Motto', exact: true })
+	await name.fill('A shared survey')
+	await motto.fill('Keep the proposed field notes.')
+	await page.getByRole(legacy ? 'radio' : 'checkbox', { name: 'Share with a team', exact: true }).check()
+	const group = page.getByRole('group', { name: 'Choose a team', exact: true })
+	const combo = page.getByRole('combobox', { name: 'Choose a team you manage', exact: true })
+	const teamRadio = (team) => group.getByRole('radio', { name: new RegExp(`^${team.name}(?: |$)`) })
+	const teamOption = (team) => combo.locator(`option[value="${team.id}"]`)
+	const choose = (team) => (legacy ? teamRadio(team).check() : combo.selectOption(String(team.id)))
+	const create = button(page, 'Create space')
+	const writes = []
+	let teamReads = 0
+	page.on('response', (response) => {
+		const url = new URL(response.url())
+		if (url.pathname === '/api/v2/compass/spaces' && response.request().method() === 'POST')
+			writes.push(response.status())
+	})
+	page.on('request', (request) => {
+		if (new URL(request.url()).pathname === '/api/v2/teams' && request.method() === 'GET') teamReads++
+	})
+	await expect(legacy ? teamRadio(demotedTeam) : teamOption(demotedTeam)).toBeAttached()
+	const visibleMembership = (await (legacy ? teamRadio(deniedTeam) : teamOption(deniedTeam)).count()) === 1
+	if (visibleMembership) {
+		if (legacy) await expect(teamRadio(deniedTeam)).toHaveAttribute('aria-disabled', 'true')
+		else await expect(teamOption(deniedTeam)).toHaveJSProperty('disabled', true)
+	}
+	const search = page.getByRole('searchbox', { name: 'Find a team' })
+	const canSearch = (await search.count()) === 1
+	if (canSearch) {
+		const beforeSearch = teamReads
+		await search.fill('definitely absent')
+		await search.press('Enter')
+		await expect(page.getByText('No team matches “definitely absent”.')).toBeVisible()
+		assert.deepEqual(writes, [])
+		await search.fill('Field')
+		await expect(legacy ? teamRadio(backupTeam) : teamOption(backupTeam)).toHaveCount(0)
+		await search.clear()
+		console.log('team search additional list requests', teamReads - beforeSearch)
+		if (!legacy) assert.equal(teamReads, beforeSearch, 'team search uses the loaded membership list')
+	}
+	console.log('team picker filters by name, explains member-only team', canSearch, visibleMembership)
+	if (visibleMembership) {
+		if (legacy) await expect(teamRadio(demotedTeam)).toHaveAccessibleName('Field Research 2 members')
+		else await expect(teamOption(demotedTeam)).toContainText('2 members')
+	}
+	await choose(demotedTeam)
+	await expect(page.getByText('Shared with Field Research', { exact: true })).toBeVisible()
+	await (legacy ? group : combo).evaluate((element) => element.scrollIntoView({ block: 'center' }))
+	await shot(page, '320-team-selection')
+	assert.equal((await guest.call(admin(demotedTeam), {}, 'POST')).admin, false)
+	const creation = (status) =>
+		page.waitForResponse(
+			(response) =>
+				response.request().method() === 'POST' &&
+				response.url().endsWith('/api/v2/compass/spaces') &&
+				response.status() === status,
+		)
+	const rejected = creation(403)
+	await create.click()
+	await rejected
+	await expect(page.getByRole('alert').filter({ hasText: /Only admins|can no longer create/ })).toBeVisible()
+	await expect(name).toHaveValue('A shared survey')
+	await expect(motto).toHaveValue('Keep the proposed field notes.')
+	assert.deepEqual(writes, [403])
+	const afterDenial = await owner.call('/compass/spaces')
+	assert.ok(!(afterDenial.items ?? []).some((space) => space.title === 'A shared survey'))
+	await shot(page, '320-team-create-denied')
+	await choose(backupTeam)
+	const accepted = creation(201)
+	await create.click()
+	const space = await (await accepted).json()
+	const path = `/compass/spaces/${space.id}`
+	assert.equal(space.team_id, backupTeam.id)
+	await expect.poll(() => new URL(page.url()).pathname).toBe(path)
+	assert.equal((await guest.call(path)).title, 'A shared survey')
+	await observer.request(path, undefined, 'GET', [403, 404])
+	await page.setViewportSize({ width: 1440, height: 900 })
+	await visit(page, path + '/settings')
+	await expect(name).toHaveValue('A shared survey')
+	await expect(page.getByText(/Current members of Survey Partners can read and write/)).toBeVisible()
+	await expect(page.getByRole(legacy ? 'radio' : 'checkbox', { name: 'Share with a team' })).toHaveCount(0)
+	await shot(page, '1440-team-sharing-fixed')
+	assert.deepEqual(writes, [403, 201])
+	assert.equal((await guest.call(admin(backupTeam), {}, 'POST')).admin, false)
+	await page.setViewportSize({ width: 320, height: 844 })
+	await visit(page, path + '/settings')
+	await expect(page.getByText('Shared with Survey Partners', { exact: true })).toBeVisible()
+	await expect(page.getByText('Keep the proposed field notes.', { exact: true })).toBeVisible()
+	await expect(name).toHaveCount(0)
+	await expect(button(page, legacy ? 'Save' : 'Save space')).toHaveCount(0)
+	const memberView = await owner.call(path)
+	assert.equal(memberView.max_permission, 1)
+	await owner.request(path, { ...memberView, title: 'Forbidden change' }, 'PUT', 403)
+	assert.equal((await guest.call(path)).title, 'A shared survey')
+	await shot(page, '320-team-settings-read-only')
+	assert.deepEqual(owner.errors, [])
+	await observer.context.close()
+	await guest.context.close()
+	await context.close()
+	assert.ok(
+		canSearch && visibleMembership,
+		'support search and explain why a member-only team cannot be picked',
+	)
+	console.log('demoted admin keeps the form and can create for another team; current membership gates access')
+}
+
 export async function identityJourney(owner, { expect, button, entry, shot, visit, password, actor }) {
 	const peer = await actor('reader')
 	const team = await owner.call('/teams', { name: 'Joint station observers' }, 'POST', [200, 201])

@@ -79,6 +79,7 @@
 	let selected = $state.raw<{ item: Entry; action: 'trash' | 'purge' }>()
 	let node = $state<HTMLElement>(),
 		title = $state<HTMLHeadingElement>(),
+		actionsTrigger = $state<HTMLButtonElement>(),
 		article = $state<Article>(),
 		progress = $state(0),
 		section = $state(''),
@@ -127,6 +128,11 @@
 			block: 'start',
 			behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
 		})
+	}
+	async function closeExport() {
+		exporting = false
+		await tick()
+		if (!life.signal.aborted && !session.signal.aborted) actionsTrigger?.focus({ preventScroll: true })
 	}
 	function back() {
 		const url = previous(session, row.space_id)?.url
@@ -253,7 +259,10 @@
 			</button>{/if}
 		<button
 			class="icon-key"
+			bind:this={actionsTrigger}
 			aria-label={zh ? '条目操作' : 'Entry actions'}
+			aria-haspopup="dialog"
+			aria-expanded={menu || exporting}
 			disabled={busy || printing}
 			onclick={() => (menu = true)}
 		>
@@ -490,7 +499,7 @@
 	{/if}
 	{#if exporting}
 		{#await openView('compass/Export', () => import('./Export.svelte')) then modal}
-			<modal.default {session} {lang} space={space!} item={row} close={() => (exporting = false)} />
+			<modal.default {session} {lang} space={space!} item={row} close={closeExport} />
 		{/await}
 	{/if}
 {/if}

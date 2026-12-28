@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chromium, firefox, webkit, expect as baseExpect } from '@playwright/test'
+import { markdownJourney } from './compass-flow-exports.mjs'
 import {
 	draftJourney,
 	identityJourney,
@@ -10,6 +11,7 @@ import {
 	readerJourney,
 	recoveryJourney,
 	settingsJourney,
+	teamSettingsJourney,
 } from './compass-flow-reading.mjs'
 
 const {
@@ -667,6 +669,197 @@ async function permissions(owner) {
 	)
 }
 
+async function switchSpaces(owner) {
+	const first = await actor('visitor', 320, 740)
+	await visit(first.page, '/compass')
+	const start = button(first.page, legacy ? 'Create my private Compass' : 'Start a private space')
+	await expect(start).toBeVisible()
+	assert.deepEqual((await first.call('/compass/spaces')).items, [])
+	await shot(first.page, '320-compass-welcome')
+	const create = first.page.waitForResponse(
+		(response) => response.request().method() === 'POST' && response.url().endsWith('/api/v2/compass/spaces'),
+	)
+	await start.click()
+	const created = await create
+	assert.equal(created.status(), 201)
+	const initial = await created.json()
+	const firstPath = `/compass/spaces/${initial.id}`
+	await expect(first.page).toHaveURL(origin + firstPath)
+	assert.equal(initial.team_id ?? 0, 0)
+	assert.equal(initial.theme, 'aurora')
+	assert.equal((await first.call('/compass/spaces')).items.length, 1)
+	await owner.request(firstPath, undefined, 'GET', [403, 404])
+	const firstPrinciple = legacy
+		? first.page.getByRole('link', { name: 'Write a principle', exact: true })
+		: first.page.locator('.starting button').filter({ hasText: 'Principle' })
+	await firstPrinciple.click()
+	await expect(first.page).toHaveURL(origin + firstPath + '/write?kind=principle')
+	await visit(first.page, '/compass')
+	await expect(first.page).toHaveURL(origin + firstPath)
+	assert.equal((await first.call('/compass/spaces')).items.length, 1)
+	await first.context.close()
+
+	const member = await actor('reader', 320, 740)
+	const { page, context } = member
+	const introduction = Array.from(
+		{ length: 24 },
+		(_, i) => `<p>Paragraph ${i + 1} of the tide preface.</p>`,
+	).join('')
+	const personal = await member.call(
+		'/compass/spaces',
+		{ title: 'Private soundings', theme: 'aurora', introduction },
+		'POST',
+		201,
+	)
+	const team = await owner.call('/teams', { name: 'Weather stations' }, 'POST', [200, 201])
+	const membership = `/teams/${team.id}/members`
+	await owner.request(membership, { username: 'reader' }, 'POST', [200, 201])
+	const shared = await owner.call(
+		'/compass/spaces',
+		{ title: 'Shared sea marks', theme: 'solar', team_id: team.id },
+		'POST',
+		201,
+	)
+	const sharedPhoto = Buffer.from(
+		await page.evaluate(() => {
+			const canvas = document.createElement('canvas')
+			canvas.width = 64
+			canvas.height = 40
+			const ink = canvas.getContext('2d')
+			ink.fillStyle = '#c76a3d'
+			ink.fillRect(0, 0, canvas.width, canvas.height)
+			return canvas.toDataURL('image/png').split(',')[1]
+		}),
+		'base64',
+	)
+	const privateFile = await member.upload()
+	const sharedFile = await owner.upload(sharedPhoto, 'rust-reference.png')
+	const personalPath = `/compass/spaces/${personal.id}`
+	const sharedPath = `/compass/spaces/${shared.id}`
+	const personalImage = `${personalPath}/images/${privateFile}`
+	const sharedImage = `${sharedPath}/images/${sharedFile}`
+	await member.call(personalPath, { ...personal, background_file_id: privateFile }, 'PUT')
+	await owner.call(sharedPath, { ...shared, background_file_id: sharedFile }, 'PUT')
+	await entry(owner, shared, { title: 'Team depth chart', content: articleContent(sharedFile) })
+	await entry(member, personal, { title: 'Private depth chart', content: articleContent(privateFile) })
+	await owner.request(personalImage, undefined, 'GET', [403, 404])
+	await member.request(`${personalPath}/images/${sharedFile}`, undefined, 'GET', [403, 404])
+	const authorized = await member.request(sharedImage)
+	assert.deepEqual(await authorized.body(), sharedPhoto)
+	const tag = authorized.headers().etag
+
+	const poster = page.locator(legacy ? '.compass-sky-header .compass-backdrop__image' : '.poster img').first()
+	const title = (name) => page.getByRole('heading', { name, exact: true, level: 1 })
+	const choose = async (target) => {
+		if (legacy) await button(page, 'Switch space').click()
+		else await page.locator('.cs-browse').click()
+		const picker = legacy
+			? page.locator('.compass-switcher__menu')
+			: page.getByRole('dialog', { name: 'My spaces' })
+		await expect(picker.locator('[aria-current="page"]')).toHaveCount(1)
+		await picker.getByRole(legacy ? 'link' : 'button', { name: new RegExp('^' + target.title) }).click()
+	}
+	const checkPoster = async (space, expected) => {
+		await expect(title(space.title)).toBeVisible()
+		await decoded(poster)
+		const image = await poster.evaluate(async (img) => {
+			const response = await fetch(img.src)
+			return {
+				type: response.headers.get('content-type'),
+				bytes: [...new Uint8Array(await response.arrayBuffer())],
+			}
+		})
+		assert.equal(image.type, 'image/png')
+		assert.deepEqual(Buffer.from(image.bytes), expected)
+		return poster.getAttribute('src')
+	}
+
+	await visit(page, '/compass')
+	await expect(page).toHaveURL(origin + personalPath)
+	const privateBlob = await checkPoster(personal, seedImage)
+	await shot(page, '320-personal-space-cover')
+	const preface = legacy ? page.getByRole('region', { name: 'Preface' }) : page.locator('details.preface')
+	const reveal = legacy ? button(preface, 'Read the whole preface') : preface.locator('summary')
+	const folded = (await preface.boundingBox()).height
+	await reveal.click()
+	await expect(preface.getByText('Paragraph 24 of the tide preface.', { exact: true })).toBeVisible()
+	await expect.poll(async () => (await preface.boundingBox()).height).toBeGreaterThan(folded * 1.5)
+	await shot(page, '320-long-preface-expanded')
+	await (legacy ? button(preface, 'Collapse') : reveal).click()
+	await expect.poll(async () => (await preface.boundingBox()).height).toBeLessThan(folded * 1.2)
+	const firstDocument = await page.evaluate(() => performance.timeOrigin)
+	const delayed = Promise.withResolvers()
+	void delayed.promise.catch(() => {})
+	const release = Promise.withResolvers()
+	const replied = Promise.withResolvers()
+	const mediaURL = origin + '/api/v2' + sharedImage
+	await page.route(
+		mediaURL,
+		async (route) => {
+			try {
+				const response = await route.fetch()
+				delayed.resolve(response.status())
+				await release.promise
+				await route.fulfill({ response }).catch(() => {})
+			} catch (error) {
+				delayed.reject(error)
+			} finally {
+				replied.resolve()
+			}
+		},
+		{ times: 1 },
+	)
+	try {
+		await choose(shared)
+		await expect(title(shared.title)).toBeVisible()
+		await expect
+			.poll(async () => ((await poster.count()) ? poster.getAttribute('src') : null))
+			.not.toBe(privateBlob)
+		assert.equal(await Promise.race([delayed.promise, page.waitForTimeout(10000).then(() => 0)]), 200)
+		await choose(personal)
+		await checkPoster(personal, seedImage)
+	} finally {
+		release.resolve()
+	}
+	await replied.promise
+	await checkPoster(personal, seedImage)
+	assert.equal(await page.evaluate(() => performance.timeOrigin), firstDocument)
+	await choose(shared)
+	const sharedBlob = await checkPoster(shared, sharedPhoto)
+	await shot(page, '320-shared-space-cover')
+	await choose(personal)
+	await checkPoster(personal, seedImage)
+	const expired = await page.evaluate(async (url) => {
+		try {
+			await fetch(url)
+			return false
+		} catch {
+			return true
+		}
+	}, sharedBlob)
+	assert.ok(expired, 'the previous space no longer exposes its object URL')
+	await choose(shared)
+	await checkPoster(shared, sharedPhoto)
+	await visit(page, '/compass')
+	await expect(page).toHaveURL(origin + sharedPath)
+	await checkPoster(shared, sharedPhoto)
+	await owner.request(membership + '/reader', undefined, 'DELETE', [200, 204])
+	await member.request(sharedImage, undefined, 'GET', [403, 404], tag ? { 'If-None-Match': tag } : {})
+	await member.request(sharedPath, undefined, 'GET', [403, 404])
+	await visit(page, '/compass')
+	await expect(page).toHaveURL(origin + personalPath)
+	await checkPoster(personal, seedImage)
+	await expect(title(shared.title)).toHaveCount(0)
+	await shot(page, '320-personal-cover-after-revocation')
+	assert.deepEqual(member.errors, [])
+	await context.close()
+	await owner.context.close()
+	console.log(
+		version,
+		'one private first space, preface disclosure, current space cover, and revoked membership tested',
+	)
+}
+
 async function media(owner) {
 	const { page, context } = owner
 	const { path, space, blob } = await illustration(owner)
@@ -816,12 +1009,15 @@ async function media(owner) {
 
 try {
 	const owner = await actor('mapper')
-	const journey = { legacy, expect, button, entry, shot, visit, decoded, actor, password }
+	const journey = { legacy, expect, button, entry, shot, visit, decoded, actor, password, output }
 	const check = {
 		contrast,
 		editing,
 		'first-draft': firstDraft,
 		'writer-limits': writerLimits,
+		'space-switch': switchSpaces,
+		'markdown-export': (person) => markdownJourney(person, journey),
+		'team-settings': (person) => teamSettingsJourney(person, journey),
 		media,
 		permissions,
 		library: (person) => libraryJourney(person, journey),

@@ -17,7 +17,7 @@
 		type Space,
 		type Entry,
 	} from './model'
-	import { teams, saveBook } from './api'
+	import { teamName, teams, saveBook } from './api'
 	import { attachPhoto } from './media'
 	import {
 		COMPASS_THEMES,
@@ -31,7 +31,9 @@
 	let { lang, session, nav, space }: Context & { space?: Space; item?: Entry } = $props()
 	let zh = $derived(lang === 'zh-CN')
 	const initial = untrack(() => space)
-	const focusHint = $props.id()
+	const stamp = $props.id()
+	const focusHint = `${stamp}-focus`
+	const teamHint = `${stamp}-team`
 	const starting = untrack(() => ({
 		...spaceForm(initial),
 		title: initial?.title ?? (zh ? '星图' : 'Compass'),
@@ -68,6 +70,25 @@
 						: '',
 	)
 	const groups = createQuery(() => ({ ...teams(session), enabled: !initial && team }))
+	const existingTeam = createQuery(() => teamName(session, space?.team_id ?? 0))
+	let teamSearch = $state('')
+	let deniedTeam = $state(0)
+	let filter = $derived(teamSearch.trim().toLocaleLowerCase())
+	let matchingTeams = $derived(
+		groups.data?.filter((group) => group.name.toLocaleLowerCase().includes(filter)),
+	)
+	let offeredTeams = $derived(
+		groups.data?.filter(
+			(group) => group.id === fields.team_id || group.name.toLocaleLowerCase().includes(filter),
+		),
+	)
+	let namedTeam = $derived(
+		initial
+			? existingTeam.isError
+				? undefined
+				: existingTeam.data
+			: groups.data?.find((group) => group.id === fields.team_id)?.name,
+	)
 	const life = new AbortController()
 	let bypass = false
 	let base = $state(initial?.revision)
@@ -171,11 +192,14 @@
 						? '已失去设置权限。未保存的修改仍在此页。'
 						: 'You can no longer change these settings. Unsaved changes are kept here.'
 				} else if (shared) {
+					deniedTeam = fields.team_id
 					fields.team_id = 0
 					error = zh
 						? '你已无法为该团队创建空间。请另选团队。'
 						: 'You can no longer create a space for that team. Choose another team.'
-					void groups.refetch()
+					void groups.refetch().then((result) => {
+						if (result.isSuccess && !life.signal.aborted) deniedTeam = 0
+					})
 				}
 			}
 			if (initial && (denied(e) || (e as { status: number })?.status === 409))
@@ -245,30 +269,61 @@
 						</label>
 						{#if team}
 							<label class="cs-label">
+								{zh ? '查找团队' : 'Find a team'}
+								<input
+									type="search"
+									placeholder={zh ? '团队名称' : 'Team name'}
+									bind:value={teamSearch}
+									onkeydown={(event) => {
+										if (event.key === 'Enter' && !event.isComposing) event.preventDefault()
+									}}
+								/>
+							</label>
+							<label class="cs-label">
 								{zh ? '选择你管理的团队' : 'Choose a team you manage'}
 								<select
 									bind:value={fields.team_id}
 									bind:this={teamInput}
 									disabled={groups.isPending}
+									aria-describedby={teamHint}
 									aria-invalid={attempted && invalid === 'team' ? 'true' : undefined}
 								>
 									<option value={0}>{zh ? '请选择' : 'Select'}</option>
-									{#each groups.data ?? [] as group}<option value={group[0]}>{group[1]}</option>{/each}
+									{#each offeredTeams ?? [] as group (group.id)}
+										<option value={group.id} disabled={!group.admin || group.id === deniedTeam}>
+											{group.name} · {group.admin && group.id !== deniedTeam
+												? zh
+													? `${group.memberCount} 名成员`
+													: `${group.memberCount} ${group.memberCount === 1 ? 'member' : 'members'}`
+												: zh
+													? '仅管理员可选'
+													: 'Admin required'}
+										</option>
+									{/each}
 								</select>
 							</label>
 							{#if groups.isError}<button class="action frame" onclick={() => groups.refetch()}>
 									{zh ? '读取失败，重试' : 'Retry'}
 								</button>
-							{:else if groups.data && !groups.data.length}<p class="issue">
+							{:else if groups.data && !groups.data.some((group) => group.admin && group.id !== deniedTeam)}<p
+									class="issue"
+								>
 									{zh ? '尚无可管理的团队。' : 'You do not manage any teams yet.'}
+								</p>{:else if filter && matchingTeams?.length === 0}<p role="status" class="calm">
+									{zh
+										? `没有与“${teamSearch.trim()}”匹配的团队。`
+										: `No team matches “${teamSearch.trim()}”.`}
 								</p>{/if}
+							<p id={teamHint} class="calm">
+								{zh ? '仅可选择你担任管理员的团队。' : 'You can only select teams you administer.'}
+							</p>
 						{/if}
 					{/if}
 					<p class="calm">
 						{shared
 							? zh
-								? '当前团队成员可阅读、编辑并添加条目。团队管理员可设置空间并永久删除回收站条目。'
-								: 'Current team members can read and write entries. Team admins can manage settings and permanently delete trashed entries.'
+								? `${namedTeam ? `「${namedTeam}」的` : '当前团队'}成员可阅读、编辑并添加条目。团队管理员可设置空间并永久删除回收站条目。`
+								: `Current members of ${namedTeam ?? 'the team'} can read and write entries. Team admins can manage settings and permanently delete trashed entries.`
 							: zh
 								? '私人空间仅本人可见。'
 								: 'Only you can open this private space.'}
@@ -278,6 +333,11 @@
 					</p>
 				</fieldset>
 				<div class="preview">
+					{#if shared}<p class="calm">
+							{zh
+								? `共享给${namedTeam ? `「${namedTeam}」` : '团队'}`
+								: `Shared with ${namedTeam ?? 'a team'}`}
+						</p>{/if}
 					<Poster
 						{lang}
 						{session}
@@ -447,9 +507,31 @@
 									: 'Create space'}
 					</button>{/if}
 			</div>
-		{:else}<p class="issue">
+		{:else if space}
+			<p class="issue">
 				{zh ? '只有空间管理员可以设置空间。' : 'Only space managers can change the settings.'}
-			</p>{/if}
+			</p>
+			<dl class="cs-paper summary">
+				<div>
+					<dt>{zh ? '空间名称' : 'Space name'}</dt>
+					<dd dir="auto">{space.title}</dd>
+				</div>
+				<div>
+					<dt>{zh ? '座右铭' : 'Motto'}</dt>
+					<dd dir="auto">{space.motto || (zh ? '尚无座右铭。' : 'No motto yet.')}</dd>
+				</div>
+				<div>
+					<dt>{zh ? '视觉主题' : 'Theme'}</dt>
+					<dd>{themes[space.theme][zh ? 0 : 1]}</dd>
+				</div>
+				<div>
+					<dt>{zh ? '共享方式' : 'Sharing'}</dt>
+					<dd dir="auto">
+						{zh ? `共享给${namedTeam ? `「${namedTeam}」` : '团队'}` : `Shared with ${namedTeam ?? 'a team'}`}
+					</dd>
+				</div>
+			</dl>
+		{/if}
 	</div>
 </div>
 {#if allow && picker}<Deferred
@@ -484,6 +566,19 @@
 	</Deferred>{/if}
 
 <style>
+	.summary {
+		display: grid;
+		gap: 0.75rem;
+		margin: 0;
+	}
+	.summary dt {
+		font-weight: 650;
+	}
+	.summary dd {
+		margin: 0.15rem 0 0;
+		overflow-wrap: anywhere;
+		white-space: pre-wrap;
+	}
 	.editor-page {
 		display: grid;
 		grid-template-columns: 1fr;

@@ -85,6 +85,12 @@
 	let modal = $state(false),
 		draft = $state<Book>({ ...empty })
 	let exporting = $state(false)
+	let exportTrigger = $state<HTMLButtonElement>()
+	async function closeExport() {
+		exporting = false
+		await tick()
+		if (!blocked && !session.signal.aborted) exportTrigger?.focus({ preventScroll: true })
+	}
 	let resume = $state.raw(untrack(() => takeLens(session, sid, uri)))
 	let atlas = $state(untrack(() => !!resume))
 	let guide = $derived(prepareCompassHtml(space.introduction, 'preface', { images: false }))
@@ -346,7 +352,10 @@
 					</button>
 					<button
 						class="icon-key"
+						bind:this={exportTrigger}
 						aria-label={zh ? '导出空间' : 'Export space'}
+						aria-haspopup="dialog"
+						aria-expanded={exporting}
 						onclick={() => (exporting = true)}
 					>
 						<Download size={17} />
@@ -568,7 +577,7 @@
 {/if}
 {#if exporting}
 	{#await openView('compass/Export', () => import('./Export.svelte')) then modal}
-		<modal.default {session} {lang} {space} close={() => (exporting = false)} />
+		<modal.default {session} {lang} {space} close={closeExport} />
 	{/await}
 {/if}
 

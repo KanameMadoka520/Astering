@@ -45,6 +45,14 @@ Firefox 和 WebKit 的候选对照同样在 390、1366 像素通过正文、背�
 
 E022、W045 和 W047 的 `compass-flow-writer-limits-before` 在 390 对照中记录原候选禁用空标题的保存操作且缺少字段提示。.81 通过。`compass-flow-writer-limits-after` 双版均通过空标题提示、160 字计数、203 字标题超额、Ctrl+S 回到标题，以及 601 字副标题保存时回焦。修正前零次创建，修正后 1 次 201 实际回读两字段。`390-writer-invalid-baseline.png` 与 `390-writer-title-over-limit.png` 保留前后画面。`compass-flow-writer-editing-after` 在同一候选构建复验已有草稿、409、连写时正文焦点和选区、历史恢复及离线重试。构建和类型检查均为 0，Svelte 无警告。
 
+W041、W043、E021、E023 和 E025 的 `compass-flow-space-switch-c` 在 320 像素双版通过。首次访问根路径，由用户确认创建唯一的私人空间，随后可从空库直接起笔。已有空间时优先打开个人空间，24 段的序言可展开收起。空间在同一页面内切换，两张封面通过对象 URL 读取后均与各自 PNG 原件一致。测试暂缓了团队封面的真实 HTTP 200 回包，切回个人空间并放行后依旧只看到个人封面。离开空间后旧对象 URL 无法读取。撤销成员资格后直接访问空间和图片被拒绝，包含携带旧 ETag 的请求。重新打开根路径回到个人空间。对照 `$L/compass-flow-space-switch-c/{legacy,candidate}/320-{compass-welcome,long-preface-expanded,personal-space-cover,shared-space-cover,personal-cover-after-revocation}.png`。
+
+W043、W046、E023 和 E024 的 `compass-flow-markdown-before-b` 核对双版实际下载。单篇 Markdown 文件名去除冒号并保留 YAML、创建与更新时间、修订、题记及完整正文。全库包含归档，排除回收站。延迟读取两条中的首条后取消，浏览器未下载文件。pw170 单篇及全库导出都丢失了键盘焦点，取消也没有反馈。`compass-flow-markdown-export-after` 在 1440 及 320 像素确认这些交互修正，双版退出码均为 0。取证保留了两个实际 `.md` 文件以及 `1440-reader-markdown-saved.png` 和 `320-space-markdown-cancelled.png`。重试全库导出只新增一份文件。.81 复跑时遇到网络变更，发生在只读导航并在重试后继续。
+
+W042、W044 和 E025 的 `compass-flow-team-settings-before-b` 候选已能在真实 403 后保留表单并改选团队，缺少团队搜索和仅成员身份的说明。`compass-flow-team-settings-after-b` 和 `compass-flow-team-settings-final` 双版均通过实际团队搜索、提交时撤销管理员身份、保留名称和座右铭、改选团队后创建、未加入账号读取被拒绝。候选搜索期间零额外列表请求。创建表单中预览显示当前团队，已创建的团队绑定固定。创建者降为成员后仍可读名称、座右铭、主题和共享信息，直接提交变更返回 403。取证见 `$L/compass-flow-team-settings-final/{legacy,candidate}/{320-team-selection,1440-team-sharing-fixed,320-team-create-denied,320-team-settings-read-only}.png`。
+
+本轮候选构建为 `compass-flow-exports-team-web`，Vite 清单 SHA-256 为 `1a558f4757df8e2a4d664e3aa2617ebaaf8c51b277e43f345ce3b5b8a65aec52`。构建及全量类型检查退出码为 0，Svelte 为 0 错误、0 警告。Vite 报告有超过默认体积阈值的产物块。同一构建的 `compass-flow-settings-final` 和 `compass-flow-media-final` 双版复验私人设置、真实降权、背景焦点保存及清除、两张 WebP 的 ZIP 引用和原附件字节，退出码均为 0。
+
 ## 复跑
 
 在已准备好的隔离实验室执行，构建名和取证目录使用新名字。复跑脚本为[隔离启动器](../../tools/rewrite/compass_flow.py)和[Playwright 流程](../../web/tests/compass-flow.mjs)。候选旧版的专项脚本仍可复验图册和星图仪。
@@ -56,7 +64,7 @@ source "$L/pw-env"
 cd web
 flock "$L/heavy.lock" nice -n15 pnpm build --outDir "$L/board/bundles/compass-flow-local"
 cd ..
-for suite in contrast media editing first-draft writer-limits permissions library reader drafts recovery settings; do
+for suite in contrast media editing first-draft writer-limits permissions library reader drafts recovery settings space-switch markdown-export team-settings; do
   flock "$L/heavy.lock" nice -n15 tools/rewrite/lab run \
     python3 -Bu tools/rewrite/compass_flow.py compass-flow-local "compass-flow-local-$suite" chromium "$suite"
 done
@@ -66,14 +74,14 @@ flock "$L/heavy.lock" nice -n15 tools/rewrite/lab run \
 
 浏览器使用合成内容和固定回环服务。测试覆盖列出的操作，旧版规格表中的全部组合仍以原测试为准。触摸输入、离线和减少动态通过浏览器环境验证。物理手机、Android WebView、屏幕阅读器及打印机没有参加本轮实测。
 
-| 旧版矩阵 | 可复验证据                                                                                                                                               | 本轮边界                                                 |
-| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| E017     | `compass-flow-media-fix-c` 验证网盘背景选择、焦点、保存、重开与清除                                                                                      | 旧根路径样式组合未逐项复演                               |
-| E018     | `compass-flow-editing-final-d` 验证草稿、409 后继续写作、Ctrl+S、历史恢复和离线保存。`compass-flow-first-draft-a` 补双版首次草稿跨页返回和跨空间隔离     | 离线场景为浏览器网络中断                                 |
-| E019     | `compass-flow-media-fix-c` 验证一次格式选择、两张 WebP 及 ZIP 条目字节                                                                                   | 合成图未覆盖所有输入格式                                 |
-| E020     | `compass-flow-media-fix-c` 与 `compass-flow-contrast-fix-c` 验证授权图像读写、正文和保留原件                                                             | 采样为 PNG 和 WebP                                       |
-| E021     | `compass-flow-contrast-fix-c` 对照两个宽度的章页、暗色、背景和打印，另有候选 Firefox 与 WebKit 证据                                                      | A4 经浏览器打印预览，物理打印机未测                      |
-| E022     | `compass-flow-editing-final-d` 验证新建、编辑和保存后连写；候选增测折叠详情、中文标签和去重                                                              | 旧版编辑器全部输入法组合未测                             |
-| E023     | `compass-flow-library-fix-d2` 增测组合筛选、重连、页码、中文搜索和完整置顶列表；另有 `compass-flow-recovery-fix-b`                                       | 复杂数据分布、跨设备回读与一部分旧版各路径断言未逐项复演 |
-| E024     | `compass-flow-reader-fix-d2` 增测长文双图、目录、元数据深链、空阅读页及阅读偏好；另有 `compass-flow-recovery-fix-b`                                      | 旧版所有导出焦点和版本组合未逐项复演                     |
-| E025     | `compass-flow-settings-fix-d2` 增测私人创建、无效表单与降权保留表单；既有权限与背景证据见 `compass-flow-permissions-fix-c` 和 `compass-flow-media-fix-c` | 未逐项覆盖不同语言和表单长度的全部组合                   |
+| 旧版矩阵 | 可复验证据                                                                                                                                                                                | 本轮边界                                                 |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| E017     | `compass-flow-media-fix-c` 验证网盘背景选择、焦点、保存、重开与清除                                                                                                                       | 旧根路径样式组合未逐项复演                               |
+| E018     | `compass-flow-editing-final-d` 验证草稿、409 后继续写作、Ctrl+S、历史恢复和离线保存。`compass-flow-first-draft-a` 补双版首次草稿跨页返回和跨空间隔离                                      | 离线场景为浏览器网络中断                                 |
+| E019     | `compass-flow-media-fix-c` 验证一次格式选择、两张 WebP 及 ZIP 条目字节                                                                                                                    | 合成图未覆盖所有输入格式                                 |
+| E020     | `compass-flow-media-fix-c` 与 `compass-flow-contrast-fix-c` 验证授权图像读写、正文和保留原件                                                                                              | 采样为 PNG 和 WebP                                       |
+| E021     | `compass-flow-contrast-fix-c` 对照两个宽度的章页、暗色、背景和打印。`compass-flow-space-switch-c` 增测根路径私人空间、团队与个人封面和撤权。另有候选 Firefox 与 WebKit 证据               | A4 经浏览器打印预览，物理打印机未测                      |
+| E022     | `compass-flow-editing-final-d` 验证新建、编辑和保存后连写；候选增测折叠详情、中文标签和去重                                                                                               | 旧版编辑器全部输入法组合未测                             |
+| E023     | `compass-flow-library-fix-d2` 增测组合筛选、重连、页码、中文搜索和完整置顶列表。`compass-flow-space-switch-c` 展开和折叠序言，`compass-flow-markdown-export-after` 验证书库实际下载及取消 | 复杂数据分布、跨设备回读与一部分旧版各路径断言未逐项复演 |
+| E024     | `compass-flow-reader-fix-d2` 增测长文双图、目录、元数据深链、空阅读页及阅读偏好。`compass-flow-markdown-export-after` 核对单篇文件和导出回焦，另有 `compass-flow-recovery-fix-b`          | 旧版的历史版本对比、恢复冲突组合仍有未逐项复演部分       |
+| E025     | `compass-flow-settings-final` 增测私人创建、无效表单与降权保留表单。`compass-flow-team-settings-final` 证实团队创建、撤权和成员只读摘要。另有 `compass-flow-media-final`                  | 未逐项覆盖不同语言和表单长度的全部组合                   |

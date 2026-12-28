@@ -96,7 +96,8 @@ if __name__ == "__main__":
     parser.add_argument("evidence")
     parser.add_argument("engine", choices=("chromium", "firefox", "webkit"))
     parser.add_argument("suite", choices=("contrast", "editing", "first-draft", "media", "permissions", "library",
-                                          "reader", "drafts", "recovery", "settings", "identity", "writer-limits"))
+                                          "reader", "drafts", "recovery", "settings", "identity", "writer-limits",
+                                          "space-switch", "markdown-export", "team-settings"))
     parser.add_argument("--version", choices=("both", "legacy", "candidate"), default="both")
     args = parser.parse_args()
     if args.suite == "identity" and args.version != "candidate":

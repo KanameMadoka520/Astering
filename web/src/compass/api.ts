@@ -45,7 +45,7 @@ export function teams(session: Session) {
 		...short,
 		queryKey: ['compass', 'teams'],
 		queryFn: async ({ signal }: Signal) => {
-			const choices = new Map<number, string>()
+			const choices = new Map<number, { id: number; name: string; admin: boolean; memberCount: number }>()
 			for (let page = 1; ; page++) {
 				const { data } = await sdk.teamsList({
 					client: session.client,
@@ -53,12 +53,34 @@ export function teams(session: Session) {
 					signal,
 				})
 				guard(session, signal)
-				for (const team of data.items ?? [])
-					if (id(team.id) && team.members?.some((m) => m.id === session.user.id && m.admin))
-						choices.set(team.id, team.name || '#' + team.id)
+				for (const team of data.items ?? []) {
+					const membership = team.members?.find((member) => member.id === session.user.id)
+					if (id(team.id) && membership)
+						choices.set(team.id, {
+							id: team.id,
+							name: team.name || '#' + team.id,
+							admin: !!membership.admin,
+							memberCount: team.members?.length ?? 0,
+						})
+				}
 				if (page >= (data.total_pages ?? 1) || !data.items?.length) break
 			}
-			return [...choices]
+			return [...choices.values()].sort(
+				(a, b) => Number(b.admin) - Number(a.admin) || a.name.localeCompare(b.name),
+			)
+		},
+	}
+}
+
+export function teamName(session: Session, team: number) {
+	return {
+		queryKey: ['compass', 'teams', team],
+		enabled: id(team),
+		gcTime: 0,
+		queryFn: async ({ signal }: Signal) => {
+			const { data } = await sdk.teamsRead({ client: session.client, path: { id: team }, signal })
+			guard(session, signal)
+			return data.id === team ? (data.name ?? '') : ''
 		},
 	}
 }
