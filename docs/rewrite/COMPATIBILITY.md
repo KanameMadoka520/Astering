@@ -288,3 +288,20 @@ python3 -B tools/rewrite/witness_report.py witness108
 [witness124 实测范围与命令](PROVIDER-NATIVE.md) 已接续前述 357 项结果。158 组综合测试通过，在 97 组中逐项核对 4,154 条必须成立的请求、响应与角色条件。标准程序中 362 项有成功请求，另 7 项在单独链接常规 Rust 应用库、本机替代固定域名的第三方服务时有成功请求。两个进程各自的结果、哈希和缺口分列。原始标准程序结果不会因为独立进程的成功而增加。
 
 [PARITY.csv](PARITY.csv) 的“已验证”限于各行标明的 HTTP 兼容、权限及副作用，不表示旧版全部页面、后台进程、客户端或供应商已经验收。比如 SDK 请求格式全部通过之后，真实助手多步测试仍找到排序工具将定位字段当成请求正文的问题，另见 [工具复测](CONVERSATIONS.md)。
+
+## 2026-12-28 · gate127 复验
+
+`witness126` 的 158 组运行都通过，独立核对发现 SDK-135 缺少必测状态。已补充[旧笔记版本的确定性删除冲突](NOTE-CHECKS.md)，没有放宽判定或移除竞争测试。
+
+`witness127` 以独立落盘的同一组可执行文件重跑全部 158 组，零失败。普通 Rust 可执行文件 SHA-256 为 `6dcb4dbb82e826667e542cedf04a2b06447927ce318115152a0e069d354f9925`。仅供联测、使用同一应用库的宿主程序为 `54edfc95704f3d4e2c79c5cba7896d6ee2b13cdfa7613bf1d4faa81dc41745f1`。运行目录各项状态文件和测试时的 CSV 副本保留。工作区同时有前端开发，源码归属以单独程序摘要和各组脚本摘要为准。
+
+```sh
+python3 -B tools/rewrite/verify_records.py witness127 --extended --identity --records --access \
+  --profiles --lifecycle --retirement --files --notifications --handshake --filters --compass \
+  --public --group content --group workspace --group assistant --group work-items \
+  --group imports --group modules --group models --group planka --group providers
+python3 -B tools/rewrite/witness_report.py witness127 --reviewed
+```
+
+- 独立检查通过 97 组、4,154 条必测结果和 369 项方法。注意区分 362 项常规服务成功与 7 项[单独链接应用库和模拟对端](PROVIDER-NATIVE.md)成功。额外的 12 项助手业务场景和 16 项上游协议验证也通过，记录为 `domain127a` 与 `fixtures127a`。
+- 离线报告 `reviewed.html` SHA-256 为 `0ff4b3051ae8bfc3eb647021bf63f9d08dc861efa463a223f6d1e9eea969c00a`。浏览器离线使用 1366、390、320 像素宽度复验目录、查找、过滤与计数，退出 0。HTTP 清单不涵盖所有浏览器交互、实体设备、付费平台或生产环境。
