@@ -1,3 +1,5 @@
+import { advancedCalendar } from './calendar-flow-advanced.mjs'
+import { calendarMonth, calendarWeek } from './calendar-flow-dates.mjs'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { writeFile } from 'node:fs/promises'
@@ -558,7 +560,34 @@ async function upcoming() {
 }
 
 try {
-	if (suite === 'workspace') {
+	if (suite === 'advanced') {
+		results.advanced = await advancedCalendar({
+			actor,
+			go,
+			shot,
+			newProject,
+			grant,
+			calendarRoute,
+			taskRoute,
+			expect,
+			legacy,
+			step: (name) => {
+				stage = name
+			},
+		})
+	} else if (suite === 'mixed-week' || suite === 'month-keys') {
+		const check = suite === 'mixed-week' ? calendarWeek : calendarMonth
+		results[suite] = await check({
+			actor,
+			go,
+			shot,
+			newProject,
+			make,
+			expect,
+			legacy,
+			step: (name) => (stage = name),
+		})
+	} else if (suite === 'workspace') {
 		stage = 'workspace mobile theme and navigation'
 		results.workspace = await workspace({ actor, go, shot, newProject, make, expect, legacy })
 	} else if (suite === 'workspace-empty') {

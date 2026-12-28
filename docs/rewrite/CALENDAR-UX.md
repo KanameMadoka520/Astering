@@ -100,8 +100,20 @@ Chromium, WebKit and Firefox each passed 60 browser states using isolated synthe
 | W051、E105 | 390 英文，两版从日历修改既有全天安排。上海账户把首末日改为 11 月 4–6 日，两版保存右开端点 11 月 7 日。洛杉矶的只读账户在相同民用日期看到安排，且没有编辑入口。拥有者改用洛杉矶时区后转为 09:15–10:45，独立读回为 17:15–18:45 UTC。另一个安排清除时段后保留原截止日期，仍显示在时间线上。两版各三次 PATCH，只读账户零写。 | `calendar-flow-civil-d/{legacy,candidate}/390-calendar-{edit-civil,readonly-civil,converted-timed,retained-deadline}.png` 和 `calendar-civil-d.log` |
 | W051、E105 | 390 英文，在浏览器断网后切到未加载日期，改前候选显示连接错误且要求人工重试。改后与 `.81` 一样显示等待网络，离线不发请求，恢复后只读一次当天真实安排，不沿用前一天任务或提前提示空日历。联网后模拟两次范围 503，两版见到手动重试提示，重试读取真实安排，全程零通用任务列表查询和零浏览器写请求。 | `calendar-flow-connection-e/candidate/failure.png`、`calendar-flow-connection-f/{legacy,candidate}/390-calendar-{waiting-for-connection,after-reconnect,range-read-error,range-retried}.png` 和 `calendar-connection-f.log` |
 | W052、E117 | 390 英文，两版从独立服务读取按日期排序的 51 条有截止任务。第一页各 50 条，较早任务在前，未定日期任务未占用分页。只读共享任务的界面禁止完成，实测写入返回 403。当前账户完成末页唯一可写任务后，两版各提交一次 PATCH 并回到真实的第一页，保留原起止范围。 | `calendar-flow-upcoming-page-d/{legacy,candidate}/390-upcoming-last-page-{before,after}.png` 和 `calendar-upcoming-page-d.log` |
+| W051、E105 | 390 中文，从日历发起新建后设置上海 09:00–10:00 活动、12:00 独立截止、优先级 3、08:45 精确提醒、每日重复和两段带特殊字符的地点备注。填写零写入，两版各一次创建，刷新与洛杉矶只读账号通过真实接口读回相同 UTC 时间和备注。浏览器按文字显示尖括号与 `&`。旧版只读会话从任务详情进入，3.0 可从日历深链进入。 | `calendar-flow-advanced-real-a/candidate/`、`calendar-flow-advanced-real-b/legacy/`，截图 `390-calendar-{reminder-repeat-before-save,created-notes,reminder-readonly-different-zone}.png` |
 
 日历编辑仍要求用户解决缺失或重复时刻。近期日期查询可按日历日期跨过缺失小时。以上步骤覆盖这组日期、权限和交互，其他原版用例见本页与 [CALENDAR-CHECKS](CALENDAR-CHECKS.md)。本轮没有使用实体设备，也没有重跑原日历的全部浏览器组合。
+
+| 原用例 | 现有可复核证据与覆盖边界 |
+| --- | --- |
+| E105 第 177、1027 行，短安排、重叠组和缩放成本 | `calendar-flow-density-readable` 双版检查 320 中文短安排两端时刻、页内无溢出及两组重叠。[CALENDAR-CHECKS](CALENDAR-CHECKS.md) 另有候选多字号、颜色、宽度、缩放档和三引擎，以及 4,242 项合成数据的连读成本。旧用例固定 500 条的全部组合未逐项重跑。 |
+| E105 第 277、463、1184 行，视图与筛选、任务入口、空白时段、向上拖选 | `calendar-flow-schedule-verified` 双版实测桌面反向拖选、手机点按和真实写入。`CALENDAR-CHECKS.md` 候选另验同窗口切换、键盘和触摸选取。项目权限包括实际撤销后保留已输入内容。 |
+| E105 第 516、596、764 行，时区变更、全天转换和高级表单 | `calendar-flow-civil-d` 双版核对民用日期、时段转换及清除后保留截止。高级表单由本轮 `calendar-advanced-real-a` 候选与 `calendar-advanced-real-b` 旧版补验。未在这些未来日期触发实际通知配送。 |
+| E105 第 879、926 行，纽约 25 小时时间列和 Lord Howe 的 23.5 小时日 | `calendar-flow-schedule-verified` 保留半小时夏令时日键盘选择末段的双版证据。`calendar-flow-dates-a` 显示旧版正确分列标注，改前候选普通日借用共用刻度，无法让每列独立显示当地时间。`calendar-flow-mixed-week-d` 的候选与 `calendar-flow-dates-c` 的旧版都查到前两日 25/24 个时段。切换日依次显示 01:00 GMT−4、01:00 GMT−5，次日显示 01:00、02:00。两次独立旧版补跑都停在页面启动的连接失败提示，旧版对照采用 C 轮通过记录。 |
+| E105 第 974、995 行，日期请求离线与失败 | `calendar-flow-connection-f` 双版看到等待或错误、恢复真实数据，无通用任务列表查询。 |
+| E105 第 1127 行，保留月视图选中日、翻月和焦点 | `calendar-flow-dates-c` 的旧版完整通过，候选改前在新月数据载入时丢失焦点。`calendar-flow-month-focus-f` 的候选复验通过。同月选择不读新范围，重载仍保留选中日。390 中文按 PageDown 跳到下一月，读取实际范围、显示该日安排并将焦点放到选中的日期。故意延迟再下一个月的读取，等待时移到工具栏，数据回来时焦点留在工具栏。 |
+| E105 第 1258 行，工具栏首屏 | 本页和 `CALENDAR-CHECKS.md` 记录候选多个宽度、横屏、长标题及首屏可见高度。未重新测量旧版所有工具栏尺寸。 |
+| W052、E117，近期任务 | `calendar-flow-upcoming-verified` 与 `calendar-flow-upcoming-page-d` 双版证实边界、排序、未定日期、超过一页和末页完成后回到有效页。旧 `overview.spec.ts` 从工作台验证新建任务和空状态提示，已有工作台直接验证见 [DASHBOARD-CHECKS](DASHBOARD-CHECKS.md)。 |
 
 ```bash
 export ASTERING_TEST_PROFILE=gate138
@@ -111,4 +123,8 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/calendar_flow.py calendar-flow-v
 tools/rewrite/lab run python3 -Bu tools/rewrite/calendar_flow.py compass-settings-review-i calendar-flow-civil-repro civil
 tools/rewrite/lab run python3 -Bu tools/rewrite/calendar_flow.py compass-settings-review-i calendar-flow-upcoming-page-repro upcoming-page
 tools/rewrite/lab run python3 -Bu tools/rewrite/calendar_flow.py calendar-connection-f calendar-flow-connection-repro connection
+export ASTERING_TEST_PROFILE=gate193
+tools/rewrite/lab run python3 -Bu tools/rewrite/calendar_flow.py compass-old-assertions-h calendar-flow-advanced-real-repro advanced
+tools/rewrite/lab run python3 -Bu tools/rewrite/calendar_flow.py calendar-flow-month-focus-f calendar-flow-mixed-week-repro mixed-week
+tools/rewrite/lab run python3 -Bu tools/rewrite/calendar_flow.py calendar-flow-month-focus-f calendar-flow-month-keys-repro month-keys
 ```

@@ -63,6 +63,7 @@
 	let ticks = $derived(days.map((day) => hourTicks(day, zone, lang)))
 	let lunar = $derived(display.lunar)
 	let singleShift = $derived(days.length === 1 && length !== 1440)
+	let localScales = $derived(days.length > 1 && days.some((day) => duration(day) !== 1440))
 	let positionKey = $derived([zone, days[0]?.date, days.length].join('/'))
 	let step = $derived(px * 60 < 1.15 * rem ? 120 : 60)
 	// The parent reads zoom from the current URL. Selecting a sibling date
@@ -351,18 +352,20 @@
 		</div>
 		<div class="tracks" style:height={length * px + 'px'}>
 			<div class="hours" aria-hidden="true">
-				{#each Array.from({ length: Math.ceil(length / step) }, (_, i) => i * step) as minute}
-					<span
-						class="digits"
-						hidden={!!currentTime && Math.abs((minute - currentTime.minute) * px) < rem * 1.35}
-						style:top={minute * px + 'px'}
-					>
-						{#if singleShift}
-							{const hour = $derived(ticks[0][minute / 60])}
-							{hour.time}{#if px * 60 >= 2 * rem}<small>{hour.offset}</small>{/if}
-						{:else}{String(Math.floor(minute / 60)).padStart(2, '0')}:00{/if}
-					</span>
-				{/each}
+				{#if !localScales}
+					{#each Array.from({ length: Math.ceil(length / step) }, (_, i) => i * step) as minute}
+						<span
+							class="digits"
+							hidden={!!currentTime && Math.abs((minute - currentTime.minute) * px) < rem * 1.35}
+							style:top={minute * px + 'px'}
+						>
+							{#if singleShift}
+								{const hour = $derived(ticks[0][minute / 60])}
+								{hour.time}{#if px * 60 >= 2 * rem}<small>{hour.offset}</small>{/if}
+							{:else}{String(Math.floor(minute / 60)).padStart(2, '0')}:00{/if}
+						</span>
+					{/each}
+				{/if}
 				{#if currentTime}
 					<time
 						class="clock digits"
@@ -401,7 +404,7 @@
 								if (!e.detail) request(day, minute, minute + 30)
 							}}
 						>
-							{#if shift && !singleShift && minute % step === 0}<small>{spoken}</small>{/if}
+							{#if localScales && minute % step === 0}<small>{spoken}</small>{/if}
 						</button>
 					{/each}
 					{#each layout.events as event (event.id)}

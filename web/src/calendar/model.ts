@@ -31,7 +31,7 @@ export interface Display {
 	lunar: boolean
 	compact: boolean
 	segments: Map<string, CalendarSegment[]>
-	choose: (date: string) => void
+	choose: (date: string, keyboardSource?: HTMLButtonElement) => void
 	inspect: (id: number) => void
 	create: (slot: Slot) => void
 }

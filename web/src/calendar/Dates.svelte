@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { tick } from 'svelte'
 	import { calendarDateLabel, addCalendarMonths, calendarTimeLabel, calendarRange } from './calendar'
 	import { calendarLunarLabel } from './calendarDisplay'
 	import { fullDay, monthKey, theme, type Display } from './model'
@@ -29,7 +28,7 @@
 		if (!landscape || fold || !grid) return
 		grid.querySelector('[data-day="' + display.selected + '"]')?.scrollIntoView({ block: 'nearest' })
 	})
-	async function keydown(e: KeyboardEvent, date: string) {
+	function keydown(e: KeyboardEvent, date: string) {
 		const next =
 			monthKey(date, e.key, week) ??
 			(e.key === 'PageUp'
@@ -39,9 +38,7 @@
 					: null)
 		if (!next) return
 		e.preventDefault()
-		display.choose(next)
-		await tick()
-		grid?.querySelector<HTMLButtonElement>('[data-day="' + next + '"]')?.focus()
+		if (e.currentTarget instanceof HTMLButtonElement) display.choose(next, e.currentTarget)
 	}
 </script>
 

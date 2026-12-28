@@ -68,12 +68,26 @@
 	let draft = $state.raw<Slot>()
 	let scheduleTrigger: HTMLElement | undefined
 	let content = $state<HTMLElement>()
+	let keyboardDate = $state.raw<{ date: string; href: string; source: HTMLButtonElement }>()
 	let known = $derived(projects.filter((p) => p.id && p.id > 0 && !p.is_archived))
 	let unknown = $derived(opts.project && !known.some((p) => p.id === opts.project))
 	const request = createQuery(() => ({ ...windowQuery(session, opts, zone), enabled: !unknown }))
 	// The query observer can update as the selected heading changes. Keep
 	// events and slots stable for as long as it returns the same window.
 	let result = $derived(request.data)
+	$effect(() => {
+		const target = keyboardDate
+		if (!target) return
+		if (target.href !== nav.url.href || request.isError || unknown || opts.selected !== target.date) {
+			keyboardDate = undefined
+			return
+		}
+		if (!result || !content) return
+		const focused = document.activeElement
+		if (focused === target.source || focused === document.body)
+			content.querySelector<HTMLButtonElement>('[data-day="' + target.date + '"]')?.focus()
+		keyboardDate = undefined
+	})
 	let important = $derived(opts.important)
 	let items = $derived(result?.items ?? [])
 	let records = $derived(important ? items.filter((t) => (t.priority ?? 0) >= 3) : items)
@@ -158,12 +172,13 @@
 	function shift(direction: -1 | 1) {
 		jump(adjacentDate(opts, direction))
 	}
-	async function choose(date: string) {
+	async function choose(date: string, keyboardSource?: HTMLButtonElement) {
 		const next = clampCalendarDate(date)
 		if (!next) return
 		if (opts.range.dates.includes(next) && (!month || next.slice(0, 7) === opts.date.slice(0, 7)))
 			patch({ selected: next })
 		else jump(next)
+		if (keyboardSource) keyboardDate = { date: next, href: nav.url.href, source: keyboardSource }
 		if (opts.view === 'agenda') {
 			await tick()
 			content
