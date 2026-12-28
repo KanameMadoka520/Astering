@@ -385,17 +385,21 @@
 	let opener: HTMLElement | undefined
 	function closePopup() {
 		const last = opener
+		const wasGuide = popup === 'guide'
 		opener = undefined
 		popup = undefined
-		if (!last) return
 		void tick().then(() => {
-			if (
-				!popup &&
-				last.isConnected &&
-				document.activeElement === document.body &&
-				!document.querySelector('dialog[open]')
-			)
-				last.focus({ preventScroll: true })
+			if (popup || document.querySelector('dialog[open]')) return
+			if (last?.isConnected && last.getClientRects().length && !last.closest('dialog:not([open])')) {
+				if (document.activeElement === document.body || wasGuide) last.focus({ preventScroll: true })
+				return
+			}
+			// The welcome prompt disappears on first use and the mobile rail unmounts on close.
+			if (wasGuide) {
+				const choices = document.querySelectorAll<HTMLElement>('[data-global-guide], [data-open-navigation]')
+				const fallback = Array.from(choices).find((el) => el.getClientRects().length)
+				fallback?.focus({ preventScroll: true })
+			}
 		})
 	}
 	function launch(which: 'search' | 'guide', source?: EventTarget | null) {
@@ -442,7 +446,11 @@
 			launch('guide')
 		} else if (!home && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
 			if (event.key === 'g') homeKey = { url: nav.url.href, until: event.timeStamp + 1000 }
-			else if (event.key === 'o' && pendingHome?.url === nav.url.href && event.timeStamp <= pendingHome.until) {
+			else if (
+				event.key === 'o' &&
+				pendingHome?.url === nav.url.href &&
+				event.timeStamp <= pendingHome.until
+			) {
 				event.preventDefault()
 				nav.go('/')
 			}
@@ -655,7 +663,12 @@
 	>
 		<PanelLeft size={18} />
 	</button>
-	<button class="icon-key mobile" aria-label={zh ? '打开导航' : 'Open navigation'} onclick={openMenu}>
+	<button
+		class="icon-key mobile"
+		data-open-navigation
+		aria-label={zh ? '打开导航' : 'Open navigation'}
+		onclick={openMenu}
+	>
 		<Menu size={21} />
 	</button>
 	<a aria-label="Astering" href="/" onclick={(e) => go(e, '/')}><Brand /></a>

@@ -108,7 +108,7 @@ export const guides: Record<Topic, Step[]> = {
 			'Choose the provider protocol, check the endpoint and model ID, then save and test.',
 		),
 		step(
-			'.ar-settings .ar-ui-fields',
+			'.ar-settings .ar-ui-fields select',
 			'指定默认连接',
 			'问答和语音可用不同模型。长时听写还要求连接支持实时识别。',
 			'Select defaults',
@@ -123,7 +123,7 @@ export const guides: Record<Topic, Step[]> = {
 		),
 		{
 			...step(
-				'.ar-desk [data-scenarios], .ar-desk .ar-profile, .ar-desk .ar-choices',
+				'.ar-desk [data-scenarios], .ar-desk .ar-profile',
 				'选择模板与权限',
 				'检查工作方式、允许的项目和审核策略。全权限也受你在项目中的角色限制。',
 				'Choose a profile',
@@ -132,18 +132,18 @@ export const guides: Record<Topic, Step[]> = {
 			route: '/ai',
 		},
 		step(
-			'.ar-desk .ar-composer .icon-key, .ar-desk .ar-choices > button.solid',
+			'.ar-desk .ar-composer .dictation-control',
 			'语音输入',
-			'先点「新建对话」，再点输入框里的麦克风。允许录音后开始说话，核对转写文字再发送。',
+			'点麦克风并允许录音。说完再点一次，核对转写文字后发送。',
 			'Dictate',
-			'Start a new chat, choose the microphone and allow recording. Review the text before sending.',
+			'Allow microphone access. Tap again when you finish, then check the text before sending.',
 		),
 		step(
-			'.ar-desk .ar-composer, .ar-desk .ar-choices',
+			'.ar-desk .ar-composer',
 			'开始对话',
-			'用「新建对话」说明目标、项目和时间范围。运行中也可以补充要求。',
+			'说明目标、项目和时间范围。执行中也能补充要求。若暂无模型，在设置中添加连接或请管理员共享。',
 			'Start a conversation',
-			'Choose New chat and describe the goal, project and time range. Add instructions as work continues.',
+			'Give a goal, project and time frame. You can steer as work continues. No model? Add one in settings or ask an admin to share one.',
 		),
 	],
 	showcase: [

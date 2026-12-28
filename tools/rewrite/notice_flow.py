@@ -14,7 +14,7 @@ from threading import Event, Thread
 
 from archive_http import cli
 from browser_accounts import proxy
-from browser_apps import browser_env
+from browser_env import browser_env
 from entry_contract import call, signup
 from mail_queue import Relay
 from restore import ROOT, database, verify_lab

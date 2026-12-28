@@ -37,16 +37,45 @@
 		const media = matchMedia('(max-width:840px)')
 		const update = () => (mobile = media.matches)
 		media.addEventListener('change', update)
+		dialog.addEventListener('keydown', onKey)
 		saveProgress(storageKey, completed)
 		const rail = document.getElementById('rail')
 		const before = rail?.scrollTop ?? 0
 		return () => {
 			media.removeEventListener('change', update)
+			dialog.removeEventListener('keydown', onKey)
 			dialog.close()
 			menu?.close()
 			if (rail) rail.scrollTop = before
 		}
 	})
+	function onKey(event: KeyboardEvent) {
+		if (event.defaultPrevented || event.isComposing || event.altKey || event.keyCode === 229) return
+		if (event.ctrlKey || event.metaKey) {
+			if (event.key.toLowerCase() === 'k') event.preventDefault()
+			return
+		}
+		if (event.key === 'Tab') {
+			const controls = Array.from(dialog.querySelectorAll<HTMLElement>('button:enabled, summary')).filter(
+				(el) => el.getClientRects().length > 0,
+			)
+			const active = controls.findIndex((el) => el === document.activeElement)
+			const backwards = event.shiftKey
+			if (active === -1 || (backwards ? active === 0 : active === controls.length - 1)) {
+				event.preventDefault()
+				controls.at(backwards ? -1 : 0)?.focus()
+			}
+			return
+		}
+		if (!topic || event.repeat || event.shiftKey) return
+		if (event.key === 'ArrowRight') {
+			event.preventDefault()
+			next()
+		} else if (event.key === 'ArrowLeft' && index > 0) {
+			event.preventDefault()
+			pick(topic, index - 1)
+		}
+	}
 	function pick(target?: Topic, at = 0) {
 		const route = target
 			? guides[target]
@@ -86,7 +115,8 @@
 		const signal = new AbortController()
 		let frame = 0
 		let observed: HTMLElement | undefined
-		let retries = 0
+		let deadline = 0
+		let waiting: MutationObserver | undefined
 		missing = false
 		box = undefined
 		const size = new ResizeObserver(() => schedule())
@@ -112,8 +142,21 @@
 					target.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
 				}
 			}
-			if (current && !target && retries++ < 25) window.setTimeout(schedule, 100)
-			missing = !!current && !target && retries > 25
+			if (current && !target) {
+				if (!waiting) {
+					// A route can finish loading after the hint. Wake on arrival, not a polling loop.
+					waiting = new MutationObserver(schedule)
+					waiting.observe(document.body, { childList: true, subtree: true })
+					deadline = window.setTimeout(() => {
+						missing = true
+					}, 2500)
+				}
+			} else {
+				waiting?.disconnect()
+				waiting = undefined
+				clearTimeout(deadline)
+				missing = false
+			}
 			const bounds = target?.getBoundingClientRect()
 			const dimensions = panel.getBoundingClientRect()
 			if (bounds) {
@@ -143,6 +186,8 @@
 		return () => {
 			signal.abort()
 			size.disconnect()
+			waiting?.disconnect()
+			clearTimeout(deadline)
 			cancelAnimationFrame(frame)
 		}
 	})
@@ -171,8 +216,33 @@
 	<section bind:this={panel} style:left={offset.x + 'px'} style:top={offset.y + 'px'}>
 		<header>
 			<CircleHelp size={18} /><span>{topic ? titles[topic][lang] : title}</span>
+			{#if topic}<b aria-hidden="true">0{topics.indexOf(topic) + 1} / 03</b>{/if}
 			<button class="icon-key" aria-label={zh ? '关闭' : 'Close'} onclick={close}><X size={18} /></button>
 		</header>
+		{#if !step}
+			<svg class="route-strip" aria-hidden="true" viewBox="0 0 336 52" fill="none" stroke="currentColor">
+				<defs>
+					<pattern id="guide-lines" width="8" height="8" patternUnits="userSpaceOnUse">
+						<path d="M.5 0v8M0 .5h8" opacity=".14" />
+					</pattern>
+				</defs>
+				<path d="M0 0H336V52H0z" fill="url(#guide-lines)" stroke="none" />
+				<path d="M2 40H93L120 13H179L205 39H246L269 16H334" stroke-width="3" />
+				<path d="M2 46H95L122 19H177L203 45H248L271 22H334" opacity=".6" />
+				{#each [[40, 40], [144, 13], [294, 16]] as [x, y], i}
+					<g transform={'translate(' + x + ' ' + y + ')'}>
+						<circle r="8" fill="var(--surface)" stroke-width="2.5" />
+						<circle r="4" fill="var(--ink)" stroke="none" />
+						<path d={i === 0 ? 'M0-10v-9' : 'M0 10v9'} />
+						<g transform={i === 0 ? 'translate(-13 -34)' : 'translate(-13 19)'}>
+							<path d="M0 0H26V14H0z" stroke="none" fill="var(--accent)" />
+							<text x="13" y="11" stroke="none" text-anchor="middle" fill="#121619">0{i + 1}</text>
+						</g>
+					</g>
+				{/each}
+				<path d="M216 6v10m-5-5h10M330 34v10m-5-5h10M6 4v10m-5-5h10" opacity=".7" />
+			</svg>
+		{/if}
 		<h2 tabindex="-1" bind:this={heading}>
 			{step ? step.title[lang] : zh ? '从哪里开始？' : 'What would you like to learn?'}
 		</h2>
@@ -189,6 +259,7 @@
 			<footer>
 				<button
 					class="icon-key"
+					aria-keyshortcuts="ArrowLeft"
 					aria-label={zh ? '上一步' : 'Previous step'}
 					onclick={() => pick(topic, index - 1)}
 					disabled={!index}
@@ -197,7 +268,7 @@
 				</button>
 				<span class="digits">{index + 1} / {steps.length}</span>
 				<button class="action" onclick={() => pick()}>{zh ? '目录' : 'Index'}</button>
-				<button class="action primary" onclick={next}>
+				<button class="action primary" aria-keyshortcuts="ArrowRight" onclick={next}>
 					{index + 1 === steps.length ? (zh ? '完成' : 'Finish') : zh ? '下一步' : 'Next'}<ArrowRight
 						size={16}
 					/>
@@ -209,10 +280,10 @@
 					? '指南会打开对应页面，不会代你保存、发布或发送消息。'
 					: 'Guides open pages without saving, publishing or sending messages.'}
 			</p>
-			{#each topics as id}
+			{#each topics as id, i}
 				{const Icon = $derived(icons[id])}
 				<button class="topic" onclick={() => pick(id)}>
-					<Icon size={20} /><span>{titles[id][lang]}</span>
+					<b aria-hidden="true">0{i + 1}</b><Icon size={18} /><span>{titles[id][lang]}</span>
 					<small>
 						{completed.includes(id) ? (zh ? '重播' : 'Replay') : guides[id].length + (zh ? ' 步' : ' steps')}
 					</small>
@@ -222,6 +293,10 @@
 			<details>
 				<summary>{zh ? '常用快捷键' : 'Keyboard shortcuts'}</summary>
 				<dl>
+					<dt>← / →</dt>
+					<dd>{zh ? '上一步或下一步' : 'Previous or next step'}</dd>
+					<dt>Esc</dt>
+					<dd>{zh ? '退出指南' : 'Close the guide'}</dd>
 					<dt>Ctrl / ⌘ K</dt>
 					<dd>{zh ? '全局搜索' : 'Global search'}</dd>
 					<dt>?</dt>
@@ -298,6 +373,22 @@
 	.topic span {
 		flex: 1;
 	}
+	header b,
+	.topic b,
+	.route-strip text {
+		font: 700 0.72rem var(--mono);
+		font-variant-numeric: tabular-nums;
+	}
+	header b,
+	.topic b {
+		color: var(--muted);
+	}
+	.route-strip {
+		width: 100%;
+		display: block;
+		margin: 10px 0 4px;
+		border-block: 1px solid var(--line);
+	}
 	h2 {
 		font-size: 1.16rem;
 		margin: 14px 0 5px;
@@ -319,6 +410,7 @@
 	}
 	.topic {
 		cursor: pointer;
+		flex-wrap: nowrap;
 		width: 100%;
 		padding: 12px 6px;
 		border: 0;
@@ -331,6 +423,9 @@
 	}
 	.topic:hover {
 		background: var(--dim);
+	}
+	.topic small {
+		flex-shrink: 0;
 	}
 	progress {
 		display: block;
@@ -365,6 +460,37 @@
 	}
 	dd {
 		margin: 0;
+	}
+	@media (max-width: 430px) {
+		section {
+			padding: 2px 12px 9px;
+		}
+		h2 {
+			margin-top: 10px;
+			font-size: 1.04rem;
+		}
+		p {
+			font-size: 0.875rem;
+			line-height: 1.42;
+			margin-bottom: 8px;
+		}
+		.topic {
+			padding: 7px 1px;
+			min-height: 48px;
+			gap: 6px;
+			font-size: 0.88rem;
+		}
+		.topic small {
+			font-size: 0.76rem;
+		}
+		progress {
+			margin: 9px 0 6px;
+		}
+	}
+	@media (max-height: 500px) {
+		.route-strip {
+			display: none;
+		}
 	}
 	@media (prefers-reduced-motion: no-preference) {
 		p {

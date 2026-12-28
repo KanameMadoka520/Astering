@@ -10,7 +10,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 
-from browser_apps import browser_env
+from browser_env import browser_env
 from compass_flow import loopback
 from drive_flow import legacy_backend, terminate
 from import_contract import providers

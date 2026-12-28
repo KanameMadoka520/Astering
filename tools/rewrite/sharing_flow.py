@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 
 from archive_http import cli
 from browser_accounts import proxy
-from browser_apps import browser_env
+from browser_env import browser_env
 from entry_contract import call, signup
 from restore import ROOT, database, verify_lab
 from traffic_http import candidate

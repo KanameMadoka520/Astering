@@ -11,6 +11,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 import zipfile
 
+from browser_env import browser_env
 from drive_flow import legacy_backend, terminate
 from notebook import browser_backend
 from preview import preview_root
@@ -18,6 +19,7 @@ from restore import ROOT, database, dump, restore, verify_lab
 from traffic_http import sql
 
 FLOWS = {
+    "guide": "guided-journey.mjs",
     "missing": "unknown-route.mjs",
     "export": "account-export.mjs",
     "directory": "integration-directory.mjs",
@@ -43,30 +45,6 @@ def verify_export(path):
     print(
         "PASS ZIP integrity, exact project and task, note and foreign-account isolation", flush=True
     )
-
-
-def browser_env(lab: Path, engine: str):
-    allowed = (
-        "PATH",
-        "HOME",
-        "LANG",
-        "PLAYWRIGHT_BROWSERS_PATH",
-        "LD_LIBRARY_PATH",
-        "TMPDIR",
-        "XDG_DATA_DIRS",
-        "XDG_RUNTIME_DIR",
-        "GIO_EXTRA_MODULES",
-        "GST_PLUGIN_PATH_1_0",
-        "__EGL_VENDOR_LIBRARY_DIRS",
-        "LIBGL_DRIVERS_PATH",
-        "LIBGL_ALWAYS_SOFTWARE",
-        "EGL_PLATFORM",
-    )
-    env = {key: os.environ[key] for key in allowed if key in os.environ}
-    if engine == "webkit" and (lab / "wk-browser").is_file():
-        env["BROWSER_PATH"] = str(lab / "wk-browser")
-    env.update(GIO_USE_PROXY_RESOLVER="dummy", GSETTINGS_BACKEND="memory", ENGINE=engine)
-    return env
 
 
 @contextmanager

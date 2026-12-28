@@ -591,7 +591,12 @@
 					<Ellipsis size={20} />
 				</button>
 			{:else if narrow && openMenu}
-				<button class="icon-key" onclick={site} aria-label={zh ? '打开导航' : 'Open navigation'}>
+				<button
+					class="icon-key"
+					data-open-navigation
+					onclick={site}
+					aria-label={zh ? '打开导航' : 'Open navigation'}
+				>
 					<Menu size={20} />
 				</button>
 			{/if}
