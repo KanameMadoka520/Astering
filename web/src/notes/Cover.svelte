@@ -14,8 +14,8 @@
 		rows: AsterNote[]
 		page: number
 		zone: string
-		make: () => void
-		dictate: () => void
+		make: (trigger: HTMLButtonElement) => void
+		dictate: (trigger: HTMLButtonElement) => void
 	} = $props()
 	let zh = $derived(lang === 'zh-CN')
 	let last = $derived.by(() => {
@@ -58,10 +58,10 @@
 						: 'Write or dictate. Keep the original transcript searchable as you edit your notes.'}
 				</p>
 				<div class="actions">
-					<button class="action solid" onclick={make}>
+					<button class="action solid" onclick={(event) => make(event.currentTarget)}>
 						<NotebookPen size={17} />{zh ? '写笔记' : 'Write'}
 					</button>
-					<button class="action yellow" onclick={dictate}>
+					<button class="action yellow" onclick={(event) => dictate(event.currentTarget)}>
 						<AudioLines size={17} />{zh ? '录音笔记' : 'Dictate'}
 					</button>
 				</div>

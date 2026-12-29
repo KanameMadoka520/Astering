@@ -809,6 +809,14 @@
 		{/if}
 	{/if}
 {/snippet}
+<a
+	class="action solid skip-main"
+	href="#main-content"
+	onclick={(event) => {
+		event.preventDefault()
+		main?.focus()
+	}}
+>{zh ? '跳到主要内容' : 'Skip to main content'}</a>
 <header class={['mast', { projectTools: !!project && !masked, conversation: route.name === 'ai' }]}>
 	<button
 		class="icon-key desktop"
@@ -1486,6 +1494,19 @@
 {/snippet}
 
 <style>
+	.skip-main {
+		position: fixed;
+		inset-block-start: 8px;
+		inset-inline-start: 8px;
+		z-index: 20;
+	}
+	.skip-main:not(:focus) {
+		width: 1px;
+		height: 1px;
+		padding: 0;
+		overflow: hidden;
+		clip-path: inset(50%);
+	}
 	.shortcuts-primary {
 		display: flex;
 		align-items: center;

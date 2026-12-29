@@ -61,6 +61,7 @@
 	const life = new AbortController()
 	let base = $state.raw(untrack(() => note))
 	let form = $state(untrack(() => plain(note)))
+	let articleTitle = $derived(form.title.trim() || (zh ? '未命名笔记' : 'Untitled note'))
 	let dirty = $derived(!same(base, form))
 	let draftTitle = $derived(form.title !== base.title)
 	let draftArticle = $derived(form.content !== base.content)
@@ -516,6 +517,12 @@
 					</button>{/if}
 			</div>{/if}
 		<div class="sheet">
+			{#if focused}
+				<h1 class="article-heading">{articleTitle}</h1>
+			{:else}
+				<h1 class="article-heading narrow-title">{articleTitle}</h1>
+				<h2 class="article-heading wide-title">{articleTitle}</h2>
+			{/if}
 			<input
 				class="title"
 				title={form.title}
@@ -780,6 +787,24 @@
 	}
 	.workspace {
 		padding: 0 clamp(10px, 2.4cqw, 42px) 16px;
+	}
+	.article-heading {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		margin: 0;
+		overflow: hidden;
+		clip-path: inset(50%);
+	}
+	@container notes (min-width: 861px) {
+		.narrow-title {
+			display: none;
+		}
+	}
+	@container notes (max-width: 860px) {
+		.wide-title {
+			display: none;
+		}
 	}
 	.recovery {
 		width: min(100%, 36rem);

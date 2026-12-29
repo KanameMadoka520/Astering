@@ -129,6 +129,16 @@
 		}
 	})
 	let records = $derived(request.data?.files ?? [])
+	let repeatedNames = $derived.by(() => {
+		const seen = new Set<string>()
+		const repeated = new Set<string>()
+		for (const item of records) {
+			const name = item.file.name
+			if (seen.has(name)) repeated.add(name)
+			seen.add(name)
+		}
+		return repeated
+	})
 	let total = $derived(request.data?.total)
 	let pages = $derived(Math.max(1, Math.ceil((total ?? 0) / pageSize)))
 	let categories = $derived(request.data?.categories ?? [])
@@ -594,13 +604,16 @@
 				{#each records as item (item.file_id)}
 					{const checked = $derived(selectedIds.has(item.file_id))}
 					{const disabled = $derived(!idle || ((selecting || picker) && !eligible.includes(item)))}
+					{const reference = $derived(String(item.file_id).padStart(5, '0'))}
 					<li class={{ checked }}>
 						<button
 							class="record"
 							type="button"
 							{disabled}
 							aria-pressed={selecting ? checked : undefined}
-							aria-label={item.file.name}
+							aria-label={repeatedNames.has(item.file.name)
+								? `${item.file.name} · ${zh ? '文件编号' : 'File number'} ${reference}`
+								: item.file.name}
 							title={item.file.name}
 							data-file={item.file_id}
 							onpointerdown={(e) => startHold(e, item)}
@@ -613,7 +626,7 @@
 							onclick={() => open(item)}
 						>
 							<span class="sample"><Thumb {session} {item} compact={layout === 'list'} /></span>
-							<span class="ref digits">{String(item.file_id).padStart(5, '0')}</span>
+							<span class="ref digits">{reference}</span>
 							<span class="name" dir="auto">{item.file.name}</span>
 							<span class="category">{item.category || (layout === 'list' ? '—' : '')}</span>
 							<span class="meta">{size(item.file.size)}</span><time>

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { createQuery } from '@tanstack/svelte-query'
-	import { onDestroy, untrack } from 'svelte'
+	import { onDestroy, tick, untrack } from 'svelte'
 	import {
 		ChevronRight,
 		ChevronLeft,
@@ -49,6 +49,8 @@
 	let title = $state(''),
 		voice = $state(false),
 		focused = $state(false)
+	let titleInput = $state<HTMLInputElement>()
+	let createTrigger: HTMLButtonElement | undefined
 	let attempt = $state.raw<CreationWindow & { id: string; user: number; title: string }>()
 	let retryExpired = $state(false)
 	let differentTitle = $derived(creationError === 'unknown' && attempt && title.trim() !== attempt.title)
@@ -193,7 +195,7 @@
 		try {
 			const fresh = await add(owner, submitted.title, submitted.id, life.signal)
 			if (!life.signal.aborted && !owner.signal.aborted && origin === nav.url.href) {
-				closeCreation()
+				closeCreation(false)
 				nav.go(target(fresh.id, 1, undefined, voice ? 'transcript' : undefined))
 			}
 		} catch (error) {
@@ -212,11 +214,26 @@
 			adding = false
 		}
 	}
-	function closeCreation() {
+	function closeCreation(restore = true) {
+		const trigger = createTrigger
+		const owner = session
+		const source = nav.url.href
+		createTrigger = undefined
 		creating = false
 		attempt = undefined
 		retryExpired = false
 		creationError = ''
+		if (restore && trigger)
+			void tick().then(() => {
+				if (
+					trigger.isConnected &&
+					!creating &&
+					!life.signal.aborted &&
+					!owner.signal.aborted &&
+					source === nav.url.href
+				)
+					trigger.focus({ preventScroll: true })
+			})
 	}
 	function checkLibrary() {
 		closeCreation()
@@ -227,15 +244,17 @@
 		changed(session)
 		if (nav.url.pathname !== '/notes' || nav.url.search) nav.go('/notes')
 	}
-	function make() {
-		voice = false
-		title = zh ? '未命名笔记' : 'Untitled note'
+	function make(trigger: HTMLButtonElement, recording = false) {
+		createTrigger = trigger
+		voice = recording
+		title = recording ? (zh ? '录音笔记' : 'Voice note') : zh ? '未命名笔记' : 'Untitled note'
 		creating = true
-	}
-	function dictate() {
-		make()
-		voice = true
-		title = zh ? '录音笔记' : 'Voice note'
+		void tick().then(() => {
+			if (creating && createTrigger === trigger) {
+				titleInput?.focus()
+				titleInput?.select()
+			}
+		})
 	}
 </script>
 
@@ -246,10 +265,12 @@
 	<aside class="library">
 		<header>
 			<h1>{zh ? '笔记' : 'Notes'} <span class="digits">{invalid ? '—' : total}</span></h1>
-			<button class="action yellow" onclick={make}><Plus size={16} />{zh ? '新建笔记' : 'New note'}</button>
+			<button class="action yellow" onclick={(event) => make(event.currentTarget)}>
+				<Plus size={16} />{zh ? '新建笔记' : 'New note'}
+			</button>
 		</header>
 		{#if !id}
-			<button class="voice" onclick={dictate}>
+			<button class="voice" onclick={(event) => make(event.currentTarget, true)}>
 				<span class="icon" aria-hidden="true"></span>
 				<span>
 					<strong>{zh ? '录音笔记' : 'Voice note'}</strong>
@@ -381,7 +402,7 @@
 	</aside>
 	<div class="desk">
 		{#if !id}
-			<Cover {lang} {nav} {zone} {make} {dictate} {rows} {page} />
+			<Cover {lang} {nav} {zone} {make} dictate={(trigger) => make(trigger, true)} {rows} {page} />
 		{:else if !isId(id) || (denied && !missing) || (record.isError && !record.data)}
 			<div class="stage">
 				<p role="alert">
@@ -430,7 +451,7 @@
 		kicker="NOTES / NEW"
 		title={zh ? '新建笔记' : 'New note'}
 		locked={adding}
-		close={closeCreation}
+		close={() => closeCreation()}
 	>
 		<form
 			id="new-note"
@@ -445,10 +466,7 @@
 					required
 					bind:value={title}
 					disabled={adding}
-					{@attach (node: HTMLInputElement) => {
-						node.focus()
-						node.select()
-					}}
+					bind:this={titleInput}
 				/>
 			</label>
 			<label class="start">
@@ -479,7 +497,7 @@
 									: 'Could not create the note. Check access and title.'}
 				</p>{/if}
 		</form>
-		{#snippet footer()}<button class="action" disabled={adding} onclick={closeCreation}>
+		{#snippet footer()}<button class="action" disabled={adding} onclick={() => closeCreation()}>
 				{zh ? '取消' : 'Cancel'}
 			</button>
 			{#if creationError === 'unknown' || creationError === 'conflict'}<button
