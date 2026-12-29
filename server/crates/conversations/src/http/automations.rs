@@ -31,6 +31,7 @@ enum Fault {
     Invalid,
     Missing,
     Changed,
+    CreationChanged,
     Expired,
     Busy,
     Limit,
@@ -53,6 +54,7 @@ impl Fault {
             Self::Invalid => (StatusCode::BAD_REQUEST, "automation_invalid"),
             Self::Missing => (StatusCode::NOT_FOUND, "automation_not_found"),
             Self::Changed => (StatusCode::CONFLICT, "automation_changed"),
+            Self::CreationChanged => (StatusCode::CONFLICT, "automation_creation_changed"),
             Self::Expired => (StatusCode::CONFLICT, "automation_run_receipt_expired"),
             Self::Busy => (StatusCode::CONFLICT, "automation_running_or_scheduler_busy"),
             Self::Limit => (StatusCode::CONFLICT, "automation_limit"),
@@ -75,8 +77,16 @@ pub(super) fn routes() -> Router<Api> {
         .route("/ai/automations/{id}/runs/{run}", get(receipt))
         .layer(DefaultBodyLimit::max(128 * 1024))
 }
-async fn create(State(api): State<Api>, actor: Actor, Input(raw): Input<Value>) -> Response {
-    save(api, actor, None, raw).await
+async fn create(
+    State(api): State<Api>,
+    actor: Actor,
+    headers: axum::http::HeaderMap,
+    Input(raw): Input<Value>,
+) -> Response {
+    let Ok(key) = astering_identity::creation_key(&headers) else {
+        return api.invalid();
+    };
+    save(api, actor, None, key, raw).await
 }
 async fn update(
     State(api): State<Api>,
@@ -84,12 +94,13 @@ async fn update(
     AutomationPath([id]): AutomationPath<1>,
     Input(raw): Input<Value>,
 ) -> Response {
-    save(api, actor, Some(id), raw).await
+    save(api, actor, Some(id), None, raw).await
 }
 async fn save(
     api: Api,
     Extension((owner, principal)): Actor,
     id: Option<Uuid>,
+    key: Option<Uuid>,
     raw: Value,
 ) -> Response {
     let Ok((spec, revision)) = parse_body(raw, id.is_some()) else {
@@ -100,7 +111,10 @@ async fn save(
         owner,
         Some(principal),
         store::Mode::Write,
-        move |book| book.save(spec, id.zip(revision), Utc::now()),
+        move |book| match key {
+            Some(request) => book.create_once(spec, request, Utc::now()),
+            None => book.save(spec, id.zip(revision), Utc::now()),
+        },
     )
     .await;
     match result {

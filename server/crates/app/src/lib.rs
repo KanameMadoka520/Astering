@@ -472,7 +472,7 @@ async fn info(State(app): State<Application>) -> Json<Value> {
         "enabled_background_providers":app.0.drive.background_providers(),
         "auth":{"ldap":{"enabled":app.0.auth.ldap_enabled()},"openid_connect":app.0.auth.openid_info(),"local":{"enabled":app.0.local_enabled,"registration_enabled":app.0.local_enabled && app.0.registration_enabled}},
         "concurrent_writes":true,"routine_check_in_guards":true,"routine_progress_guards":true,
-        "task_creation_receipts":true,
+        "task_creation_receipts":true,"automation_creation_receipts":true,
         "available_migrators":app.0.migrations.available(),"enabled_pro_features":[],"astering_modules":app.0.auth.modules(),"motd":features.motd
     }))
 }

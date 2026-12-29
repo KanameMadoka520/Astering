@@ -29,6 +29,12 @@ pub(super) struct Spec {
     pub notify_on_failure: bool,
 }
 impl Spec {
+    fn normalize(&mut self) {
+        if self.max_runtime_seconds == 0 {
+            self.max_runtime_seconds = 3600;
+        }
+    }
+
     pub fn validate(&self) -> Result<()> {
         if self.title.trim().is_empty()
             || self.title.chars().count() > 120
@@ -95,9 +101,19 @@ pub(super) struct Entry {
     manual_requests: BTreeMap<String, Uuid>,
 }
 #[derive(Serialize, Deserialize)]
+struct Creation {
+    plan: Uuid,
+    expires: DateTime<Utc>,
+}
+
+const CREATION_CAPACITY: usize = 1024;
+#[derive(Serialize, Deserialize)]
 pub(super) struct Book {
     pub schema: u32,
     pub items: Vec<Entry>,
+    // Keep a short tombstone on removal, never a second copy of the user's prompt.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    creations: BTreeMap<Uuid, Creation>,
 }
 
 impl Book {
@@ -105,10 +121,11 @@ impl Book {
         Self {
             schema: 1,
             items: Vec::new(),
+            creations: BTreeMap::new(),
         }
     }
     pub fn check(&self) -> Result<()> {
-        if self.schema != 1 || self.items.len() > 100 {
+        if self.schema != 1 || self.items.len() > 100 || self.creations.len() > CREATION_CAPACITY {
             return Err(Fault::Storage);
         }
         let mut ids = BTreeSet::new();
@@ -134,15 +151,53 @@ impl Book {
             .find(|p| p.plan.id == id)
             .ok_or(Fault::Missing)
     }
+    // The per-account file lock spans this lookup and the atomic encrypted save.
+    // Resolve a previous submission before evaluating a now-past one-shot time.
+    pub fn create_once(&mut self, mut spec: Spec, key: Uuid, now: DateTime<Utc>) -> Result<Plan> {
+        if let Some(prior) = self.creations.get(&key) {
+            let plan = self
+                .items
+                .iter()
+                .find(|entry| entry.plan.id == prior.plan)
+                .map(|entry| &entry.plan)
+                .ok_or(Fault::CreationChanged)?;
+            if prior.expires <= now || plan.revision != 1 {
+                return Err(Fault::CreationChanged);
+            }
+            spec.normalize();
+            if serde_json::to_value(&spec).map_err(|_| Fault::Invalid)?
+                != serde_json::to_value(&plan.spec).map_err(|_| Fault::Storage)?
+            {
+                return Err(Fault::CreationChanged);
+            }
+            return Ok(plan.clone());
+        }
+        // A live plan keeps its key even after the client retry window. A late
+        // packet must never schedule a second recurring job after cleanup.
+        let live: BTreeSet<_> = self.items.iter().map(|entry| entry.plan.id).collect();
+        self.creations
+            .retain(|_, prior| prior.expires > now || live.contains(&prior.plan));
+        if self.creations.len() >= CREATION_CAPACITY {
+            return Err(Fault::Limit);
+        }
+        let plan = self.save(spec, None, now)?;
+        self.creations.insert(
+            key,
+            Creation {
+                plan: plan.id,
+                expires: now + chrono::Duration::minutes(15),
+            },
+        );
+        Ok(plan)
+    }
+
     pub fn save(
         &mut self,
         mut spec: Spec,
         edit: Option<(Uuid, i64)>,
         now: DateTime<Utc>,
     ) -> Result<Plan> {
-        if spec.max_runtime_seconds == 0 {
-            spec.max_runtime_seconds = 3600
-        }
+        spec.normalize();
         spec.validate()?;
         let next = spec
             .schedule
@@ -307,6 +362,64 @@ mod tests {
             "notify_on_success":true,"notify_on_failure":false}),
         )
         .unwrap()
+    }
+    #[test]
+    fn creation_replay_is_persistent_and_does_not_rearm_a_completed_reminder() {
+        let mut book: Book = serde_json::from_value(json!({"schema":1,"items":[]})).unwrap();
+        let now = Utc::now();
+        let key = Uuid::new_v4();
+        let due = now + chrono::Duration::minutes(1);
+        let body = plan(json!({"kind":"once","at":due}));
+        let id = book.create_once(body.clone(), key, now).unwrap().id;
+        book.entry(id).unwrap().claim(None, due).unwrap();
+        let mut loaded: Book = serde_json::from_slice(&serde_json::to_vec(&book).unwrap()).unwrap();
+        let result = loaded.create_once(body.clone(), key, due).unwrap();
+        assert_eq!(result.id, id);
+        assert!(result.next_run.is_none());
+        assert_eq!(loaded.items.len(), 1);
+        assert_eq!(loaded.items[0].runs.len(), 1);
+        let mut other = body.clone();
+        other.prompt = "different".into();
+        assert!(matches!(
+            loaded.create_once(other, key, due),
+            Err(Fault::CreationChanged)
+        ));
+        loaded.remove(id, 1).unwrap();
+        assert!(matches!(
+            loaded.create_once(body, key, due),
+            Err(Fault::CreationChanged)
+        ));
+        assert!(loaded.items.is_empty());
+    }
+    #[test]
+    fn creation_replay_rejects_revisions_and_reclaims_expired_slots() {
+        let now = Utc::now();
+        let mut book = Book::empty();
+        let key = Uuid::new_v4();
+        let spec = plan(json!({"kind":"once","at":now+chrono::Duration::days(1)}));
+        let id = book.create_once(spec.clone(), key, now).unwrap().id;
+        book.save(spec.clone(), Some((id, 1)), now).unwrap();
+        assert!(matches!(
+            book.create_once(spec.clone(), key, now),
+            Err(Fault::CreationChanged)
+        ));
+        let later = now + chrono::Duration::minutes(16);
+        assert!(matches!(
+            book.create_once(spec.clone(), key, later),
+            Err(Fault::CreationChanged)
+        ));
+        book.create_once(spec.clone(), Uuid::new_v4(), later)
+            .unwrap();
+        assert!(book.creations.contains_key(&key));
+        assert!(matches!(
+            book.create_once(spec.clone(), key, later),
+            Err(Fault::CreationChanged)
+        ));
+        book.remove(id, 2).unwrap();
+        book.create_once(spec, Uuid::new_v4(), later).unwrap();
+        assert!(!book.creations.contains_key(&key));
+        assert_eq!(book.creations.len(), 2);
+        book.check().unwrap();
     }
     #[test]
     fn one_shot_not_rearmed_and_unknown_write_never_replayed() {

@@ -45,6 +45,7 @@ pub(super) fn catalog(source: &str) -> Result<Value, StatusCode> {
             "description":"Use the revision shown when Run was first pressed. Keep the same request_id and plan_revision across retries. A prior receipt still wins. A new run against a changed plan returns 409 without starting."
         });
         for path in [
+            "/ai/automations",
             "/notes",
             "/compass/spaces/{space}/entries",
             "/projects/{project}/tasks",
@@ -69,9 +70,18 @@ pub(super) fn catalog(source: &str) -> Result<Value, StatusCode> {
             operation["responses"]["409"]["description"] = json!(
                 "The submission conflicts with current data, image references or an earlier request. Check the current records before retrying."
             );
-            operation["responses"]["503"] = json!({
-                "description":"The schema for confirming creations is not installed. No record was added."
-            });
+            if path == "/ai/automations" {
+                operation["responses"]["409"]["description"] = json!(
+                    "The plan was changed or removed, the creation key conflicts or the plan limit was reached. Read the directory before proceeding."
+                );
+                operation["responses"]["503"] = json!({
+                    "description":"Schedule storage is unavailable. Check the directory before retrying the original creation."
+                });
+            } else {
+                operation["responses"]["503"] = json!({
+                    "description":"The schema for confirming creations is not installed. No record was added."
+                });
+            }
         }
         let push = &mut doc["paths"]["/user/push/bark/test"]["post"];
         if !push["operationId"].is_string() {
@@ -126,6 +136,10 @@ pub(super) fn catalog(source: &str) -> Result<Value, StatusCode> {
             "description":"Optional subsequent pages, in order, using the same metadata. Advance by one plus the number actually returned. The server may supply fewer pages to bound memory.",
             "type":"array","maxItems":15,
             "items":{"type":"array","items":{"$ref":"#/components/schemas/CalendarTask"}}
+        });
+        doc["components"]["schemas"]["VikunjaInfos"]["properties"]["automation_creation_receipts"] = json!({
+            "type":"boolean",
+            "description":"Automation creation accepts a UUID v4 Idempotency-Key scoped to one account and unchanged submission for 10 minutes."
         });
         doc["components"]["schemas"]["VikunjaInfos"]["properties"]["task_creation_receipts"] = json!({
             "type":"boolean",
