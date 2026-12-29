@@ -663,3 +663,7 @@ tools/rewrite/lab run flock "$L/heavy.lock" flock "$L/interactive.lock" nice -n1
   python3 -Bu tools/rewrite/board_perf.py measure "$L/board-lane-slow-review" "$BEFORE" "$AFTER" \
   --widths 390 --passes 12 --stations 8 --round-trip --slow
 ```
+
+独立源码采样 `board-detail-source-trace1.exit=0` 在 A 上追踪首次及同页重开。`board-detail-source-build1` 构建隐藏源映射，清单与上述 A 相同。源映射移出静态目录后才启动站点；导出的日志只有已知目录下的文件名与时间汇总。首次释放指针至 click 40.1 ms，click 至调用 `showModal()` 74.5 ms，原生调用 51.8 ms，标题在 300.5 ms 绘出。同页重开依次为 23.2、47.0、34.5、239.4 ms（最后一项仍从释放时算）。热开时，结束原生调用到标题绘制之间，按最近应用调用者汇总的样本中，包括 `Links.svelte` 17.9 ms、`Detail.svelte` 15.8 ms、`Discussion.svelte` 8.5 ms。首次同阶段包括 `Detail.svelte` 27.8 ms。两次各一手势，样本含 CDP 跟踪开销，不能直接和无追踪分位或应用各函数自身耗时相加。
+
+使用同一份源码执行 `vite build --sourcemap hidden`，将输出的 `assets/*.js.map` 移出待启动的构建目录。设置 `BOARD_CPU_MAPS` 为这个隔离源映射目录，使用上述锁和 gate245，执行 `board_perf.py trace` 并仅传一份构建及 `--widths 390`。测试仅保留汇总，内存中的源位置、调用栈和请求记录不落盘。

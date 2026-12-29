@@ -3,7 +3,9 @@
  * events stay in memory. Emit only durations and counts, never task text,
  * cookies, request parameters, trace files or individual JS stack frames. */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
+import { SourceMap } from 'node:module'
+import { join } from 'node:path'
 import { chromium, expect } from '@playwright/test'
 
 const { builds, urls, password, trace, slow, worker, rounds, widths } = JSON.parse(readFileSync(0, 'utf8'))
@@ -12,6 +14,66 @@ assert.ok(widths.length && widths.every((w) => [390, 1366].includes(w)))
 for (const key of builds) assert.ok(/^[a-z0-9]+$/.test(key) && /^http:\/\/127\.0\.0\.1:\d+$/.test(urls[key]))
 const browser = await chromium.launch()
 const ms = (n) => Math.round(n * 10) / 10
+const maps = new Map()
+const mapDirectory = process.env.BOARD_CPU_MAPS
+if (mapDirectory) {
+	assert.ok(trace && Object.keys(urls).length === 1)
+	for (const name of readdirSync(mapDirectory)) {
+		if (!/^[\w.-]+-[\w-]{8}\.js\.map$/.test(name)) continue
+		const payload = JSON.parse(readFileSync(join(mapDirectory, name), 'utf8'))
+		maps.set(name.slice(0, -4), new SourceMap({ ...payload, sourcesContent: [] }))
+	}
+	assert.ok(maps.size > 20)
+}
+
+function sourcePhases(profile, origin, navigationStart, start, actions) {
+	const sources = new Map()
+	const parents = new Map()
+	const frames = new Map()
+	for (const { id, children, callFrame } of profile.nodes) {
+		for (const child of children ?? []) parents.set(child, id)
+		const { url, lineNumber, columnNumber, functionName } = callFrame
+		if (functionName === '(idle)') frames.set(id, 'Idle')
+		if (functionName === '(garbage collector)') frames.set(id, 'GC')
+		if (!url.startsWith(origin + '/assets/')) continue
+		const map = maps.get(url.slice(origin.length + 8))
+		const path = map?.findEntry(lineNumber, columnNumber).originalSource ?? ''
+		const file = /(?:^|\/)src\/(board|core|workspace|shell|editor|tasks)\/([\w.-]+\.(?:svelte|ts))$/.exec(path)
+		if (file && !path.includes('/node_modules/')) sources.set(id, file[1] + '/' + file[2])
+		else if (path.includes('/node_modules/')) frames.set(id, 'Dependencies')
+	}
+	const phases = [
+		['queue', 0, actions.input],
+		['beforeModal', actions.input, actions.modalAt],
+		['modal', actions.modalAt, actions.modalAt + actions.dialog],
+		['beforePaint', actions.modalAt + actions.dialog, actions.text],
+	].filter(([, lower, upper]) => Number.isFinite(lower) && Number.isFinite(upper) && upper > lower)
+	const counts = phases.map(() => new Map())
+	let now = profile.startTime / 1000 - navigationStart * 1000 - start
+	for (let index = 0; index < profile.samples.length; index++) {
+		const before = now
+		now += profile.timeDeltas[index] / 1000
+		const sample = profile.samples[index]
+		let source = sources.get(sample) ?? frames.get(sample)
+		if (source !== 'Idle' && source !== 'GC') {
+			let caller = sample
+			while (caller !== undefined && !sources.has(caller)) caller = parents.get(caller)
+			if (caller !== undefined) source = sources.get(caller)
+		}
+		for (const [phase, [, lower, upper]] of phases.entries()) {
+			const time = Math.min(now, upper) - Math.max(before, lower)
+			if (time <= 0) continue
+			const group = source ?? 'Browser'
+			const total = counts[phase]
+			total.set(group, (total.get(group) ?? 0) + time)
+		}
+	}
+	return Object.fromEntries(phases.map(([label], phase) => {
+		const longest = [...counts[phase]].sort((a, b) => b[1] - a[1]).slice(0, 9)
+		return [label, Object.fromEntries(longest.map(([key, time]) => [key, ms(time)]))]
+	}))
+}
+
 function prepare(trace) {
 	const fetch = globalThis.fetch
 	let current
@@ -73,7 +135,7 @@ function prepare(trace) {
 	globalThis.target = (open, i) => {
 		const button = open
 			? document.querySelector(selector)
-			: document.querySelector('dialog.detail[open] header button')
+			: document.querySelector('dialog.detail[open] > .inside > header > button[aria-label="关闭"]')
 		const box = button.getBoundingClientRect()
 		const x = Math.round(box.left + box.width / 2),
 			y = Math.round(box.top + box.height / 2)
@@ -151,6 +213,7 @@ function prepare(trace) {
 		)
 		const elapsed = (n) => (n ? Math.round((n - t.up) * 10) / 10 : undefined)
 		return {
+			start: t.up,
 			input: elapsed(t.click),
 			history: elapsed(t.history),
 			modalAt: elapsed(t.modalAt),
@@ -215,7 +278,7 @@ async function beginTrace(cdp) {
 		transferMode: 'ReportEvents',
 	})
 	await cdp.send('Profiler.start')
-	return async () => {
+	return async (origin, navigationStart, start, actions) => {
 		const { profile } = await cdp.send('Profiler.stop')
 		const stopped = new Promise((resolve) => cdp.once('Tracing.tracingComplete', resolve))
 		await cdp.send('Tracing.end')
@@ -243,7 +306,11 @@ async function beginTrace(cdp) {
 			v.total = ms(v.total)
 			v.longest = ms(v.longest)
 		}
-		return { timeline, samples }
+		return {
+			timeline,
+			samples,
+			phases: maps.size && actions.text ? sourcePhases(profile, origin, navigationStart, start, actions) : undefined,
+		}
 	}
 }
 async function trial(build, width) {
@@ -308,9 +375,9 @@ async function trial(build, width) {
 			const before = await metrics(cdp)
 			if (mobile) await page.touchscreen.tap(x, y)
 			else await page.mouse.click(x, y)
-			const result = await page.evaluate(() => globalThis.report())
+			const { start, ...result } = await page.evaluate(() => globalThis.report())
 			const after = await metrics(cdp)
-			const profile = finish ? await finish() : undefined
+			const profile = finish ? await finish(base, before.NavigationStart, start, result) : undefined
 			assert.equal(result.reads, 1)
 			console.log(
 				JSON.stringify({
