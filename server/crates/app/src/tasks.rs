@@ -53,6 +53,14 @@ pub fn routes() -> Router<Application> {
             "/projects/{project}/tasks/bulk",
             axum::routing::post(mutations::create_batch),
         )
+        .route(
+            "/projects/{project}/tasks/bulk/with-receipt",
+            astering_identity::confirmed_post(mutations::create_batch),
+        )
+        .route(
+            "/projects/{project}/tasks/with-receipt",
+            astering_identity::confirmed_post(mutations::create),
+        )
         .route("/tasks/calendar", get(calendar::http))
         .route("/projects/{project}/tasks/by-index/{index}", get(by_index))
         .route(

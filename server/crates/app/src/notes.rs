@@ -33,6 +33,10 @@ pub(crate) fn routes() -> Router<Application> {
     let sentence = DefaultBodyLimit::max(256 * 1024);
     Router::new()
         .route("/notes", get(search::list).post(create).layer(article))
+        .route(
+            "/notes/with-receipt",
+            astering_identity::confirmed_post(create).layer(article),
+        )
         .route("/notes/lookup", post(search::lookup).layer(sentence))
         .route(
             "/notes/{id}",

@@ -18,6 +18,28 @@ fn sdk_catalog() {
         }
     }
     assert_eq!(count, 369);
+    for path in [
+        "/ai/automations",
+        "/projects/{project}/tasks",
+        "/projects/{project}/tasks/bulk",
+        "/notes",
+        "/compass/spaces/{space}/entries",
+    ] {
+        let operation = &catalog["paths"][path]["post"];
+        assert_eq!(
+            operation["x-astering-receipt-path"],
+            format!("{path}/with-receipt")
+        );
+        assert!(
+            operation["parameters"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["name"] == "Idempotency-Key"
+                    && p["in"] == "header"
+                    && p["required"] == false)
+        );
+    }
     assert_eq!(catalog["servers"], json!([{"url":"/api/v2"}]));
     assert_eq!(
         catalog["info"]["license"]["name"],

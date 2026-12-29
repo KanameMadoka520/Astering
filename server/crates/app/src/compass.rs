@@ -53,6 +53,10 @@ pub(crate) fn routes() -> Router<Application> {
             "/compass/spaces/{space}/entries",
             get(library::list).post(entries::create).layer(article),
         )
+        .route(
+            "/compass/spaces/{space}/entries/with-receipt",
+            astering_identity::confirmed_post(entries::create).layer(article),
+        )
         .route("/compass/spaces/{space}/topics", get(library::topics))
         .route("/compass/spaces/{space}/images/{file}", get(image))
         .route(

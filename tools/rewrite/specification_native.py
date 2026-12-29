@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from jsonschema import Draft202012Validator
 import yaml
 
-from contract_paths import withheld
+from contract_paths import NATIVE_GUARDS, verify_guards, withheld
 from specification import SPEC
 
 if not __debug__:
@@ -70,8 +70,15 @@ def canonical(doc):
         return schemas[key]["properties"]
 
     assert props("ShareControl")["revoke_only"]["type"]=="boolean"
-    assert props("VikunjaInfos")["routine_check_in_guards"]["readOnly"] is True
-    assert props("VikunjaInfos")["routine_progress_guards"]["readOnly"] is True
+    for field in NATIVE_GUARDS:
+        assert props("VikunjaInfos")[field]["readOnly"] is True
+        assert props("VikunjaInfos")[field]["type"] == "boolean"
+    for path in ("/ai/automations", "/projects/{project}/tasks", "/projects/{project}/tasks/bulk",
+                 "/compass/spaces/{space}/entries", "/notes"):
+        operation = doc["paths"][path]["post"]
+        assert operation["x-astering-receipt-path"] == path + "/with-receipt"
+        header = next(p for p in operation["parameters"] if p["name"] == "Idempotency-Key")
+        assert header["in"] == "header" and header["required"] is False
     progress = props("Task-routine-progressRequest")
     assert progress["expected_current_amount"]["maximum"] == 2**53-1
     assert progress["expected_completed_at"]["format"] == "date-time"
@@ -168,8 +175,9 @@ await createClient({
 
         for name in ("VikunjaInfos", "Overview"):
             assert "astering_modules:" in declaration(name)
-        assert "routine_progress_guards?" in declaration("VikunjaInfos")
-        assert "routine_progress_guards" not in declaration("VikunjaInfosWritable")
+        for field in NATIVE_GUARDS:
+            assert field + "?" in declaration("VikunjaInfos")
+            assert field not in declaration("VikunjaInfosWritable")
         for field in ("expected_current_amount?: number", "expected_completed_at?: string"):
             assert field in declaration("TaskRoutineProgressRequestWritable")
         assert "'If-Match'?: string" in declaration("BarkTestData")
@@ -335,8 +343,7 @@ def exercise(db, host, uid, operator, spec):
     send = checked_request(host, spec, token)
     info = send("/info")
     assert not info["enabled_pro_features"]
-    assert info["routine_check_in_guards"] is True
-    assert info["routine_progress_guards"] is True
+    verify_guards(info)
     assert info["astering_modules"] == ["administration", "invitations", "time_tracking"]
     assert request(host, "/api/v1/info").json()["astering_modules"] == info["astering_modules"]
     overview = send("/admin/overview")

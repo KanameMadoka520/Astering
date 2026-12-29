@@ -58,9 +58,12 @@ pub(super) fn catalog(source: &str) -> Result<Value, StatusCode> {
             if operation["parameters"].is_null() {
                 operation["parameters"] = json!([]);
             }
+            // Same SDK operation, response, scopes and request. The alias
+            // refuses missing keys and cannot match an old create handler.
+            operation["x-astering-receipt-path"] = json!(format!("{path}/with-receipt"));
             operation["parameters"].as_array_mut().ok_or(ERROR)?.push(json!({
                 "name":"Idempotency-Key","in":"header","required":false,
-                "description":"Use a new UUID v4 per creation. If the response is lost, reuse it only for the same account, destination and unchanged submission within 10 minutes. A confirmed retry returns 201 and the original record. Check the list before submitting a fresh creation.",
+                "description":"Use a new UUID v4 per creation. If /info advertises creation_receipt_paths, append /with-receipt to require this header even during a downgrade. Never retry a protected creation at the unprotected path. If the response is lost, reuse the same key only for the same account, destination and unchanged submission within 10 minutes. A confirmed retry returns 201 and the original record. Check the list before submitting a fresh creation.",
                 "schema":{"type":"string","format":"uuid"}
             }));
             // Compass also uses 409 for conflicting revisions or image references.
@@ -137,12 +140,16 @@ pub(super) fn catalog(source: &str) -> Result<Value, StatusCode> {
             "type":"array","maxItems":15,
             "items":{"type":"array","items":{"$ref":"#/components/schemas/CalendarTask"}}
         });
+        doc["components"]["schemas"]["VikunjaInfos"]["properties"]["creation_receipt_paths"] = json!({
+            "type":"boolean","readOnly":true,
+            "description":"An operation with x-astering-receipt-path accepts the same payload and authorization at that path. The alias requires Idempotency-Key. Do not retry at the original path after a downgrade."
+        });
         doc["components"]["schemas"]["VikunjaInfos"]["properties"]["automation_creation_receipts"] = json!({
-            "type":"boolean",
+            "type":"boolean","readOnly":true,
             "description":"Automation creation accepts a UUID v4 Idempotency-Key scoped to one account and unchanged submission for 10 minutes."
         });
         doc["components"]["schemas"]["VikunjaInfos"]["properties"]["task_creation_receipts"] = json!({
-            "type":"boolean",
+            "type":"boolean","readOnly":true,
             "description":"Single and bulk task creation accept Idempotency-Key UUID v4 for an explicit retry of the same ordered payload and project within 10 minutes."
         });
         doc["components"]["schemas"]["VikunjaInfos"]["properties"]["routine_check_in_guards"] = json!({

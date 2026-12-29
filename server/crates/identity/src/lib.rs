@@ -16,7 +16,7 @@ pub use caldav::CalendarUser;
 mod cleanup;
 pub use cleanup::Expired;
 mod creation;
-pub use creation::{InvalidCreationKey, creation_key};
+pub use creation::{InvalidCreationKey, confirmed_post, creation_key};
 mod defaults;
 pub use defaults::Defaults;
 mod credentials;

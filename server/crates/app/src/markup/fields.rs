@@ -30,10 +30,13 @@ impl Shape {
             "/tasks"
             | "/tasks/{task}"
             | "/projects/{project}/tasks"
+            | "/projects/{project}/tasks/with-receipt"
             | "/projects/{project}/tasks/by-index/{index}"
             | "/projects/{project}/views/{view}/tasks"
             | "/projects/{project}/views/{view}/buckets/tasks" => Self::Task,
-            "/tasks/bulk" | "/projects/{project}/tasks/bulk" => Self::Batch,
+            "/tasks/bulk"
+            | "/projects/{project}/tasks/bulk"
+            | "/projects/{project}/tasks/bulk/with-receipt" => Self::Batch,
             _ => return None,
         })
     }

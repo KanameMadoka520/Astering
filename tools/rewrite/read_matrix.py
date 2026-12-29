@@ -12,6 +12,7 @@ from string import Formatter
 from jsonschema import Draft202012Validator
 import requests
 
+from contract_paths import NATIVE_FIELDS, verify_guards
 from restore import database, verify_lab, dump, restore, old, new
 from roundtrip import clients
 from specification import SPEC, ROOT
@@ -124,12 +125,11 @@ def probe(client, url, params, validator):
             if code==200:
                 if url.endswith('/info') and 'astering_modules' in data:
                     assert data['astering_modules']==['administration','invitations','time_tracking']
-                    assert data['routine_check_in_guards'] is True
-                    assert data['routine_progress_guards'] is True
+                    verify_guards(data)
                     assert not data['enabled_pro_features']
                     # Validate every other field against the unmodified .81 contract.
                     result['invalid'] = violations(validator, {k:v for k,v in data.items()
-                        if k not in {'astering_modules','routine_check_in_guards','routine_progress_guards'}})
+                        if k not in NATIVE_FIELDS})
                     result['native_info']=True
                 else:
                     result['invalid'] = violations(validator, data)
@@ -177,10 +177,10 @@ def compare(cases, before, after):
             a,b = before[n,role],after[n,role]
             changes = [key for key in ('status','kind','fields','error_code') if a.get(key)!=b.get(key)]
             reviewed=''
-            if (n==99 and b.get('native_info') and set(b['fields'])-set(a['fields'])=={'astering_modules','routine_check_in_guards','routine_progress_guards'}
+            if (n==99 and b.get('native_info') and set(b['fields'])-set(a['fields'])==NATIVE_FIELDS
                 and set(a['fields'])<=set(b['fields']) and changes==['fields']):
                 changes.remove('fields')
-                reviewed='native modules and guarded check-ins and progress, all old fields schema checked'
+                reviewed='native modules, check-in, progress and creation guards, all old fields schema checked'
             if (n in (160,243,290) and role!='anonymous' and (a['status'],b['status'])==(404,200)
                 and changes==['status','kind','fields'] and b.get('empty_time') and not b['invalid']
                 and (a['kind'],b['kind'])==('application/problem+json','application/json')):

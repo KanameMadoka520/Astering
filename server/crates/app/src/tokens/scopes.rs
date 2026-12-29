@@ -459,6 +459,8 @@ fn expansion_allowed(key: &ApiKey, query: &str) -> bool {
 
 fn matched(method: &str, path: &str) -> Option<&'static Scope> {
     let route = match (method, path.strip_prefix("/api/v2")?) {
+        ("POST", "/projects/{project}/tasks/with-receipt") => "/projects/{project}/tasks",
+        ("POST", "/projects/{project}/tasks/bulk/with-receipt") => "/projects/{project}/tasks/bulk",
         // GET is directory search. Writes target the literal account "search".
         ("PUT" | "DELETE", "/projects/{project}/users/search") => {
             "/projects/{project}/users/{username}"
@@ -505,6 +507,18 @@ pub(crate) async fn authorize(app: &Application, parts: &Parts) -> Result<ApiKey
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn receipt_routes_preserve_single_and_batch_grants() {
+        for (path, permission) in [
+            ("/api/v2/projects/{project}/tasks", "create"),
+            ("/api/v2/projects/{project}/tasks/bulk", "create_bulk"),
+        ] {
+            let alias = format!("{path}/with-receipt");
+            assert_eq!(matched("POST", &alias).unwrap().1, permission);
+            assert_eq!(matched("POST", path), matched("POST", &alias));
+            assert!(matched("GET", &alias).is_none());
+        }
+    }
     #[test]
     fn search_is_a_username_only_on_write() {
         let path = "/api/v2/projects/{project}/users/search";

@@ -71,6 +71,10 @@ impl Fault {
 pub(super) fn routes() -> Router<Api> {
     Router::new()
         .route("/ai/automations", get(list).post(create))
+        .route(
+            "/ai/automations/with-receipt",
+            astering_identity::confirmed_post(create),
+        )
         .route("/ai/automations/{id}", get(read).put(update).delete(remove))
         .route("/ai/automations/{id}/run", post(run))
         .route("/ai/automations/{id}/runs", get(history))
