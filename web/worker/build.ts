@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { brotliCompressSync, constants, gzipSync } from 'node:zlib'
 import { transformWithOxc, type Plugin } from 'vite'
 
 const icons = [
@@ -50,6 +52,29 @@ export function application(version: string): Plugin {
 			return [
 				{ tag: 'meta', attrs: { name: 'astering:views', content: entries.join(' ') }, injectTo: 'head' },
 			]
+		},
+		writeBundle(output, bundle) {
+			// Vite may still prepend dependency maps after generateBundle.
+			// Read the actual delivered bytes, including those final edits.
+			if (!output.dir) this.error('Missing Vite output directory')
+			// Precompute only public, content-addressed scripts and styles. The
+			// worker and Vite clients still see a single URL per logical file.
+			for (const name of Object.keys(bundle)) {
+				if (!/^assets\/[a-zA-Z0-9_][\w.-]*-[\w-]{8}\.(css|js)$/.test(name)) continue
+				const path = resolve(output.dir, name)
+				const bytes = readFileSync(path)
+				if (bytes.length < 1536) continue
+				const brotli = brotliCompressSync(bytes, {
+					params: {
+						[constants.BROTLI_PARAM_MODE]: constants.BROTLI_MODE_TEXT,
+						[constants.BROTLI_PARAM_QUALITY]: 8,
+					},
+				})
+				const gzip = gzipSync(bytes, { level: 9 })
+				if (Math.max(brotli.length, gzip.length) >= bytes.length) continue
+				writeFileSync(path + '.br', brotli)
+				writeFileSync(path + '.gz', gzip)
+			}
 		},
 		async generateBundle(_, bundle) {
 			const files = Object.keys(bundle)

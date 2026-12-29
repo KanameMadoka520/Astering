@@ -22,6 +22,7 @@ import tempfile
 import requests
 
 from package import MAX_BYTES, check, sha, verify
+from encoded_assets import verify_transfers
 
 REPO = Path(__file__).resolve().parents[3]
 PREVIEW = "tools/rewrite/preview/"
@@ -95,6 +96,7 @@ def read_assets(origin, record):
             check(result.status_code == 200, f"Failed to fetch {path} (HTTP {result.status_code})")
             expected = record["files"]["site/" + path]["sha256"]
             check(hashlib.sha256(result.content).hexdigest() == expected, "Changed asset " + path)
+        verify_transfers(client, origin, record["files"])
         print("PASS served entry, version, worker, manifest and favicon match package")
 
 

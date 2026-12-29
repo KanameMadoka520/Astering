@@ -173,6 +173,7 @@ def build(revision, dest, jobs):
         run(web, "node_modules/.bin/tsc", "-p", "worker", env=env)
         run(web, "node_modules/.bin/svelte-check", "--tsconfig", "./tsconfig.json", env=env)
         run(web, "node_modules/.bin/vite", "build", env=env)
+        run(web, "node", "worker/verify-encodings.mjs", "dist", env=env)
         run(
             server,
             "cargo",

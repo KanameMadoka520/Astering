@@ -17,6 +17,7 @@ EXTENSIONS = {
     "images": {".svg", ".png", ".webp", ".ico"},
 }
 PDF_FONT = re.compile(r"site/assets/NotoSansSC-[a-zA-Z0-9_-]{8}\.ttf")
+ENCODED = re.compile(r"site/assets/[a-zA-Z0-9_][a-zA-Z0-9_.-]*-[a-zA-Z0-9_-]{8}\.(?:js|css)\.(?:br|gz)")
 PDF_FONT_SHA256 = "a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da"
 MAX_BYTES = 512 * 1024 * 1024
 
@@ -45,7 +46,25 @@ def allowed(name):
         return False
     if len(parts) == 2:
         return parts[1] in WEB_FILES
-    return PDF_FONT.fullmatch(name) is not None or PurePosixPath(name).suffix in EXTENSIONS.get(parts[1], set())
+    return (
+        PDF_FONT.fullmatch(name) is not None
+        or ENCODED.fullmatch(name) is not None
+        or PurePosixPath(name).suffix in EXTENSIONS.get(parts[1], set())
+    )
+
+
+def verify_encodings(files):
+    for name in files:
+        if not ENCODED.fullmatch(name):
+            continue
+        base = name[:-3]
+        check(
+            base in files
+            and base + ".gz" in files
+            and base + ".br" in files
+            and 0 < files[name]["size"] < files[base]["size"],
+            "Incomplete or oversized asset encoding",
+        )
 
 
 def verify_pdf_font(name, checksum):
@@ -64,6 +83,7 @@ def describe(root):
         checksum = sha(item)
         verify_pdf_font(name, checksum)
         files[name] = {"size": item.stat().st_size, "sha256": checksum}
+    verify_encodings(files)
     return files
 
 
@@ -95,7 +115,9 @@ def verify_site(site, version):
     build = json.loads(sw.removeprefix("const build = ")[:-1])
     check(build["version"] == version, "Mismatched worker")
     assets = sorted(
-        p.relative_to(site).as_posix() for p in (site / "assets").rglob("*") if p.is_file()
+        p.relative_to(site).as_posix()
+        for p in (site / "assets").rglob("*")
+        if p.is_file() and not ENCODED.fullmatch("site/" + p.relative_to(site).as_posix())
     )
     check(assets and build["files"] == assets, "Worker inventory is incomplete")
     return build["id"]
@@ -160,6 +182,7 @@ def verify(path, revision, digest=None):
     check(record["revision"] == revision and record["epoch"] == epoch, "Wrong source snapshot")
     required = (ROOT_FILES - {"RECORD.json"}) | {"site/" + name for name in WEB_FILES}
     check(required <= files.keys() and record["files"] == files, "Runtime inventory mismatch")
+    verify_encodings(files)
     return record
 
 

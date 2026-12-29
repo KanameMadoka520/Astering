@@ -49,3 +49,12 @@ python3 -B tools/rewrite/distribution/rehearse.py "$output"/*.tar.gz --commit "$
 `dist272a` 仅归档 `01bf59c10280ad356690091f1e6273fc1546233d`，本地离线 release 编译 16 分 30 秒，产物 `Astering-v3.0.0-dev-linux-amd64-01bf59c10280.tar.gz` 的 SHA-256 为 `9bdcd7ca30230733c3b0d4c34393fdd43ae93393dfbe14dcddc794ea240da38f`。校验产物后，`tools/rewrite/distribution/rehearse.py` 以该提交和包摘要为输入，在私有 Docker 网络从零初始化、替换实例、重新读取。非特权镜像 `sha256:d4fddb0e6b1902f7693409d664f7d26aa6134055b540eec933124a55ba55947d`，入口、版本、Worker、清单、图标两次均匹配。日志 `dist272a.log` 和 `package272a.log` 均退出 0，测试实例已清理。该包仅用于本机验收，不涵盖之后的 UI 提交。
 
 同一版 Rust 的 `witness270` 与 `verify-witness270` 都通过。158 个套件完成，97 套提供 SDK 必要证据，369 个方法共 4154 个必要观测点。362 项直接成功，另 7 项外部服务使用本地对端和另行链接的应用库。离线报告摘要 `fd4f3bd9ffaba66e2da9e0f8b496ee19ad3a5b0f8f0a9ed6411746593a4805d3`，在 1366、390、320 宽度复验。
+
+## 构建后协商传输（gate274）
+
+只为最终落盘的带指纹脚本和样式生成 gzip 9 与 Brotli 8 文本压缩副本。小于 1536 字节、任一压缩版本不省空间的资源沿用原路径。客户端按同一个 URL 协商，缓存区分 Accept-Encoding，包括 304。原文件一直存在，未携带协商头或旧版资源包可以直接用。公开 URL 不包含副本后缀，PWA 的预缓存清单也只列原文件。账号、附件、API、字体和用户文件不进入此流程。
+
+首版 pw274a 在 generateBundle 获取字节，逐件校验发现 193 件中 33 件在 Vite 插入末尾依赖映射后发生变化，已废弃。改用 writeBundle 读取实际磁盘字节，打包前用 Node 有界解压并逐字节比对，归档核对原文件、配对、大小和散列。pw274e 的 193 件原始合计 5,732,798 B，gzip 2,001,042 B，Brotli 1,834,706 B。构建目录多约 3.66 MiB，浏览器只请求所需资源的一种表示。此处是构建目录合计，不能当作单页下载量。
+
+- `encoded274b` 和 `encoded274e` 运行 `ASTERING_TEST_PROFILE=gate274 tools/rewrite/lab run python3 -B tools/rewrite/asset_transport.py pw274e` 对应版本，逐件核对两套压缩表示，另取脚本与样式验证 Rust 实际传输的字节、权重选择、HEAD、缓存、304、206 和直接访问副本的 404。离线重装演练对替换前后容器采用同样的请求校验。
+- `install274b` 在旧版 PWA 更新后复核已打开页签草稿及限定范围的缓存回收。Rust gate274 编译、单测、Clippy 与分发模块 6 项测试通过。以上仅为隔离结果，未更改站点代理和生产服务。

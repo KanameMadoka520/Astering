@@ -48,6 +48,10 @@ class Archives(unittest.TestCase):
             "site/credits/.token.txt",
             "site/assets/../x.js",
             "site/assets/a.js.map",
+            "site/assets/a.js.br",
+            "site/assets/a-Abcd1234.js.gz.br",
+            "site/assets/a-Abcd1234.wasm.br",
+            "site/credits/LICENSE.txt.gz",
             "site/assets/NotoSansSC.ttf",
             "site/assets/other-ab123_cd.ttf",
             "site/fonts/NotoSansSC-ab123_cd.ttf",
@@ -59,6 +63,8 @@ class Archives(unittest.TestCase):
             self.assertFalse(allowed(path), path)
         for path in [
             "site/assets/util-EdA38.js",
+            "site/assets/main-A_a1b2c3.css.br",
+            "site/assets/main-aBcD1234.js.gz",
             "site/assets/NotoSansSC-ab123_cd.ttf",
             "site/images/brand/a.webp",
             "site/credits/three-LICENSE.txt",
@@ -75,6 +81,21 @@ class Archives(unittest.TestCase):
         source = Path(__file__).resolve().parents[3] / "frontend/public/fonts/NotoSansSC.ttf"
         shutil.copyfile(source, font)
         self.assertIn(name, describe(root))
+
+    def test_encoding_variants_match_original_inventory(self):
+        root = self.runtime("encoded")
+        name = "site/assets/main-aBcD1234.js"
+        (root / (name + ".br")).write_bytes(b"br")
+        with self.assertRaisesRegex(ValueError, "asset encoding"):
+            describe(root)
+        (root / name).write_bytes(b"original")
+        with self.assertRaisesRegex(ValueError, "asset encoding"):
+            describe(root)
+        (root / (name + ".gz")).write_bytes(b"gz")
+        self.assertIn(name, describe(root))
+        (root / (name + ".br")).write_bytes(b"x" * 10)
+        with self.assertRaisesRegex(ValueError, "asset encoding"):
+            describe(root)
 
     def test_no_links(self):
         root = self.runtime("linked")
