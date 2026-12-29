@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { ReadingPosition } from './reading-position'
 	import { localize } from '../i18n/messages.svelte'
 	import { continuation, executionIssue } from './recovery'
 	import { Volume2, Square, ArrowDownToLine, ArrowUpToLine, Check, Copy, GitBranch } from '@lucide/svelte'
@@ -37,6 +38,7 @@
 		fork,
 		busy,
 		covered,
+		initialReading,
 		history,
 	}: {
 		session: Session
@@ -46,6 +48,7 @@
 		fork: (turn: string) => void
 		busy: boolean
 		covered: boolean
+		initialReading?: ReadingPosition
 		history?: HistoryReader
 	} = $props()
 	let page = $derived(history?.page)
@@ -165,15 +168,24 @@
 	let retryNavigation: (() => Promise<void>) | undefined
 	let installedStart = 0
 	let installedRevision: string | undefined
-	type Anchor = { turn: string; top: number }
-	function readingAnchor(screen: HTMLDivElement): Anchor | undefined {
+	const openedChat = untrack(() => chat.id)
+	type Anchor = Pick<ReadingPosition, 'turn' | 'top'>
+	function readingAnchor(screen: HTMLDivElement): ReadingPosition | undefined {
 		const top = screen.getBoundingClientRect().top
-		const anchor = Array.from(screen.querySelectorAll<HTMLElement>('article[data-turn]')).find((row) =>
-			row.getBoundingClientRect().bottom > top,
+		const anchor = Array.from(screen.querySelectorAll<HTMLElement>('article[data-turn]')).find(
+			(row) => row.getBoundingClientRect().bottom > top,
 		)
 		return anchor?.dataset.turn
-			? { turn: anchor.dataset.turn, top: anchor.getBoundingClientRect().top - top }
+			? {
+					index: Number(anchor.dataset.index),
+					turn: anchor.dataset.turn,
+					top: anchor.getBoundingClientRect().top - top,
+				}
 			: undefined
+	}
+	export function readingPosition(chatID: string) {
+		if (chatID !== openedChat || restoring || !view?.clientHeight) return
+		return following ? null : readingAnchor(view)
 	}
 	async function place(screen: HTMLDivElement, anchor: Anchor | undefined, target: number, intent: number) {
 		await tick()
@@ -182,13 +194,22 @@
 		virtual._willUpdate()
 		const local = anchor ? turns.findIndex((turn) => turn.id === anchor.turn) : -1
 		const offset = Math.min(count - 1, Math.max(0, target - start))
-		const found = anchor && local >= 0 && screen.querySelector(`article[data-turn="${CSS.escape(anchor.turn)}"]`)
-		if (!found) virtual.scrollToIndex(local < 0 ? offset : local, { align: 'start' })
+		const found =
+			anchor && local >= 0 && screen.querySelector(`article[data-turn="${CSS.escape(anchor.turn)}"]`)
+		if (!found) {
+			if (local < 0) virtual.scrollToIndex(offset, { align: 'start' })
+			else {
+				await new Promise<void>((done) =>
+					virtual.scrollToIndex(local, { align: 'start', onSettled: () => done() }),
+				)
+			}
+		}
 		if (anchor && local >= 0) {
 			await new Promise<void>((done) => requestAnimationFrame(() => done()))
 			if (intent !== navigation || !screen.isConnected) return
 			const row = screen.querySelector(`article[data-turn="${CSS.escape(anchor.turn)}"]`)
-			if (row) screen.scrollTop += row.getBoundingClientRect().top - screen.getBoundingClientRect().top - anchor.top
+			if (row)
+				screen.scrollTop += row.getBoundingClientRect().top - screen.getBoundingClientRect().top - anchor.top
 		}
 		previousScroll = screen.scrollTop
 		history?.position(start + (local < 0 ? offset : local))
@@ -248,7 +269,9 @@
 			const size = measureElement(node, entry, instance)
 			if (size) return size
 			const index = instance.indexFromElement(node)
-			return instance.itemSizeCache.get(instance.options.getItemKey(index)) ?? instance.options.estimateSize(index)
+			return (
+				instance.itemSizeCache.get(instance.options.getItemKey(index)) ?? instance.options.estimateSize(index)
+			)
 		},
 		scrollToFn(offset, options, instance) {
 			elementScroll(offset, options, instance)
@@ -268,7 +291,8 @@
 		// real rows change rather than on each streamed update to the tail.
 		untrack(() => {
 			const current = view
-			const relocated = (installedRevision || revision) && (installedStart !== origin || installedRevision !== revision)
+			const relocated =
+				(installedRevision || revision) && (installedStart !== origin || installedRevision !== revision)
 			if (current && !restoring && relocated) {
 				const anchor = following ? undefined : readingAnchor(current)
 				const intent = ++navigation
@@ -314,7 +338,7 @@
 		})
 		return () => virtual.measureElement(null)
 	}
-	export async function move(index: number) {
+	export async function move(index: number, anchor?: Anchor) {
 		if (!Number.isSafeInteger(index) || index < 0 || index >= turnCount) return
 		const intent = ++navigation
 		const current = view
@@ -324,14 +348,18 @@
 		try {
 			if (page && history) {
 				if (!(await history.load(index, 'jump'))) {
-					if (intent === navigation) retryNavigation = () => move(index)
+					if (intent === navigation) retryNavigation = () => move(index, anchor)
 					return
 				}
 				await tick()
 			}
 			if (intent !== navigation || !current?.isConnected || view !== current) return
 			const target = Math.min(index, turnCount - 1)
-			following = target === turnCount - 1
+			following = !anchor && target === turnCount - 1
+			if (anchor) {
+				await place(current, anchor, target, intent)
+				return
+			}
 			if (following) virtual.scrollToEnd()
 			else virtual.scrollToIndex(target - start, { align: 'start' })
 			// A programmatic jump to the beginning of a window is not a request
@@ -369,10 +397,20 @@
 		virtual._willUpdate()
 		// A formatter, an attachment, or a changing viewport can move the
 		// bottom after the first offset was computed from estimated heights.
-		const bounds = new ResizeObserver(followLatest)
+		const bounds = new ResizeObserver(() => {
+			// Remeasuring a turn can shrink the tape and clamp the browser
+			// before the scroll event arrives. Content can grow again in between.
+			if (following && view?.clientHeight) {
+				const offset = view.scrollTop
+				if (offset < previousScroll && view.scrollHeight - view.clientHeight - offset < 1)
+					previousScroll = offset
+			}
+			followLatest()
+		})
 		if (view) bounds.observe(view)
 		if (tape) bounds.observe(tape)
-		followLatest()
+		if (initialReading && turnCount) void move(Math.min(initialReading.index, turnCount - 1), initialReading)
+		else followLatest()
 		return () => {
 			bounds.disconnect()
 			stop()
@@ -425,7 +463,8 @@
 					.then((result) => history?.acknowledged(version, result))
 					.catch((error) => {
 						if (historyChanged(error)) history?.acknowledged(version)
-						if (node.isConnected && chat.id === current && chat.latest_reply_id === version) readError = version
+						if (node.isConnected && chat.id === current && chat.latest_reply_id === version)
+							readError = version
 					})
 			}, 800)
 		}
@@ -449,11 +488,12 @@
 </script>
 
 <div class="ar-reader">
+	<!-- svelte-ignore a11y_no_noninteractive_tabindex (The scrollable region needs a tab stop.) -->
 	<div
 		class="ar-viewport"
 		bind:this={view}
 		onscroll={rememberPosition}
-		tabindex="-1"
+		tabindex="0"
 		role="region"
 		aria-label={zh ? '对话记录' : 'Conversation transcript'}
 	>

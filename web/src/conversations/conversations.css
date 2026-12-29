@@ -501,8 +501,10 @@
 	overflow: auto;
 	overscroll-behavior-y: contain;
 	overflow-anchor: none;
-	outline: none;
 	scrollbar-width: thin;
+}
+.ar-viewport:focus-visible {
+	outline-offset: -2px;
 }
 .ar-tape,
 .ar-draft {

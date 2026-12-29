@@ -31,6 +31,7 @@
 	import Attachment from './Attachment.svelte'
 	import * as api from './api'
 	import { HistoryReader } from './history-reader.svelte'
+	import { readingEntry, rememberedReading, rememberReading, type ReadingPosition } from './reading-position'
 	import { supportsHistoryWindow } from './history-window'
 	import { size, stamp } from './format'
 	import Transfers from './Transfers.svelte'
@@ -118,7 +119,8 @@
 	$effect(() => {
 		const selected = reader
 		untrack(() => {
-			if (selected.id) void selected.open()
+			if (selected.id)
+				void selected.open(returning?.chat === selected.id ? returning.position.index : undefined)
 			else void supportsHistoryWindow(selected.session).catch(() => undefined)
 		})
 		return () => selected.close()
@@ -180,6 +182,26 @@
 	type TranscriptModule = typeof import('./Transcript.svelte')
 	let transcriptCode = $state.raw<Promise<TranscriptModule>>()
 	let transcript = $state<ReturnType<TranscriptModule['default']>>()
+	let priorReading: { owner: Session; key: string; chat: string } | undefined
+	let returning = $state.raw<{ chat: string; position: ReadingPosition }>()
+	$effect.pre(() => {
+		const owner = session
+		const chat = dock || nav.url.pathname !== '/ai' ? '' : id
+		// Run before the old keyed transcript is removed from the document.
+		untrack(() => {
+			const key = chat ? readingEntry() : undefined
+			if (priorReading?.owner === owner && priorReading.key === key && priorReading.chat === chat) return
+			if (priorReading) {
+				const previous = priorReading
+				const position = transcript?.readingPosition(previous.chat)
+				if (position !== undefined)
+					rememberReading(previous.owner, previous.key, previous.chat, position ?? undefined)
+			}
+			priorReading = key ? { owner, key, chat } : undefined
+			const position = key ? rememberedReading(owner, key, chat) : undefined
+			returning = position ? { chat, position } : undefined
+		})
+	})
 	let receiptLocation = $state.raw<{ reader: HistoryReader; index: number }>()
 	function loadTranscript(retry = false) {
 		transcriptCode = transcriptModule(retry)
@@ -695,7 +717,11 @@
 {#snippet fault()}
 	{#if failure}
 		<div class="ar-warning" role="alert">
-			{failure}<button class="icon-key" onclick={() => (failure = '')} aria-label={localize('misc.close', zh ? '关闭' : 'Close')}>
+			{failure}<button
+				class="icon-key"
+				onclick={() => (failure = '')}
+				aria-label={localize('misc.close', zh ? '关闭' : 'Close')}
+			>
 				<X size={15} />
 			</button>
 		</div>
@@ -766,7 +792,11 @@
 		</header>
 		{#if !covered}{@render fault()}{/if}
 		{#if id && !chat && detailError}
-			<Issue {lang} error={detailError} retry={() => (reader.mode === 'full' ? current.refetch() : reader.open())} />
+			<Issue
+				{lang}
+				error={detailError}
+				retry={() => (reader.mode === 'full' ? current.refetch() : reader.open())}
+			/>
 		{:else if id && !chat}
 			<div class="stage" role="status">{zh ? '正在读取这段对话…' : 'Loading this conversation…'}</div>
 		{:else}
@@ -792,6 +822,7 @@
 							{nav}
 							{zh}
 							{fork}
+							initialReading={returning?.chat === id ? returning.position : undefined}
 							history={reader.mode === 'window' ? reader : undefined}
 							busy={working || active}
 							covered={!visible || covered || inHistory || choosing}
@@ -903,7 +934,9 @@
 								: 'Add to draft'
 							: target.title || unnamed}
 			</strong>
-			<button class="icon-key" aria-label={localize('misc.close', zh ? '关闭' : 'Close')} onclick={dismiss}><X size={20} /></button>
+			<button class="icon-key" aria-label={localize('misc.close', zh ? '关闭' : 'Close')} onclick={dismiss}>
+				<X size={20} />
+			</button>
 		</header>
 		{#if covered}{@render fault()}{/if}
 		{#if targetActive && (command === 'manage' || command === 'erase')}
@@ -970,7 +1003,9 @@
 					/>
 				</label>
 				<button class="action solid" disabled={working || (command !== 'create' && !title.trim())}>
-					{command === 'create' ? (localize('misc.create', zh ? '创建' : 'Create')) : localize('misc.save', zh ? '保存' : 'Save')}
+					{command === 'create'
+						? localize('misc.create', zh ? '创建' : 'Create')
+						: localize('misc.save', zh ? '保存' : 'Save')}
 				</button>
 			</form>
 		{:else if command === 'erase'}
@@ -981,7 +1016,9 @@
 					: 'The transcript and context will be permanently deleted. Drive originals, task attachments and completed actions will stay.'}
 			</p>
 			<div class="ar-choices">
-				<button class="action" onclick={close}>{localize('misc.cancel', zh ? '取消' : 'Cancel')}</button><button
+				<button class="action" onclick={close}>
+					{localize('misc.cancel', zh ? '取消' : 'Cancel')}
+				</button><button
 					class="action ar-danger"
 					disabled={working || targetActive}
 					onclick={removeConversation}
@@ -1020,12 +1057,17 @@
 			{const attachments = $derived(chat.storage?.attachment_count ?? 0)}
 			<p>{stamp(chat.created)}</p>
 			<p>
-				{totalTurns} {turnLabel} · {attachments} {zh ? '个附件' : attachments === 1 ? 'file' : 'files'}
+				{totalTurns}
+				{turnLabel} · {attachments}
+				{zh ? '个附件' : attachments === 1 ? 'file' : 'files'}
 			</p>
 			<p>
-				{zh ? '记录' : 'Transcript'} · {size(chat.storage?.record_bytes)}<br />{localize('task.attachment.title', zh ? '附件' : 'Attachments')} · {size(
-					chat.storage?.attachment_bytes,
-				)}<br />{zh ? '合计（包含共享文件）' : 'Total incl. shared files'} · {size(chat.storage?.total_bytes)}
+				{zh ? '记录' : 'Transcript'} · {size(chat.storage?.record_bytes)}<br />{localize(
+					'task.attachment.title',
+					zh ? '附件' : 'Attachments',
+				)} · {size(chat.storage?.attachment_bytes)}<br />{zh
+					? '合计（包含共享文件）'
+					: 'Total incl. shared files'} · {size(chat.storage?.total_bytes)}
 			</p>
 			{#if chat.parent_id}<button class="action" onclick={() => open(chat!.parent_id!)}>
 					<ArrowUpRight size={17} />{zh ? '打开原会话' : 'Open parent conversation'}

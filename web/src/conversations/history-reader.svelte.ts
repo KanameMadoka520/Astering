@@ -26,9 +26,11 @@ function combine(current: HistoryWindow, incoming: HistoryWindow, direction: Dir
 		first.revision !== last.revision ||
 		first.total_turns !== last.total_turns ||
 		first.start + first.conversation.turns.length !== last.start
-	) throw new Error('inconsistent_history_window')
+	)
+		throw new Error('inconsistent_history_window')
 	const joined = [...first.conversation.turns, ...last.conversation.turns]
-	if (new Set(joined.map((turn) => turn.id)).size !== joined.length) throw new Error('overlapping_history_window')
+	if (new Set(joined.map((turn) => turn.id)).size !== joined.length)
+		throw new Error('overlapping_history_window')
 	const cut = direction === 'newer' ? Math.max(0, joined.length - retainedTurns) : 0
 	return {
 		...incoming,
@@ -124,7 +126,7 @@ export class HistoryReader {
 		this.complete(await fetchRecord(this.session, this.id, signal), signal)
 	}
 
-	async open() {
+	async open(readingIndex?: number) {
 		if (!this.id || this.mode === 'full') return
 		await this.run(async (signal) => {
 			const cached = cacheRecord(this.session, this.id)
@@ -138,8 +140,24 @@ export class HistoryReader {
 			if (supported) {
 				const result = await this.slice(signal)
 				if (result) {
+					let active = result
+					if (readingIndex !== undefined) {
+						const target = Math.min(readingIndex, result.total_turns - 1)
+						if (!contains(result, target)) {
+							try {
+								const previous = await this.around(target, result, signal)
+								if (!previous && this.seeded) return
+								if (previous) active = previous
+							} catch (error) {
+								signal.throwIfAborted()
+								if (historyDenied(error)) throw error
+								// The mounted transcript can retry through its normal history path.
+							}
+						}
+					}
 					this.mode = 'window'
-					this.head = this.page = result
+					this.head = result
+					this.page = active
 				}
 			} else {
 				this.complete(await fetchRecord(this.session, this.id, signal), signal)
@@ -148,7 +166,8 @@ export class HistoryReader {
 	}
 
 	attached(conversation: Conversation | null | undefined) {
-		if (conversation !== undefined && (!conversation || conversation.id === this.id)) this.fullSnapshot = undefined
+		if (conversation !== undefined && (!conversation || conversation.id === this.id))
+			this.fullSnapshot = undefined
 	}
 
 	async full() {
@@ -157,7 +176,9 @@ export class HistoryReader {
 		this.promoting = true
 		this.retryPage = () => this.full()
 		try {
-			return await this.run(async (signal) => this.complete(await fetchRecord(this.session, this.id, signal), signal))
+			return await this.run(async (signal) =>
+				this.complete(await fetchRecord(this.session, this.id, signal), signal),
+			)
 		} finally {
 			this.promoting = false
 			this.refreshPending()
@@ -174,8 +195,7 @@ export class HistoryReader {
 			limit: historyPageSize,
 			revision: head.revision,
 		})
-		if (page && page.total_turns !== head.total_turns)
-			throw new Error('inconsistent_history_window')
+		if (page && page.total_turns !== head.total_turns) throw new Error('inconsistent_history_window')
 		return page
 	}
 
@@ -196,8 +216,13 @@ export class HistoryReader {
 			const previous = this.head
 			const index = this.visibleIndex
 			if (
-				active && active !== previous && active.revision !== latest.revision &&
-				index !== undefined && contains(active, index) && index < latest.total_turns && !contains(latest, index)
+				active &&
+				active !== previous &&
+				active.revision !== latest.revision &&
+				index !== undefined &&
+				contains(active, index) &&
+				index < latest.total_turns &&
+				!contains(latest, index)
 			) {
 				const page = await this.around(index, latest, signal)
 				if (page) {
@@ -229,7 +254,14 @@ export class HistoryReader {
 	async load(index: number, direction: Direction): Promise<boolean> {
 		const head = this.head
 		const active = this.page
-		if (this.promoting || !head || !active || !Number.isSafeInteger(index) || index < 0 || index >= head.total_turns)
+		if (
+			this.promoting ||
+			!head ||
+			!active ||
+			!Number.isSafeInteger(index) ||
+			index < 0 ||
+			index >= head.total_turns
+		)
 			return false
 		if (contains(active, index)) {
 			if (direction === 'jump' && this.loading) await this.run(async () => {})
@@ -241,17 +273,17 @@ export class HistoryReader {
 				this.page = head
 				return
 			}
-			const start = direction === 'older'
-				? Math.max(0, active.start - historyPageSize)
-				: direction === 'newer'
-					? active.start + active.conversation.turns.length
-					: Math.floor(index / historyPageSize) * historyPageSize
+			const start =
+				direction === 'older'
+					? Math.max(0, active.start - historyPageSize)
+					: direction === 'newer'
+						? active.start + active.conversation.turns.length
+						: Math.floor(index / historyPageSize) * historyPageSize
 			const limit = direction === 'older' ? active.start - start : historyPageSize
 			try {
 				const result = await this.slice(signal, { start, limit, revision: head.revision })
 				if (!result) return
-				if (result.total_turns !== head.total_turns)
-					throw new Error('inconsistent_history_window')
+				if (result.total_turns !== head.total_turns) throw new Error('inconsistent_history_window')
 				this.page = combine(active, result, direction)
 			} catch (error) {
 				if (!historyChanged(error)) throw error
