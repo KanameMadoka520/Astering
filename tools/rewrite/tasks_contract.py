@@ -10,7 +10,7 @@ from urllib.parse import urlencode
 from automation_contract import login
 from export_http import legacy_comment
 from record_contention import compete
-from restore import database, dump, new, old, restore, verify_lab
+from restore import database, dump, new, old, restore, transfer, verify_lab
 from routine_contract import change, patch, project
 from teams_contract import OWNER, READER, EDITOR, OTHER, Side
 from traffic_http import sql
@@ -402,6 +402,10 @@ def rollback(api, db):
     print("PASS nine failures at commit, unchanged rows, completion, unread and next project index")
 
 
+def deadlocks(db):
+    return int(sql(db, "SELECT deadlocks FROM pg_stat_database WHERE datname=current_database()"))
+
+
 def contend(api, peer, db):
     root, *_ = project(api)
     c = root + "/tasks"
@@ -438,7 +442,7 @@ def contend(api, peer, db):
         peer(item + "/duplicate", code=409, method="POST", headers=stale)
         peer(item, code=409, method="DELETE", headers=stale)
         assert before == versions(db, root)
-        assert sql(db, "SELECT deadlocks FROM pg_stat_database WHERE datname=current_database()") == "0"
+        assert deadlocks(db) == 0
     print("PASS two workers, contiguous batches, reverse writes, one conditional winner and stale copy/delete")
 
 
@@ -454,20 +458,30 @@ def exercise(api, db):
 def main():
     os.umask(0o077)
     verify_lab()
-    with TemporaryDirectory() as work, database("b") as db:
+    with TemporaryDirectory() as work, database("a") as source, database("b") as db:
         root = Path(work)
         pg = root / "dump"
-        restore(db, pg, dump("reference", pg))
+        restore(source, pg, dump("reference", pg))
         pg.unlink()
+        original = root / "original"
+        original.mkdir()
+        with old(source, original) as url:
+            first = exercise(login(url, True), source)
+        # PostgreSQL deadlock counts belong to the database, not the current
+        # client. Preserve all .81 writes, but measure its workers separately.
+        print("Closed .81 database deadlocks", deadlocks(source), flush=True)
         files = root / "files"
-        files.mkdir()
-        with old(db, files) as url:
-            first = exercise(login(url, True), db)
+        transfer(source, original, db, files, pg)
+        assert deadlocks(db) == 0
         with new(db, files) as url, new(db, files) as peer_url:
             api = login(url)
             reread(api, db, first)
             second = exercise(api, db)
             contend(api, Side(peer_url, api.headers, False), db)
+        # Recheck after both pools have closed and reported their final stats.
+        count = deadlocks(db)
+        print("Closed Rust database deadlocks", count, flush=True)
+        assert count == 0
         with old(db, files) as url:
             api = login(url, True)
             reread(api, db, first)

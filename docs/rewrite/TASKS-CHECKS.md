@@ -99,3 +99,11 @@ The final gate104 run passed 25 groups, including nine failed commits per genera
 2026-12-28，witness106 中 `repeat_http.py` 第 53 行发现普通 JSON 数组中值为 null 的替换可能被当作有效清空。新旧 SDK 显式使用 `application/json-patch+json`。gate108 对未声明格式的数组拒绝不明确的新增与替换空值（422），测试操作仍可比较空值。显式 JSON Patch 和合并对象可清空重复周期。旧端的周期已经为零时，第二次显式 null 仍可能返回 200。新端返回 304 并保留原记录。
 
 `tools/rewrite/lab run python3 -B tools/rewrite/recurrence_wire.py` 在两个普通构建依次验证 600 秒周期、普通及带字符集的 JSON、补丁与合并清空、读回和不变更。rec108 两组及独立 repeat108 均通过。Both runtimes preserve the task on ambiguous null edits. Explicit media types can clear the interval. Resetting an already empty field is a no-op on the new server.
+
+### 分开两代数据库的死锁计数
+
+2026-12-29，`witness278` 的 `tasks_contract` 在审查 PostgreSQL 死锁总数时失败。此前所有任务结果、并发条件更新的 200 / 409、过期复制和删除被拒绝、数据库内容不变等断言都通过。该批只通过 157/158 组，保留失败记录。实验数据库日志 06:26:47 和 06:26:51 UTC 记录旧版 ORM 的项目更新时间写入与任务行锁竞争。与上面的锁序问题一致。日志中的两个冲突未标实验库名，不能将两个冲突都算进这个子套件。
+
+此前新旧服务在同一数据库先后运行，`pg_stat_database.deadlocks` 对整个数据库累计，无法在测量结束时区分进程。现在先完整执行旧版写入，关闭后记下旧库计数，用现有 transfer 校验 120 个表或序列和两个文件后进入新库。新库启动前、受检请求结束时、两个 Rust 连接池都退出后均严格要求为零。未清空统计或忽略 HTTP 断言。再启动旧版验证所有写入。已保留专门的旧版监听器争用复验。
+
+`task-race278a`、`task-race278b`、`task-race278c` 三次完整执行均退出 0。三次旧库和新库的独立死锁数均为 0。本次三轮没有稳定复现第一次旧版争用，不能据此认定旧版问题消失。
