@@ -304,9 +304,85 @@ async function recoveryForms() {
 	)
 }
 
+async function concurrentFilters() {
+	const owner = await actor('reader', 1440)
+	const colleague = await actor('mapper', 320)
+	const { id } = await owner.api('/projects', 'POST', { title: 'Concurrent navigation records' }, [201])
+	const space = '/projects/' + id
+	await owner.request(space + '/users', 'POST', { username: 'mapper', permission: 2 }, [201])
+	const title = 'Empty filter to start'
+	const { id: view } = await owner.api(space + '/views', 'POST', { title, view_kind: 'list' }, [201])
+	const path = space + '/views/' + view
+	const before = await owner.api(path)
+	assert.ok(before.filter == null)
+	const forms = [form(owner, space), form(colleague, space)]
+	await Promise.all(forms.map((edit) => edit.open()))
+	await Promise.all(forms.map((edit) => edit.edit(title)))
+	const rules = ['priority >= 3', 'priority <= 1']
+	await Promise.all(forms.map((edit, index) => edit.rule.fill(rules[index])))
+
+	const method = legacy ? 'PUT' : 'PATCH'
+	const pending = []
+	let release
+	const start = new Promise((resolve) => (release = resolve))
+	const together = async (route) => {
+		if (route.request().method() !== method) return route.fallback()
+		if (!legacy) {
+			const operations = route.request().postDataJSON()
+			assert.ok(
+				operations.some((op) => op.op === 'test' && op.path === '/updated' && op.value === before.updated),
+			)
+			assert.ok(operations.some((op) => op.op === 'test' && op.path === '/filter' && op.value === null))
+		}
+		pending.push(process.hrtime.bigint())
+		if (pending.length === 2) release()
+		await start
+		await route.continue()
+	}
+	for (const person of [owner, colleague]) await person.page.route('**/api/v2' + path, together)
+	const deadline = setTimeout(release, 3000)
+	const responses = await Promise.all(forms.map((edit) => edit.persist(false))).finally(() =>
+		clearTimeout(deadline),
+	)
+	assert.equal(pending.length, 2)
+	const interval = Number(pending[1] - pending[0]) / 1e6
+	assert.ok(interval < 1000, 'both first edits must reach the gate within one second')
+	const statuses = responses.map((response) => response.status())
+	const stored = await owner.api(path)
+	if (legacy) {
+		assert.deepEqual(statuses, [200, 200])
+		assert.ok(rules.includes(stored.filter.filter))
+	} else {
+		assert.deepEqual([...statuses].sort(), [200, 409])
+		assert.match(stored.updated, /\.\d{3,6}Z$/)
+		assert.notEqual(stored.updated, before.updated)
+		assert.equal(stored.filter.filter, rules[statuses.indexOf(200)])
+		const loser = statuses[0] === 409 ? owner : colleague
+		const losingForm = forms[statuses.indexOf(409)]
+		const alert = loser.page.locator('form').getByRole('alert')
+		await expect(alert).toContainText('Reload first')
+		await expect(losingForm.rule).toHaveValue(rules[statuses.indexOf(409)])
+		await expect(losingForm.submit(false)).toBeDisabled()
+		await alert.scrollIntoViewIfNeeded()
+		await loser.shot('same-second-view-conflict')
+	}
+	assert.equal(owner.watch.writes.length + colleague.watch.writes.length, 2)
+	await owner.context.close()
+	await colleague.context.close()
+	console.log(
+		version,
+		'empty filter, two real first edits',
+		statuses.join('/'),
+		'arrival gap ms',
+		interval.toFixed(1),
+		'one final stored rule',
+	)
+}
+
 try {
 	if (suite === 'search') await filterForms()
-	else await recoveryForms()
+	else if (suite === 'recovery') await recoveryForms()
+	else await concurrentFilters()
 } catch (error) {
 	console.error(version, 'FAIL', error.message)
 	await current?.screenshot({ path: join(folder, 'failure.png'), timeout: 2000 }).catch(() => undefined)

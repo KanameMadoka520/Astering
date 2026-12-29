@@ -134,8 +134,11 @@ W065 的 `project-views-order-before1` 使用实际 .81 与 gate169，1440 Chrom
 | 创建列表、输入普通文字、编辑类型和筛选 | `project-views-forms-search-final`。1440 像素创建列表，普通文字通过服务端保存为 `filter.s`，真实任务查询返回两条匹配任务。320 像素重读同一视图，改为表格并改用截止日期与优先级规则，关掉包含空值后查询只返回一条。再改为甘特图、启用包含空值并刷新核实。每版三次写入，候选旧构建把普通文字作为表达式提交并返回 422，见 `project-views-forms-search-a.log`。 |
 | 校验失败、保存前断线、成功回执丢失 | `project-views-forms-recovery-confirmed`。320 像素输入无效日期表达式，真实服务拒绝，.81 返回 400，候选返回 422。代理阻断下一次请求，返回 503，独立客户端确认服务端仍为旧值。候选先重新读取、保留草稿，用户再点保存，.81 直接保留草稿供显式重试。首次给视图设置非空筛选，保存真实返回 200，代理丢弃成功回执。候选点击重新读取确认标题及规则，.81 刷新页面确认。真实回读没有重发写入。 |
 | 独立成员失去私有项目权限 | 同一恢复流程中，原项目拥有者撤销另一登录账号的管理员授权。已打开表单的另一账号尝试改名，两个服务都返回 403，服务端保留原视图。新版立即隐藏表单和旧视图名称，旧版刷新后清除。恢复流程每版五次写入尝试，含拒绝与模拟网络故障。 |
+| 原本没有筛选条件的视图，两端同时首次写入 | `project-views-forms-concurrent-a`。1440 的拥有者和 320 的管理员在原过滤值为空时各填一条不同规则，两次浏览器请求到达后同时放行。旧版间隔 58.7 ms，两次都返回 200。候选间隔 22.5 ms，分别返回 200 与 409。回读精确匹配成功端的规则，失败端保留本地编辑、提示重读并禁用再次保存。真实候选请求均断言 PATCH 的更新戳和空筛选值。Rust 在锁住项目和视图后比较更新戳，保存时间使用 `clock_timestamp()`，真实回执含小数秒。本用例没有修改数据库时钟或人为造出完全相同的写入时间戳。 |
 
 截图在上述证据目录内，分别为 `view-list-search-saved-1440.png`、`view-gantt-filter-reloaded-320.png`、`view-before-retry-320.png`、`view-after-confirmed-read-320.png` 和 `view-after-revocation-320.png`。最终候选布局另见 `project-views-forms-search-visual`，窄屏规则可以完整换行显示。候选表单可分别编辑文字搜索与规则。恢复组的 .81 初次读取因 Chromium 网络变化显示重新加载入口，重试该次只读导航后通过。截图与操作使用 Chromium 及模拟触屏，未实测物理设备和多指触摸。看板规则及拖动见此前独立用例。
+
+冲突提示截图见 `project-views-forms-concurrent-visual/candidate/same-second-view-conflict-1440.png`。第二次候选运行由另一端先提交，真实结果为 409/200，仍仅保留成功端的规则。
 
 ```bash
 export ASTERING_TEST_PROFILE=gate224
@@ -143,6 +146,8 @@ tools/rewrite/lab run flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 pytho
   tools/rewrite/project_views_forms.py pw237-views project-views-forms-search-new search
 tools/rewrite/lab run flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 python3 -Bu \
   tools/rewrite/project_views_forms.py pw237-views project-views-forms-recovery-new recovery
+tools/rewrite/lab run flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 python3 -Bu \
+  tools/rewrite/project_views_forms.py pw237-views project-views-forms-concurrent-new concurrent
 ```
 
 ### 既有视图验收
