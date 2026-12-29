@@ -28,6 +28,7 @@ const issues = []
 const composer = page.locator('.ar-composer textarea')
 const drawer = page.getByRole('dialog', { name: 'History', exact: true })
 const toolbar = page.getByRole('button', { name: 'Conversation history', exact: true })
+const newChat = page.locator('.ar-bar').getByRole('button', { name: 'New conversation', exact: true })
 const manage = page.locator('.ar-modal[open]').filter({ has: page.locator('#ar-modal-title') })
 const mode = process.env.ARONA_PRIVATE_MODE
 const currentTitle = 'Keep this planning conversation'
@@ -151,6 +152,49 @@ try {
 	console.log(
 		'PASS actual pin, rename, scoped transcript search, archive and restore, cancel/delete, and cross-chat draft retention',
 	)
+	const list = async () => {
+		const response = await context.request.get(chats, { headers })
+		assert.equal(response.status(), 200)
+		return (await response.json()).items.map(({ id }) => id).sort()
+	}
+	const beforeNew = await list()
+	const configure = page.getByRole('button', { name: 'Choose profile and model', exact: true })
+	const options = page.getByRole('dialog', { name: 'Profile and model', exact: true })
+	const profile = options.getByRole('combobox', { name: 'Profile', exact: true })
+	await configure.click()
+	await expect(profile).not.toHaveValue('plan')
+	await page.keyboard.press('Escape')
+	await history()
+	await drawer.getByRole('button', { name: 'New conversation', exact: true }).press('Enter')
+	await expect(page).toHaveURL(base + '/ai')
+	await expect(drawer).toBeHidden()
+	await expect(composer).toBeFocused()
+	await expect(composer).toHaveValue('')
+	const blankDraft = 'Keep this text waiting in the new conversation.'
+	await composer.fill(blankDraft)
+	await configure.click()
+	await profile.selectOption('plan')
+	await expect(profile).toHaveValue('plan')
+	await page.keyboard.press('Escape')
+	await history()
+	await drawer.locator(`.ar-entry a[href*="${main}"]`).click()
+	await expect(composer).toHaveValue(draft)
+	await configure.click()
+	await expect(profile).not.toHaveValue('plan')
+	await page.keyboard.press('Escape')
+	await newChat.click()
+	await expect(page).toHaveURL(base + '/ai')
+	await expect(composer).toBeFocused()
+	await expect(composer).toHaveValue(blankDraft)
+	await configure.click()
+	await expect(profile).toHaveValue('plan')
+	await page.keyboard.press('Escape')
+	await composer.fill('')
+	await page.goBack()
+	await expect(page).toHaveURL(normal)
+	await expect(composer).toHaveValue(draft)
+	assert.deepEqual(await list(), beforeNew)
+	console.log('PASS New from history or the toolbar focuses its own unsent draft and keeps the existing one')
 
 	await writeFile(mode, 'hold-steer')
 	await send('Start the steerable survey briefing.')
@@ -170,6 +214,7 @@ try {
 		manage.getByText('Wait for the current operation to finish before deleting this conversation.'),
 	).toBeVisible()
 	await page.keyboard.press('Escape')
+	await expect(headerMenu).toBeFocused()
 	await history()
 	await drawer.locator(`.ar-entry a[href*="${nearby}"]`).click()
 	await expect(page).toHaveURL(base + '/ai?chat=' + nearby)
@@ -193,11 +238,39 @@ try {
 	await expect(page).toHaveURL(base + '/ai')
 	await expect(composer).toHaveValue('')
 	assert.equal((await read(main)).status(), 404)
+	const remaining = await list()
+	const before = await saved(nearby)
+	await newChat.click()
+	await expect(composer).toBeFocused()
+	await newChat.click()
+	await expect(composer).toBeFocused()
+	await expect(composer).toHaveValue('')
+	assert.deepEqual(await list(), remaining)
+	assert.deepEqual((await saved(nearby)).turns, before.turns)
 	assert.deepEqual(issues, [])
 	await page.screenshot({ path: join(evidence, 'history-clean-composer.png') })
 	console.log(
-		'PASS keyboard management protects a real active run, then deletion returns to a clean composer',
+		'PASS keyboard management protects the active run; deletion and repeated New focus an empty unsent composer',
 	)
+	const afterReload = 'Keep only the plain draft after reloading the current page.'
+	await composer.fill(afterReload)
+	await expect(composer).toHaveAttribute('data-text-recovery', 'true')
+	page.once('dialog', (dialog) => {
+		assert.equal(dialog.type(), 'beforeunload')
+		return dialog.accept()
+	})
+	await page.reload()
+	await expect(composer).toHaveValue(afterReload)
+	await expect(page.locator('[data-restored-text]')).toBeVisible()
+	assert.deepEqual(await list(), remaining)
+	assert.equal(
+		await page.evaluate((text) => [localStorage, sessionStorage].some((store) =>
+			Object.values(store).some((value) => String(value).includes(text)),
+		), afterReload),
+		false,
+	)
+	await composer.fill('')
+	console.log('PASS the newly focused composer uses the existing protected text-only reload recovery')
 } catch (error) {
 	await page.screenshot({ path: join(evidence, 'history-failure.png') }).catch(() => {})
 	throw error

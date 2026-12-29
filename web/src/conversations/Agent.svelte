@@ -223,6 +223,9 @@
 		review = $state<HTMLDialogElement>(),
 		box = $state<HTMLTextAreaElement>()
 	let lock = $derived(pending || busy)
+	export function focusComposer() {
+		if (visible && !lock) box?.focus({ preventScroll: true })
+	}
 	const earlier = $derived(draft.keepEarlier && draft.attempt && draft.text !== draft.attempt.text)
 	let allow = $derived(
 		!lock &&

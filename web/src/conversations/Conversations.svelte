@@ -111,6 +111,7 @@
 	let chatTitle = $derived(chat?.title || unnamed)
 	let transfers = $state<ReturnType<typeof Transfers>>()
 	let transcript = $state<ReturnType<typeof Transcript>>()
+	let agent = $state<ReturnType<typeof Agent>>()
 	function locate(index: number) {
 		const target = transcript
 		close()
@@ -242,8 +243,14 @@
 		}
 	}
 	function create() {
-		if (opening || choosing) return
-		show('create')
+		if (opening || choosing || working) return
+		const owner = session
+		if (id) open('')
+		else hideHistory()
+		const route = routeKey
+		void tick().then(() => {
+			if (session === owner && !owner.signal.aborted && route === routeKey && !id) agent?.focusComposer()
+		})
 	}
 	function manage(row: ConversationSummary) {
 		show('manage', row)
@@ -480,7 +487,7 @@
 			const text = takeDraft(session)
 			if (!text) return
 			noteDraft = { text }
-			create()
+			show('create')
 			title = source === 'voice' ? (zh ? '语音草稿' : 'Voice draft') : zh ? '整理笔记' : 'Organize notes'
 			createNamed()
 		})
@@ -671,6 +678,7 @@
 					/>
 				{/if}
 				<Agent
+					bind:this={agent}
 					{nav}
 					initialDraft={noteDraft?.id === id ? noteDraft?.text : undefined}
 					consumed={() => (noteDraft = undefined)}
