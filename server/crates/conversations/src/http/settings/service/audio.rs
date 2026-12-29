@@ -141,7 +141,7 @@ impl ModelSession {
             navigation: false,
         })
     }
-    pub async fn live_connections(&self) -> Result<Vec<Value>> {
+    pub async fn live_connections(&self, include_binding: bool) -> Result<Vec<Value>> {
         let catalog = self.catalog(None).await?;
         let mut items = vec![];
         let mut add = |c: &Value, id: String, grant: Option<&Grant>| {
@@ -152,8 +152,10 @@ impl ModelSession {
                 return;
             };
             let mut item = json!({"id":id,"name":text(c,"name"),"model":provider.model(),"protocol":provider.protocol(),"sample_rate":rate,
-                "endpoint":display(&id,&provider),"default":id==text(&catalog.private,"transcription"),
-                "connection_version":self.speech_binding(&id,&fingerprint)});
+                "endpoint":display(&id,&provider),"default":id==text(&catalog.private,"transcription")});
+            if include_binding {
+                item["connection_version"] = self.speech_binding(&id, &fingerprint).into();
+            }
             if let Some(g) = grant {
                 item["shared_by"] = json!(g.name);
                 if let Some(exp) = &g.expiry {

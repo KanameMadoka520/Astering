@@ -10,13 +10,23 @@ use crate::{Actor, Application, Problem, Result, notes, query::stamp};
 use axum::{
     Extension, Json, Router,
     extract::{DefaultBodyLimit, Path, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode, header},
+    response::IntoResponse,
     routing::{get, post},
 };
 use chrono::NaiveDateTime;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
+
+// The .81 directories have strict field sets. New clients explicitly ask
+// for a binding when they can round-trip it at the start of a recording.
+const SPEECH_BINDING: &str = "x-astering-speech-binding";
+
+fn wants_binding(headers: &HeaderMap) -> bool {
+    let mut values = headers.get_all(SPEECH_BINDING).iter();
+    values.next().is_some_and(|v| v == "1") && values.next().is_none()
+}
 
 pub(crate) fn routes() -> Router<Application> {
     Router::new()

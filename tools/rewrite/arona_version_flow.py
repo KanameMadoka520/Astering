@@ -42,6 +42,10 @@ def endpoint(db, work, files, domain, account, key, wheel):
                        **same_origin()) as site:
             req, actor, other = clients(site + "/api", ("mapper", "reader"))
             try:
+                # The .81 directory is field-for-field compatible unless a new
+                # client explicitly requests per-account speech bindings.
+                for client in (actor, other):
+                    client.headers["X-Astering-Speech-Binding"] = "1"
                 config = dict(id=CONNECTION, kind="transcription", protocol=rule["protocol"],
                               name="Synthetic connection", model="gpt-live-transcribe", base_url=base, api_key=key)
                 req(SETTINGS, dict(connections=[config], transcription=CONNECTION))
@@ -57,14 +61,30 @@ def receive(ws, kind):
     return frame
 
 
-def binding(req):
+def binding(req, actor):
     choices = req("/ai/navigation/options")
     assert choices["default_speech"] == CONNECTION
     assert len(choices["speech"]) == 1
     assert choices["speech"][0]["id"] == CONNECTION
     version = choices["speech"][0]["connection_version"]
     assert len(version) == 64
-    assert version == req("/notes/live-connections")[0]["connection_version"]
+    directory = req("/notes/live-connections")
+    assert version == directory[0]["connection_version"]
+
+    def strip(row):
+        return {k: v for k, v in row.items() if k != "connection_version"}
+
+    for mode in (None, "0", "2", "1, 0"):
+        if mode is None:
+            actor.headers.pop("X-Astering-Speech-Binding", None)
+        else:
+            actor.headers["X-Astering-Speech-Binding"] = mode
+        legacy = req("/ai/navigation/options")
+        # All existing fields, including default, permissions and endpoint,
+        # must be equivalent. Only the opt-in binding may differ.
+        assert legacy == dict(choices, speech=[strip(row) for row in choices["speech"]])
+        assert req("/notes/live-connections") == [strip(row) for row in directory]
+    actor.headers["X-Astering-Speech-Binding"] = "1"
     return version
 
 
@@ -121,9 +141,9 @@ def exercise(db, work, key, wheel, baseline):
             stale = None
             check_stream(site, actor, CONNECTION, receive)
         else:
-            stale = binding(req)
+            stale = binding(req, actor)
             req(SETTINGS, dict(connections=[dict(config, name="Retitled")], transcription=CONNECTION))
-            assert binding(req) == stale
+            assert binding(req, actor) == stale
             stream(site, actor, stale, follow_default=True)
         assert events().count("handshake openai") == 1
 
@@ -140,7 +160,7 @@ def exercise(db, work, key, wheel, baseline):
             print("REPRO prior directory selection reached the replacement TLS peer with the same id and model")
             return
 
-        fresh = binding(req)
+        fresh = binding(req, actor)
         assert fresh != stale
         reject(site, actor, stale, follow_default=True)
         reject(site, actor, stale, navigation=True, action="commands")

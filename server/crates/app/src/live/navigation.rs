@@ -137,12 +137,19 @@ async fn capabilities(State(app): State<Application>, actor: Actor) -> Result<Js
     }
     Ok(app.envelope("NavigationCapabilities", caps))
 }
-async fn options(State(app): State<Application>, actor: Actor) -> Result<Json<Value>> {
+async fn options(
+    State(app): State<Application>,
+    actor: Actor,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse> {
     let value = audio::session(&app, &actor)
-        .voice_options()
+        .voice_options(wants_binding(&headers))
         .await
         .map_err(|_| UNAVAILABLE)?;
-    Ok(app.envelope("VoiceOptions", value))
+    Ok((
+        [(header::VARY, SPEECH_BINDING)],
+        app.envelope("VoiceOptions", value),
+    ))
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

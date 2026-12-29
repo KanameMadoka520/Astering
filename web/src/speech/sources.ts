@@ -1,6 +1,7 @@
 import type { NavigationCapabilities, VoiceChoice, VoiceOptions } from '@sdk/types.gen'
 import { notesLiveConnections, voiceControlOptions } from '@sdk/sdk.gen'
 import type { Session } from '../core/session'
+import { speechDirectoryHeaders } from '../core/liveSpeech'
 import { liveCommands, liveDictation } from './captions'
 import type { Recognizer } from './record'
 
@@ -13,7 +14,7 @@ export function siteRecognizers(caps: NavigationCapabilities, zh: boolean): Reco
 }
 
 export async function voiceDirectory(session: Session, signal: AbortSignal, personal: boolean) {
-	const base = { client: session.client, signal }
+	const base = { client: session.client, signal, headers: speechDirectoryHeaders }
 	const fetchLive = () =>
 		notesLiveConnections(base).then(
 			({ data }) => data,

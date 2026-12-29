@@ -74,3 +74,11 @@ export A3_WEB="$ASTERING_LAB_DIR/arona-version281-final-web"
 flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu tools/rewrite/android_acceptance.py --evidence-name android-speech-rerun
 flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu tools/rewrite/native/device.py --browser
 ```
+
+## 保留旧客户端的目录结构
+
+`witness282` 的 `notes_contract` 在 `SDK-133` 返回成功后失败。旧版要求私人实时连接行精确为七个字段，候选在所有响应中新增了 `connection_version`。保留原始失败和旧合同比对，改为以下显式协商。
+
+- 默认读取 `/notes/live-connections` 和 `/ai/navigation/options` 保持旧版字段。使用目标版本的客户端在请求上发送 `X-Astering-Speech-Binding: 1`。仅接受唯一且值严格为 1 的声明。响应加入相应的 `Vary` 字段。两个端点仍只返回当前用户有权选择的连接，授权和录音开始时的复核不依赖此请求头。
+- 新版笔记、语音设置、听写和语音控制目录统一请求版本信息。只验证文字意图模板的调用仍沿用旧格式。跨域预检在已有允许来源内接受该字段，也补齐项目目录及日历分页使用的两个请求头。没有拓宽允许来源。
+- `gate286` 主应用 SHA-256 为 `8aa44f4ba022db16122dfde92a83fd4611c7410b9750338985ea626cd3cc00fa`。`notes-strict286a` 未改动原比对脚本，全套退出 0。`speech-bind286a` 针对两个隔离识别对端，检查不同请求头、两套目录其余字段一致、同编号换地址、共享过期、已绑定首帧及旧版省略版本，退出 0。`speech-bind286b-zh`、`speech-bind286c-en` 使用 `pw286a` 在 320 中文、390 英文 Chromium 验证已打开面板、使用中录音、撤销与重新授权，均退出 0。Worker、Svelte 和生产前端构建成功。

@@ -69,7 +69,7 @@ impl ModelSession {
     pub async fn voice_capabilities(&self) -> Result<Value> {
         Ok(self.catalog(None).await?.voice_capabilities())
     }
-    pub async fn voice_options(&self) -> Result<Value> {
+    pub async fn voice_options(&self, include_binding: bool) -> Result<Value> {
         let c = self.catalog(None).await?;
         let preferences = preferences_of(&c.private)?;
         let mut profiles = vec![];
@@ -96,7 +96,10 @@ impl ModelSession {
             }
             .map_or("", |v| text(v, "name"));
             let mut item = json!({"name":name,"id":id,"model":p.model(),"streaming":p.short_rate().is_some(),
-                "connection_id":id,"connection_version":self.speech_binding(&id,&fingerprint)});
+                "connection_id":id});
+            if include_binding {
+                item["connection_version"] = self.speech_binding(&id, &fingerprint).into();
+            }
             if let Some(rate) = p.short_rate() {
                 item["sample_rate"] = rate.into();
             }

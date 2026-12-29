@@ -18,12 +18,13 @@ pub(super) fn session(app: &Application, actor: &Actor) -> ModelSession {
 pub(super) async fn connections(
     State(app): State<Application>,
     actor: Actor,
-) -> Result<Json<Vec<Value>>> {
+    headers: HeaderMap,
+) -> Result<impl IntoResponse> {
     let rows = session(&app, &actor)
-        .live_connections()
+        .live_connections(wants_binding(&headers))
         .await
         .map_err(|_| CONNECTION)?;
-    Ok(Json(rows))
+    Ok(([(header::VARY, SPEECH_BINDING)], Json(rows)))
 }
 #[derive(Deserialize)]
 pub(super) struct Transcribe {
