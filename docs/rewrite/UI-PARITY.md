@@ -235,9 +235,11 @@ W012、W080–084、E001–004、E138 区分原 .81 的关闭状态与新模块�
 - E008 的 `arona-live-tasks-chromium-4` 验证看板双页新增、完成移列、待办完成后一次局部读取及当前详情真实删除。只有同任务同项目的已核验工具回执与授权读取 404 同时成立时显示已删除，普通 404、其他任务和另一账户 403 保留通用信息。E012 首次使用 `arona-live-board-chromium-3`，在 1440 实测将 60 项中的最后一项调到首位，已加载两页和滚动容器保留，只读当前列第二页。重载后读回新排序，独立列表顺序保持。两组退出 0，候选窄屏复验另见下文。[助手复测](ARONA-LIVE.md)
 - E011 的 `arona-column-delete-base1`、`arona-column-delete-live-webkit1` 在 1440 Chromium、320 模拟触屏 WebKit 使用实际审批。另一账号被拒，审前新增第三项使原审批重新预览，批准后真实 SSE 在同一看板显示三项已移入，保留编号和完成状态，刷新一致。旧版该断言走预览夹具，候选模型是私网 TLS 替身。[栏目删除审批](ARONA-LIVE.md#审核删除栏目并保留期间新增的任务)
 - E012 的 `arona-list-order-base3` 在 gate196 复现切到手动排序丢失旧搜索和高级筛选，`arona-list-order-live1/2` 在 Chromium 1440 与模拟触屏 WebKit 390 经真实拒绝和批准后保留原标题第 2 页与同名看板。只有授权任务实际移到首位，沿回执显式切换后旧搜索、优先级和待办状态保留，列表节点复用，重载持久。[实际排序](ARONA-LIVE.md)
+- E012 的 gate224 对照 `arona-list-scoped-base2` 复现同一项目里另一张视图额外读取一次。修后 `arona-list-scoped-live4/5` 在 Chromium 1440 与模拟触屏 WebKit 390 真审批时只重新读取目标列表。回原列表保留第二页、搜索、待办状态与高级筛选。明确点击回执才换手动排序。旧版对话为夹具。[实际排序逐项对照](ARONA-CASES.md)
 - E014 的 `arona-module-{revision,drift}-formal-{chromium,webkit}` 候选四组均通过另一标签实际撤限、旧范围 409 和显式重读。真实工具允许读笔记、拒绝改笔记或建项目任务，审批后只写一条星图；另测临时配置过期后主动收窄并保留原草稿。旧版只跑原选择器持久化，模型用本地 TLS 替身。[范围复查](ARONA-SCOPE.md)
 - E135 的 `arona-live-steer-recover-chromium-2` 退出 0。真实停止后，回执读取故障保留两条，只把用户选中的一条取回输入框并聚焦。未确认草稿未写入本地存储，重载后没有重发。E136 的 gate123 `arona-live-automation-chromium-1` 退出 0。gate126 在界面一可操作就触发时曾有作业在模型调用前结束。gate127 的 `arona-live-127-automation-chromium-1` 至 `-3` 和清理版 `arona-live-127-automation-final` 均退出 0。两个计划各在四个读取请求重叠时点击，进入后台后只在已授权项目创建一次，越界拒绝。定时触发另由独立契约验证。[助手复测](ARONA-LIVE.md) · [自动化契约](AUTOMATION-CHECKS.md)
 - E135 的 `arona-steer-durable-live{11,12}` 和 `arona-steer-stop-live{3,4}` 在候选 Chromium、WebKit 核对真实插话与停止。回执 `no-store`，相同请求只入模一次，另一账号被拒。重载时服务端待纳入与已纳入记录保留顺序和 GMT+8，收到真实流事件即清除重连提示。390 停止确实关闭隔离 TLS 模型连接，保留已确认回执、未发稿和用户可手工取回的未确认项。候选重载只恢复服务端已收记录，与旧版保留未送达队列有差异。[真实插话与停止](ARONA-LIVE.md)
+- E135 的 `arona-steer-identity-live7/8` 在 gate224 的 Chromium 1440 和模拟触屏 WebKit 320 控制实际第二条已入库 201 的回传。旧凭据退出后 401，另一账号读写拒绝且新稿完整。复登后明确重试，同回合只使用两个确认的编号各一次。第三条未确认及草稿不跨登录或落盘。模型在隔离 TLS 对端。[回执与会话隔离](ARONA-LIVE.md)
 - E136 的 `arona-auto-clock-live{1,2}` 在候选 Chromium 1440 与 WebKit 390 以真实服务器时钟到期触发。旧修订试图恢复权限收到 409，所有标签关闭后只在保留的项目创建一条，已移除项目被拒。下一轮不重复创建，同一时点已暂停的计划不执行，重开可读定时回执和对应会话。模型在隔离 TLS 站点。[自动化联测](ARONA-LIVE.md)
 
 ## 项目与任务工作流
@@ -373,6 +375,7 @@ W070 的 `board-perf-flow-a6` 对照两个 gate217 前端构建，390 模拟触�
 - `project-views-virtual-catalogue-final3` 在双版验证收藏、八个私人筛选及目录正式项目计数。活动/全部显示独立分区，搜索同时查两区，完成/归档隐藏分区，渲染未新增筛选详情读取。另一账户读取返回 403，候选 320 保留返回页码和键盘焦点。[目录的虚拟项目](PROJECT-VIEWS.md)
 - `project-views-background-final5` 通过双版 1440/390 本地背景上传、原字节核对、重载预览及确认移除。项目和目录再次打开后均无该背景。图库正式授权、配额与外网仍未验。[项目背景对照](PROJECT-VIEWS.md) · [隔离媒体联测](MEDIA-FLOWS.md)
 - `project-background-after3` 候选两宽在实际上传回执丢失后停写，第一次核对 503 后明确重读，预览保留另一客户端写入的原字节。旧确认框删除收到 412，撤权实际 403 后清除预览和对象 URL。`project-entry-after2` 双版实测 1440 目录内、390 新建深链。候选丢失实际 201 后，同一页面重新打开相同输入只核对一次授权目录，重试可读正确项目，另一账号被拒。原候选确实重复创建，见前后截图。[背景与新建](PROJECT-VIEWS.md)
+- W059 的 `background-resume-c` 在 390 响应受控 503 后只明确重读，原草稿复原。实际撤权后的前台与联网事件合并为一次 403，清除项目标题、预览与旧对象地址，零写入。`drive-referencechain-c` 双版 390 从真实背景页选用同一网盘原件，另外也用于附件和私人聊天。E067 核对三处各自的授权、撤权和引用保护，统计只一件及 683 字节，明确核对全名永久删除后回到基线。E066 的 `drive-surfaces-c` 双版 1440／360 检查模拟暗色状态和真实暗色账户重载，输入和详情底色逐值相等、文件名对比至少 4.5:1，关闭后搜索与清除均有效。前台事件由测试派发，实体设备和商业图库授权未测。[背景权限](BACKDROPS.md) · [网盘对照](DRIVE-FLOWS.md)
 - `project-views-layouts-final1` 通过双版键盘调序和刷新读回、390 读者直接写入 403、删除视图后原有任务保留。候选一次实际 PATCH 后丢失确认，界面停写，点击刷新后从服务器显示新位置。旧版拖拽手势未纳入此轮，W065 保持局部。[视图管理对照](PROJECT-VIEWS.md)
 
 ### E091、E096 侧栏收藏与跨视图更新
@@ -530,6 +533,7 @@ E132 的 `task-description-final3` 在 .81 和 gate194 的 Chromium 双版 1440�
 - E131 的 `task-duplicate-after1` 双版验证 1440 及 390 的实际复制。候选丢失真实 201 后，返回原任务仍暂停复制，主动重读才可查看真实关联副本，邻任务入口独立。恢复状态限当前文档的登录会话。[任务专项](TASK-FOLLOW.md)
 - E131 与 W040 的 `task-date-editor-final3` 双版 Chromium 验证 1440 截止日期快捷键、Tab 与方向键、Enter 保存准确时间，390 触屏明确确认与取消。候选继续支持直接点选日期，时间保持。真实只读成员无写入口，独立更新被拒。`task-date-editor-webkit4` 候选 WebKit 通过同样截止范围。[任务截止快捷操作](TASK-FOLLOW.md#e131-任务详情的截止日期快捷操作)
 - E131 与 W040 的 `task-schedule-dates-final3` 双版 Chromium 1440 起止日期 Tab、Escape 零写，候选实际写开始保留秒。390 各只写一次结束日期，重载后另改优先级不会填回结束，开始和独立截止保持，真实历史到截止共十一天。候选 320 触屏真实修改全天结束日，拒绝倒置，明确确认只写独立排他字段。候选 `task-schedule-dates-webkit3` 在同三宽复验。[任务起止日期](TASK-FOLLOW.md#e131-任务详情的开始结束日期与历史)
+- E131 与 W040 的 `task-reminders-final2` 双版 Chromium、`task-reminders-webkit1` 候选 WebKit 1440／320 真写固定时间、相对预置和自定义偏移，每次明确确认仅一次，取消零写、候选关闭回焦、真实只读成员被拒。实际提醒送达未测。`task-attachment-detach-final3` 双版 Chromium、`task-attachment-detach-webkit1` 候选 WebKit 在同两宽确认看板纸夹立即更新、取消零写、明确移除一次 204、旧附件地址 404，真实读者能下载但不可移除。候选的网盘原件保留并逐字节回读。[任务流程](TASK-FOLLOW.md) · [附件对照](MEDIA-FLOWS.md)
 - E008 的 `arona-parallel-live{3,4}` 在候选 Chromium 1440 和 WebKit 390 同时运行两个真实服务端回合，只改授权项目。另一个项目的同名任务与看板没有重读，原详情节点、未发草稿和两份结果均保持。`arona-parallel-compact-live{1,2}` 验证实际压缩时原输入保持可编辑，另一会话独立流式回复，原会话采用真实摘要后才提交草稿。`arona-task-completion-reads{3,4}` 在候选两个浏览器的 1440 各测实际新增和完成，分别各读一次栏目首屏集合及已加载第二页。重开含新增、完成及删除回执的旧会话时，任务、项目和标签零重读，之后的手工改动保留。这些候选链路使用隔离 TLS 模型，.81 的对话和回执原规格使用夹具。[阿罗娜联测](ARONA-LIVE.md)
 - E008 的 `arona-board-background-live{3,4}` 在两个候选浏览器的 1440 从完整对话直接返回原看板，全程没开浮窗。真实后台改名在最终答复前已经显示，只读取一次首屏集合，零会话目录读取，原栏目节点和文档维持。真实 SSE 随后结束。[阿罗娜联测](ARONA-LIVE.md)
 - E011 的 `arona-web-background-live{3,4}` 在候选 Chromium 与 WebKit 1440／320 使用受控网页来源和快照，核对本地预览、域名、批准或拒绝和零外部请求，并经真实 Rust 服务拒绝回环和无来源编号。真实背景存储及文件字节使用上传原件验证；普通网页下载成功由应用级网络替身覆盖。[阿罗娜联测](ARONA-LIVE.md)
