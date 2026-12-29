@@ -116,5 +116,8 @@ export function error(e: unknown, zh: boolean) {
 			return zh ? '请检查时间、时区和执行选项。' : 'Check the time, time zone and execution settings.'
 		if (e.status === 403) return zh ? '请使用本人账号登录。' : 'Sign in with your own account.'
 	}
+	return unconfirmed(zh)
+}
+export function unconfirmed(zh: boolean) {
 	return zh ? '没有收到服务器确认。请查看记录再重试。' : 'No confirmation. Check the history before retrying.'
 }

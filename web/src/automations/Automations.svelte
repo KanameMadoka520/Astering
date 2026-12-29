@@ -27,6 +27,7 @@
 	import Scope from './Scope.svelte'
 	import { templates, describe, status, stamp, runFailure, toggleSpec } from './model'
 	import * as api from './api'
+	import { beginRun, manualRuns, settleRun } from './manualRuns'
 	import './control.css'
 	let {
 		lang,
@@ -47,7 +48,8 @@
 		err = $state(''),
 		message = $state(''),
 		selected = $state('')
-	let retry = $state<Record<string, string>>({})
+	const pending = $derived(manualRuns(session))
+	const retry = $derived(pending.get(id))
 	let hidden = $state(false)
 	let dispatch = $state<HTMLElement>()
 	let log = $state<HTMLElement>()
@@ -119,8 +121,10 @@
 	}
 	async function act(a: Automation, kind: 'run' | 'toggle' | 'remove') {
 		if (!a.id || busy || a.id !== id || session.signal.aborted) return
-		if (kind === 'run' && isRunning && !retry[id]) return
+		if (kind === 'run' && isRunning && !retry) return
 		const target = a.id
+		const owner = session
+		const attempt = kind === 'run' ? beginRun(owner, target, a.revision) : undefined
 		err = message = ''
 		busy = true
 		loading = kind
@@ -128,7 +132,7 @@
 			if (kind === 'remove') {
 				await api.erase(session, a)
 				removing = undefined
-				delete retry[target]
+				manualRuns(owner).delete(target)
 				busy = false
 				nav.go('/automations', true)
 				if (directory.data?.items?.length === 1 && page > 1) page--
@@ -142,23 +146,32 @@
 					: zh
 						? '已暂停后续执行。正在执行的任务会继续。'
 						: 'Future runs paused. Active runs continue.'
-			} else {
-				const uid = retry[target] ?? crypto.randomUUID()
-				retry[target] = uid
-				const run = await api.run(session, a, uid)
-				delete retry[target]
+			} else if (attempt) {
+				const run = await api.run(owner, a, attempt.request)
+				settleRun(owner, target, attempt)
+				if (owner !== session || target !== id) return
 				rpage = 1
 				selected = run.id!
 				message = zh ? '已受理，可离开此页。' : 'Run accepted. You can leave this page.'
 			}
 		} catch (e) {
-			if (kind === 'run' && e instanceof Failure && e.status >= 400 && e.status < 500) delete retry[target]
+			if (owner !== session || owner.signal.aborted || target !== id) return
+			if (attempt && e instanceof Failure && [400, 404, 422].includes(e.status))
+				settleRun(owner, target, attempt)
+			if (
+				attempt &&
+				e instanceof Failure &&
+				e.status === 409 &&
+				e.detail === 'automation_run_receipt_expired'
+			) {
+				settleRun(owner, target, attempt)
+			}
 			removing = undefined
 			err = api.error(e, zh)
 		} finally {
 			busy = false
 			loading = ''
-			if (!session.signal.aborted) await api.refresh(session)
+			if (!owner.signal.aborted) await api.refresh(owner)
 		}
 	}
 </script>
@@ -267,10 +280,12 @@
 				</p>{/if}
 		</aside>
 		<section class="log" bind:this={log}>
-			{#if err}<p role="alert" class="notice critical">{err}</p>{:else if message}<p
+			{#if err}<p role="alert" class="notice critical">{err}</p>{:else if retry && !busy && row?.id === id}<p
 					role="status"
 					class="notice"
 				>
+					{api.unconfirmed(zh)}
+				</p>{:else if message}<p role="status" class="notice">
 					{message}
 				</p>{/if}
 			{#if !id}
@@ -402,10 +417,10 @@
 						<button
 							class="action highlight"
 							data-run
-							aria-disabled={busy || (!retry[id] && isRunning)}
+							aria-disabled={busy || (!retry && isRunning)}
 							onclick={() => act(row!, 'run')}
 						>
-							<Play size={16} />{retry[id] && !busy
+							<Play size={16} />{retry && !busy
 								? zh
 									? '重试同一次运行'
 									: 'Retry same run'
