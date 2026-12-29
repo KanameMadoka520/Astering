@@ -659,7 +659,8 @@
 	.find input {
 		border: none;
 		background: none;
-		width: 100%;
+		flex: 1;
+		min-width: 0;
 		padding: 0;
 	}
 	.find input:focus-visible {
@@ -788,7 +789,7 @@
 			justify-content: space-between;
 		}
 		nav a {
-			flex: 1;
+			flex: 1 1 auto;
 			padding-inline: 7px;
 			font-size: 0.875rem;
 		}

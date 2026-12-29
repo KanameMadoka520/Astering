@@ -35,12 +35,13 @@
 			all[0].date,
 	)
 	let view = $state<HTMLElement>()
-	let width = $state(0)
-	let narrow = $derived(width > 0 && width < 762)
-	let period = $derived(month ?? (narrow ? monthNumber(active) : undefined))
-	let cells = $derived(period ? all.filter((c) => c.month === period) : all)
+	let layout = $state<'month' | 'year'>()
+	let narrow = $derived(layout === 'month')
 	let hovered = $state<string>()
 	let cursor = $state<string>()
+	let focusedMonth = $derived(cursor?.startsWith(year + '-') ? monthNumber(cursor) : monthNumber(active))
+	let period = $derived(month ?? (narrow ? focusedMonth : undefined))
+	let cells = $derived(period ? all.filter((c) => c.month === period) : all)
 	let target = $derived(
 		cells.find((c) => c.date === cursor) ?? cells.find((c) => c.date === active) ?? cells[0],
 	)
@@ -56,6 +57,36 @@
 		})),
 	)
 	let columns = $derived(period ? 7 : all.at(-1)!.week + 1)
+
+	function watchMap(map: HTMLElement) {
+		const measure = () => {
+			const width = map.clientWidth
+			return width > 0 ? (width < 762 ? 'month' : 'year') : undefined
+		}
+		let frame = 0
+		const observer = new ResizeObserver(() => {
+			if (frame || measure() === layout) return
+			// Changing the number of grid rows can resize the observed element again.
+			frame = requestAnimationFrame(async () => {
+				frame = 0
+				const next = measure()
+				if (next === layout) return
+				const focused = document.activeElement
+				const date =
+					focused instanceof HTMLButtonElement && map.contains(focused) ? focused.dataset.day : undefined
+				layout = next
+				if (!date) return
+				await tick()
+				if (map.isConnected && document.activeElement === document.body)
+					map.querySelector<HTMLButtonElement>('[data-day="' + date + '"]')?.focus({ preventScroll: true })
+			})
+		})
+		observer.observe(map)
+		return () => {
+			observer.disconnect()
+			cancelAnimationFrame(frame)
+		}
+	}
 
 	async function move(event: KeyboardEvent, date: string) {
 		if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
@@ -91,7 +122,7 @@
 
 <section
 	bind:this={view}
-	bind:clientWidth={width}
+	{@attach watchMap}
 	class={['chart', { short: !!period }]}
 	aria-label={zh ? '年度日期图' : 'Year calendar'}
 >
@@ -142,7 +173,7 @@
 		{/each}
 		<!-- Measuring the actual slot prevents a phone from mounting a full
 		     year of keyboard targets and immediately discarding eleven months. -->
-		{#each width > 0 ? cells : [] as cell (cell.date)}
+		{#each layout ? cells : [] as cell (cell.date)}
 			{const info = $derived(cell.date + ' · ' + daySummary(cell, lang, lifecycle))}
 			<button
 				class={[
@@ -187,6 +218,7 @@
 
 <style>
 	.chart {
+		container-type: inline-size;
 		display: flex;
 		flex-direction: column;
 		gap: 6px;
@@ -311,14 +343,21 @@
 	}
 	.short .cell {
 		height: 40px;
+		font-size: min(0.875rem, 7.5cqi);
+	}
+	.short .calendar span {
+		font-size: min(0.73rem, 5.4cqi);
 	}
 	.short .due:after {
 		right: 6px;
 		bottom: 6px;
 	}
 	.short .months {
-		grid-template-columns: repeat(6, minmax(0, 1fr));
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, max(2rem, (100% - 15px) / 6)), 1fr));
 		padding: 0;
+	}
+	.short .months button {
+		min-height: 44px;
 	}
 	.bottom,
 	.legend,

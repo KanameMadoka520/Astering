@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount, tick } from 'svelte'
+	import { onDestroy, onMount, tick, untrack } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import {
 		ChevronLeft,
@@ -58,6 +58,56 @@
 	let showOptions = $state(false),
 		advanced = $state(false),
 		expanded = $state(false)
+	let filterLayout = $derived(landscape ? 'dialog' : minimal ? 'panel' : 'toolbar')
+	let previousFilterLayout: typeof filterLayout | undefined
+	let filterFields = $state<HTMLElement>()
+	let filterTrigger = $state<HTMLButtonElement>()
+	let filterFrame = 0
+	let filterFocus: { source: HTMLElement; field: string } | undefined
+	onDestroy(() => cancelAnimationFrame(filterFrame))
+	$effect.pre(() => {
+		const next = filterLayout
+		if (previousFilterLayout === next) return
+		previousFilterLayout = next
+		const source = document.activeElement
+		const dialog = untrack(() => filterFields?.closest('dialog'))
+		const field = untrack(() => {
+			if (!(source instanceof HTMLElement)) return
+			if (source.dataset.calendarFilter) return source.dataset.calendarFilter
+			if (source === filterTrigger || dialog?.contains(source)) return 'trigger'
+		})
+		// Release native modality before detaching the dialog so the inline filter can receive focus.
+		if (next !== 'dialog' && dialog?.open) dialog.close()
+		// Width and height can change in separate notifications while a dialog is closing.
+		if (field && source instanceof HTMLElement && (!filterFocus || field !== 'trigger'))
+			filterFocus = { source, field }
+		if (!filterFocus) return
+		cancelAnimationFrame(filterFrame)
+		filterFrame = requestAnimationFrame(() => {
+			const pending = filterFocus
+			filterFocus = undefined
+			if (!pending) return
+			const active = document.activeElement
+			if (
+				active !== pending.source &&
+				active !== document.body &&
+				active !== filterTrigger &&
+				!filterFields?.closest('dialog')?.contains(active)
+			)
+				return
+			const key = pending.field === 'trigger' && next === 'toolbar' ? 'project' : pending.field
+			const control = filterFields?.querySelector<HTMLElement>('[data-calendar-filter="' + key + '"]')
+			const target = control ?? filterTrigger
+			if (!target?.getClientRects().length) return
+			target.focus()
+			// WebKit can defer focus eligibility for one frame when the modal leaves the top layer.
+			if (dialog && document.activeElement === document.body)
+				filterFrame = requestAnimationFrame(() => {
+					if (next === filterLayout && target.isConnected && document.activeElement === document.body)
+						target.focus()
+				})
+		})
+	})
 
 	let day = $state('')
 	let selectedGroup = $state.raw<Set<string>>()
@@ -253,6 +303,7 @@
 {/snippet}
 {#snippet filters()}
 	<select
+		data-calendar-filter="project"
 		disabled={!!draft}
 		aria-label={zh ? '按项目筛选' : 'Filter project'}
 		value={opts.project ?? 0}
@@ -265,6 +316,7 @@
 	<label>
 		<input
 			type="checkbox"
+			data-calendar-filter="done"
 			checked={opts.hideDone}
 			onchange={(e) => patch({ done: e.currentTarget.checked ? null : 'all' })}
 		/>{zh ? '隐藏已完成' : 'Hide done'}
@@ -272,6 +324,7 @@
 	<label>
 		<input
 			type="checkbox"
+			data-calendar-filter="important"
 			checked={opts.important}
 			onchange={(e) => patch({ important: e.currentTarget.checked ? 1 : null })}
 		/>{zh ? '高优先级' : 'High priority'}
@@ -360,6 +413,7 @@
 			</div>
 			{#if minimal}
 				<button
+					bind:this={filterTrigger}
 					class="icon-key filter"
 					aria-label={zh ? '筛选' : 'Filters'}
 					aria-expanded={advanced}
@@ -368,7 +422,7 @@
 					<SlidersHorizontal size={17} />{#if extra}<b>{extra}</b>{/if}
 				</button>
 			{:else}
-				<div class="filters">{@render filters()}</div>
+				<div class="filters" bind:this={filterFields}>{@render filters()}</div>
 				{#if timed}<div class="zoom">
 						<button
 							class="icon-key"
@@ -407,7 +461,9 @@
 			{/if}
 			{#if !narrow}{@render displayButton()}{/if}
 		</div>
-		{#if advanced && minimal && !landscape}<div class="filters collapsible">{@render filters()}</div>{/if}
+		{#if advanced && minimal && !landscape}<div class="filters collapsible" bind:this={filterFields}>
+				{@render filters()}
+			</div>{/if}
 		{#if request.isFetching}<div
 				class="saving"
 				role="status"
@@ -502,7 +558,7 @@
 </section>
 {#if landscape && advanced}
 	<Modal {lang} title={zh ? '筛选' : 'Filters'} kicker="CAL / FILTER" close={() => (advanced = false)}>
-		<div class="landscape-filters">{@render filters()}</div>
+		<div class="landscape-filters" bind:this={filterFields}>{@render filters()}</div>
 		{#snippet footer()}<button class="action solid" onclick={() => (advanced = false)}>
 				{zh ? '完成' : 'Done'}
 			</button>{/snippet}
