@@ -32,7 +32,7 @@ export interface Display {
 	compact: boolean
 	segments: Map<string, CalendarSegment[]>
 	choose: (date: string, keyboardSource?: HTMLButtonElement) => void
-	inspect: (id: number) => void
+	inspect: (id: number, trigger?: HTMLButtonElement) => void
 	create: (slot: Slot) => void
 }
 export { views } from './position'

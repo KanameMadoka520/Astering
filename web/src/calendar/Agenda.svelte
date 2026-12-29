@@ -38,7 +38,8 @@
 			const label = heading.getBoundingClientRect()
 			const event = target.getBoundingClientRect()
 			const viewportTop = scroller.getBoundingClientRect().top + scroller.clientTop
-			const top = Math.max(viewportTop, label.right > event.left ? label.bottom : viewportTop) + 4
+			const sticky = getComputedStyle(heading).position === 'sticky'
+			const top = Math.max(viewportTop, sticky && label.right > event.left ? label.bottom : viewportTop) + 4
 			const bottom = viewportTop + scroller.clientHeight - 4
 			const start = event.top - top
 			const end = event.bottom - bottom
@@ -103,7 +104,7 @@
 						<button
 							class={['event', { done: item.done }]}
 							style:--signal={theme(item)}
-							onclick={() => display.inspect(event.taskId)}
+							onclick={(e) => display.inspect(event.taskId, single ? undefined : e.currentTarget)}
 							data-task-id={event.taskId}
 						>
 							<time class={{ deadline: event.kind === 'due' }}>
@@ -406,6 +407,40 @@
 		}
 		.stats {
 			min-height: 32px;
+		}
+	}
+	@media (max-height: 360px) {
+		@container calendar (max-width: 32rem) {
+			:global(.calendar-screen.landscape) .agenda:not(.single) header {
+				position: static;
+			}
+			:global(.calendar-screen.landscape) .agenda:not(.single) .event {
+				display: grid;
+				grid-template-columns: max-content minmax(0, 1fr) auto;
+				grid-template-areas: 'title title icon' 'time project icon';
+				gap: 2px 8px;
+				padding-block: 5px;
+				line-height: 1.2;
+				border-inline-start: 3px solid var(--signal);
+			}
+			:global(.calendar-screen.landscape) .agenda:not(.single) .subject {
+				display: contents;
+			}
+			:global(.calendar-screen.landscape) .agenda:not(.single) .subject strong {
+				grid-area: title;
+				overflow: hidden;
+				text-overflow: ellipsis;
+				white-space: nowrap;
+			}
+			:global(.calendar-screen.landscape) .agenda:not(.single) .subject small {
+				grid-area: project;
+			}
+			:global(.calendar-screen.landscape) .agenda:not(.single) .event time {
+				grid-area: time;
+			}
+			:global(.calendar-screen.landscape) .agenda:not(.single) .event :global(svg) {
+				grid-area: icon;
+			}
 		}
 	}
 </style>

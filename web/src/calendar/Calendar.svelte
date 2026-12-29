@@ -67,6 +67,7 @@
 	}
 	let draft = $state.raw<Slot>()
 	let scheduleTrigger: HTMLElement | undefined
+	let inspectTrigger: HTMLButtonElement | undefined
 	let content = $state<HTMLElement>()
 	let keyboardDate = $state.raw<{ date: string; href: string; source: HTMLButtonElement }>()
 	let known = $derived(projects.filter((p) => p.id && p.id > 0 && !p.is_archived))
@@ -105,9 +106,10 @@
 		compact: opts.compact,
 		segments,
 		choose,
-		inspect: (id) => {
+		inspect: (id, trigger) => {
 			day = ''
 			nav.select(id)
+			if (nav.current.task === id) inspectTrigger = trigger
 		},
 		create: (slot) => {
 			day = ''
@@ -115,6 +117,14 @@
 			scheduleTrigger = focused instanceof HTMLElement && focused !== document.body ? focused : undefined
 			draft = { ...slot }
 		},
+	})
+	$effect(() => {
+		if (nav.current.task || !inspectTrigger) return
+		const trigger = inspectTrigger
+		inspectTrigger = undefined
+		void tick().then(() => {
+			if (!nav.current.task && trigger.isConnected) trigger.focus({ preventScroll: true })
+		})
 	})
 	async function closeSchedule() {
 		const trigger = scheduleTrigger
@@ -134,6 +144,7 @@
 			: display,
 	)
 	let current = $derived(period(opts, lang))
+	let currentParts = $derived(zh ? current.split(/(?<=年|日–)/u) : [])
 	let dayCount = $derived(segments.get(opts.selected)?.length ?? 0)
 	let focusNow = $state(0)
 	function todayView() {
@@ -285,7 +296,9 @@
 	<header class="cal-controls">
 		<div class="top">
 			<div class="period">
-				<h1>{current}</h1>
+				<h1>
+					{#if zh}{#each currentParts as part}<span>{part}</span>{/each}{:else}{current}{/if}
+				</h1>
 				<p title={zone}>
 					{zone}
 					<span>
@@ -760,6 +773,28 @@
 		max-height: none;
 		overflow: auto;
 		overscroll-behavior: contain;
+	}
+	@media (max-height: 360px) {
+		@container calendar (max-width: 32rem) {
+			.landscape .calendar-content.agenda:has(.date-strip) {
+				display: block;
+			}
+			.landscape .calendar-content.agenda .date-strip {
+				margin-block-end: 8px;
+			}
+			.landscape .calendar-content.agenda .date-strip:not(.expanded) {
+				display: grid;
+				grid-template-columns: minmax(0, 1fr) 44px;
+				gap: 4px;
+			}
+			.landscape .calendar-content.agenda .date-strip:not(.expanded) .unfold span {
+				display: none;
+			}
+			.landscape .calendar-content.agenda :is(.date-strip, .agenda-list) {
+				overflow: visible;
+				overscroll-behavior: auto;
+			}
+		}
 	}
 	.filter {
 		position: relative;

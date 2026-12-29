@@ -5,7 +5,7 @@
 	flex: 1;
 	min-width: 0;
 	min-height: 0;
-	container-type: inline-size;
+	container: calendar / inline-size;
 	isolation: isolate;
 	accent-color: var(--blue);
 }
@@ -73,6 +73,10 @@
 	font-variant-numeric: tabular-nums;
 	margin: 0;
 	letter-spacing: -0.02em;
+}
+.cal-controls .period h1 span {
+	display: inline-block;
+	max-inline-size: 100%;
 }
 .cal-controls .period p {
 	font-size: 0.75rem;
@@ -344,26 +348,12 @@
 	.calendar-screen.landscape .steps input {
 		width: max-content;
 	}
-	.calendar-screen.landscape .cal-controls .filter:has(b) svg {
+	.calendar-screen .cal-controls .filter:has(b) svg {
 		position: absolute;
 		inset-block-start: 5px;
 		inset-inline-start: 5px;
 	}
-	.calendar-screen.landscape .cal-controls .filter b {
-		inset-block: auto 3px;
-		inset-inline: auto 3px;
-		font-size: clamp(12px, 0.55rem, 19px);
-		line-height: 1;
-		min-inline-size: 1em;
-	}
-}
-@container (max-width: 19rem) {
-	.calendar-screen:not(.landscape) .cal-controls .filter:has(b) svg {
-		position: absolute;
-		inset-block-start: 5px;
-		inset-inline-start: 5px;
-	}
-	.calendar-screen:not(.landscape) .cal-controls .filter b {
+	.calendar-screen .cal-controls .filter b {
 		inset-block: auto 3px;
 		inset-inline: auto 3px;
 		font-size: clamp(12px, 0.55rem, 19px);

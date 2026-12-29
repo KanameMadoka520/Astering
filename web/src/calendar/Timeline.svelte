@@ -233,7 +233,7 @@
 			Math.abs(expectedLeft - viewport.scrollLeft) > 1
 		) {
 			expectedLeft = viewport.scrollLeft
-			columnAnchor = (expectedLeft + (layoutWidth - gutter - col) / 2) / col
+			columnAnchor = (expectedLeft + Math.max(0, layoutWidth - gutter - col) / 2) / col
 		}
 		if (activeWindow === positionKey) positions.save(activeWindow, viewport.scrollTop / px, columnAnchor)
 	}
@@ -283,7 +283,9 @@
 				if (first || locate || resized) {
 					layoutWidth = viewport.clientWidth
 					layoutColumn = dayWidth
-					viewport.scrollLeft = Math.max(0, columnAnchor * dayWidth - (layoutWidth - gutter - dayWidth) / 2)
+					// A wide column starts after the fixed scale so the first letters stay visible.
+					const inset = Math.max(0, layoutWidth - gutter - dayWidth) / 2
+					viewport.scrollLeft = Math.max(0, columnAnchor * dayWidth - inset)
 					expectedLeft = viewport.scrollLeft
 				}
 				const available =
@@ -759,7 +761,7 @@
 	}
 	.hours span {
 		position: absolute;
-		inset-inline-end: 5px;
+		inset-inline-end: max(5px, 0.25rem);
 		margin-top: 3px;
 		font-size: 0.64rem;
 	}
@@ -875,6 +877,7 @@
 	.event {
 		background: color-mix(in srgb, var(--swatch) 12%, var(--surface));
 		border-inline-start: 3px solid var(--swatch);
+		padding-inline-start: max(6px, 0.25rem);
 	}
 	.event b,
 	.event small,
