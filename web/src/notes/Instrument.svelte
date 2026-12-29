@@ -8,14 +8,14 @@
 		peak,
 		saved,
 		detail,
-		moving,
+		observe,
 	}: Pick<Context, 'lang'> & {
 		samples: number[]
 		elapsedSeconds: number
 		peak: number
 		saved: number
 		detail: Detail | 'static'
-		moving: boolean
+		observe: (node: HTMLElement) => () => void
 	} = $props()
 	const uid = $props.id()
 	const hub = uid + '-hub'
@@ -23,14 +23,16 @@
 	const perforation = uid + '-punch'
 	let history = $derived(samples.slice(-40))
 	// One 100 ms PCM frame advances the paper by 5 units. Both 25-unit
-	// capstans rotate the matching arc length. No wall-clock animation.
-	let arc = $derived(detail === 'fine' || detail === 'standard' ? elapsedSeconds * 50 : 0)
+	// capstans rotate the matching arc in the same paint as the perforations.
+	let arc = $derived(
+		detail === 'fine' || detail === 'standard' ? Math.round(elapsedSeconds * 50 * 1000) / 1000 : 0,
+	)
 	let degrees = $derived((-arc / 25) * (180 / Math.PI))
 	let level = $derived(peak ? Math.min(0, 20 * Math.log10(peak)) : null)
 	let reading = $derived((level === null ? '—' : level.toFixed(1)) + ' dBFS')
 </script>
 
-<figure class={{ moving }}>
+<figure {@attach observe}>
 	<svg viewBox="0 0 360 95" aria-hidden="true">
 		<defs>
 			<linearGradient id={hub} x1="0%" y1="0%" x2="95%" y2="100%">
@@ -156,12 +158,8 @@
 	.rotor {
 		transform-origin: 0 0;
 	}
-	.moving .rotor {
-		transition: transform 90ms linear;
-	}
 	@media (prefers-reduced-motion: reduce) {
 		.rotor {
-			transition: none;
 			transform: none !important;
 		}
 	}

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy, onMount, untrack } from 'svelte'
+	import { onDestroy, onMount, tick, untrack } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { ChevronDown, Mic, Square, SlidersHorizontal } from '@lucide/svelte'
 	import { liveSpeechQuery } from '../core/liveSpeech'
@@ -118,6 +118,25 @@
 	let reduced = $state(media.matches)
 	let automatic = $state(qualityLevel('auto', innerWidth, navigator, media.matches))
 	let detail = $derived(reduced ? 'static' : mode === 'auto' ? automatic : mode)
+	let foreground = $state(!document.hidden)
+	let signalInView = $state(false)
+	let meterInView = $state(false)
+	let paperInView = $state(false)
+	function observeIntersection(node: Element, setVisible: (next: boolean) => void) {
+		if (typeof IntersectionObserver === 'undefined') {
+			setVisible(true)
+			return () => setVisible(false)
+		}
+		const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting))
+		observer.observe(node)
+		return () => {
+			observer.disconnect()
+			setVisible(false)
+		}
+	}
+	const observeSignal = (node: Element) => observeIntersection(node, (next) => (signalInView = next))
+	const observeMeter = (node: Element) => observeIntersection(node, (next) => (meterInView = next))
+	const observePaper = (node: Element) => observeIntersection(node, (next) => (paperInView = next))
 	onMount(() => {
 		const network = (navigator as Navigator & { connection?: EventTarget }).connection
 		const listeners = new AbortController()
@@ -128,34 +147,48 @@
 		window.addEventListener('resize', sync, { signal: listeners.signal })
 		media.addEventListener('change', sync, { signal: listeners.signal })
 		network?.addEventListener?.('change', sync, { signal: listeners.signal })
+		document.addEventListener('visibilitychange', () => (foreground = !document.hidden), {
+			signal: listeners.signal,
+		})
 		return () => listeners.abort()
 	})
 	$effect(() => {
 		if (active) return holdMicrophone()
 	})
-	let sampling = $derived(visible && ['recording', 'reconnecting'].includes(meter.state))
-	let moving = $derived(sampling && (detail === 'fine' || detail === 'standard'))
+	let sampling = $derived(visible && foreground && ['recording', 'reconnecting'].includes(meter.state))
+	let signalSampling = $derived(sampling && signalInView)
+	let levelSampling = $derived(sampling && (signalInView || meterInView))
+	let paperSampling = $derived(sampling && paperInView)
+	let detailed = $derived(detail === 'fine' || detail === 'standard')
+	let movingSignal = $derived(signalSampling && detailed)
+	let movingPaper = $derived(paperSampling && detailed)
+	const noSamples: number[] = []
+	let paperSeconds = $state(0)
+	$effect(() => {
+		if (movingPaper) paperSeconds = meter.elapsed
+		else if (meter.state === 'permission' || meter.state === 'connecting') paperSeconds = 0
+	})
 	let quietLevel = $state(-64)
 	let quietPeak = $state(0)
 	let wholeSeconds = $derived(Math.floor(meter.elapsed))
 	$effect(() => {
 		void wholeSeconds
-		const measure = sampling && detail === 'static'
-		quietLevel = measure ? untrack(() => Math.max(-64, decibels ?? -64)) : -64
-		quietPeak = measure ? untrack(() => diagnostic.peak) : 0
+		quietLevel = levelSampling && detail === 'static' ? untrack(() => Math.max(-64, decibels ?? -64)) : -64
+		quietPeak = paperSampling && detail === 'static' ? untrack(() => diagnostic.peak) : 0
 	})
 	let priorFrame = 0
 	$effect(() => {
 		recording = active
-		if (!moving) {
-			energy = []
-			priorFrame = 0
-		}
 	})
 	$effect(() => {
+		if (!movingSignal && !movingPaper) {
+			energy = noSamples
+			priorFrame = 0
+			return
+		}
 		const frame = diagnostic.captureFrames
 		const level = diagnostic.rms
-		if (moving && frame > priorFrame) {
+		if (frame > priorFrame) {
 			priorFrame = frame
 			energy = [...untrack(() => energy.slice(-39)), Math.min(1, Math.sqrt(level) * 2.5)]
 		}
@@ -163,8 +196,23 @@
 	const flat = Array<number>(18).fill(0)
 	let bars = $derived(flat.concat(energy).slice(-18))
 	let level = $derived(
-		sampling ? (detail === 'static' ? quietLevel : Math.min(0, Math.max(-64, decibels ?? -64))) : -64,
+		levelSampling ? (detail === 'static' ? quietLevel : Math.min(0, Math.max(-64, decibels ?? -64))) : -64,
 	)
+	let settingsButton: HTMLButtonElement
+	let settingsInvoker: HTMLButtonElement | undefined
+	function openOptions(event: MouseEvent & { currentTarget: HTMLButtonElement }) {
+		settingsInvoker = event.currentTarget
+		options = true
+	}
+	async function closeOptions() {
+		options = false
+		const invoker = settingsInvoker
+		settingsInvoker = undefined
+		await tick()
+		if (life.signal.aborted || options) return
+		const target = invoker?.isConnected ? invoker : settingsButton
+		target?.focus({ preventScroll: true })
+	}
 	$effect(() => {
 		if (active && !device && !connections.isFetching && !connections.isError && !selection) rec.revoke()
 	})
@@ -350,26 +398,29 @@
 			aria-expanded={open}
 			aria-label={open ? (zh ? '收起录音仪' : 'Collapse meters') : zh ? '展开录音仪' : 'Expand meters'}
 			onclick={() => (open = !open)}
+			{@attach observeSignal}
 		>
 			<span class="signal" aria-hidden="true">
-				{#if moving}
+				{#if movingSignal}
 					{#each bars as n}<i style:height={3 + Math.round(23 * n) + 'px'}></i>{/each}
 				{:else}
 					<span
 						class="signal-rail"
-						style:--signal={detail === 'static' ? '0%' : ((level + 64) / 64) * 100 + '%'}
+						style:--signal={signalSampling && detail !== 'static' ? ((level + 64) / 64) * 100 + '%' : '0%'}
 					></span>
 				{/if}
 			</span>
 			<ChevronDown size={14} />
 		</button>
 		<time class="digits clock" aria-label={zh ? '录音时长' : 'Recording duration'}>
-			{elapsed(meter.elapsed * 1000)}
+			{elapsed(wholeSeconds * 1000)}
 		</time>
 		<button
 			class="icon-key"
+			bind:this={settingsButton}
 			aria-label={zh ? '录音选项与连接详情' : 'Recording settings and diagnostics'}
-			onclick={() => (options = true)}
+			aria-haspopup="dialog"
+			onclick={openOptions}
 		>
 			<SlidersHorizontal size={17} />
 		</button>
@@ -382,13 +433,15 @@
 				{zh ? '段原始转录' : segmentCount === 1 ? 'segment in note' : 'segments in note'}{/if}
 		</span>
 		{#if active}
-			{#if local && device}<span>{zh ? '本机推理' : 'On device'} {device.extra.inference} ms</span>
-			{:else if meter.bytesPerSecond > 0}<span>{size(meter.bytesPerSecond)}/s</span>{/if}
+			{#if meter.state === 'recording'}
+				{#if local && device}<span>{zh ? '本机推理' : 'On device'} {device.extra.inference} ms</span>
+				{:else if meter.bytesPerSecond > 0}<span>{size(meter.bytesPerSecond)}/s</span>{/if}
+			{/if}
 			{#if meter.bufferedSeconds > 0.3}<span>
 					{meter.bufferedSeconds.toFixed(1)} s {zh ? '待传' : 'queued'}
 				</span>{/if}
 		{:else if local && device}
-			<button class="link" onclick={() => (options = true)}>
+			<button class="link" aria-haspopup="dialog" onclick={openOptions}>
 				{zh ? '本地识别' : 'On device'} · {localReady
 					? device.extra.status?.model
 					: zh
@@ -405,10 +458,10 @@
 			>
 				{zh ? '连接不可用，重试' : 'Connection unavailable. Retry'}
 			</button>
-		{:else if selection}<button class="link" onclick={() => (options = true)}>
+		{:else if selection}<button class="link" aria-haspopup="dialog" onclick={openOptions}>
 				{selection.name} · {selection.model}{selection.shared_by ? ' / ' + selection.shared_by : ''}
 			</button>
-		{:else}<button class="link" onclick={() => (options = true)}>
+		{:else}<button class="link" aria-haspopup="dialog" onclick={openOptions}>
 				{zh ? '选择或配置语音连接' : 'Select or configure speech'}
 			</button>{/if}
 		<meter
@@ -419,24 +472,25 @@
 			optimum={-18}
 			value={level}
 			aria-label={zh ? '麦克风输入电平' : 'Microphone input'}
+			{@attach observeMeter}
 		></meter>
 	</div>
 	{#if open}
 		<Instrument
 			{lang}
-			samples={energy}
-			elapsedSeconds={visible ? meter.elapsed : 0}
-			peak={detail === 'static' ? quietPeak : sampling ? diagnostic.peak : 0}
+			samples={movingPaper ? energy : noSamples}
+			elapsedSeconds={paperSeconds}
+			peak={detail === 'static' ? quietPeak : paperSampling ? diagnostic.peak : 0}
 			saved={segmentCount}
 			{detail}
-			{moving}
+			observe={observePaper}
 		/>
 	{/if}
 	{#if local && device && device.extra.infoText}<p class="partial">
 			<b>{zh ? '设备识别预览' : 'Local preview'}</b>
 			{device.extra.infoText}
 		</p>{/if}
-	{#if device?.extra.status?.pending_count}<button class="link" onclick={() => (options = true)}>
+	{#if device?.extra.status?.pending_count}<button class="link" aria-haspopup="dialog" onclick={openOptions}>
 			{zh ? '设备待同步文字' : 'Pending text'} · {device.extra.status.pending_count}
 		</button>{/if}
 	{#if warning}<small>{warning}</small>{/if}
@@ -454,7 +508,7 @@
 		{lang}
 		title={zh ? '录音选项与连接详情' : 'Recording settings and diagnostics'}
 		kicker={'REC / ' + phase}
-		close={() => (options = false)}
+		close={closeOptions}
 	>
 		<div class="settings">
 			{#if device}<Offline {device} {zh} {local} disabled={active || saving || !prefs.data} {change} />{/if}
@@ -585,7 +639,7 @@
 				</dl>
 			</details>
 		</div>
-		{#snippet footer()}<button class="action solid" onclick={() => (options = false)}>
+		{#snippet footer()}<button class="action solid" onclick={closeOptions}>
 				{zh ? '完成' : 'Done'}
 			</button>{/snippet}
 	</Modal>
