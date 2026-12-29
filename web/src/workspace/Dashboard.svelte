@@ -570,16 +570,6 @@
 					{#if data?.total !== undefined}<span class="digits count">{number.format(data.total)}</span>{/if}
 				</h2>
 				<div class="actions">
-					{#each views as view, i}
-						<button
-							class="range"
-							aria-pressed={current.view === view}
-							onkeydown={(e) => rangeKey(e, i)}
-							onclick={() => setView(view)}
-						>
-							{labels[i]}
-						</button>
-					{/each}
 					{#if editable}
 						<button
 							class="icon-key add"
@@ -591,6 +581,16 @@
 							<Plus size={19} />
 						</button>
 					{/if}
+					{#each views as view, i}
+						<button
+							class="range"
+							aria-pressed={current.view === view}
+							onkeydown={(e) => rangeKey(e, i)}
+							onclick={() => setView(view)}
+						>
+							{labels[i]}
+						</button>
+					{/each}
 				</div>
 				{#if current.project || saved || current.labels.length || invalid}
 					<div class="scope">

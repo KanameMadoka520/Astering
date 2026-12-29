@@ -198,3 +198,15 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/calendar_flow.py calendar-flow-v
 export ASTERING_TEST_PROFILE=gate193
 tools/rewrite/lab run python3 -Bu tools/rewrite/calendar_flow.py workspace-drive-e calendar-flow-workspace-access-repro workspace-access
 ```
+
+## 工作台键盘顺序及四组手机外观
+
+`dual-workspace-controls-final1` 在 Chromium 1440 以独立 .81 和 gate224 账户打开真实项目，再同一文档回到工作台。项目出现在最近查看，时间线可打开，阿罗娜入口可见。浏览器后退后，从正文起点按 Tab，依次到达快速录入、全部范围和首条任务。ArrowRight 只把焦点交给「今天」，Enter 才选择。项目目录按 `g o` 返回工作台并保留刚选的范围。候选还用 Enter 打开快捷录入，Escape 回到原按钮。未发送正文或任务，浏览器零任务和项目写入。同构建 `dual-workspace-controls-webkit1` 的候选结果也通过。
+
+基线 `dual-workspace-controls-base1` 的候选实际键盘顺序为全部范围、快速添加、任务。调整后快速添加位于范围按钮前，视觉与焦点顺序一致。旧版在首轮对比中的测试定位器用了生产构建不包含的属性，后续底稿有一次资源 `ERR_NETWORK_CHANGED`。最终双版流程独立通过。截图包括 `dual-workspace-controls-final1/{legacy,candidate}/1440-en-workspace-{recent-and-review,keyboard-order}.png`。
+
+`workspace-surface-mobile1.log` 在独立 .81 和 gate224 的 Chromium 核对原第 318 行的全部四组。320×568 与 390×844，各采用账户浅色及深色，系统均设为相反主题。验证首次提示尺寸、中文逾期分组和范围、打开抽屉、当前页标记、Escape 还焦及八次 Tab 无关闭导航项。再次触屏点“近期”完成真实切页。候选的截止标签保持单行。旧版的工作台有页面内阿罗娜链接和分组标题，候选通过工具栏打开阿罗娜浮窗。实图 `calendar-flow-workspace-surface1/{legacy,candidate}/{320,390}-{light,dark}-{welcome,workspace,navigation}.png`。桌面和这组手机测试均为浏览器，实体输入设备另行验收。
+
+`dual-workspace-agenda-final2` 新核对原第 102、143、174、196 和 227 行，真实 Chromium 双版均退出 0。按上海的截止日期分组，已完成任务不在待办内。当前筛选可在刷新后恢复。完成逾期任务的单次 PATCH 和在「今天」新增无日期任务的单次 POST 均由独立真实读取验证。选择显示全部后，回执链接保持并获焦。标签深链不继承旧逾期选择，空的今日范围仍可打开近期。用 55 条待办实际分页，旧版为 50+5，候选为每页 8 项；键盘翻页时焦点仍在原按钮。两版各两次业务写。`final1` 的旧版分组节点没有分隔标题和数量的空格，调整测试期待后再完整复验。实图 `dual-workspace-agenda-final2/{legacy,candidate}/1440-en-workspace-{capture-receipt,last-page}.png`。
+
+工作台的浏览器断言已覆盖 12 个原定义。新建首个项目对应 `calendar-flow-workspace-empty-h`。旧断言只核查空工作区能看到导入入口，实际导入走迁移专项。新版采用地形、显式录入预览、不同分页和导航样式。

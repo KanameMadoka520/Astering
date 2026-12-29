@@ -248,6 +248,7 @@
 	let dockHost = $state<HTMLDivElement>()
 	let menu = $state<HTMLDialogElement>(),
 		account = $state<HTMLDialogElement>()
+	let desktopMenuButton = $state<HTMLButtonElement>()
 	// Do not mount a hidden duplicate of either navigation tree. Opening the
 	// native dialog is synchronous so its focusable descendants already exist.
 	const mobile = new MediaQuery('max-width: 840px')
@@ -262,6 +263,14 @@
 		flushSync(() => (showLinks = true))
 		menu.showModal()
 	}
+	$effect(() => {
+		const drawer = menu
+		if (mobile.current || !drawer?.open) return
+		const focused = drawer.contains(document.activeElement)
+		drawer.close()
+		if (focused && !document.querySelector('dialog[open]'))
+			desktopMenuButton?.focus({ preventScroll: true })
+	})
 	$effect(() => {
 		const path = nav.url.href
 		untrack(() => {
@@ -802,6 +811,7 @@
 <header class={['mast', { projectTools: !!project && !masked, conversation: route.name === 'ai' }]}>
 	<button
 		class="icon-key desktop"
+		bind:this={desktopMenuButton}
 		aria-expanded={expanded}
 		aria-controls="rail"
 		aria-keyshortcuts="Control+e Meta+e"

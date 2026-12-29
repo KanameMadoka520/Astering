@@ -7,6 +7,7 @@ const {
 	LAB_DATABASE: db,
 	APP_EVIDENCE: folder,
 	APP_VERSION: variant,
+	APP_FLOW: mode,
 	SYNTHETIC_LAB_LOGIN: password,
 	ENGINE: engine,
 } = process.env
@@ -211,6 +212,62 @@ async function mobile() {
 	await expect(page.locator('#main-content')).toBeFocused()
 	await finish('drawer, keyboard link and focus')
 }
+async function resize() {
+	const { page, finish, home, shot } = await start(375, 667)
+	await page.emulateMedia({ reducedMotion: 'reduce' })
+	const mobileToggle = page.locator(legacy ? 'button.menu-show-button:visible' : '[data-open-navigation]:visible')
+	const drawer = page.locator(legacy ? '.menu-container' : '#mobile-menu')
+	const upcoming = drawer.locator('a[href="/tasks/by/upcoming"]')
+	await home()
+	await mobileToggle.tap()
+	await expect(upcoming).toBeVisible()
+	await upcoming.focus()
+	await page.setViewportSize({ width: 1024, height: 768 })
+	await shot('widened-while-open')
+	const desktopToggle = page.locator(legacy ? 'button.menu-show-button:visible' : 'button[aria-controls="rail"]')
+	await expect(desktopToggle).toBeVisible()
+	if (!legacy) {
+		await expect(drawer).not.toHaveAttribute('open', '')
+		await expect(desktopToggle).toBeFocused()
+	}
+	const rail = page.locator(legacy ? '.menu-container' : '#rail')
+	const opening = async () => rail.evaluate((node) => node.matches('.expanded, .is-active'))
+	const before = await opening()
+	await desktopToggle.click()
+	await expect.poll(opening).toBe(!before)
+	await desktopToggle.click()
+	await expect.poll(opening).toBe(before)
+
+	await page.setViewportSize({ width: 375, height: 667 })
+	await expect(mobileToggle).toBeVisible()
+	if (legacy && (await mobileToggle.getAttribute('aria-expanded')) === 'true') await mobileToggle.tap()
+	await expect(upcoming).toBeHidden()
+	await mobileToggle.tap()
+	await expect(upcoming).toBeVisible()
+	await upcoming.press('Enter')
+	await expect(page).toHaveURL(base + '/tasks/by/upcoming')
+	await expect(upcoming).toBeHidden()
+	await expect(page.locator('#main-content')).toBeFocused()
+	if (!legacy) {
+		await mobileToggle.tap()
+		await drawer.locator('a[href="/ai"]').tap()
+		await expect(page).toHaveURL(base + '/ai')
+		await mobileToggle.tap()
+		await drawer.locator('[data-global-search]').tap()
+		const search = page.locator('dialog[open] input[role=combobox]')
+		await expect(search).toBeFocused()
+		await search.fill('lunar')
+		await page.setViewportSize({ width: 1024, height: 768 })
+		await expect(drawer).not.toHaveAttribute('open', '')
+		await expect(search).toBeFocused()
+		await expect(search).toHaveValue('lunar')
+		await shot('widened-with-search')
+		await page.keyboard.press('Escape')
+		await expect(search).toHaveCount(0)
+		await expect(page).toHaveURL(base + '/ai')
+	}
+	await finish('mobile drawer to desktop rail and back, focus and navigation')
+}
 async function ime() {
 	const { page, home, context, shot, finish } = await start(412, 915)
 	await home()
@@ -320,7 +377,7 @@ async function languageBundle(mode) {
 	await finish('translation ' + mode + ', language requests ' + attempts + ', control ' + name)
 }
 try {
-	for (const step of [
+	for (const step of mode === 'shell-resize' ? [resize] : [
 		desktop,
 		mobile,
 		...(engine === 'chromium' ? [ime] : []),

@@ -2,17 +2,34 @@ import assert from 'node:assert/strict'
 
 export async function workspace({ actor, go, shot, newProject, make, expect, legacy }) {
 	const states = []
+	let person
 	for (const { width, theme } of [
+		{ width: 320, theme: 'light' },
 		{ width: 320, theme: 'dark' },
 		{ width: 390, theme: 'light' },
+		{ width: 390, theme: 'dark' },
 	]) {
-		const person = await actor('calendar-workspace-' + width, width, 'zh-CN')
+		const title = '湿地监测手机复核 ' + width
+		if (theme === 'light') {
+			person = await actor('calendar-workspace-' + width, width, 'zh-CN')
+			await person.page.setViewportSize({ width, height: width === 320 ? 568 : 844 })
+			const project = await newProject(person, '实地观察与值班记录')
+			await make(person, project.id, { title, due_date: new Date(Date.now() - 1000).toISOString() })
+			await make(person, project.id, {
+				title: '超过原截止日期的检查记录',
+				due_date: new Date(Date.now() - 86_400_000).toISOString(),
+			})
+		} else {
+			// Exercise the first-run control again without another login to the legacy site.
+			await person.page.evaluate(() => {
+				for (const key of Object.keys(localStorage)) {
+					if (key.startsWith('tcymc-guides:v1:')) localStorage.removeItem(key)
+				}
+			})
+		}
 		const { page } = person
 		await page.emulateMedia({ colorScheme: theme === 'dark' ? 'light' : 'dark' })
 		await person.settings({ frontend_settings: { color_schema: theme } })
-		const project = await newProject(person, '实地观察与值班记录')
-		const title = '湿地监测手机复核 ' + width
-		await make(person, project.id, { title, due_date: new Date(Date.now() - 1000).toISOString() })
 		await go(person, '/')
 		if (legacy) await expect(page.locator('html')).toHaveClass(new RegExp(`\\b${theme}\\b`))
 		else await expect(page.locator('html')).toHaveAttribute('data-tone', theme)
@@ -23,12 +40,26 @@ export async function workspace({ actor, go, shot, newProject, make, expect, leg
 		const hit = await action.boundingBox()
 		assert.ok(card && hit && card.x >= 0 && card.x + card.width <= width + 1)
 		assert.ok(hit.width > card.width * 0.6)
-		if (!legacy) assert.ok(hit.height >= 44)
+		if (legacy) {
+			const intro = await welcome.locator(':scope > div').boundingBox()
+			assert.ok(intro && intro.width > card.width * 0.6)
+			assert.ok(hit.y >= intro.y + intro.height - 1)
+		} else assert.ok(hit.height >= 44)
 		await shot(page, width + '-' + theme + '-welcome')
 		const dismissal = legacy ? '不再显示首次提示' : '收起指南提示'
 		await welcome.getByRole('button', { name: dismissal, exact: true }).tap()
 		await expect(welcome).toHaveCount(0)
 		await expect(page.getByText(title, { exact: true }).first()).toBeVisible()
+		const taskPanel = page.locator(legacy ? '.workspace-tasks' : '.agenda')
+		await expect(taskPanel.getByText(/已逾期/).first()).toBeVisible()
+		await expect(taskPanel.getByRole('button', { name: legacy ? '全部待办' : '全部', exact: true })).toHaveAttribute(
+			'aria-pressed', 'true',
+		)
+		await expect(taskPanel.getByRole('button', { name: '今天', exact: true })).toBeVisible()
+		const arona = legacy
+			? page.locator('a[href="/ai"]:visible').first()
+			: page.getByRole('button', { name: '打开阿罗娜浮窗', exact: true })
+		await expect(arona).toBeVisible()
 		assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
 		await shot(page, width + '-' + theme + '-workspace')
 		if (!legacy) {
@@ -82,7 +113,7 @@ export async function workspace({ actor, go, shot, newProject, make, expect, leg
 		assert.deepEqual(person.writes, [])
 		assert.deepEqual(person.errors, [])
 		states.push({ width, theme, oppositeSystemTheme: true, focusReturned: true, visitedUpcoming: true })
-		await person.context.close()
+		if (theme === 'dark') await person.context.close()
 	}
 	return states
 }

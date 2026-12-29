@@ -877,9 +877,12 @@ async function driveAccess(width) {
 	}
 	await finish('Drive private access, first upload and selection')
 }
-async function dayBoard() {
+async function dayBoard(width = 1440) {
+	const touch = width < 840
 	for (const scheme of ['light', 'dark']) {
-		const actor = await signedIn(1440, 900, scheme === 'dark', { colorScheme: scheme })
+		const actor = await signedIn(width, touch ? 844 : 900, scheme === 'dark', {
+			colorScheme: touch ? (scheme === 'light' ? 'dark' : 'light') : scheme,
+		})
 		const { page, api, finish, shot } = actor
 		await setupTheme(actor, scheme)
 		const { task, view } = await projectSample(api)
@@ -890,6 +893,7 @@ async function dayBoard() {
 			if (request.isNavigationRequest() && request.frame() === page.mainFrame()) navigations++
 		})
 		const checkTheme = async (inBoard) => {
+			await pageFits(page, width, inBoard ? 'board' : 'list')
 			if (!legacy) {
 				await expect(page.locator('html')).toHaveAttribute('data-tone', scheme)
 				const boardScope = page.locator(inBoard ? '[data-board]' : '.views[data-view=list]')
@@ -904,20 +908,24 @@ async function dayBoard() {
 			}
 		}
 		await page.goto(base + list)
-		const switcher = legacy
-			? page.locator('.switch-view-button[href^="' + board + '"]').first()
-			: page.locator('.views .ba-tools select').first()
+		const boardLink = page.locator('.switch-view-nav a[href="' + board + '"]:visible').first()
+		const dropdown = page.locator('.switch-view-dropdown-trigger:visible').first()
+		const select = page.locator('.views .ba-tools select').first()
+		const switcher = legacy ? boardLink.or(dropdown).first() : select
 		await expect(switcher).toBeVisible()
 		await checkTheme(false)
-		if (legacy) await switcher.click()
-		else await switcher.selectOption(board.split('/').pop())
+		const press = (target) => (touch ? target.tap() : target.click())
+		if (legacy) {
+			if (await dropdown.count()) await press(dropdown)
+			await press(boardLink)
+		} else await select.selectOption(board.split('/').pop())
 		const card = page
 			.locator(legacy ? '.kanban-card__title-link' : '[data-card="' + task.id + '"] [data-open]')
 			.first()
 		await expect(card).toBeVisible()
 		await expect.poll(() => new URL(page.url()).pathname).toBe(board)
 		await checkTheme(true)
-		await card.click()
+		await press(card)
 		const surface = page.locator(legacy ? '.task-view' : 'dialog.detail[open]')
 		await expect(surface).toBeVisible()
 		if (legacy) await expect.poll(() => new URL(page.url()).pathname).toBe('/tasks/' + task.id)
@@ -983,6 +991,16 @@ try {
 		}
 	} else if (mode === 'dayBoard') {
 		await dayBoard()
+	} else if (mode === 'dayBoard390') {
+		await dayBoard(390)
+	} else if (mode === 'workspace-controls') {
+		const { workspaceControls } = await import('./workspace-appearance.mjs')
+		const actor = await signedIn(1440, 900, false)
+		await workspaceControls({ ...actor, base, expect, legacy })
+	} else if (mode === 'workspace-agenda') {
+		const { workspaceAgenda } = await import('./workspace-appearance.mjs')
+		const actor = await signedIn(1440, 900, false)
+		await workspaceAgenda({ ...actor, base, expect, legacy })
 	} else if (mode === 'spoken-notes' || mode === 'spoken-recordings') {
 		const { spokenNotes } = await import('./voice-notes.mjs')
 		for (const width of [1440, 390]) {

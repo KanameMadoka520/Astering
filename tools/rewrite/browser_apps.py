@@ -20,6 +20,7 @@ from traffic_http import sql
 
 FLOWS = {
     "shell": "shell-essentials.mjs",
+    "shell-resize": "shell-essentials.mjs",
     "home-install": "install-flows.mjs",
     "task-resume": "resume-task.mjs",
     "brand": "appearance-pages.mjs",
@@ -31,6 +32,9 @@ FLOWS = {
     "accountMenu": "appearance-pages.mjs",
     "daylight": "appearance-pages.mjs",
     "dayBoard": "appearance-pages.mjs",
+    "dayBoard390": "appearance-pages.mjs",
+    "workspace-controls": "appearance-pages.mjs",
+    "workspace-agenda": "appearance-pages.mjs",
     "spoken": "appearance-pages.mjs",
     "spoken-opening": "appearance-pages.mjs",
     "spoken-draft": "appearance-pages.mjs",
@@ -141,6 +145,7 @@ def main():
         with app_copy(version, web, args.flow == "spoken-opening") as (origin, db):
             if args.flow in (
                 "shell",
+                "shell-resize",
                 "home-install",
                 "task-resume",
                 "navigation",

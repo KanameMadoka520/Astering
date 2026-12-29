@@ -44,3 +44,17 @@ tools/rewrite/lab run python3 -B tools/rewrite/browser_apps.py tour390 pw170 dua
 `dual-dayboard176c-chromium` 用 .81 和候选各自的真实项目、默认列表、看板与新建任务，在 1440 × 900 分别设置英文亮色和中文暗色。通过视图切换器进入看板，打开同任务并两次浏览器返回，先回当时的栏目，再回列表。两边每条路径均只有首次文档请求。旧版详情地址为 `/tasks/:id`，候选在看板地址加 `?task=:id`，退出时清除该参数。
 
 逐步检查旧版的明暗类与 daylight 适用面。候选在列表和看板切换前后核对主题、绘制面的背景，以及容器正文色相对于该底色的实测对比度。候选的英文亮色为 16.29，中文暗色为 15.17。这一测量只涵盖所取容器的基本前景色，没有推断全部图标和次级文字的对比度。执行 `tools/rewrite/lab run python3 -Bu tools/rewrite/browser_apps.py dayBoard pw176 dual-dayboard-local chromium --version both`，该轮用 opt158。
+
+`dual-dayboard-mobile1` 在 .81 与 gate224 的 Chromium 390×844 并行核对 390 英文浅色、中文深色，浏览器系统主题均反向。两版打开实际看板里的同一任务并后退两次，依次回到原栏目与列表。旧版实测手机视图下拉或可见标签，新版使用当前原生视图选择器，任务卡片实际用触屏点击。五个阶段均检查无横向溢出，候选各阶段底色对比与 1440 记录相同。仅有首次文档请求。截图见 `dual-dayboard-mobile1/{legacy,candidate}/390-{en-task-from-light,zh-task-from-dark}-board.png`。
+
+### E040 原用例对照
+
+| `daylight.spec.ts` 位置 | 双版浏览器证据 |
+| --- | --- |
+| 11 | `dual-day172a-chromium` 的 .81 及 `dual-day173a-chromium` 候选核对 320、125% 字号、实际 IPv6 和 WebView 设备信息、撤销确认和取消。使用隔离库中的合成会话。 |
+| 40 | 相同两轮在 390 使用中文任务名，验证至少 175px 的首列、局部表格滚动、真实文字指令回到最左侧和无横向溢出。 |
+| 67，共三宽 | `dual-drive176a-chromium` 两版均能打开说明、上传并选择原件。旧版 390 指针曾被上传浮层遮挡，以键盘选择；候选三宽实际点击，并经 `dual-drive176b-webkit` 复验。 |
+| 98 | `dual-dayboard176c-chromium` 两版通过原 1440 路径，同一候选复验为 `dual-dayboard-surface2`。`dual-dayboard-mobile1` 再核对 390 和反向系统主题。 |
+| 138，共三宽 | 320、768、1280 的日期、页面题目、语音设置和 Escape 还焦。基线 `dual-font172b-chromium`，候选 `dual-font173c-chromium`、`dual-font173d-webkit`。 |
+
+设备会话样式与浏览器触屏属于页面验证，实体 Android、操作系统字号和原生对话框另行验证。

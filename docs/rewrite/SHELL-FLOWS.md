@@ -28,3 +28,11 @@ E043 和 E044 在 [双版浏览器脚本](../../web/tests/shell-essentials.mjs) 
 
 - `dual-shell189b-chromium`、`dual-shell189c-webkit`、`dual-shell189e-firefox` 在 opt158 / pw189 的双版退出均为 0，对应旧/新步骤 7/9、6/8、6/8。三组截图保存在私有同名目录。Chromium 另测了真实输入法组合状态，用隔离环回功能环境。
 - 留档早期失败。首轮旧版重复登录触发 429，已复用同一身份。Firefox 的 `dual-shell189d-firefox` 旧版曾在中文资源不可用时超过旧断言的两次请求上限，候选通过。补记逐项请求数后重跑该环境记录为两次，保留原上限，未把旧版的偶发失败算作修复。
+
+## E044 手机抽屉与桌面侧栏切换
+
+`dual-shell-resize-base1` 在候选 375×667 用触屏打开手机导航并聚焦“近期”，再拉宽为 1024×768。旧候选保留手机模态及遮罩，页面虽显示桌面侧栏，按钮仍不能操作。修订后进入桌面宽度时关闭手机抽屉，原焦点位于抽屉且当前没有其他打开的模态才转到桌面开关。重新缩窄后能打开抽屉，Enter 去实际近期页面并聚焦正文。一般桌面收起与展开不改变已有偏好规则。
+
+`dual-shell-resize-final2` 的 `.81` 和 gate224 候选 Chromium，及 `dual-shell-resize-webkit2` 的候选 WebKit，均退出 0。两版能拉宽后使用桌面开关，并在缩窄后真实访问近期。候选再从阿罗娜打开手机抽屉内的搜索，在输入框里键入文字后加宽。抽屉收起，已在前面的搜索保持焦点和输入；Escape 结束该次搜索，仍在同一会话页面。全部同一文档，浏览器零任务和项目写入。首轮新版复验在阿罗娜定位到隐藏的旧触发按钮和可见触发按钮两项，最终轮限定可见触发器。实图 `dual-shell-resize-{base1,final2}/candidate/widened-while-open.png` 和 `dual-shell-resize-final2/candidate/widened-with-search.png`。
+
+旧 `menu.spec.ts` 的 7 条定义均有对应浏览器步骤。第 10 行两版返回各自初态，3.0 桌面默认保留可点击的折叠图标栏。第 14、19 行的指针及 `ControlOrMeta+e`，第 30、35、41 行的 375 手机抽屉及正文焦点，第 52 行的项目读取失败均见 `dual-shell189{b-chromium,c-webkit,e-firefox}`，候选还验证明确重试后继续显示真实项目。
