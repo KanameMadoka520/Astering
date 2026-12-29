@@ -1,4 +1,5 @@
 import { checkTaskScope, revokeTaskRead } from './taskAccess'
+import { receiptRoute } from './creation'
 import { ownsFilter, sourceWritable } from '../filters/access'
 import { projectPages } from './projectPages'
 import { completed } from '../board/cards'
@@ -346,18 +347,27 @@ export function boardSource(
 			}
 		}
 	}
+	async function taskReceiptSupported(fresh: boolean) {
+		const load = async (signal: AbortSignal) => (await api.info({ client, signal, cache: 'no-store' })).data
+		const info = fresh
+			? await load(session.signal)
+			: await cache.fetchQuery({
+					queryKey: ['settings', 'capabilities'],
+					queryFn: ({ signal }) => load(signal),
+					staleTime: 60000,
+					retry: false,
+				})
+		session.check()
+		return (
+			'task_creation_receipts' in info &&
+			info.task_creation_receipts === true &&
+			'creation_receipt_paths' in info &&
+			info.creation_receipt_paths === true
+		)
+	}
 	const actions = {
 		session,
-		async ontaskreceipts(fresh: boolean) {
-			const info = await cache.fetchQuery({
-				queryKey: ['settings', 'capabilities'],
-				queryFn: async ({ signal }) => (await api.info({ client, signal })).data,
-				staleTime: fresh ? 0 : 60000,
-				retry: false,
-			})
-			session.check()
-			return 'task_creation_receipts' in info && info.task_creation_receipts === true
-		},
+		ontaskreceipts: taskReceiptSupported,
 		async oncheckin(task: Task) {
 			const done = !completed(task)
 			const current = task.routine
@@ -456,7 +466,7 @@ export function boardSource(
 					client,
 					path: { project: path.project },
 					body: { bucket_id, title },
-					...(receiptKey ? { headers: { 'Idempotency-Key': receiptKey } } : {}),
+					...(receiptKey ? receiptRoute('/projects/{project}/tasks', receiptKey) : {}),
 				}),
 			)
 			validateTaskReceipt([data], path.project, [title])
@@ -470,7 +480,7 @@ export function boardSource(
 					client,
 					path: { project: path.project },
 					body: { tasks: titles.map((title) => ({ bucket_id, title })) },
-					...(receiptKey ? { headers: { 'Idempotency-Key': receiptKey } } : {}),
+					...(receiptKey ? receiptRoute('/projects/{project}/tasks/bulk', receiptKey) : {}),
 				}),
 			)
 			validateTaskReceipt(data.tasks, path.project, titles)

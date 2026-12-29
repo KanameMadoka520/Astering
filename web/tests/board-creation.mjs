@@ -138,7 +138,8 @@ async function rejected(owner) {
 	await activate(lane.locator(`[data-add="${fixture.lane}"]`))
 	const composer = lane.locator('.composer')
 	const input = composer.getByRole('textbox')
-	const match = (reply) => reply.request().method() === 'POST' && reply.url() === `${origin}/api/v2${fixture.path}/tasks`
+	const match = (reply) =>
+		reply.request().method() === 'POST' && reply.url() === `${origin}/api/v2${fixture.path}/tasks/with-receipt`
 	await input.fill('x'.repeat(65537))
 	const refusal = page.waitForResponse(match)
 	await activate(composer.locator('button.ba-solid'))
@@ -167,13 +168,19 @@ async function exercise(
 	writer,
 	name,
 	titles,
-	{ sent = true, revoked = false, expired = false, downgraded = false } = {},
+	{ sent = true, revoked = false, expired = false, downgraded = false, rolledBack = false } = {},
 ) {
 	const fixture = await setup(owner, writer, name)
 	const { page, context } = writer
 	const draft = titles.join('\n')
 	const multi = titles.length > 1
-	const endpoint = `${origin}/api/v2${fixture.path}/tasks${multi ? '/bulk' : ''}`
+	const plain = `${origin}/api/v2${fixture.path}/tasks${multi ? '/bulk' : ''}`
+	const endpoint = baseline || fallback ? plain : plain + '/with-receipt'
+	let unprotected = 0
+	const observed = (request) => {
+		if (request.method() === 'POST' && request.url() === plain) unprotected++
+	}
+	page.on('request', observed)
 	const proof = (report.cases[name] = {
 		project: fixture.id,
 		lane: fixture.lane,
@@ -189,7 +196,8 @@ async function exercise(
 		assert.equal(actual.status(), 200)
 		const info = await actual.json()
 		assert.equal(info.task_creation_receipts, true)
-		delete info.task_creation_receipts
+		assert.equal(info.creation_receipt_paths, true)
+		delete info.creation_receipt_paths
 		capabilityReads++
 		await route.fulfill({ response: actual, json: info })
 	}
@@ -208,6 +216,14 @@ async function exercise(
 		if (index) {
 			retryArrived.resolve()
 			if (revoked) await allowRetry.promise
+			if (rolledBack) {
+				assert.equal(index, 1)
+				assert.equal(attempt.key, proof.attempts[0].key)
+				// Both old servers return 404 on this alias in the cross-version
+				// contract. Simulate a swap after the fresh /info response.
+				attempt.status = 404
+				return route.fulfill({ status: 404, json: { message: 'Not Found' } })
+			}
 		}
 		const response = await route.fetch({ maxRedirects: 0, maxRetries: 0 })
 		attempt.status = response.status()
@@ -282,14 +298,14 @@ async function exercise(
 			assert.equal(proof.attempts.length, 1)
 			assert.ok(await composer.evaluate((element) => element.scrollWidth <= element.clientWidth + 1))
 		}
-		if (fallback || expired || downgraded) {
+		if (fallback || expired || downgraded || rolledBack) {
 			if (expired) {
 				await expect(retry).toBeVisible()
 				await page.clock.fastForward(10 * 60000 + 1000)
 				await expect(composer.getByRole('alert')).toContainText(/retry window has ended|安全重试时限已过/)
 			} else {
-				if (downgraded) {
-					await context.route(infoEndpoint, disableReceipts)
+				if (downgraded || rolledBack) {
+					if (downgraded) await context.route(infoEndpoint, disableReceipts)
 					await activate(retry)
 				}
 				await expect(composer.getByRole('alert')).toContainText(/cannot safely retry|无法安全重试/)
@@ -300,7 +316,11 @@ async function exercise(
 			await activate(composer.getByRole('button', { name: /Check the board|核对看板/ }))
 			await expect(composer.getByRole('status')).toContainText(/still unconfirmed|原稿仍未确认/)
 			await expect(input).toHaveValue(draft)
-			assert.equal(proof.attempts.length, 1)
+			assert.equal(proof.attempts.length, rolledBack ? 2 : 1)
+			if (rolledBack) {
+				assert.equal(proof.attempts[1].status, 404)
+				await page.screenshot({ path: join(output, name + '-retained.png') })
+			}
 			const discard = composer.getByRole('button', { name: /Discard draft|丢弃草稿/ })
 			let warning = page.waitForEvent('dialog')
 			let action = activate(discard)
@@ -315,7 +335,7 @@ async function exercise(
 			await prompt.accept()
 			await action
 			await expect(composer).toHaveCount(0)
-			assert.equal(proof.attempts.length, 1)
+			assert.equal(proof.attempts.length, rolledBack ? 2 : 1)
 			proof.finalIds = ids(await stored(owner, fixture))
 			assert.deepEqual(proof.finalIds, proof.afterUnknown)
 			proof.checkedAndDiscarded = true
@@ -380,13 +400,16 @@ async function exercise(
 		allowRetry.resolve()
 		if (downgraded) await context.unroute(infoEndpoint, disableReceipts)
 		await context.unroute(endpoint, handler)
+		page.off('request', observed)
+		if (!baseline && !fallback) assert.equal(unprotected, 0)
 	}
 }
 
 const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH })
 try {
 	const { data: capabilities } = await call('/info')
-	assert.equal(capabilities.task_creation_receipts === true, !baseline && !fallback)
+	assert.equal(capabilities.creation_receipt_paths === true, !baseline && !fallback)
+	if (!baseline && !fallback) assert.equal(capabilities.task_creation_receipts, true)
 	const owner = await actor(browser)
 	const guest = { ...(await client(browser)), guest: true }
 	await exercise(owner, owner, 'single', ['Copper hinge witness'])
@@ -398,6 +421,8 @@ try {
 		if (!baseline) {
 			await rejected(owner)
 			await exercise(owner, owner, 'downgraded', ['Iron handle witness'], { downgraded: true })
+			await exercise(owner, owner, 'rolled-back', ['Slate tray witness'], { rolledBack: true })
+			await exercise(owner, guest, 'guest-roll', ['Door witness', 'Bolt witness'], { rolledBack: true })
 			await exercise(owner, owner, 'expired', ['Silver axle witness'], { expired: true })
 		}
 	}

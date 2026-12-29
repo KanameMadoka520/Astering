@@ -389,9 +389,14 @@ export class BoardModel {
 			} catch (error) {
 				if (this.closed || !writable(this.props) || this.props.session?.signal.aborted) throw error
 				const status = (error as { status?: number } | null)?.status
-				if (prior && (status === 401 || status === 403 || status === 404)) {
+				if (prior && (status === 401 || status === 403)) {
 					this.taskCreations.delete(id)
 					this.quickDrafts.delete(id)
+				} else if (prior?.receipt && (status === 404 || status === 405)) {
+					// A downgraded server may lack the protected route. A 404
+					// has already refreshed access in mutation(). Keep only a
+					// still-mounted writable composer's draft for manual review.
+					this.taskCreations.set(id, { ...prior, unavailable: 'creationNoRetry' })
 				} else if (!status || status === 408 || status === 429 || status >= 500) {
 					this.taskCreations.set(id, attempt)
 				} else if (prior) {
