@@ -14,8 +14,8 @@ def main(engine, suite):
     os.umask(0o077)
     verify_lab()
     assert engine in ("chromium", "firefox", "webkit")
-    assert suite in ("probe", "function", "stress", "recovery", "share")
-    assert suite == "function" or engine == "chromium"
+    assert suite in ("probe", "function", "stress", "recovery", "share", "dashboard", "ondemand")
+    assert suite in ("function", "dashboard", "ondemand") or engine == "chromium"
     lab = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True)
     web = Path(os.environ["A3_WEB"]).resolve(strict=True)
     # Also accept frozen board builds. Compare the exact same bytes across
@@ -42,9 +42,10 @@ def main(engine, suite):
         archive.unlink()
         files = root / "files"
         files.mkdir()
-        with candidate(db, files, WEB_ROOT=str(web)) as origin:
+        # The short-viewport fixture creates two new accounts in its own copy.
+        with candidate(db, files, WEB_ROOT=str(web), SERVICE_ENABLEREGISTRATION="true" if suite == "dashboard" else "false") as origin:
             env.update(ENGINE=engine, SUITE=suite, SCENE_EVIDENCE=out, LAB_ORIGIN=origin, LAB_DATABASE=db)
-            script = ROOT / "tools/rewrite/scenes/checks.mjs"
+            script = ROOT / "tools/rewrite/scenes" / ("dashboard-first.mjs" if suite == "dashboard" else "checks.mjs")
             with script.open("rb") as src:
                 subprocess.run(["node", "--input-type=module"], stdin=src, env=env,
                                cwd=ROOT / "web", timeout=480, check=True)

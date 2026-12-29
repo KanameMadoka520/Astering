@@ -128,7 +128,7 @@
 	{#if show}<button class="action launch" aria-expanded={expanded} onclick={show}>
 			{#if expanded}<X size={17} /><span>{zh ? '收起星图仪' : 'Close atlas'}</span>{:else}<Maximize2
 					size={15}
-				/>{zh ? '星图仪' : '3D atlas'}{/if}
+				/>{zh ? '星图仪' : 'Open atlas'}{/if}
 		</button>{/if}
 </div>
 

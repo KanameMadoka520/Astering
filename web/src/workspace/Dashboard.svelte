@@ -83,7 +83,21 @@
 	const levels = ['preview', 'auto', 'fine', 'standard', 'eco', 'static'] as const
 	let scene = $state<Site>(readPreference(key + 'site', sites, 'coast'))
 	let quality = $state<Quality | 'preview'>(readPreference(key + 'quality', levels, 'preview'))
-	let folded = $state(readPreference(key + 'map', ['folded', 'open'], 'open') === 'folded')
+	const shortViewport = window.matchMedia('(max-width: 430px) and (max-height: 700px)')
+	const mapId = $props.id()
+	let compact = $state(shortViewport.matches)
+	let compactOpen = $state(false)
+	let regularOpen = $state(readPreference(key + 'map', ['folded', 'open'], 'open') === 'open')
+	let mapOpen = $derived(compact ? compactOpen : regularOpen)
+	let mapButton = $state<HTMLButtonElement>()
+	let mapPanel = $state<HTMLDivElement>()
+	function toggleMap() {
+		if (compact) compactOpen = !compactOpen
+		else {
+			regularOpen = !regularOpen
+			writePreference(key + 'map', regularOpen ? 'open' : 'folded')
+		}
+	}
 	let siteLabels = $derived(
 		zh ? ['海岸高架', '雪线观测', '赤沙阵列'] : ['Coastal viaduct', 'Snow observatory', 'Sand array'],
 	)
@@ -96,7 +110,7 @@
 	const withdrawn = new SvelteSet<number>()
 	let settingsTitle = $derived(zh ? '地图设置' : 'Map settings')
 	let mapTitle = $derived(
-		folded ? (zh ? '展开项目地图' : 'Show project map') : zh ? '收起项目地图' : 'Hide project map',
+		mapOpen ? (zh ? '收起项目地图' : 'Hide project map') : zh ? '展开项目地图' : 'Show project map',
 	)
 	let allTasks = $derived(localize('workspace.capture.showAll', zh ? '全部待办' : 'All open tasks'))
 	let homeTitle = $derived(localize('navigation.overview', zh ? '工作台' : 'Workspace'))
@@ -146,7 +160,7 @@
 			: (choices.find((p) => p.id === first?.project_id) ?? choices[0]),
 	)
 	let ordinal = $derived(choices.findIndex((p) => p === destination) + 1)
-	let visible = $derived(!folded && choices.length > 0)
+	let visible = $derived(mapOpen && choices.length > 0)
 	let stationCheck = $derived(rechecking?.scope === current.project ? rechecking : undefined)
 	let stationStatus = $derived(
 		stationCheck?.pending
@@ -435,10 +449,15 @@
 	$effect(() => {
 		writePreference(key + 'quality', quality)
 	})
-	$effect(() => {
-		writePreference(key + 'map', folded ? 'folded' : 'open')
-	})
 	onMount(() => {
+		const resize = () => {
+			const next = shortViewport.matches
+			if (!(next ? compactOpen : regularOpen) && mapPanel?.contains(document.activeElement))
+				mapButton?.focus()
+			compact = next
+		}
+		shortViewport.addEventListener('change', resize)
+		resize()
 		const updateToday = () => {
 			if (!document.hidden) now = Date.now()
 		}
@@ -467,13 +486,14 @@
 		})
 		return () => {
 			clearInterval(timer)
+			shortViewport.removeEventListener('change', resize)
 			document.removeEventListener('visibilitychange', resume)
 			stop()
 		}
 	})
 </script>
 
-<div class="desk" bind:this={desk}>
+<div class={['desk', { compact }]} bind:this={desk}>
 	<section class={['primary-block', { folded: !visible }]} aria-label={homeTitle}>
 		<div class="date">
 			<div class="toolbar">
@@ -482,10 +502,12 @@
 				{#if choices.length}
 					<button
 						class="icon-key"
+						aria-controls={mapId}
 						aria-expanded={visible}
 						aria-label={mapTitle}
 						title={mapTitle}
-						onclick={() => (folded = !folded)}
+						onclick={toggleMap}
+						bind:this={mapButton}
 					>
 						<MapIcon size={18} />
 					</button>
@@ -574,8 +596,8 @@
 				</div>
 			{/if}
 		</div>
-		{#if visible}
-			<div class="map">
+		<div id={mapId} class="map" bind:this={mapPanel} hidden={!visible}>
+			{#if visible}
 				<Terrain
 					{lang}
 					projects={shownProjects}
@@ -587,8 +609,8 @@
 					onopen={open}
 					onmore={() => nav.go('/projects')}
 				/>
-			</div>
-		{/if}
+			{/if}
+		</div>
 	</section>
 	<div class="indexes">
 		<section class="agenda" bind:this={rows}>
@@ -1450,6 +1472,20 @@
 			overflow: hidden;
 			clip-path: inset(50%);
 		}
+	}
+	.compact .date {
+		row-gap: 6px;
+	}
+	.compact .welcome {
+		flex-wrap: nowrap;
+		gap: 2px;
+	}
+	.compact .welcome .icon-key,
+	.compact .learn :global(svg) {
+		flex: none;
+	}
+	.compact .indexes {
+		margin-top: 10px;
 	}
 	@container desk (max-width: 70rem) {
 		.primary {

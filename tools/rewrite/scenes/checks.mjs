@@ -36,9 +36,10 @@ for (const title of [
 }
 const space = await api('/compass/spaces', { title: '夜航观测', theme: 'aurora', motto: '依山临海' })
 const key = '/compass/spaces/' + space.id
+const principleTitle = 'Harbor observation notebook · 北岸设备和长时观测记录'
 for (const kind of ['principle', 'note', 'memory'])
 	await api(key + '/entries', {
-		title: kind,
+		title: kind === 'principle' ? principleTitle : kind,
 		kind,
 		theme: 'inherit',
 		state: 'active',
@@ -103,7 +104,9 @@ async function open({
 	})
 	await p.addInitScript(
 		({ id, quality, scene, en, connection, block, trace, share }) => {
-			localStorage.setItem('astering.ui.terrain.' + id + '.quality', quality)
+			const qualityKey = 'astering.ui.terrain.' + id + '.quality'
+			if (quality !== null && localStorage.getItem(qualityKey) === null)
+				localStorage.setItem(qualityKey, quality)
 			localStorage.setItem('astering.ui.terrain.' + id + '.site', scene)
 			if (en) {
 				for (const lang of ['auto', 'en', 'zh-CN'])
@@ -214,7 +217,14 @@ async function open({
 	await p.locator('#password').fill(login.password)
 	await p.locator('button[type=submit]').click()
 	if (compass) await atlas(p).waitFor()
-	else await p.locator('[data-station-index="2"]').waitFor()
+	else {
+		if (width <= 430 && height <= 700) {
+			const expand = btn(p, en ? 'Show project map' : '展开项目地图')
+			await expect(expand).toHaveAttribute('aria-expanded', 'false')
+			await expand.click()
+		}
+		await p.locator('[data-station-index="2"]').waitFor()
+	}
 	return p
 }
 async function network(p, effectiveType) {
@@ -361,17 +371,131 @@ const screen = async (p, tag) => {
 	await shots(p, tag)
 	assert.deepEqual(overflow, [])
 }
+const graphicsBundle = /\/(?:engine-|orrery-|webgl-|three[.-]|terrain\.worker)/
 const noEngine = async (p) => {
 	const paths = await p.evaluate(() =>
 		performance.getEntriesByType('resource').map((e) => new URL(e.name).pathname),
 	)
 	assert.deepEqual(
-		paths.filter((path) => /\/(?:engine-|orrery-|webgl-|three\.module|terrain\.worker)/.test(path)),
+		paths.filter((path) => graphicsBundle.test(path)),
 		[],
 	)
 	const { workers, contexts } = await read(p)
 	assert.equal(workers, 0)
 	assert.equal(contexts, 0)
+}
+
+async function targetInViewport(p, target) {
+	await p.evaluate(() => document.fonts.ready)
+	const point = await target.evaluate((button) => {
+		const { left, top, right, bottom, width, height } = button.getBoundingClientRect()
+		const viewport = window.visualViewport
+		const x = (left + right) / 2,
+			y = (top + bottom) / 2
+		return {
+			x,
+			y,
+			width,
+			height,
+			inView:
+				left >= viewport.offsetLeft &&
+				top >= viewport.offsetTop &&
+				right <= viewport.offsetLeft + viewport.width &&
+				bottom <= viewport.offsetTop + viewport.height,
+			hits: [top + 2, y, bottom - 2].every((row) => button.contains(document.elementFromPoint(x, row))),
+		}
+	})
+	assert.ok(point.inView && point.hits && point.width >= 44 && point.height >= 44, JSON.stringify(point))
+	return point
+}
+
+async function onDemand() {
+	for (const en of [true, false]) {
+		const p = await open({
+			width: 320,
+			height: 640,
+			en,
+			compass: !en,
+			quality: en ? 'static' : null,
+		})
+		const requests = []
+		p.on('request', (request) => {
+			const path = new URL(request.url()).pathname
+			if (graphicsBundle.test(path)) requests.push(path)
+		})
+		if (en) {
+			await btn(p, 'Map settings').click()
+			const settings = p.getByRole('dialog', { name: 'Map settings' })
+			await settings.getByLabel('Quality').selectOption({ label: '3D on demand' })
+			await btn(settings, 'Done').click()
+			await expect
+				.poll(() => p.evaluate((id) => localStorage.getItem('astering.ui.terrain.' + id + '.quality'), id))
+				.toBe('preview')
+			await p.goto(base + key)
+		}
+		const ui = (scope, cn, english) => btn(scope, en ? english : cn)
+		const lens = stars(p)
+		const enable = ui(lens, '打开三维星图仪', 'Enable 3D')
+		const select = lens.locator('.selectors button').first()
+		const entry = ui(lens, '阅读全文', 'Read entry')
+		const back = ui(p.locator('.cs-head'), '书库', 'Library')
+		await ui(p, '星图仪', 'Open atlas').tap()
+		await expect(enable).toBeVisible()
+		await expect(lens.locator('.still')).toBeVisible()
+		await lens.locator('.still button').first().tap()
+		await expect(select).toHaveAttribute('aria-pressed', 'true')
+		await expect(lens.locator('.preview strong')).toHaveText(principleTitle)
+		await expect(entry).toHaveAccessibleDescription(principleTitle)
+		await expect(lens.locator('.jump')).toHaveCount(0)
+		const filtered = p.url()
+		const point = await targetInViewport(p, entry)
+		await screen(p, en ? '320-on-demand-en' : '320-on-demand-zh')
+		await noEngine(p)
+		assert.deepEqual(requests, [])
+		await p.touchscreen.tap(point.x, point.y)
+		const article = p.locator('[data-print-entry]')
+		await expect(article).toContainText(principleTitle)
+		await expect(article).toContainText('合成记录')
+		await back.press('Enter')
+		await expect(p).toHaveURL(filtered)
+		await expect(select).toHaveAttribute('aria-pressed', 'true')
+		await expect(entry).toBeFocused()
+		await targetInViewport(p, entry)
+		await expect(enable).toBeVisible()
+		await noEngine(p)
+		assert.deepEqual(requests, [])
+		await enable.press('Enter')
+		await orbit(p)
+			.or(lens.getByText(en ? '3D unavailable' : '三维不可用', { exact: true }))
+			.first()
+			.waitFor()
+		assert.ok(
+			requests.some((path) => /\/orrery-/.test(path)),
+			'Explicit activation should load the instrument',
+		)
+		if (ENGINE === 'chromium') await expect(orbit(p)).toHaveCount(1)
+		if (await orbit(p).count()) {
+			const plane = ui(lens, '切换到平面', 'Use flat projection')
+			await expect(plane).toBeFocused()
+			await ui(lens, '拆解', 'Explode').press('Enter')
+			await entry.press('Enter')
+			await expect(article).toContainText(principleTitle)
+			await back.press('Enter')
+			await expect(p).toHaveURL(filtered)
+			await expect(entry).toBeFocused()
+			await expect(ui(lens, '合拢', 'Assemble')).toHaveAttribute('aria-pressed', 'true')
+			await plane.press('Enter')
+			await expect(enable).toBeFocused()
+			await expect(orbit(p)).toHaveCount(0)
+		}
+		await atlas(p).tap()
+		await expect(lens).toHaveCount(0)
+		await atlas(p).tap()
+		await expect(enable).toBeVisible()
+		await expect(orbit(p)).toHaveCount(0)
+		console.log('320 on-demand', en ? 'en' : 'zh-CN', JSON.stringify(point))
+		await p.close()
+	}
 }
 
 async function verify() {
@@ -490,7 +614,7 @@ async function verify() {
 					const tools = panel.querySelector('.tools').getBoundingClientRect()
 					const buttons = Array.from(panel.querySelectorAll('.selectors button'))
 					return {
-						clear: field.bottom <= tools.top,
+						clear: field.bottom <= tools.top || tools.bottom <= field.top,
 						tappable: buttons.every((b) => b.clientHeight + 2 >= 44),
 						lines: buttons.map((b) => {
 							const r = document.createRange()
@@ -501,6 +625,7 @@ async function verify() {
 				})
 				console.log('320 layout', report)
 				assert.ok(report.clear && report.tappable && report.lines.every((h) => h < 26))
+				await targetInViewport(p, ui('阅读全文', 'Read entry'))
 			}
 			await screen(p, width + '-selected')
 			if (available) {
@@ -750,12 +875,14 @@ async function share() {
 	const p = await open({ quality: 'static', compass: true })
 	await expand(p)
 	await expect(stars(p).locator('.still')).toBeVisible()
+	await expect(btn(stars(p), '打开三维星图仪')).toHaveCount(0)
 	await noEngine(p)
 	await p.close()
 }
 
 try {
 	if (SUITE === 'probe') await probe()
+	else if (SUITE === 'ondemand') await onDemand()
 	else if (SUITE === 'function') await verify()
 	else if (SUITE === 'recovery') await recovery()
 	else if (SUITE === 'share') await share()

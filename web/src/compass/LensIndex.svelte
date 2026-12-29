@@ -27,6 +27,7 @@
 		read: (id: number) => void
 		failed: boolean
 	} = $props()
+	const title = $props.id()
 	let marked = $state(untrack(() => ({ scope, id: resume })))
 	let index = $derived(
 		marked.scope === scope
@@ -47,6 +48,22 @@
 			.filter((item) => item.at !== index)
 	})
 	let group = $state<HTMLDivElement>()
+	let readButton = $state<HTMLButtonElement>()
+	const returning = untrack(() => ({ scope, id: resume }))
+	let restored = false
+	$effect(() => {
+		if (restored || !returning.id) return
+		if (scope !== returning.scope) {
+			restored = true
+			return
+		}
+		if (returning.id !== current?.id || !readButton) return
+		restored = true
+		if (document.activeElement === document.body) {
+			readButton.focus({ preventScroll: true })
+			readButton.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
+		}
+	})
 	const step = (n: number) => {
 		const row = rows[index + n]
 		if (row) marked = { scope, id: row.id }
@@ -80,41 +97,48 @@
 			<LayoutGrid size={14} />{zh ? '全部' : 'All'}
 		</button>
 	</div>
-	<div class="preview" aria-live="polite" aria-atomic="true">
-		{#if current}
-			<div class="read" data-lens-entry={current.id}>
-				<small>
-					<i>{pad(COMPASS_KINDS.indexOf(current.kind) + 1)}</i>{kindName(
-						current.kind,
-						zh,
-					)}{#if current.category}<span> / {current.category}</span>{/if}
-				</small>
-				<strong dir="auto">{current.title}</strong>
-				{#if current.excerpt || current.quote || current.subtitle}<span class="excerpt" dir="auto">
-						{current.excerpt || current.quote || current.subtitle}
-					</span>
-				{:else if current.image_count}<span class="excerpt">
-						{current.image_count}
-						{zh ? '张图片' : 'images'}
-					</span>{/if}
+	<div class="preview">
+		<div class="read" data-lens-entry={current?.id}>
+			<div class="copy" aria-live="polite" aria-atomic="true">
+				{#if current}
+					<small>
+						<i>{pad(COMPASS_KINDS.indexOf(current.kind) + 1)}</i>{kindName(
+							current.kind,
+							zh,
+						)}{#if current.category}<span> / {current.category}</span>{/if}
+					</small>
+					<strong id={title} dir="auto">{current.title}</strong>
+					{#if current.excerpt || current.quote || current.subtitle}<span class="excerpt" dir="auto">
+							{current.excerpt || current.quote || current.subtitle}
+						</span>
+					{:else if current.image_count}<span class="excerpt">
+							{current.image_count}
+							{zh ? '张图片' : 'images'}
+						</span>{/if}
+				{:else}
+					<p>
+						{failed
+							? zh
+								? '读取失败，请在书库重试。'
+								: 'Could not load. Retry in the library.'
+							: total === undefined
+								? zh
+									? '正在读取书库…'
+									: 'Loading writings…'
+								: zh
+									? '没有匹配的条目。'
+									: 'No entries match this view.'}
+					</p>
+				{/if}
 			</div>
-		{:else}
-			<p>
-				{failed
-					? zh
-						? '读取失败，请在书库重试。'
-						: 'Could not load. Retry in the library.'
-					: total === undefined
-						? zh
-							? '正在读取书库…'
-							: 'Loading writings…'
-						: zh
-							? '没有匹配的条目。'
-							: 'No entries match this view.'}
-			</p>
-		{/if}
+			{#if current}
+				<button class="full" bind:this={readButton} aria-describedby={title} onclick={() => read(current.id)}>
+					{zh ? '阅读全文' : 'Read entry'}<ArrowUpRight size={17} aria-hidden="true" />
+				</button>
+			{/if}
+		</div>
 	</div>
-	{#if current}
+	{#if current && rows.length > 1}
 		{#if nearby.length}
 			<div class="nearby">
 				{#each nearby as item}
@@ -149,9 +173,6 @@
 				onclick={() => step(1)}
 			>
 				<ChevronRight size={17} />
-			</button>
-			<button class="full" onclick={() => read(current.id)}>
-				{zh ? '阅读全文' : 'Read entry'}<ArrowUpRight size={17} />
 			</button>
 		</div>
 	{/if}
@@ -247,9 +268,15 @@
 	}
 	.read {
 		width: 100%;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		align-items: start;
+		gap: 10px;
+	}
+	.copy {
+		min-width: 0;
 		display: flex;
 		flex-direction: column;
-		align-items: stretch;
 		gap: 6px;
 	}
 	.read small {
@@ -335,9 +362,14 @@
 	.full {
 		font-weight: 700;
 		padding: 6px 12px;
-		margin-inline-start: auto;
+		min-height: 44px;
+		min-width: 44px;
+		justify-self: start;
 		color: var(--cs-deep);
 		background: var(--cs-hot);
+	}
+	.full :global(svg) {
+		flex: none;
 	}
 	.full:hover {
 		text-decoration: underline;
@@ -385,7 +417,7 @@
 		.preview {
 			padding-top: 7px;
 		}
-		.read {
+		.copy {
 			gap: 4px;
 		}
 		.read small {
@@ -418,6 +450,9 @@
 	}
 	@container reading (width < 15rem) {
 		.selectors {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		.read {
 			grid-template-columns: minmax(0, 1fr);
 		}
 	}

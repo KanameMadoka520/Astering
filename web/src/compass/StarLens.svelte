@@ -39,18 +39,19 @@
 	let host: HTMLDivElement
 	let stage = $state<HTMLDivElement>(),
 		control = $state.raw<Orrery | undefined>()
-	let ready = $state(false),
-		open = $state(untrack(() => !!resume?.view.open)),
-		flat = $state(untrack(() => !!resume?.flat))
 	const mode = untrack(() =>
 		readPreference(
 			'terrain.' + session.user.id + '.quality',
-			['auto', 'fine', 'standard', 'eco', 'static'] as const,
-			'auto',
+			['preview', 'auto', 'fine', 'standard', 'eco', 'static'] as const,
+			'preview',
 		),
 	)
+	const prior = untrack(() => (resume?.quality === mode ? resume : undefined))
+	let ready = $state(false),
+		open = $state(!!prior?.view.open),
+		flat = $state(prior?.flat ?? mode === 'preview')
 	let display = $state.raw<Display>()
-	let explicit = $state(false)
+	let explicit = $state(!!prior?.explicit)
 	let failed = $state(false)
 	let planeButton = $state<HTMLButtonElement>(),
 		enableButton = $state<HTMLButtonElement>()
@@ -69,13 +70,14 @@
 				? 'eco'
 				: display.reduced
 					? 'static'
-					: qualityLevel(mode, display.width, display.device, false),
+					: qualityLevel(mode === 'preview' ? 'auto' : mode, display.width, display.device, false),
 	)
 	let level = $derived(flat ? 'static' : automatic)
+	let canEnable = $derived(mode !== 'static' && (level === 'static' || failed))
 	let render = $derived(
 		!failed && level !== 'static' && display?.visible && display.width > 0 && display.height > 0,
 	)
-	const view = untrack(() => (resume?.view ? { ...resume.view } : { ax: 0.46, ay: 0.54, z: 1, open: 0 }))
+	const view = prior ? { ...prior.view } : { ax: 0.46, ay: 0.54, z: 1, open: 0 }
 	let vector = $derived(COMPASS_KINDS.findIndex((k) => k === selected))
 	function choose(i: number) {
 		const name = COMPASS_KINDS[i]
@@ -156,7 +158,7 @@
 </script>
 
 <section class="instrument" aria-label={zh ? '星图仪' : 'Orrery'} data-theme={space.theme}>
-	<div class={['scope', { fixed: mode === 'static' }]} bind:this={host}>
+	<div class={['scope', { fixed: mode === 'static', resting: canEnable }]} bind:this={host}>
 		<div class="code">
 			<span aria-hidden="true">A · ORBIT / {pad(space.id)}</span>
 			<span role="status">
@@ -253,8 +255,8 @@
 					<RotateCcw size={15} />
 				</button>
 			</div>
-		{:else if mode !== 'static' && (level === 'static' || failed)}
-			<div class="tools">
+		{:else if canEnable}
+			<div class="tools enable">
 				<button
 					bind:this={enableButton}
 					onclick={(event) => {
@@ -278,7 +280,7 @@
 		{rows}
 		{scope}
 		resume={resume?.id}
-		read={(id) => read({ id, view: { ...view }, flat })}
+		read={(id) => read({ id, view: { ...view }, quality: mode, flat, explicit })}
 		failed={unavailable}
 	/>
 </section>
@@ -418,12 +420,16 @@
 		}
 		.scope {
 			--tools-height: 58px;
-			--title-height: 40px;
+			--title-height: 44px;
 			height: calc(clamp(155px, 52cqw, 270px) + var(--tools-height) + var(--title-height));
 			min-height: 0;
 		}
-		.scope.fixed {
+		.scope.fixed,
+		.scope.resting {
 			--tools-height: 10px;
+		}
+		.scope.resting {
+			--title-height: max(44px, 2em);
 		}
 		.scope::after {
 			inset: var(--title-height) 10% var(--tools-height);
@@ -432,6 +438,13 @@
 			top: 16px;
 			left: 16px;
 			font-size: 10px;
+		}
+		.scope.resting .code {
+			max-width: 48%;
+			z-index: 1;
+		}
+		.scope.resting .code [aria-hidden] {
+			display: none;
 		}
 		.plane {
 			top: 0;
@@ -448,6 +461,11 @@
 		.tools {
 			inset: auto 8px 8px;
 		}
+		.tools.enable {
+			inset: 0 8px auto auto;
+			max-width: 48%;
+			z-index: 1;
+		}
 		.tools button:first-child {
 			flex: 1;
 		}
@@ -456,14 +474,14 @@
 		}
 	}
 	@container lens (width < 17rem) {
-		.scope {
+		.scope:not(.fixed, .resting) {
 			--tools-height: 110px;
 		}
-		.tools {
+		.tools:not(.enable) {
 			display: grid;
 			grid-template-columns: repeat(3, minmax(0, 1fr));
 		}
-		.tools button:first-child {
+		.tools:not(.enable) button:first-child {
 			grid-column: 1/-1;
 		}
 	}

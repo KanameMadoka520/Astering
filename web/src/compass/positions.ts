@@ -1,8 +1,11 @@
 import type { Session } from '../core/session'
+import type { Quality } from '../terrain/types'
 export type LensLocation = {
 	id: number
 	view: { ax: number; ay: number; z: number; open: number }
+	quality: Quality | 'preview'
 	flat: boolean
+	explicit: boolean
 }
 type Location = { url: string; position: number; space: number; lens?: LensLocation }
 const positions = new WeakMap<Session, Map<string, Location>>()
