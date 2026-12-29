@@ -195,12 +195,9 @@ fn load(path: Option<&Path>, repair: bool) -> Result<Overlay> {
             );
         }
         let redis = store == Some("redis") || alias && value("KEYVALUE_TYPE") == Some("redis");
-        if !redis
-            && (value("REDIS_ENABLED").is_some_and(|s| !matches!(s, "false" | "0"))
-                || ["REDIS_HOST", "REDIS_DB", "REDIS_PASSWORD"]
-                    .iter()
-                    .any(|k| value(k).is_some()))
-        {
+        // The stock .81 file lists a host, DB and password even with Redis
+        // disabled. Only the switch enables Redis, as in env-only deployments.
+        if !redis && value("REDIS_ENABLED").is_some_and(|s| !matches!(s, "false" | "0")) {
             return Err(
                 "Redis settings require ratelimit.store=redis or repair attachment-previews",
             );

@@ -122,3 +122,9 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/schema_http.py
 ### 2026-12-29　优化构建的归档往返
 
 以 `ASTERING_TEST_PROFILE=opt324` 再次运行 `tools/rewrite/lab run python3 -Bu tools/rewrite/archive_http.py`，`archive331a.exit=0`。已从 .81 ZIP 恢复、从第 7、10、11 版夹具升级到 12，并拒绝不完整的数据库文件。新归档不覆盖旧文件，不向活跃数据库写回，内容受损的测试包在安装前被拒绝。新格式的表和序列逐项一致，忽略安装时间差异，原件逐字节相同。两轮写入均由本人重新登录读取，另一账号被拒绝，旧版读回也通过。旧版 ZIP 没有完整的序列高位信息，保留这类历史仍需 PostgreSQL 原生备份。
+
+## 2026 年 12 月 30 日 · 旧配置的未启用 Redis 段
+
+.81 示例在关闭 Redis 时也会填写主机、数据库号和空密码。加载配置按最终生效的开关与实际存储选择执行。仅填写这些参数时不启用 Redis，也不会发起 Redis 连接。启用却仍选择内存限流、非法布尔值以及无法读取的密钥文件仍会报错。启用 Redis 存储时继续经过原有的地址、开关和连接校验。
+
+在 `gate343a` 上 `tools/rewrite/config_http.py` 退出 0，两版使用同一份含完整停用配置的 YAML 启动，验证环境覆盖优先级、账户与文件互读。首次独立运行 Rust 测试时，构建用的源码归档不含 11 个仅测试使用的旧导入样本。补入相同 Git 版本的样本后在 `gate343c` 执行 `cargo test --locked --offline -p astering --lib config::`，13 项通过、1 项按源代码标记忽略。包括未填开关、显式关闭、开启冲突及非法开关。

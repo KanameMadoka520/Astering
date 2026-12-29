@@ -100,6 +100,26 @@ fn key_paths_preserve_underscores_and_provider_fields() {
 }
 
 #[test]
+fn inactive_redis_template_is_not_an_opt_in() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("config.yml");
+    for (flag, valid) in [
+        ("", true),
+        ("enabled: false,", true),
+        ("enabled: 0,", true),
+        ("enabled: true,", false),
+        ("enabled: 1,", false),
+        ("enabled: typo,", false),
+    ] {
+        let body = format!(
+            "ratelimit: {{store: keyvalue}}\nkeyvalue: {{type: memory}}\nredis: {{{flag} host: 'localhost:6379', db: 0, password: ''}}\n"
+        );
+        std::fs::write(&path, body).unwrap();
+        assert_eq!(load(Some(&path), false).is_ok(), valid, "{flag}");
+    }
+}
+
+#[test]
 fn s3_identifiers_are_text_even_when_numeric() {
     let dir = tempdir().unwrap();
     let config = dir.path().join("test.yml");

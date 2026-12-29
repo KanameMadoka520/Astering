@@ -87,6 +87,15 @@ files:
   maxsize: 3MB
 mailer:
   enabled: false
+ratelimit:
+  store: keyvalue
+keyvalue:
+  type: memory
+redis:
+  enabled: false
+  host: "localhost:6379"
+  password: ""
+  db: 0
 """
     file.write_text(yaml)
     current.write_text(f"database: fake-{secret}\n")
@@ -128,6 +137,10 @@ mailer:
     cli("--config","bad.yml","doctor",fail=True)
     cli("--config",str(file),"migrate","init")
     assert "All checks passed" in cli("doctor","--config=site.yml")
+    cli("doctor","--config=site.yml",fail=True,extra={"VIKUNJA_REDIS_ENABLED":"true"})
+    assert "All checks passed" in cli("doctor","--config=site.yml",extra={
+        "VIKUNJA_REDIS_ENABLED":"true","ASTERING_REDIS_ENABLED":"false"
+    })
     # Keep even a failed test confined to the assigned lab address.
     address=os.environ["LAB_PG"]
     explicit=f"postgres://lab:{os.environ['LAB_PASSWORD']}@config.fixture.invalid:5432/{db}?sslmode=disable"
@@ -193,7 +206,8 @@ mailer:
     broken=stage/"broken.yml"
     for raw in [
         yaml+"unknown: "+secret, yaml+"service: {motd: duplicate}",yaml+"---\n{}\n",
-        yaml+"redis: {enabled: true}\n",yaml+"keyvalue: {type: redis}\n",
+        yaml.replace("redis:\n  enabled: false","redis:\n  enabled: true"),
+        yaml.replace("store: keyvalue","store: memory").replace("type: memory","type: redis"),
         yaml.replace("type: local","type: unknown"),yaml.replace("file: signing","file: missing"),
         yaml.replace("file: signing","file: missing-"+secret),
         yaml.replace("file: signing","file: !include signing"),yaml+"#"+("x"*524289),
