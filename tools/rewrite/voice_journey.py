@@ -2,19 +2,46 @@
 
 import argparse
 from base64 import b64encode
+from contextlib import contextmanager
 from hashlib import sha256
 from io import BytesIO
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess as sp
 import tempfile
 import wave
 
+from browser_accounts import proxy
 from browser_env import browser_env
 from restore import ROOT, database, dump, new, restore, verify_lab
 from voice_bilingual import generate
 from voice_corpus import corpus, worker
+from traffic_http import candidate
+
+
+@contextmanager
+def site(db, files, web, recognizer, *, android):
+    if not android:
+        with new(db, files, web_root=web, navigation_socket=recognizer) as base:
+            yield base.removesuffix("/api")
+        return
+    lab = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True)
+    web = web.resolve(strict=True)
+    assert web.is_relative_to(lab) and (web / ".vite/manifest.json").is_file()
+    assert recognizer == files.parent / "run" / "recognize.sock"
+    assert recognizer.resolve(strict=True) == recognizer and recognizer.is_socket()
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    origin = f"https://127.0.0.1:{port}"
+    with candidate(
+        db, files, WEB_ROOT=str(web), NAVIGATION_SOCKET=str(recognizer),
+        SERVICE_PUBLICURL=origin + "/", SERVICE_IPEXTRACTIONMETHOD="xff",
+        SERVICE_TRUSTEDPROXIES="127.0.0.1/32",
+    ) as upstream, proxy(files.parent, port, upstream):
+        yield origin
 
 
 def main():
@@ -23,7 +50,7 @@ def main():
     parser.add_argument(
         "cases", nargs="+",
         choices=("recovery", "aliases", "sentences", "device", "deviceTouch", "routing", "account",
-                 "quiet", "dock", "keyboard", "passage", "decline", "hold"),
+                 "quiet", "dock", "keyboard", "passage", "decline", "hold", "nativeTouch"),
     )
     args = parser.parse_args()
     os.umask(0o077)
@@ -61,11 +88,11 @@ def main():
             target.setparams(source.getparams())
             silence = bytes(source.getframerate() * 2)
             target.writeframes(silence[:len(silence) // 2] + source.readframes(source.getnframes()) + silence * 2)
-        with worker(root / "run") as socket, new(
-            db, files, web_root=args.web, navigation_socket=socket
+        with worker(root / "run") as recognizer, site(
+            db, files, args.web, recognizer, android="nativeTouch" in args.cases
         ) as base:
             config = dict(
-                base=base.removesuffix("/api"),
+                base=base,
                 password=os.environ["LAB_LOGIN"],
                 evidence=str(evidence),
                 cases=args.cases,

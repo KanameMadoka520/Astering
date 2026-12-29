@@ -11,6 +11,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 
+from audit_http import cli as migrate
 from browser_accounts import proxy
 from browser_env import browser_env
 from browser_loopback import browser_test
@@ -53,6 +54,10 @@ def version_run(args, version, evidence, folder):
         archive = root / "reference"
         restore(db, archive, dump("reference", archive))
         archive.unlink()
+        if version == "candidate":
+            # Browser note creation requires the idempotency ledger. Exercise
+            # the shipped migration against this clone before serving it.
+            migrate(db, store, "up")
         host = address()
         home = "https://" + host
         backend = (legacy_backend(db, store, home) if version == "legacy" else

@@ -3,10 +3,11 @@ import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { chromium, expect as baseExpect } from '@playwright/test'
+import { install } from './android-website.mjs'
 
 const config = JSON.parse(readFileSync(0, 'utf8'))
 const { base, password, evidence, notes, clips } = config
-assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/)
+assert.match(base, /^https?:\/\/127\.0\.0\.1:\d+$/)
 assert.match(evidence, /^\/opt\/astering\/worklogs\/a3\/voice-journey-[a-z0-9_]+$/)
 assert.match(config.microphone, /^\/tmp\/[\w-]+\/voice\.wav$/)
 const origin = new URL(base)
@@ -21,14 +22,19 @@ const browser = await chromium.launch({
 	],
 })
 
-async function open(locale, width, native = false) {
+async function open(locale, width, native = false, android = false) {
 	const context = await browser.newContext({
+		ignoreHTTPSErrors: origin.protocol === 'https:',
 		serviceWorkers: 'block',
 		locale,
-		viewport: { width, height: 800 },
+		viewport: { width, height: android ? 820 : 800 },
 		isMobile: width <= 390,
 		hasTouch: width <= 390,
 	})
+	if (android) {
+		assert.equal(origin.protocol, 'https:')
+		await context.addInitScript(install, { origin: base, legacy: false, mode: 'native' })
+	}
 	await context.route('**/*', (route) =>
 		new URL(route.request().url()).origin === base ? route.continue() : route.abort(),
 	)
@@ -120,7 +126,14 @@ async function open(locale, width, native = false) {
 	})
 	page.on('websocket', (socket) => {
 		if (new URL(socket.url()).pathname !== '/api/v2/ai/speech/live') return
-		const speech = { events: [], finals: [], closed: false, captions: 0, notes: false }
+		const speech = {
+			protocol: new URL(socket.url()).protocol,
+			events: [],
+			finals: [],
+			closed: false,
+			captions: 0,
+			notes: false,
+		}
 		sockets.push(speech)
 		socket.on('framereceived', ({ payload }) => {
 			if (typeof payload !== 'string') return
@@ -292,8 +305,13 @@ async function aliases() {
 	}
 }
 
-async function device(width = 1366) {
-	const { context, page, panel, start, trackStates, sentPCM, errors, sockets } = await open('en', width, true)
+async function device(width = 1366, android = false) {
+	const { context, page, panel, start, trackStates, sentPCM, errors, sockets } = await open(
+		'en',
+		width,
+		true,
+		android,
+	)
 	try {
 		await context.grantPermissions(['microphone'], { origin: base })
 		await page.goto(base + (width <= 390 ? '/' : '/drive'))
@@ -340,6 +358,14 @@ async function device(width = 1366) {
 		await page.screenshot({ path: join(evidence, 'device-listening-' + width + '.png') })
 		await expect(page).toHaveURL(base + '/notes', { timeout: 18000 })
 		await expect(page.locator('.notebook')).toBeVisible()
+		if (android) {
+			await page.waitForFunction(() => window.nativeJourney.calls.some((c) => c.action === 'session'))
+			const actions = await page.evaluate(() => window.nativeJourney.calls.map((c) => c.action))
+			assert.ok(actions.includes('clientInfo'))
+			assert.ok(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth < 2))
+			assert.equal(sockets[0].protocol, 'wss:')
+			console.log('Android bridge + WSS; no document overflow', width)
+		}
 		await expect.poll(trackStates).toEqual(['ended'])
 		assert.equal(sockets.length, 1)
 		assert.ok((await sentPCM()) > 0 && sockets[0].events.includes('done'))
@@ -387,6 +413,9 @@ async function device(width = 1366) {
 
 async function deviceTouch() {
 	for (const width of [320, 390]) await device(width)
+}
+async function nativeTouch() {
+	for (const width of [320, 390]) await device(width, true)
 }
 async function checkVoiceHeader(page, button, file) {
 	await expect(button).toBeVisible()
@@ -1120,6 +1149,7 @@ try {
 		aliases,
 		device,
 		deviceTouch,
+		nativeTouch,
 		sentences,
 		routing,
 		account,
