@@ -62,6 +62,26 @@ const landscapeTitle = 'Coastal observation journal'
 const entryTitle = 'The notes beside the breakwater'
 const originalBody = 'Each mark on the breakwater records a water level.'
 const networkChanges = new WeakMap()
+const traceHistory = process.env.COMPASS_HISTORY_TRACE === '1' && suite === 'history-navigation'
+const assetFrame = /\/assets\/[\w.-]+\.(?:js|css)(?=[:?#\s)\]]|$)/g
+function historyError(error) {
+	const name = /^[A-Za-z]{0,32}(?:Error|Exception)$/.test(error?.name) ? error.name : '(empty or unknown)'
+	const message = typeof error === 'string' ? error : typeof error?.message === 'string' ? error.message : ''
+	const category = [
+		[/^script error\.?$/i, 'script error'],
+		[/resizeobserver loop/i, 'ResizeObserver loop notification'],
+		[/unable to preload css/i, 'CSS preload'],
+		[/load request cancelled|load cancelled|cancelled/i, 'load cancelled'],
+		[/importing a module script failed|dynamically imported module|module script/i, 'module loading'],
+		[/networkerror|load failed|failed to fetch/i, 'network loading'],
+		[/abort/i, 'aborted'],
+	].find(([pattern]) => pattern.test(message))?.[1]
+	return {
+		name,
+		category: category ?? (message ? 'other message' : 'empty message'),
+		frames: [...new Set(`${message}\n${error?.stack ?? ''}`.match(assetFrame))].slice(0, 5),
+	}
+}
 const articleContent = (file) =>
 	`<h2>Before the tide</h2><p>${originalBody}</p>` +
 	`<img data-compass-image="${file}" alt="Blue reference photograph" width="96" height="64">` +
@@ -96,12 +116,74 @@ async function actor(username, width = 390, height = 844, configureLanguage = tr
 		)
 	const page = await context.newPage()
 	page.setDefaultTimeout(13_000)
+	const started = performance.now()
+	const note = (phase) => {
+		if (traceHistory) console.log('History trace', Math.round(performance.now() - started), phase)
+	}
+	if (traceHistory) {
+		await page.exposeBinding('__compassHistoryEvent', (_source, event, state, error) =>
+			note({ event, ...state, ...(error ? historyError(error) : {}) }),
+		)
+		await page.addInitScript(() => {
+			const report = (event, error) => {
+				const { type, isTrusted } = event
+				const state = { timeOrigin: performance.timeOrigin, visibility: document.visibilityState, isTrusted }
+				void window.__compassHistoryEvent(type, state, error).catch(() => {})
+			}
+			window.addEventListener('error', (event) =>
+				report(event, {
+					name: event.error?.name,
+					message: event.error?.message ?? event.message,
+					stack: event.error?.stack,
+				}),
+			)
+			window.addEventListener('unhandledrejection', (event) =>
+				report(event, {
+					name: event.reason?.name,
+					message: event.reason?.message,
+					stack: event.reason?.stack,
+				}),
+			)
+			window.addEventListener('vite:preloadError', (event) =>
+				report(event, {
+					name: event.payload?.name,
+					message: event.payload?.message,
+					stack: event.payload?.stack,
+				}),
+			)
+			window.addEventListener('pageshow', (event) => report(event))
+			window.addEventListener('pagehide', (event) => report(event))
+		})
+		const traceRequest = (kind) => (request) => {
+			const url = new URL(request.url())
+			if (request.isNavigationRequest())
+				note({ event: kind + ' document', revision: url.searchParams.has('revision') })
+			if (/^\/assets\/(?:Badge|service)-[\w-]+\.(?:js|css)$/.test(url.pathname))
+				note({ event: kind + ' asset', asset: url.pathname })
+		}
+		page.on('request', traceRequest('started'))
+		page.on('requestfinished', traceRequest('finished'))
+	}
 	page.on('pageerror', (error) => {
 		errors.push(error.name)
+		if (traceHistory) note({ event: 'pageerror', ...historyError(error) })
 		const missing = error.message.match(/\b[a-zA-Z.]+ is not a function\b/)?.[0]
 		if (missing) console.log(version, 'page error', error.name, missing)
 	})
 	page.on('response', (res) => {
+		if (traceHistory) {
+			const path = new URL(res.url()).pathname
+			const history = /^\/api\/v2\/compass\/entries\/\d+\/revisions(\/\d+)?$/.exec(path)
+			if (history) {
+				const event = history[1] ? 'revision read' : 'revision list'
+				note({ event, status: res.status() })
+				if (!history[1] && res.ok())
+					void res
+						.json()
+						.then((data) => note({ event, rows: Array.isArray(data?.items) ? data.items.length : null }))
+						.catch(() => {})
+			}
+		}
 		if (res.status() >= 400 && ['script', 'stylesheet'].includes(res.request().resourceType()))
 			console.log(version, 'asset response', res.status(), new URL(res.url()).pathname)
 	})
@@ -136,7 +218,7 @@ async function actor(username, width = 390, height = 844, configureLanguage = tr
 		assert.equal(response.status(), 200)
 		return (await response.json()).file_id
 	}
-	return { context, page, errors, request, call, upload }
+	return { username, context, page, errors, request, call, upload, note }
 }
 
 async function visit(page, path) {

@@ -87,7 +87,9 @@ def flow(version, args, evidence, lab):
             with access as origin:
                 env.update(LAB_ORIGIN=origin, LAB_DATABASE=db, ENGINE=args.engine, COMPASS_VERSION=version,
                            COMPASS_EVIDENCE=str(output), SYNTHETIC_LAB_LOGIN=os.environ["LAB_LOGIN"],
-                           COMPASS_SUITE=args.suite, COMPASS_OBSERVE_DUPLICATES=str(int(args.observe_duplicates)))
+                           COMPASS_SUITE=args.suite, COMPASS_OBSERVE_DUPLICATES=str(int(args.observe_duplicates)),
+                           COMPASS_HISTORY_TRACE=str(int(args.trace_history)),
+                           COMPASS_HISTORY_TRANSITION=args.history_transition)
                 return subprocess.run(["node", "tests/compass-flow.mjs"], cwd=ROOT / "web", env=env,
                                       timeout=300).returncode
 
@@ -113,7 +115,12 @@ if __name__ == "__main__":
                                           "create-media-receipt"))
     parser.add_argument("--version", choices=("both", "legacy", "candidate"), default="both")
     parser.add_argument("--observe-duplicates", action="store_true")
+    parser.add_argument("--trace-history", action="store_true")
+    parser.add_argument("--history-transition", choices=("rapid", "same-document", "cold-list", "desktop"),
+                        default="rapid")
     args = parser.parse_args()
+    if args.suite != "history-navigation" and (args.trace_history or args.history_transition != "rapid"):
+        parser.error("The history trace and transition require the history-navigation suite")
     if args.suite == "identity" and args.version != "candidate":
         parser.error("The identity suite requires --version candidate")
     if args.suite == "create-media-receipt" and args.version != "candidate":

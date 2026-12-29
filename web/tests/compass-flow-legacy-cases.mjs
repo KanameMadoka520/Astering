@@ -98,8 +98,9 @@ export async function readerContinuity(owner, { legacy, actor, button, entry, ex
 	await other.context.close()
 }
 
-export async function historyNavigation(owner, { legacy, button, entry, expect, shot, visit }) {
-	const { page } = owner
+export async function historyNavigation(owner, { legacy, actor, button, entry, expect, shot, visit }) {
+	const { page: mobile, note } = owner
+	let page = mobile
 	const space = await owner.call('/compass/spaces', { title: 'Cliff notes' }, 'POST', 201)
 	const long = 'a-very-long-path-segment-'.repeat(12)
 	const body = '<p>An old path: ' + long + '</p>'
@@ -107,43 +108,109 @@ export async function historyNavigation(owner, { legacy, button, entry, expect, 
 	const path = '/compass/entries/' + row.id
 	const history = path + '/history'
 	const newer = await owner.call(path, { ...row, title: 'The northern cliff' }, 'PUT')
-	const list = page.getByRole('region', { name: 'Saved versions', exact: true })
+	const list = () => page.getByRole('region', { name: 'Saved versions', exact: true })
 	const detail = (revision) => page.getByRole('region', { name: 'Version ' + revision, exact: true })
-	const restore = button(page, legacy ? 'Restore this version' : 'Restore version')
+	const restore = () => button(page, legacy ? 'Restore this version' : 'Restore version')
 	const url = (suffix = '') => new RegExp(history + suffix + '$')
 
+	note('Open history list')
 	await visit(page, history)
-	await expect(list.getByRole('link')).toHaveCount(2)
+	await expect(list().getByRole('link')).toHaveCount(2)
 	await expect(detail(1)).toBeHidden()
 	await shot(page, '390-history-list')
-	await list.getByRole('link', { name: /First survey of the cliff/ }).tap()
+	note('Select old version')
+	await list()
+		.getByRole('link', { name: /First survey of the cliff/ })
+		.tap()
 	await expect(page).toHaveURL(url('\\?revision=1'))
 	await expect(detail(1).getByText(/An old path/)).toBeVisible()
-	await expect(list).toBeHidden()
+	await expect(list()).toBeHidden()
 	await expect(detail(1).getByRole('heading', { name: 'Version 1', exact: true })).toBeFocused()
 	await shot(page, '390-history-old-revision')
+	note('Open list in app')
 	await page.getByRole('link', { name: 'Back to the list', exact: true }).tap()
 	await expect(page).toHaveURL(url())
-	await expect(list.getByRole('heading', { name: 'Saved versions' })).toBeFocused()
+	await expect(list().getByRole('heading', { name: 'Saved versions' })).toBeFocused()
+	note('Use browser Back')
 	await page.goBack()
 	await expect(page).toHaveURL(url('\\?revision=1'))
 	await expect(detail(1)).toBeVisible()
 
-	await page.setViewportSize({ width: 1440, height: 900 })
+	const transition = process.env.COMPASS_HISTORY_TRANSITION ?? 'rapid'
+	const desktop = transition === 'desktop' ? await actor(owner.username, 1440, 900, false) : owner
+	page = desktop.page
+	const back = page.getByRole('link', { name: 'Back to the list', exact: true })
+	const timeOrigin = transition === 'same-document' ? await page.evaluate(() => performance.timeOrigin) : null
+	if (transition === 'same-document') await back.focus()
+	if (transition === 'rapid' || transition === 'same-document') {
+		note('Resize the active document to desktop')
+		await page.setViewportSize({ width: 1440, height: 900 })
+	}
+	if (transition === 'same-document') {
+		const heading = detail(1).getByRole('heading', { name: 'Version 1', exact: true })
+		await expect(heading).toBeFocused()
+		note('Select another revision in the resized document')
+		const current = list().getByRole('link', { name: /Current/ })
+		await current.focus()
+		await page.keyboard.press('Enter')
+		await expect(page).toHaveURL(url('\\?revision=2'))
+		await expect(detail(2)).toBeVisible()
+		await page.goBack()
+		await expect(page).toHaveURL(url('\\?revision=1'))
+		await expect(detail(1)).toBeVisible()
+		await current.focus()
+		await page.setViewportSize({ width: 390, height: 844 })
+		await expect(list()).toBeHidden()
+		await expect(heading).toBeFocused()
+		await page.keyboard.press('Shift+Tab')
+		await expect(back).toBeFocused()
+		for (const width of [1440, 390, 1440]) await page.setViewportSize({ width, height: 844 })
+		await expect(list()).toBeVisible()
+		await expect(heading).toBeFocused()
+		assert.equal(await page.evaluate(() => performance.timeOrigin), timeOrigin)
+		await shot(page, '1440-history-resize-focus')
+	}
+	if (transition === 'cold-list') {
+		note('Open a revision directly on mobile and finish the hidden list read')
+		const indexPath = '/api/v2' + path + '/revisions'
+		const indexRead = (request) => request.method() === 'GET' && new URL(request.url()).pathname === indexPath
+		let listReads = 0
+		const countIndex = (request) => {
+			if (indexRead(request)) listReads++
+		}
+		page.on('request', countIndex)
+		const listReceipt = page.waitForResponse((response) => indexRead(response.request()))
+		await visit(page, history + '?revision=1')
+		const loaded = await listReceipt
+		assert.equal(loaded.status(), 200)
+		assert.equal((await loaded.json()).items.length, 2)
+		await expect(detail(1).getByText(/An old path/)).toBeVisible()
+		await expect(list()).toBeHidden()
+		await page.evaluate(
+			() => new Promise((ready) => requestAnimationFrame(() => requestAnimationFrame(ready))),
+		)
+		await page.setViewportSize({ width: 1440, height: 900 })
+		await expect(list().getByRole('link')).toHaveCount(2)
+		assert.equal(listReads, 1, 'show the already loaded history without another list read')
+		page.off('request', countIndex)
+	}
 	await owner.request(path + '/revisions/99', undefined, 'GET', 404)
+	note('Open missing revision')
 	await visit(page, history + '?revision=99')
 	await expect(detail(99).getByText(/doesn.t exist|does not exist/i)).toBeVisible()
-	await expect(list.getByRole('link', { name: /Current/ })).toHaveCount(1)
-	await expect(restore).toHaveCount(0)
+	await expect(list().getByRole('link', { name: /Current/ })).toHaveCount(1)
+	await expect(restore()).toHaveCount(0)
 	await shot(page, '1440-history-missing-revision')
 
 	const archived = await owner.call(path, { ...newer, state: 'archived' }, 'PUT')
+	note('Open archived revision')
 	await visit(page, history + '?revision=1')
-	await restore.click()
+	await restore().click()
 	const receipt = page.waitForResponse(
 		(response) =>
 			response.url().endsWith(path + '/revisions/1/restore') && response.request().method() === 'POST',
 	)
+	note('Confirm archive restore')
 	await button(page.getByRole('dialog'), legacy ? 'Restore version 1' : 'Confirm restore').click()
 	assert.equal((await receipt).status(), 200)
 	const restored = await owner.call(path)
@@ -153,12 +220,17 @@ export async function historyNavigation(owner, { legacy, button, entry, expect, 
 	assert.equal(restored.content, body)
 	assert.equal(restored.revision, archived.revision + 1)
 	const trash = await owner.call(path, { ...restored, state: 'trashed' }, 'PUT')
+	note('Reopen revision after trashing')
 	await visit(page, history + '?revision=1')
 	await expect(detail(1).getByText('Restore the entry from the trash first.')).toBeVisible()
-	await expect(restore).toHaveCount(0)
+	await expect(restore()).toHaveCount(0)
 	await shot(page, '1440-history-trashed')
 	assert.equal((await owner.call(path)).revision, trash.revision)
 	assert.deepEqual(owner.errors, [])
+	if (desktop !== owner) {
+		assert.deepEqual(desktop.errors, [])
+		await desktop.context.close()
+	}
 	console.log('History tap, focus, back, real missing revision, archived restore, and blocked trash restore')
 }
 

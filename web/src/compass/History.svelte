@@ -39,11 +39,15 @@
 	let n = $derived(page(nav.url.searchParams.get('page')))
 	let explicit = $derived(nav.url.searchParams.has('revision'))
 	let revision = $derived(explicit ? page(nav.url.searchParams.get('revision')) : row.revision)
-	let width = $state(0)
-	let split = $derived(width >= 760)
+	let split = $state(false)
 	let listTitle = $state<HTMLElement>()
 	let detailTitle = $state<HTMLElement>()
-	const index = createQuery(() => revisions(session, row.id, n))
+	let returnLink = $state<HTMLAnchorElement>()
+	const index = createQuery(() => ({
+		...revisions(session, row.id, n),
+		// A revision deep link can finish loading the index before the list panel is visible.
+		notifyOnChangeProps: ['data', 'error', 'isError'],
+	}))
 	const version = createQuery(() => {
 		const options = snapshot(session, row, revision)
 		return { ...options, enabled: options.enabled && (explicit || split) }
@@ -61,6 +65,30 @@
 		restoreIssue = $state('')
 	let selected = $state<HTMLElement>()
 	let list = $derived(zh ? '保存的版本' : 'Saved versions')
+	function watchLayout(layout: HTMLElement) {
+		const wide = () => layout.clientWidth >= 760
+		let frame = 0
+		const observer = new ResizeObserver(() => {
+			if (frame || wide() === split) return
+			// Switching panels can resize the observed element. Commit the latest width after observation.
+			frame = requestAnimationFrame(() => {
+				frame = 0
+				const next = wide()
+				if (next === split) return
+				const focused = document.activeElement
+				if (next && focused === returnLink) detailTitle?.focus({ preventScroll: true })
+				if (!next && explicit && listTitle?.parentElement?.contains(focused))
+					detailTitle?.focus({ preventScroll: true })
+				if (!next && !explicit && selected?.contains(focused)) listTitle?.focus({ preventScroll: true })
+				split = next
+			})
+		})
+		observer.observe(layout)
+		return () => {
+			observer.disconnect()
+			cancelAnimationFrame(frame)
+		}
+	}
 	let authorized = $derived(
 		can(Math.min(row.max_permission, space!.max_permission)).write && row.state !== 'trashed',
 	)
@@ -229,7 +257,7 @@
 				{/if}
 			</div>
 			{#if error}<p role="alert" class="issue">{error}</p>{/if}
-			<div class={['layout', { split }]} bind:clientWidth={width}>
+			<div class={['layout', { split }]} {@attach watchLayout}>
 				{#if split || !explicit}
 					<section class="versions" aria-label={list}>
 						<h2 class="list-title" tabindex="-1" bind:this={listTitle}>{list}</h2>
@@ -274,7 +302,12 @@
 						aria-label={zh ? `版本 ${revision}` : `Version ${revision}`}
 						bind:this={selected}
 					>
-						{#if !split}<a class="action return" href={address()} onclick={(event) => pick(event)}>
+						{#if !split}<a
+								class="action return"
+								href={address()}
+								onclick={(event) => pick(event)}
+								bind:this={returnLink}
+							>
 								<ChevronLeft size={16} />{zh ? '返回版本列表' : 'Back to the list'}
 							</a>{/if}
 						<h2 class="list-title" tabindex="-1" bind:this={detailTitle}>
