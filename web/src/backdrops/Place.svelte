@@ -1,8 +1,9 @@
 <script lang="ts">
 	import { openView } from '../core/viewLoader'
-	import type { Snippet } from 'svelte'
+	import { tick, type Snippet } from 'svelte'
 	import type { Session } from '../core/session'
 	import type { Project } from '@sdk/types.gen'
+	import BackdropIssue from './BackdropIssue.svelte'
 	import { brightness, hasImage, unsplash } from './model'
 	let {
 		session,
@@ -13,26 +14,50 @@
 	let shown = $derived(!masked && !session.guest && hasImage(project))
 	let painted = $state(false)
 	let by = $derived(shown && unsplash(project))
+	let view = $state<HTMLDivElement>()
+	let attempts = $state(0)
+	let picture = $derived(shown ? openView('backdrops/Picture', () => import('./Picture.svelte'), attempts > 0) : undefined)
+	let retryTrigger: HTMLButtonElement | undefined
+	$effect(() => {
+		if (!shown) retryTrigger = undefined
+	})
+	function retry(run: () => void, trigger: HTMLButtonElement) {
+		retryTrigger = document.activeElement === trigger ? trigger : undefined
+		run()
+	}
+	async function ready(value: boolean) {
+		painted = value
+		const trigger = retryTrigger
+		if (!value || !trigger) return
+		retryTrigger = undefined
+		await tick()
+		if (shown && !trigger.isConnected && document.activeElement === document.body)
+			view?.querySelector<HTMLButtonElement>('.ba-project')?.focus({ preventScroll: true })
+	}
 </script>
 
-<div class={['backdrop-bound', { papered: shown && painted }]}>
-	{#if shown}
-		<div class="backdrop-picture" aria-hidden="true">
-			{#key project.id}
-				{#await openView('backdrops/Picture', () => import('./Picture.svelte')) then picture}
-					<picture.default
-						{session}
-						{project}
-						brightness={brightness(session.user.settings)}
-						onready={(ready) => (painted = ready)}
-					/>
-				{:catch}
-					<div class="fallback"></div>
-				{/await}
-			{/key}
-		</div>
-	{/if}
+{#snippet problem(run: (() => void) | undefined, busy: boolean)}
+	<BackdropIssue tray {busy} retry={run ? (trigger) => retry(run, trigger) : undefined} />
+{/snippet}
+
+<div class={['backdrop-bound', { papered: shown && painted }]} bind:this={view}>
 	{@render children()}
+	{#if shown && picture}
+		{#key project.id}
+			{#await picture then component}
+				<component.default
+					{session}
+					{project}
+					placed
+					brightness={brightness(session.user.settings)}
+					onready={ready}
+					{problem}
+				/>
+			{:catch}
+				{@render problem(() => attempts++, false)}
+			{/await}
+		{/key}
+	{/if}
 	{#if by && painted}
 		<a class="by" href={by.url} rel="noreferrer noopener" target="_blank">{by.name} · Unsplash</a>
 	{/if}
@@ -48,16 +73,12 @@
 		min-width: 0;
 		min-height: 0;
 	}
-	.backdrop-picture {
+	.backdrop-bound > :global(img.project-backdrop) {
 		position: absolute;
 		inset: 0;
 		pointer-events: none;
 		z-index: -1;
 		background: var(--paper);
-	}
-	.fallback {
-		height: 100%;
-		background: repeating-linear-gradient(45deg, transparent 0 7px, var(--line) 7px 8px);
 	}
 	.papered :global(.ba-board) {
 		background: color-mix(in srgb, var(--paper) 18%, transparent);
@@ -88,7 +109,7 @@
 		text-overflow: ellipsis;
 	}
 	@media print, (forced-colors: active) {
-		.backdrop-picture,
+		.backdrop-bound > :global(img.project-backdrop),
 		.by {
 			display: none;
 		}

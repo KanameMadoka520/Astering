@@ -1,22 +1,27 @@
 <script lang="ts">
-	import { untrack } from 'svelte'
+	import { onMount, untrack, type Snippet } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { projectsBackgroundGet } from '@sdk/sdk.gen'
-	import type { Session } from '../core/session'
+	import { Failure, type Session } from '../core/session'
 	import type { Project } from '@sdk/types.gen'
 	import { hasImage, raster } from './model'
+	import BackdropIssue from './BackdropIssue.svelte'
 	let {
 		session,
 		project,
 		alt = '',
 		brightness = 100,
+		placed = false,
 		onready,
+		problem,
 	}: {
 		session: Session
 		project: Project
 		alt?: string
 		brightness?: number
+		placed?: boolean
 		onready?: (ready: boolean) => void
+		problem?: Snippet<[retry: (() => void) | undefined, busy: boolean]>
 	} = $props()
 	const source = createQuery(() => {
 		const id = project.id
@@ -25,11 +30,14 @@
 			enabled: hasImage(project) && !session.guest,
 			gcTime: 0,
 			retry: false,
+			refetchOnWindowFocus: false,
+			refetchOnReconnect: false,
 			queryFn: async ({ signal }) => {
 				const { data } = await projectsBackgroundGet({
 					client: session.client,
 					path: { project: id! },
 					parseAs: 'blob',
+					cache: 'no-cache',
 					signal,
 				})
 				session.check()
@@ -40,9 +48,32 @@
 	})
 	// Navigation may supply another snapshot of the same project. Keep the
 	// decoded image while the authorised response is still the same Blob.
-	const file = $derived(!source.isError && hasImage(project) && !session.guest ? source.data : undefined)
+	let checking = $state(false)
+	const file = $derived(!checking && !source.isError && hasImage(project) && !session.guest ? source.data : undefined)
 	let url = $state(''),
 		bad = $state(false)
+	let denied = $derived(source.error instanceof Failure && [401, 403].includes(source.error.status))
+	function retry() {
+		if (!source.isFetching) void source.refetch()
+	}
+	onMount(() => {
+		const active = new AbortController()
+		const resume = async () => {
+			if (document.hidden || checking || !hasImage(project) || session.guest || session.signal.aborted) return
+			// Check current permissions before returning an already decoded private picture.
+			checking = true
+			try {
+				await source.refetch({ cancelRefetch: false })
+			} finally {
+				if (!active.signal.aborted) checking = false
+			}
+		}
+		const options = { signal: active.signal }
+		document.addEventListener('visibilitychange', resume, options)
+		window.addEventListener('focus', resume, options)
+		window.addEventListener('online', resume, options)
+		return () => active.abort()
+	})
 	$effect(() => {
 		const src = file ? URL.createObjectURL(file) : ''
 		url = src
@@ -60,6 +91,7 @@
 		<img
 			{alt}
 			src={url}
+			class={placed ? 'project-backdrop' : undefined}
 			decoding="async"
 			fetchpriority="low"
 			onload={() => onready?.(true)}
@@ -70,10 +102,14 @@
 			style:filter={brightness === 100 ? undefined : 'brightness(' + brightness + '%)'}
 		/>
 	{/key}
+{:else if source.isError || bad}
+	{#if problem}
+		{@render problem(denied ? undefined : retry, source.isFetching)}
+	{:else if alt}
+		<BackdropIssue retry={denied ? undefined : retry} busy={source.isFetching} />
+	{/if}
 {:else if alt && source.isPending}
 	<progress aria-label={alt}></progress>
-{:else if alt && (source.isError || bad)}
-	<p role="status">{alt} · ×</p>
 {/if}
 
 <style>
