@@ -1,0 +1,31 @@
+# Extension for the audited Linux .81 site with 1000:1000 bind mounts.
+# Apply to the application service only. See docs/rewrite/HANDOVER.md.
+services:
+  astering:
+    image: ${ASTERING3_IMAGE:?set the verified local sha256 image ID}
+    pull_policy: never
+    user: "1000:1000"
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    tmpfs:
+      - /tmp:uid=1000,gid=1000,mode=0700,size=256m
+    environment:
+      ASTERING_FILES_BASEPATH: /app/astering/files
+    # The operational drain precedes stop. Never use a short default Docker
+    # timeout to interrupt an active mail delivery or a model response.
+    stop_grace_period: 30m
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -euc
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/3456;
+          printf 'GET /ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3;
+          read -r proto code info <&3;
+          test "$$code" = 200
+      interval: 15s
+      timeout: 4s
+      start_period: 5s
+      retries: 4

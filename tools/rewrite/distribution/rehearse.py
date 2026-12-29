@@ -273,6 +273,10 @@ def execute(work, args):
                 print(evidence.strip())
         finally:
             compose("down", "--volumes", "--timeout", "45")
+        if args.host_sample:
+            from legacy_host import exercise
+
+            exercise(work, docker, clean, image, POSTGRES, args.host_sample)
     finally:
         if built:
             docker("image", "rm", tag)
@@ -289,6 +293,11 @@ if __name__ == "__main__":
     parser.add_argument("archive", type=Path)
     parser.add_argument("--commit", required=True)
     parser.add_argument("--sha256", required=True)
+    parser.add_argument(
+        "--host-sample",
+        type=Path,
+        help="Also test the .81 Compose overlay with pinned synthetic speech and private fixtures",
+    )
     args = parser.parse_args()
     os.umask(0o077)
     signal.signal(signal.SIGTERM, terminate)
