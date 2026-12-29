@@ -43,9 +43,26 @@ def smtp():
             worker.join(5)
 
 
+def assert_journey_rows(db, suite, users):
+    # Verify counts independently of the notification list and device API.
+    owner, event, read_count = {
+        "access": (1, "task.comment", 0),
+        "comment": (1, "task.comment", 1),
+        "automation": (0, "ai.automation", 2),
+    }[suite]
+    uid = int(users[owner]["uid"])
+    assert sql(db, f"""
+        SELECT count(*) || ':' || count(*) FILTER (WHERE read_at > timestamp '0001-01-01')
+        FROM notifications WHERE notifiable_id={uid} AND name='{event}'
+    """) == f"2:{read_count}"
+    print("PASS verified notification row count and read state in temporary PostgreSQL", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("suite", choices=("comment", "inbox", "mail", "bark", "replay", "accounts"))
+    parser.add_argument(
+        "suite", choices=("comment", "inbox", "mail", "bark", "replay", "accounts", "automation", "access"),
+    )
     parser.add_argument("bundle", type=Path)
     parser.add_argument("evidence", type=Path)
     parser.add_argument("engine", choices=("chromium", "firefox", "webkit"))
@@ -86,6 +103,8 @@ def main():
             )
         with (smtp() if args.suite == "mail" else nullcontext()) as relay:
             settings = dict(MAILER_ENABLED="false")
+            if args.suite == "automation":
+                settings["JOBS_AUTOMATIONS"] = "1"
             if relay:
                 settings = dict(
                     MAILER_ENABLED="true", MAILER_HOST="127.0.0.1", MAILER_PORT=str(relay.server_address[1]),
@@ -106,6 +125,8 @@ def main():
                 if relay and result.returncode == 0:
                     assert relay.events.get(timeout=12) == "data"
                     print("PASS verified message acceptance by an isolated SMTP relay", flush=True)
+                if args.suite in ("access", "comment", "automation") and result.returncode == 0:
+                    assert_journey_rows(db, args.suite, users)
                 return result.returncode
 
 

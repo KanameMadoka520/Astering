@@ -73,10 +73,16 @@ export function alertFor(item: Entry, uid: number, lang: Lang): Alert {
 		return { ...base, action, title, extra, group, target: link ? path : undefined }
 	}
 	switch (item.name) {
-		case 'task.comment':
-			return e.mentioned === true
-				? taskEvent(zh ? by + ' 在评论中提到了你' : by + ' mentioned you in a comment', 'mention')
-				: taskEvent(zh ? by + ' 发表了评论' : by + ' commented')
+		case 'task.comment': {
+			const comment = obj(e.comment)
+			const alert =
+				e.mentioned === true
+					? taskEvent(zh ? by + ' 在评论中提到了你' : by + ' mentioned you in a comment', 'mention')
+					: taskEvent(zh ? by + ' 发表了评论' : by + ' commented')
+			if (path && comment.task_id === task.id && positive(comment.id))
+				alert.target = path + '#comment-' + comment.id
+			return alert
+		}
 		case 'task.mentioned':
 			return taskEvent(
 				zh

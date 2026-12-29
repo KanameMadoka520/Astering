@@ -36,10 +36,10 @@ export function affected(change: number, kind: unknown) {
 	return !!((change & TASK && tasks.has(kind)) || (change & PROJECT && projects.has(kind)))
 }
 
-// A team membership can grant or revoke a whole subtree. Use the same
-// query inventory as cross-tab project changes, including calendar views.
+// Membership can grant or revoke a whole subtree and change which project
+// notifications are readable. Ordinary workspace writes use affected().
 export function projectAccessAffected(kind: unknown) {
-	return affected(PROJECT | TASK, kind)
+	return kind === 'notifications' || affected(PROJECT | TASK, kind)
 }
 
 export function mutation(path: string) {

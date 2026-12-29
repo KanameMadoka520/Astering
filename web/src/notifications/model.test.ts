@@ -37,6 +37,13 @@ describe('Site notifications', () => {
 			'assigned the task to you',
 		)
 	})
+	it('links only a valid comment on the notification task', () => {
+		const comment = { id: 8, task_id: t.task.id }
+		expect(render('task.comment', { ...t, comment }).target).toBe('/tasks/5#comment-8')
+		expect(render('task.comment', { ...t, comment, mentioned: true }, 'en').target).toBe('/tasks/5#comment-8')
+		for (const invalid of [undefined, { id: 8 }, { ...comment, task_id: 4 }, { ...comment, id: '8' }])
+			expect(render('task.comment', { ...t, comment: invalid }).target).toBe('/tasks/5')
+	})
 	it('routes automation results only to the local UUID path', () => {
 		const automation_id = '49c12dcd-c4e9-4fe5-ac56-b4188f4a35a4'
 		expect(render('ai.automation', { automation_id, status: 'failed' })).toMatchObject({

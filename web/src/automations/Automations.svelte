@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { createQuery } from '@tanstack/svelte-query'
-	import { tick, onMount } from 'svelte'
+	import { tick, onMount, untrack } from 'svelte'
 	import {
 		CalendarClock,
 		Plus,
@@ -89,6 +89,12 @@
 	$effect(() => {
 		if (directory.data && page > 1) page = Math.min(page, directory.data.total_pages || 1)
 		if (history.data && rpage > 1) rpage = Math.min(rpage, history.data.total_pages || 1)
+	})
+	$effect(() => {
+		// A notification for a plan deleted elsewhere can arrive with an old
+		// directory cache. Check the directory before the user returns to it.
+		if (detail.error instanceof Failure && detail.error.status === 404)
+			untrack(() => void directory.refetch({ cancelRefetch: false }))
 	})
 	$effect(() => {
 		if (hidden || busy || editing || removing) return
@@ -478,7 +484,15 @@
 						</button>
 						{#if selected === r.id}
 							<div class="receipt" data-receipt>
-								{#if receipt.isError}<p role="alert">{api.error(receipt.error, zh)}</p>
+								{#if receipt.isError}
+									<p role="alert">{api.error(receipt.error, zh)}</p>
+									<button
+										class="action frame"
+										disabled={receipt.isFetching}
+										onclick={() => receipt.refetch()}
+									>
+										{zh ? '重试' : 'Retry'}
+									</button>
 								{:else if receipt.data}
 									{const v = $derived(receipt.data)}
 									<div>

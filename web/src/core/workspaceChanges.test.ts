@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { QueryClient, QueryObserver } from '@tanstack/svelte-query'
-import { affected, mutation, shareWorkspace, workspaceChannel } from './workspaceChanges'
+import {
+	affected,
+	mutation,
+	projectAccessAffected,
+	shareWorkspace,
+	workspaceChannel,
+} from './workspaceChanges'
 afterEach(() => {
 	vi.useRealTimers()
 	vi.unstubAllGlobals()
@@ -41,6 +47,12 @@ describe('same-login changes', () => {
 		expect(key).toBe(await workspaceChannel('1/synthetic'))
 		expect(key).not.toBe(await workspaceChannel('2/synthetic'))
 		expect(key).not.toBe(await workspaceChannel('1/other'))
+	})
+	it('rechecks notification visibility for access changes without reacting to ordinary workspace updates', () => {
+		expect(projectAccessAffected('notifications')).toBe(true)
+		expect(affected(mutation('/api/v2/tasks/14/comments'), 'notifications')).toBe(false)
+		expect(affected(mutation('/api/v2/projects/8/users'), 'notifications')).toBe(false)
+		expect(projectAccessAffected('settings')).toBe(false)
 	})
 	it('falls back to focus revalidation without a secure channel', () => {
 		vi.stubGlobal('crypto', undefined)

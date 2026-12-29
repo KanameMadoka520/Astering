@@ -38,8 +38,10 @@
 		busy = $state(false),
 		failed = $state(false)
 	let content = $state<HTMLElement>()
-	const query = createQuery(() => inbox(session, page))
-	let data = $derived(query.data)
+	// An inbox page can contain titles that stopped being visible since it
+	// was cached. Recheck access before exposing them on open or page change.
+	const query = createQuery(() => ({ ...inbox(session, page), staleTime: 0 }))
+	let data = $derived(query.isFetchedAfterMount ? query.data : undefined)
 	let rows = $derived((data?.rows ?? []).map((item) => alertFor(item, session.user.id!, lang)))
 	let shown = $derived(onlyUnread ? rows.filter((row) => !row.read) : rows)
 	let unread = $derived(data?.unread)
