@@ -148,6 +148,7 @@ sentry.frontenddsn
 sentry.frontendenabled
 service.allowiconchanges
 service.apiurl
+service.assistantavatar
 service.bcryptrounds
 service.customlogourl
 service.customlogourldark

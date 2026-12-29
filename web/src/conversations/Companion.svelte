@@ -6,7 +6,7 @@
 	import { joinTaskLayer } from '../core/taskLayer'
 	import type { Navigation } from '../core/navigation.svelte'
 	import { movableLauncher } from './launcher'
-	import portrait from './arona.png'
+	import { portrait, useDefaultPortrait } from './portrait'
 	import { monitor, type Activity } from './companion'
 	let {
 		session,
@@ -139,6 +139,8 @@
 				>
 					<img
 						src={portrait}
+						onerror={useDefaultPortrait}
+						referrerpolicy="no-referrer"
 						width="36"
 						height="36"
 						alt=""

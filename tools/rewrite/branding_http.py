@@ -1,4 +1,5 @@
 """Private lab: cache invalidation for site branding and browser fallbacks."""
+import json
 import os
 from pathlib import Path
 import shutil
@@ -11,15 +12,20 @@ from restore import verify_lab, database, restore, dump, ROOT
 from traffic_http import BIN, candidate, config
 
 
-def browser(base,case):
+def browser(base,case,*,portrait=False):
     allowed=("PATH","HOME","TMPDIR","LANG","ENGINE","BROWSER_PATH","LD_LIBRARY_PATH","XDG_DATA_DIRS",
              "GIO_EXTRA_MODULES","GST_PLUGIN_PATH_1_0","__EGL_VENDOR_LIBRARY_DIRS","LIBGL_DRIVERS_PATH",
              "LIBGL_ALWAYS_SOFTWARE","EGL_PLATFORM")
     env={k:os.environ[k] for k in allowed if k in os.environ}
-    sp.run(["node","tests/brand.mjs"],cwd=ROOT/"web",env={**env,"LAB_ORIGIN":base,"BRAND":case},check=True,timeout=60)
+    if portrait:
+        settings = {"origin": base, "case": case, "password": os.environ["LAB_LOGIN"]}
+        sp.run(["node","tests/assistant-brand.mjs"],cwd=ROOT/"web",env=env,check=True,
+               input=json.dumps(settings),text=True,timeout=60)
+    else:
+        sp.run(["node","tests/brand.mjs"],cwd=ROOT/"web",env={**env,"LAB_ORIGIN":base,"BRAND":case},check=True,timeout=60)
 
 
-def rehearse(db,folder,variant):
+def rehearse(db,folder,variant,assistant=False):
     web=folder/"web"
     state=folder/"files"
     state.mkdir()
@@ -64,6 +70,31 @@ def rehearse(db,folder,variant):
             clean=client.get(base+"/",headers={"If-None-Match":changed.headers["ETag"]},timeout=8)
             assert clean.status_code==200 and clean.content==original_bytes
     print("PASS URL and scheme validation, escaped attributes, HEAD and cache revalidation on add/change/remove")
+    if assistant:
+        portraits(db, state, web)
+
+
+def portraits(db, state, web):
+    with requests.Session() as client:
+        client.trust_env = False
+        previous = {}
+        for case, url in (("default",""), ("custom","/images/icons/icon-maskable.png"),
+                          ("missing","/images/icons/assistant-missing.png")):
+            with candidate(db,state,WEB_ROOT=str(web), SERVICE_ASSISTANTAVATAR=url) as base:
+                page = client.get(base+"/ai",headers=previous,timeout=8)
+                assert page.status_code==200 and "no-cache" in page.headers["Cache-Control"]
+                if url:
+                    assert f'<meta name="astering-assistant-image" content="{url}">' in page.text
+                    previous = {"If-None-Match":page.headers["ETag"]}
+                    assert client.get(base+"/drive",headers=previous,timeout=8).status_code==304
+                else:
+                    assert b'astering-assistant-image' not in page.content
+                for path in ("/credits/redoc-LICENSE.txt", "/credits/scalar-LICENSE.txt",
+                             "/api/v1/docs/redoc.standalone.js.LICENSE.txt"):
+                    notice = client.get(base+path,timeout=8,allow_redirects=False)
+                    assert notice.status_code == 200 and notice.headers["Content-Type"].startswith("text/plain")
+                    assert notice.content == (web/"credits"/path.split("/")[-1]).read_bytes()
+                browser(base,case,portrait=True)
 
 
 if __name__=="__main__":
@@ -73,4 +104,4 @@ if __name__=="__main__":
         root=Path(work)
         pg=root/"state.pgdump"
         restore(db,pg,dump("reference",pg))
-        rehearse(db,root,sys.argv[1])
+        rehearse(db,root,sys.argv[1],assistant=sys.argv[2:]==["--assistant"])

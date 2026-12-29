@@ -1,5 +1,5 @@
-//! Public instance configuration. Only the operator's two validated image
-//! URLs can enter the HTML. Never construct inline script or fetch an image.
+//! Only validated, public image URLs enter the HTML. The assistant appears
+//! on signed-in pages, so its optional portrait must be a local static file.
 use crate::config::setting;
 use axum::{
     body::Bytes,
@@ -63,10 +63,34 @@ fn logo(value: &str) -> Checked<Option<String>> {
             .replace('\'', "&#39;"),
     ))
 }
-fn configured() -> Checked<[Option<String>; 2]> {
+fn portrait(value: &str) -> Checked<Option<String>> {
+    if value.is_empty() {
+        return Ok(None);
+    }
+    let Some((id, kind)) = value
+        .strip_prefix("/images/icons/")
+        .and_then(|s| s.rsplit_once('.'))
+    else {
+        return Err("Use a site-local file in /images/icons/ for service.assistantavatar.");
+    };
+    if !(1..=100).contains(&id.len())
+        || !id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+        || !matches!(kind, "png" | "webp" | "jpg" | "jpeg")
+    {
+        return Err(
+            "Use a PNG, WebP or JPEG file with a simple name in /images/icons/ for service.assistantavatar.",
+        );
+    }
+    Ok(Some(value.to_owned()))
+}
+
+fn configured() -> Checked<[Option<String>; 3]> {
     Ok([
         logo(&setting("SERVICE_CUSTOMLOGOURL", ""))?,
         logo(&setting("SERVICE_CUSTOMLOGOURLDARK", ""))?,
+        portrait(&setting("SERVICE_ASSISTANTAVATAR", ""))?,
     ])
 }
 
@@ -100,16 +124,17 @@ impl Page {
         Self::render(html, urls).map(Some)
     }
 
-    fn render(mut html: String, urls: [Option<String>; 2]) -> Checked<Self> {
+    fn render(mut html: String, urls: [Option<String>; 3]) -> Checked<Self> {
         if html.len() as u64 > MAX {
             return Err(INVALID_PAGE);
         }
         let pos = html.find("</head>").ok_or(INVALID_PAGE)?;
         let mut meta = String::new();
-        for (tone, url) in ["light", "dark"].into_iter().zip(urls) {
+        let names = ["logo-light", "logo-dark", "assistant-image"];
+        for (name, url) in names.into_iter().zip(urls) {
             if let Some(url) = url {
                 meta.push_str(&format!(
-                    "<meta name=\"astering-logo-{tone}\" content=\"{url}\">"
+                    "<meta name=\"astering-{name}\" content=\"{url}\">"
                 ));
             }
         }
@@ -166,8 +191,8 @@ mod tests {
         }
         let url = logo("/assets/test.svg?x=3&y='item'").unwrap().unwrap();
         assert!(url.contains("&amp;") && !url.contains('\''));
-        let one = Page::render("<head></head>".into(), [Some(url.clone()), None]).unwrap();
-        let other = Page::render("<head></head>".into(), [None, Some(url)]).unwrap();
+        let one = Page::render("<head></head>".into(), [Some(url.clone()), None, None]).unwrap();
+        let other = Page::render("<head></head>".into(), [None, Some(url), None]).unwrap();
         assert_ne!(one.tag, other.tag);
         let request = Request::builder()
             .header(header::IF_NONE_MATCH, one.tag.clone())
@@ -175,5 +200,34 @@ mod tests {
             .unwrap();
         assert_eq!(one.serve(&request).status(), StatusCode::NOT_MODIFIED);
         assert_eq!(other.serve(&request).status(), StatusCode::OK)
+    }
+
+    #[test]
+    fn operator_portrait_is_public_local_and_part_of_the_html_validator() {
+        assert_eq!(portrait(""), Ok(None));
+        for value in [
+            "https://cdn.invalid/a.png",
+            "//other.invalid/a.png",
+            "/images/not-served.jpg",
+            "/images/icons/.png",
+            "/images/icons/a.svg",
+            "/images/icons/../a.gif",
+            "/images/icons/a.png?x=3",
+            "/images/icons/a/b.png",
+            "/api/v2/drive/1.png",
+            "/images/icons/a.png#x",
+            "/images/icons/%2e.png",
+        ] {
+            assert!(portrait(value).is_err());
+        }
+        let render = |url| {
+            Page::render("<head></head>".into(), [None, None, portrait(url).unwrap()]).unwrap()
+        };
+        let custom = render("/images/icons/companion_42-blue.webp");
+        assert_ne!(custom.tag, render("").tag);
+        assert_ne!(custom.tag, render("/images/icons/a.jpg").tag);
+        assert!(std::str::from_utf8(&custom.body).unwrap().contains(
+            r#"<meta name="astering-assistant-image" content="/images/icons/companion_42-blue.webp">"#
+        ));
     }
 }

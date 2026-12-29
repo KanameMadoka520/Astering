@@ -34,3 +34,13 @@ d984bc9124e174ebc5440cc311db9797408ff2ba2edec5c15a9bcf9834f003cb  src/terrain/mi
 ### 工作区转盘
 
 [工作区转盘](WORKSPACE-DIAL.md)参考同一版本的 YHMX 终端构图。切角压板、环形游标、等高线与八种工作区的等轴剖面为 Astering 新绘制的 SVG 和 CSS。操作符号复用项目已有的 Lucide，字形使用已有 Anybody 和 Martian Mono，见站点字体声明。
+
+## 阿罗娜的默认头像与站点自定义
+
+3.0 使用 Astering 自绘的蓝色轨道机器人，源文件为 [assistant-orbit.svg](../../web/src/conversations/assistant-orbit.svg)，随仓库主许可提供，SHA-256 为 `5cdfd45e8d29b29613de9ba1ae31efd83019226ee1769b63baec061d51ee5092`。大图、消息头像和悬浮入口共用同一资产。发布包不带旧站游戏头像。原站历史素材和来源说明仍位于旧客户端源码，维护旧版时应保留。
+
+管理员可把有权公开展示的图片只读挂载到应用的 `/srv/astering/site/images/icons/`。例如挂载 `assistant-2.webp`，设置 `ASTERING_SERVICE_ASSISTANTAVATAR=/images/icons/assistant-2.webp` 后重启应用。独立运行时路径相对于 `ASTERING_WEB_ROOT`。使用新文件名更新缓存，清空设置可恢复内置头像。切勿把私人网盘、密钥或仅限登录用户查看的资料挂载到此公开目录。
+
+只接受单层文件名，主体由 1 至 100 个 ASCII 字母、数字、短横线或下划线组成，后缀限 `.png`、`.jpg`、`.jpeg` 和 `.webp`。服务启动时校验路径，前端还会独立复核。图片缺失或解码失败时回退到内置头像，加载不发送页面地址。
+
+`tools/rewrite/branding_http.py pw296v --assistant` 使用隔离账号和本地 HTTP 服务，分别核对默认值、有效自定义图片及缺失回退。各轮在悬浮入口和阿罗娜页面核对实际加载的图像及来源请求头，兼测浅色、暗色、星辰主题的站点标识。
