@@ -1416,10 +1416,78 @@ async function virtualCatalogue() {
 	console.log(version, 'directory separated virtual projects, active/all status, shared search, zero detail GET and private permission PASS')
 }
 
+async function mobilePages() {
+	const owner = await actor(360, 'reader')
+	const { p, read, create, press, shot } = owner
+	await p.setViewportSize({ width: 360, height: 800 })
+	const name = 'Mobile project with four views'
+	const { path, view } = await project(owner, name)
+	const date = new Date().toISOString().slice(0, 10)
+	const task = await create(path + '/tasks', {
+		title: 'Mobile task with a useful title',
+		start_date: date + 'T09:00:00Z',
+		end_date: date + 'T10:00:00Z',
+	})
+	const writes = []
+	p.on('request', (request) => {
+		const endpoint = new URL(request.url()).pathname
+		if (!['GET', 'HEAD'].includes(request.method()) && /^\/api\/v2\/(projects|tasks|ai|user\/settings)(\/|$)/.test(endpoint))
+			writes.push(request.method())
+	})
+	const widths = {}
+	async function fits(name, ready) {
+		await expect(ready).toBeVisible()
+		await p.evaluate(async () => {
+			await document.fonts.ready
+			await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+		})
+		const size = await p.evaluate(() => [innerWidth, document.documentElement.scrollWidth])
+		assert.equal(size[0], 360)
+		assert.ok(size[1] <= size[0] + 1, name + ' overflow ' + size.join('/'))
+		widths[name] = size[1]
+		await shot('mobile-pages-' + name)
+	}
+	const menu = p.locator(legacy ? '.menu-show-button:visible' : '[data-open-navigation]:visible').first()
+	await openPage(p, base + '/', menu)
+	await fits('home', menu)
+	await p.evaluate(() => (document.documentElement.dataset.mobileJourney = 'open'))
+	await press(menu)
+	const drawer = p.locator(legacy ? '#app-sidebar.is-active' : '#mobile-menu[open]')
+	const arona = drawer.getByRole('link', { name: /^(Arona|阿罗娜)$/ })
+	await fits('navigation', arona)
+	await press(arona)
+	await expect(p).toHaveURL(base + '/ai')
+	await fits('assistant', legacy ? p.locator('[data-tour="ai-prompt"]') : p.getByRole('textbox', { name: 'Message Arona' }))
+	assert.equal(await p.evaluate(() => document.documentElement.dataset.mobileJourney), 'open')
+
+	const directory = p.locator(legacy ? '.project-overview' : 'main').getByRole('link', { name: new RegExp(name) }).first()
+	await openPage(p, base + '/projects', directory)
+	await fits('directory', directory)
+	for (const kind of ['list', 'gantt', 'table', 'kanban']) {
+		const selector = legacy ? '.project-' + kind : kind === 'kanban' ? '[data-board]' : '[data-view="' + kind + '"]'
+		const item = p.locator(selector).getByText(task.title, { exact: true }).first()
+		await openPage(p, base + view(kind), item)
+		await fits(kind, item)
+	}
+	const details = '/tasks/' + task.id
+	const title = p.locator(legacy ? '.task-view' : 'dialog.detail').getByRole('heading', { name: task.title, exact: true })
+	await openPage(p, base + details, title)
+	await fits('task', title)
+	const profile = p.locator(legacy ? '.general-settings-form input[type="text"]' : '.account-general input[autocomplete="name"]').first()
+	await openPage(p, base + '/user/settings/general', profile)
+	await fits('settings', profile)
+	await openPage(p, base + details, title)
+	await expect(title).toHaveText(task.title)
+	assert.equal((await read(details)).title, task.title)
+	assert.deepEqual(writes, [])
+	await owner.ctx.close()
+	console.log(version, '360 mobile pages PASS', widths)
+}
+
 try {
 	await {
 		gantt, table, list, listperf, privacy, catalogue, background, layouts, virtualcatalogue: virtualCatalogue,
-		filterrail: filterRail, hierarchy: savedHierarchy, projection: savedProjection,
+		filterrail: filterRail, hierarchy: savedHierarchy, projection: savedProjection, 'mobile-pages': mobilePages,
 	}[suite]()
 	assert.deepEqual(external, [])
 } finally {

@@ -174,3 +174,16 @@ tools/rewrite/lab run flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 pytho
 前端清单和脚本 SHA-256 随日志记录。双版及候选运行的截图在同名证据目录下。仅对 .81 自己显示资源加载失败入口的情况，启动脚本允许一次页面重载并记录。没有使用真机、实体读屏器、生产数据或真实用户账户。分钟级网络抖动、多人同时写入列表顺序、其他浏览器及全部旧列偏好组合尚未覆盖。[本轮启动器](../../tools/rewrite/project_views.py) · [操作与断言](../../web/tests/project-views-flows.mjs) · [既有多引擎视图与层级](VIEWS.md)
 
 `project-views-build4` 的前端生产构建、Svelte 检查和视图单测均通过。Svelte 报告零错误零警告，15 项视图单测通过。
+
+## E167 · 360 像素的导航与四种项目视图
+
+按[旧测试第 98 行](../../frontend/tests/e2e/user/settings/tcy-mobile.spec.ts#L98)在 360 × 800 模拟触屏重跑实际 .81 与 gate245。`project-views-mobile-pages-b.exit=0`，Chromium 双版均通过。从首页触摸实际导航按钮，打开站点抽屉，从中进入阿罗娜，保留原文档并显示输入框。然后访问项目目录及同一真实项目的列表、甘特、表格和看板，四种视图都找到同一已保存任务。独立任务链接中核对确切标题，打开通用设置后再次访问相同任务，独立读取确认标题保持。两个浏览器路径均无业务写入。合成项目和任务由各自临时库的 API 建立。
+
+两版首页、打开的导航、阿罗娜、项目目录、四种视图、独立任务及通用设置这十个页面或状态的外层滚动宽度均为 360 像素。候选甘特及表格可在各自区域内横滚。截图分别位于 `project-views-mobile-pages-b/{legacy,candidate}/mobile-pages-*-360.png`。A 轮首次使用不同界面的英文标题定位，分别在旧版的账户语言和候选的助手标题结构失败，B 轮按真实抽屉链接及输入区切换验证。此例不涉及系统菜单、安装或实体设备。
+
+```bash
+export ASTERING_TEST_PROFILE=gate245
+tools/rewrite/lab run flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 python3 -Bu \
+  tools/rewrite/project_views.py mobile-pages "$ASTERING_LAB_DIR/project-views-mobile-pages-review" \
+  "$ASTERING_LAB_DIR/board/bundles/board-task-read-earlier-a2"
+```
