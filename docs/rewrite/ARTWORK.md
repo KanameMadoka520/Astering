@@ -30,3 +30,7 @@ d984bc9124e174ebc5440cc311db9797408ff2ba2edec5c15a9bcf9834f003cb  src/terrain/mi
 日期和大标题仍按需使用原有 WOFF2。单打开看板时，页头无需为这八个字母下载 56,888 B 的完整字体。在 `web/` 按 [生成器](../../tools/rewrite/appearance/wordmark.c) 顶部命令可离线检查轮廓。FreeType 生成的路径连同结尾换行共 2,452 B，SHA-256 为 `a32d4d8160b67f39ab9ccb1d5411d818cb75c37d5c2041819e325262a27f56aa`。不编译或分发改版字体，生产构建无需安装 FreeType。
 
 `web/tests/board-wordmark.mjs` 先测 1366、390、320 视口和 150% 文字缩放，断言冷启动请求数为 0、图标尺寸和名称可用、页头不溢出。再主动载入原字体，在同一页以 160 px 字号上下排列两种字标，逐像素累加墨色交并比，要求超过 90%，字宽相差小于 2 px。
+
+### 工作区转盘
+
+[工作区转盘](WORKSPACE-DIAL.md)参考同一版本的 YHMX 终端构图。切角压板、环形游标、等高线与八种工作区的等轴剖面为 Astering 新绘制的 SVG 和 CSS。操作符号复用项目已有的 Lucide，字形使用已有 Anybody 和 Martian Mono，见站点字体声明。

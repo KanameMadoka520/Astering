@@ -63,7 +63,8 @@
 	import { Cooldown } from '../core/cooldown.svelte'
 	import type { Session } from '../core/session'
 	import { projectIndex, taskQuery } from '../core/projects'
-	import { defaultView, rememberProject } from '../settings/preferred'
+	import { defaultsFor, defaultView, rememberProject } from '../settings/preferred'
+	import { locationOf, recordVisit, type Station } from '../search/stations'
 	import { projectViewPreference, rememberProjectView } from '../views/memory'
 	import AccountAvatar from '../settings/AccountAvatar.svelte'
 	import { projectURL, type Navigation } from '../core/navigation.svelte'
@@ -269,8 +270,7 @@
 		if (mobile.current || !drawer?.open) return
 		const focused = drawer.contains(document.activeElement)
 		drawer.close()
-		if (focused && !document.querySelector('dialog[open]'))
-			desktopMenuButton?.focus({ preventScroll: true })
+		if (focused && !document.querySelector('dialog[open]')) desktopMenuButton?.focus({ preventScroll: true })
 	})
 	$effect(() => {
 		const path = nav.url.href
@@ -477,7 +477,38 @@
 			busy = false
 		}
 	}
-	let popup = $state<'search' | 'guide'>()
+	type Popup = 'search' | 'guide' | 'dial'
+	let popup = $state<Popup>()
+	let visits = $state.raw<Station[]>([])
+	let dial = $state<HTMLDialogElement>()
+	$effect(() => {
+		const enabled = !session.guest && defaultsFor(session.user.settings).recent
+		const here = masked ? undefined : locationOf(route.name)
+		visits = recordVisit(
+			untrack(() => visits),
+			here,
+			enabled,
+		)
+	})
+	function showDial(node: HTMLDialogElement) {
+		node.showModal()
+		return () => node.close()
+	}
+	function enterStation(path: string, label: string) {
+		const owner = session
+		const origin = nav.url
+		menu?.close()
+		closePopup()
+		void tick().then(() => {
+			if (owner.signal.aborted || nav.url !== origin || masked || popup) return
+			if (routeGate && isPage(path)) {
+				routeGate.open(path, label, focusPage)
+			} else {
+				nav.go(path)
+				if (nav.url !== origin) focusPage()
+			}
+		})
+	}
 	const guideKey = untrack(() => progressKey(location.origin + '/api/v2', session.user.id!))
 	let welcome = $state(untrack(() => !session.guest && !loadProgress(guideKey).welcomed))
 	function hideWelcome() {
@@ -488,6 +519,8 @@
 	function closePopup() {
 		const last = opener
 		const wasGuide = popup === 'guide'
+		const wasDial = popup === 'dial'
+		if (wasDial) dial?.close()
 		opener = undefined
 		popup = undefined
 		void tick().then(() => {
@@ -498,24 +531,29 @@
 			}
 			if (document.querySelector('dialog[open]')) return
 			if (last?.isConnected && last.getClientRects().length && !last.closest('dialog:not([open])')) {
-				if (document.activeElement === document.body || wasGuide) last.focus({ preventScroll: true })
+				if (document.activeElement === document.body || wasGuide || wasDial)
+					last.focus({ preventScroll: true })
 				return
 			}
 			// The welcome prompt disappears on first use and the mobile rail unmounts on close.
-			if (wasGuide) {
-				const choices = document.querySelectorAll<HTMLElement>('[data-global-guide], [data-open-navigation]')
+			if (wasGuide || wasDial || (last && !last.isConnected)) {
+				const trigger = wasGuide ? 'guide' : wasDial ? 'dial' : 'search'
+				const choices = document.querySelectorAll<HTMLElement>(
+					'[data-global-' + trigger + '], [data-open-navigation]',
+				)
 				const fallback = Array.from(choices).find((el) => el.getClientRects().length)
 				fallback?.focus({ preventScroll: true })
 			}
 		})
 	}
-	function launch(which: 'search' | 'guide', source?: EventTarget | null) {
+	function launch(which: Popup, source?: EventTarget | null) {
 		routeGate?.cancel()
 		if (masked || session.guest) return
 		if (!popup) {
 			const control = source ?? document.activeElement
 			opener = control instanceof HTMLElement && control !== document.body ? control : undefined
 		}
+		if (popup === 'dial') dial?.close()
 		const nestedSearch =
 			which === 'search' &&
 			route.name === 'ai' &&
@@ -604,6 +642,28 @@
 			onclick={(e) => launch('search', e.currentTarget)}
 		>
 			<Search size={16} />{zh ? '搜索' : 'Search'}<kbd>Ctrl K</kbd>
+		</button>
+		<button
+			class="icon-key"
+			data-global-dial
+			aria-haspopup="dialog"
+			aria-label={zh ? '工作区转盘' : 'Workspace dial'}
+			title={zh ? '工作区转盘' : 'Workspace dial'}
+			onclick={(e) => launch('dial', e.currentTarget)}
+		>
+			<svg
+				width="20"
+				height="20"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="1.8"
+				aria-hidden="true"
+			>
+				<circle cx="12" cy="12" r="9.5" />
+				<path d="M12 2.5v3M2.5 12h3M12 18.5v3M18.5 12h3" />
+				<path fill="currentColor" d="m15.7 8.3-2.6 4.8-4.8 2.6 2.6-4.8Z" />
+			</svg>
 		</button>
 		<button
 			class="icon-key"
@@ -807,7 +867,9 @@
 		event.preventDefault()
 		main?.focus()
 	}}
->{zh ? '跳到主要内容' : 'Skip to main content'}</a>
+>
+	{zh ? '跳到主要内容' : 'Skip to main content'}
+</a>
 <header class={['mast', { projectTools: !!project && !masked, conversation: route.name === 'ai' }]}>
 	<button
 		class="icon-key desktop"
@@ -1446,7 +1508,41 @@
 </dialog>
 
 {#if !session.guest && !masked && popup}
-	{#if popup === 'search'}
+	{#if popup === 'dial'}
+		<dialog
+			bind:this={dial}
+			{@attach showDial}
+			class="workspace-dial"
+			data-workspace-dial
+			aria-label={zh ? '工作区转盘' : 'Workspace dial'}
+			oncancel={(e) => {
+				e.preventDefault()
+				closePopup()
+			}}
+		>
+			{#await openView('search/Dial', () => import('../search/Dial.svelte'))}
+				<button class="action" onclick={closePopup}>
+					{zh ? '正在打开转盘，点击取消' : 'Opening dial · Cancel'}
+				</button>
+			{:then module}
+				<module.default
+					{session}
+					{zh}
+					{visits}
+					current={locationOf(route.name)}
+					projects={projects.isError ? [] : records}
+					clock={tracker.enabled()}
+					open={enterStation}
+					close={closePopup}
+					search={() => launch('search')}
+				/>
+			{:catch}
+				<button class="action" onclick={closePopup}>
+					{zh ? '转盘加载失败，返回导航' : 'Dial unavailable · Back'}
+				</button>
+			{/await}
+		</dialog>
+	{:else if popup === 'search'}
 		{#await openView('search/Palette', () => import('../search/Palette.svelte'))}
 			<button class="action" onclick={closePopup}>
 				{zh ? '正在打开搜索，点击取消' : 'Opening search · Cancel'}
@@ -1503,6 +1599,25 @@
 		align-items: center;
 		gap: 6px;
 		flex-shrink: 0;
+	}
+	dialog.workspace-dial {
+		width: fit-content;
+		border: none;
+		padding: 0;
+		color: var(--ink);
+		background: var(--surface);
+		margin: auto;
+		max-width: 100%;
+		max-height: 100dvh;
+		overscroll-behavior: contain;
+	}
+	.workspace-dial::backdrop {
+		background: #0c1016aa;
+	}
+	@media (max-width: 840px) {
+		dialog.workspace-dial {
+			margin-bottom: 0;
+		}
 	}
 	.find {
 		font-size: 0.84rem;
