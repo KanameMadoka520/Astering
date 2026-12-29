@@ -10,6 +10,7 @@ use std::{
     io::{Cursor, Read},
 };
 use zip::ZipArchive;
+mod document;
 pub(super) mod views;
 
 const INVALID: Problem = Problem::Request(StatusCode::BAD_REQUEST, 14010, "Invalid backup.");
@@ -91,24 +92,21 @@ impl Backup<'_> {
         self.count = self.count.checked_sub(n).ok_or(LARGE)?;
         Ok(())
     }
-    fn project(&mut self, p: &Value, root: Option<i64>, all: &mut Vec<Project>) -> Result<()> {
-        self.charge(1)?;
-        // .81 lists Favorites alongside real projects, but exports the
-        // actual tasks in their owning projects.
-        if root.is_none() && p["id"].as_i64() == Some(-1) {
-            if !items(p, "tasks")?.is_empty() || !items(p, "child_projects")?.is_empty() {
-                return Err(INVALID);
-            }
-            return Ok(());
-        }
+    fn project(
+        &mut self,
+        p: &Value,
+        mut tasks: Vec<Task>,
+        old_buckets: Vec<Option<i64>>,
+        rows: views::Rows,
+    ) -> Result<Project> {
         let pid = id(p, "id")?;
         let mut project = Project {
             id: pid,
-            parent: root.or_else(|| id(p, "parent_project_id").ok()),
+            parent: id(p, "parent_project_id").ok(),
             title: string(p, "title"),
             identifier: string(p, "identifier"),
             position: p["position"].as_f64().unwrap_or_default(),
-            layout: self.layout(p)?,
+            layout: self.layout(p, &tasks, &rows)?,
             description: string(p, "description"),
             hex_color: string(p, "hex_color"),
             archived: p["is_archived"].as_bool().unwrap_or_default(),
@@ -141,148 +139,151 @@ impl Backup<'_> {
                 }
                 project.buckets.push(string(b, "title"));
             }
-            for b in items(p, "task_buckets")? {
-                if let Some(idx) = buckets.get(&id(b, "bucket_id")?) {
-                    lanes.entry(id(b, "task_id")?).or_insert(*idx);
+            for b in &rows.assignments {
+                if let Some(idx) = buckets.get(&b.bucket.ok_or(INVALID)?) {
+                    lanes.entry(b.task.ok_or(INVALID)?).or_insert(*idx);
                 }
             }
-            for b in items(p, "positions")? {
-                if let Some(n) = b["position"].as_f64() {
-                    positions.entry(id(b, "task_id")?).or_insert(n);
+            for b in &rows.positions {
+                if let Some(n) = b.position {
+                    positions.entry(b.task.ok_or(INVALID)?).or_insert(n);
                 }
             }
         }
-        for t in items(p, "tasks")? {
-            self.charge(1)?;
-            let tid = id(t, "id")?;
-            self.charge(items(t, "assignees")?.len())?;
-            let mut relations = Vec::new();
-            if let Some(groups) = t["related_tasks"].as_object() {
-                use crate::tasks::relations::inverse;
-                for name in groups.keys() {
-                    let targets = items(&t["related_tasks"], name)?;
-                    self.charge(targets.len())?;
-                    let Ok(back) = inverse(name) else {
+        // A task can precede its project ID and view definitions in a ZIP.
+        // Resolve local references only once the entire header is known.
+        for (task, bucket) in tasks.iter_mut().zip(old_buckets) {
+            if let Some(position) = positions.get(&task.id) {
+                task.position = *position;
+            }
+            task.bucket = lanes
+                .get(&task.id)
+                .copied()
+                .or_else(|| buckets.get(&bucket?).copied());
+            task.relations.retain_mut(|edge| {
+                if edge.target.0 == 0 {
+                    edge.target.0 = pid;
+                }
+                edge.target != (pid, task.id)
+            });
+        }
+        project.tasks = tasks;
+        Ok(project)
+    }
+    fn task(&mut self, t: &Value) -> Result<Task> {
+        let tid = id(t, "id")?;
+        self.charge(items(t, "assignees")?.len())?;
+        let mut relations = Vec::new();
+        if let Some(groups) = t["related_tasks"].as_object() {
+            use crate::tasks::relations::inverse;
+            for name in groups.keys() {
+                let targets = items(&t["related_tasks"], name)?;
+                self.charge(targets.len())?;
+                let Ok(back) = inverse(name) else {
+                    continue;
+                };
+                let kind = inverse(back)?;
+                for target in targets {
+                    let Ok(task) = id(target, "id") else {
                         continue;
                     };
-                    let kind = inverse(back)?;
-                    for target in targets {
-                        let Ok(task) = id(target, "id") else {
-                            continue;
-                        };
-                        let project = match target.get("project_id") {
-                            None | Some(Value::Null) => pid,
-                            Some(_) => match id(target, "project_id") {
-                                Ok(project) => project,
-                                Err(_) => continue,
-                            },
-                        };
-                        if (project, task) != (pid, tid) {
-                            relations.push(Relation {
-                                target: (project, task),
-                                kind,
-                            });
-                        }
-                    }
+                    let project = match target.get("project_id") {
+                        None | Some(Value::Null) => 0,
+                        Some(_) => match id(target, "project_id") {
+                            Ok(project) => project,
+                            Err(_) => continue,
+                        },
+                    };
+                    relations.push(Relation {
+                        target: (project, task),
+                        kind,
+                    });
                 }
             }
+        }
 
-            let routine = crate::tasks::routine::archive::Routine::read(t).map_err(|_| INVALID)?;
-            if let Some(record) = &routine {
-                self.charge(record.count())?;
-            }
-            let mut task = Task {
-                id: tid,
-                routine,
-                index: id(t, "index").ok().filter(|n| *n <= 9_007_199_254_740_991),
-                title: string(t, "title"),
-                description: string(t, "description"),
-                relations,
-                done: t["done"].as_bool().unwrap_or(false),
-                favorite: t["is_favorite"].as_bool().unwrap_or(false),
-                done_at: date(&t["done_at"]),
-                created: date(&t["created"]),
-                updated: date(&t["updated"]),
-                due: date(&t["due_date"]),
-                start: date(&t["start_date"]),
-                end: date(&t["end_date"]),
-                percent_done: t["percent_done"].as_f64().unwrap_or_default(),
-                priority: t["priority"].as_i64().unwrap_or_default(),
-                hex_color: string(t, "hex_color"),
-                position: positions
-                    .get(&tid)
-                    .copied()
-                    .or_else(|| t["position"].as_f64())
-                    .unwrap_or_default(),
-                bucket: lanes
-                    .get(&tid)
-                    .copied()
-                    .or_else(|| buckets.get(&t["bucket_id"].as_i64()?).copied()),
-                repeat_after: t["repeat_after"].as_i64().unwrap_or_default(),
-                repeat_mode: t["repeat_mode"].as_i64().unwrap_or_default(),
-                all_day: t["all_day"].as_bool().unwrap_or_default(),
-                all_day_start: string(t, "all_day_start"),
-                all_day_end: string(t, "all_day_end"),
-                ..Default::default()
-            };
-            for r in items(t, "reminders")? {
+        let routine = crate::tasks::routine::archive::Routine::read(t).map_err(|_| INVALID)?;
+        if let Some(record) = &routine {
+            self.charge(record.count())?;
+        }
+        let mut task = Task {
+            id: tid,
+            routine,
+            index: id(t, "index").ok().filter(|n| *n <= 9_007_199_254_740_991),
+            title: string(t, "title"),
+            description: string(t, "description"),
+            relations,
+            done: t["done"].as_bool().unwrap_or(false),
+            favorite: t["is_favorite"].as_bool().unwrap_or(false),
+            done_at: date(&t["done_at"]),
+            created: date(&t["created"]),
+            updated: date(&t["updated"]),
+            due: date(&t["due_date"]),
+            start: date(&t["start_date"]),
+            end: date(&t["end_date"]),
+            percent_done: t["percent_done"].as_f64().unwrap_or_default(),
+            priority: t["priority"].as_i64().unwrap_or_default(),
+            hex_color: string(t, "hex_color"),
+            position: t["position"].as_f64().unwrap_or_default(),
+            repeat_after: t["repeat_after"].as_i64().unwrap_or_default(),
+            repeat_mode: t["repeat_mode"].as_i64().unwrap_or_default(),
+            all_day: t["all_day"].as_bool().unwrap_or_default(),
+            all_day_start: string(t, "all_day_start"),
+            all_day_end: string(t, "all_day_end"),
+            ..Default::default()
+        };
+        for r in items(t, "reminders")? {
+            self.charge(1)?;
+            task.reminders.push(Reminder {
+                reminder: date(&r["reminder"]),
+                relative_period: r["relative_period"].as_i64().unwrap_or_default(),
+                relative_to: string(r, "relative_to"),
+            });
+        }
+        if task.reminders.is_empty() {
+            for r in items(t, "reminder_dates")? {
                 self.charge(1)?;
-                task.reminders.push(Reminder {
-                    reminder: date(&r["reminder"]),
-                    relative_period: r["relative_period"].as_i64().unwrap_or_default(),
-                    relative_to: string(r, "relative_to"),
-                });
-            }
-            if task.reminders.is_empty() {
-                for r in items(t, "reminder_dates")? {
-                    self.charge(1)?;
-                    if let Some(dt) = date(r) {
-                        task.reminders.push(Reminder {
-                            reminder: Some(dt),
-                            relative_period: 0,
-                            relative_to: String::new(),
-                        });
-                    }
+                if let Some(dt) = date(r) {
+                    task.reminders.push(Reminder {
+                        reminder: Some(dt),
+                        relative_period: 0,
+                        relative_to: String::new(),
+                    });
                 }
             }
-            for l in items(t, "labels")? {
-                self.charge(1)?;
-                task.labels.push(Label {
-                    id: id(l, "id").ok(),
-                    title: string(l, "title"),
-                    color: string(l, "hex_color"),
-                });
-            }
-            for c in items(t, "comments")? {
-                self.charge(1)?;
-                task.comments.push(Comment {
-                    text: string(c, "comment"),
-                    created: date(&c["created"]),
-                });
-            }
-            for a in items(t, "attachments")? {
-                self.charge(1)?;
-                let aid = id(a, "id")?;
-                let file = &a["file"];
-                let fid = id(file, "id")?;
-                let data = self.read(&format!("files/{fid}"), 64 * MIB)?;
-                task.attachments.push(Attachment {
-                    id: Some(aid),
-                    name: string(file, "name"),
-                    mime: string(file, "mime"),
-                    created: date(&a["created"]),
-                    cover: t["cover_image_attachment_id"].as_i64() == Some(aid),
-                    data,
-                });
-            }
-            crate::drive::import::prepare_images(&mut task)?;
-            project.tasks.push(task)
         }
-        all.push(project);
-        for child in items(p, "child_projects")? {
-            self.project(child, Some(pid), all)?
+        for l in items(t, "labels")? {
+            self.charge(1)?;
+            task.labels.push(Label {
+                id: id(l, "id").ok(),
+                title: string(l, "title"),
+                color: string(l, "hex_color"),
+            });
         }
-        Ok(())
+        for c in items(t, "comments")? {
+            self.charge(1)?;
+            task.comments.push(Comment {
+                text: string(c, "comment"),
+                created: date(&c["created"]),
+            });
+        }
+        for a in items(t, "attachments")? {
+            self.charge(1)?;
+            let aid = id(a, "id")?;
+            let file = &a["file"];
+            let fid = id(file, "id")?;
+            let data = self.read(&format!("files/{fid}"), 64 * MIB)?;
+            task.attachments.push(Attachment {
+                id: Some(aid),
+                name: string(file, "name"),
+                mime: string(file, "mime"),
+                created: date(&a["created"]),
+                cover: t["cover_image_attachment_id"].as_i64() == Some(aid),
+                data,
+            });
+        }
+        crate::drive::import::prepare_images(&mut task)?;
+        Ok(task)
     }
 }
 pub(super) fn projects(
@@ -345,21 +346,13 @@ pub(super) fn projects(
         extras.add(&name, &archive.read(&name, 16 * MIB)?)?;
     }
     extras.check_counts(limits.items)?;
-    let records: Vec<Value> = if has_projects {
-        let data = archive.read("data.json", 16 * MIB)?;
-        serde_json::from_slice(&data).map_err(|_| INVALID)?
+    let mut all = if has_projects {
+        document::read(&mut archive, limits.items)?
     } else if extras.complete_notes() {
         Vec::new()
     } else {
         return Err(INVALID);
     };
-    if records.len() > limits.items.min(100_000) {
-        return Err(LARGE);
-    }
-    let mut all = vec![];
-    for p in records {
-        archive.project(&p, None, &mut all)?
-    }
     let pids = all.iter().map(|p| p.id).collect::<HashSet<_>>();
     let tids = all
         .iter()
@@ -515,6 +508,67 @@ mod tests {
         let (p, _) = projects(&data).unwrap();
         assert!(p[0].layout.is_none());
         assert_eq!(p[0].tasks[0].bucket, Some(1));
+    }
+
+    #[test]
+    fn streamed_rows_do_not_depend_on_field_order() {
+        let data = archive(
+            r#"[{
+                "child_projects":[{"tasks":null,"id":18,"title":"Child","parent_project_id":75}],
+                "tasks":[
+                    {"id":41,"title":"First","bucket_id":9,
+                     "related_tasks":{"parenttask":[{"id":41},{"id":42}]}},
+                    {"id":42,"title":"Second","position":3.5,"bucket_id":8}
+                ],
+                "positions":[{"task_id":41,"position":1.25}],
+                "task_buckets":[{"task_id":42,"bucket_id":9}],
+                "buckets":[{"id":8,"title":"A"},{"id":9,"title":"B"}],
+                "title":"Parent","id":17
+            }]"#,
+            "extra.txt",
+        );
+        let (p, _) = projects(&data).unwrap();
+        assert_eq!(p.len(), 2);
+        assert_eq!(p[1].parent, Some(17));
+        let tasks = &p[0].tasks;
+        assert_eq!((tasks[0].bucket, tasks[0].position), (Some(1), 1.25));
+        assert_eq!((tasks[1].bucket, tasks[1].position), (Some(1), 3.5));
+        assert_eq!(tasks[0].relations.len(), 1);
+        assert_eq!(tasks[0].relations[0].target, (17, 42));
+    }
+
+    #[test]
+    fn streamed_document_must_finish_and_remain_in_budget() {
+        for invalid in [
+            "null",
+            "[] []",
+            "[{}]",
+            r#"[{"id":1,"id":2}]"#,
+            r#"[{"id":1,"tasks":[],"tasks":null}]"#,
+            r#"[{"id":1,"child_projects":[],"child_projects":[]}]"#,
+            r#"[{"id":1,"tasks":{}}]"#,
+            r#"[{"id":1,"child_projects":[{"id":-1}]}]"#,
+            r#"[{"id":1,"tasks":[{"id":2}]},"#,
+        ] {
+            assert!(
+                projects(&archive(invalid, "extra.txt")).is_err(),
+                "{invalid}"
+            );
+        }
+        let data = archive(r#"[{"id":1,"tasks":[{"id":2},{"id":3}]}] "#, "extra.txt");
+        let mut limits = crate::imports::limits::Limits::load().unwrap();
+        limits.items = 2;
+        assert!(matches!(
+            super::projects(&data, limits),
+            Err(Problem::Request(_, 14018, _))
+        ));
+        limits.items = 3;
+        assert_eq!(super::projects(&data, limits).unwrap().0[0].tasks.len(), 2);
+        limits.bytes = data.len() - 1;
+        assert!(matches!(
+            super::projects(&data, limits),
+            Err(Problem::Request(_, 14007, _))
+        ));
     }
 
     #[test]

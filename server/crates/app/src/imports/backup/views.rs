@@ -44,8 +44,62 @@ fn positive_or_zero(v: &Value) -> Result<i64> {
     v.as_i64().filter(|n| *n >= 0).ok_or(INVALID)
 }
 
+// Position and assignment arrays can be much larger than the project
+// metadata. Retain only the fields needed to resolve each local ID. Domain
+// checks apply after the project's tasks and views are known: old archives
+// may still contain rows for deleted tasks.
+#[derive(Default)]
+pub(super) struct Rows {
+    pub positions: Vec<PositionRow>,
+    pub assignments: Vec<AssignmentRow>,
+}
+
+pub(super) struct PositionRow {
+    pub task: Option<i64>,
+    view: Option<i64>,
+    pub position: Option<f64>,
+}
+
+pub(super) struct AssignmentRow {
+    pub task: Option<i64>,
+    view: Option<i64>,
+    pub bucket: Option<i64>,
+    target: Option<i64>,
+    mode: Option<&'static str>,
+}
+
+impl Rows {
+    pub fn position(&mut self, row: &Value) {
+        self.positions.push(PositionRow {
+            task: id(row, "task_id").ok(),
+            view: id(row, "project_view_id").ok(),
+            position: row["position"].as_f64(),
+        });
+    }
+
+    pub fn assignment(&mut self, row: &Value) {
+        self.assignments.push(AssignmentRow {
+            task: id(row, "task_id").ok(),
+            view: id(row, "project_view_id").ok(),
+            bucket: id(row, "bucket_id").ok(),
+            target: positive_or_zero(&row["repeat_return_bucket_id"]).ok(),
+            mode: match row["repeat_return_mode"].as_str().unwrap_or_default() {
+                "" | "default" => Some("default"),
+                "keep" => Some("keep"),
+                "bucket" => Some("bucket"),
+                _ => None,
+            },
+        });
+    }
+}
+
 impl Backup<'_> {
-    pub(super) fn layout(&mut self, project: &Value) -> Result<Option<Layout>> {
+    pub(super) fn layout(
+        &mut self,
+        project: &Value,
+        tasks: &[super::Task],
+        rows: &Rows,
+    ) -> Result<Option<Layout>> {
         let definitions = items(project, "views")?;
         if definitions.is_empty() {
             return Ok(None);
@@ -125,37 +179,31 @@ impl Backup<'_> {
             view.buckets
                 .sort_unstable_by(|a, b| a.position.total_cmp(&b.position).then(a.id.cmp(&b.id)));
         }
-        let tasks = items(project, "tasks")?
-            .iter()
-            .map(|task| id(task, "id"))
-            .collect::<Result<HashSet<_>>>()?;
-        for entry in items(project, "positions")? {
-            let task = id(entry, "task_id")?;
+        let tasks: HashSet<_> = tasks.iter().map(|t| t.id).collect();
+        for entry in &rows.positions {
+            let task = entry.task.ok_or(INVALID)?;
             if !tasks.contains(&task) {
                 continue;
             }
-            let position = entry["position"].as_f64().ok_or(INVALID)?;
-            if views[view_index(entry)?]
-                .positions
-                .insert(task, position)
-                .is_some()
-            {
+            let position = entry.position.ok_or(INVALID)?;
+            let index = *by_view.get(&entry.view.ok_or(INVALID)?).ok_or(INVALID)?;
+            if views[index].positions.insert(task, position).is_some() {
                 return Err(INVALID);
             }
         }
-        for entry in items(project, "task_buckets")? {
-            let task = id(entry, "task_id")?;
+        for entry in &rows.assignments {
+            let task = entry.task.ok_or(INVALID)?;
             if !tasks.contains(&task) {
                 continue;
             }
-            let index = view_index(entry)?;
+            let index = *by_view.get(&entry.view.ok_or(INVALID)?).ok_or(INVALID)?;
             let view = &mut views[index];
-            let bucket = id(entry, "bucket_id")?;
+            let bucket = entry.bucket.ok_or(INVALID)?;
             if owners.get(&bucket) != Some(&index) {
                 return Err(INVALID);
             }
-            let mut target = positive_or_zero(&entry["repeat_return_bucket_id"])?;
-            let mode = match entry["repeat_return_mode"].as_str().unwrap_or_default() {
+            let mut target = entry.target.ok_or(INVALID)?;
+            let mode = match entry.mode.ok_or(INVALID)? {
                 "bucket" if owners.get(&target) == Some(&index) && target != view.spec.done => {
                     "bucket"
                 }
