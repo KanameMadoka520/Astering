@@ -1,4 +1,5 @@
-import { readFile, readdir } from 'node:fs/promises'
+import { readFile, readdir, readlink } from 'node:fs/promises'
+import { countObjects } from './arona-lifecycle-probes.mjs'
 
 function allocationTotals(root, origin) {
 	const totals = new Map()
@@ -12,15 +13,89 @@ function allocationTotals(root, origin) {
 		let source = 'V8 or browser tooling'
 		if (url.startsWith(origin + '/')) {
 			const path = new URL(url).pathname
-			const asset = /^\/assets\/([\w.-]+\.js)$/.exec(path)
-			source = asset?.[1] ?? 'same-origin document'
+			source = /^\/assets\/([\w.-]+\.js)$/.exec(path)?.[1] ?? 'same-origin document'
 		}
 		totals.set(source, (totals.get(source) ?? 0) + node.selfSize)
 	}
 	return Object.fromEntries([...totals].sort((a, b) => b[1] - a[1]))
 }
 
-export async function installCounters(page, browser, context, base, chats, sampleAllocations) {
+const processTypes = new Set(['browser', 'renderer', 'GPU', 'utility', 'network.mojom.NetworkService'])
+
+const descriptorTypes = [
+	['socket:[', 'sockets'],
+	['pipe:[', 'pipes'],
+	['anon_inode:', 'anonymous'],
+	['/memfd:', 'memory'],
+	['/dev/shm/', 'sharedMemory'],
+	['/tmp/', 'temp'],
+]
+
+async function processUsage({ id, type }, detail) {
+	const process = `/proc/${id}`
+	try {
+		const status = await readFile(`${process}/status`, 'utf8')
+		const rssKiB = Number(/^VmRSS:\s+(\d+)/m.exec(status)?.[1] ?? 0)
+		const entries = await readdir(`${process}/fd`)
+		const usage = {
+			type: processTypes.has(type) ? type : 'other',
+			rssKiB,
+			handles: entries.length,
+		}
+		if (detail) {
+			const mappings = await readFile(`${process}/smaps_rollup`, 'utf8')
+			usage.pssKiB = Number(/^Pss:\s+(\d+)/m.exec(mappings)?.[1] ?? 0)
+			usage.fdTypes = { ...Object.fromEntries(descriptorTypes.map(([, kind]) => [kind, 0])), other: 0 }
+			usage.deletedTempMappings = 0
+			for (const fd of entries) {
+				try {
+					const target = await readlink(`${process}/fd/${fd}`)
+					const category = descriptorTypes.find(([prefix]) => target.startsWith(prefix))
+					usage.fdTypes[category?.[1] ?? 'other']++
+					if (category?.[1] === 'temp' && target.endsWith(' (deleted)')) usage.deletedTempMappings++
+				} catch (error) {
+					if (error.code !== 'ENOENT') throw error
+				}
+			}
+		}
+		return usage
+	} catch (error) {
+		if (error.code === 'ENOENT' || error.code === 'ESRCH') return null
+		throw error
+	}
+}
+
+function byProcessType(usage) {
+	const groups = Object.create(null)
+	for (const { type, rssKiB, pssKiB, handles, fdTypes, deletedTempMappings } of usage) {
+		const row = (groups[type] ??= {
+			processes: 0,
+			rssKiB: 0,
+			pssKiB: 0,
+			handles: 0,
+			fdTypes: {},
+			deletedTempMappings: 0,
+		})
+		row.processes++
+		row.rssKiB += rssKiB
+		row.pssKiB += pssKiB
+		row.handles += handles
+		row.deletedTempMappings += deletedTempMappings
+		for (const [kind, count] of Object.entries(fdTypes)) row.fdTypes[kind] = (row.fdTypes[kind] ?? 0) + count
+	}
+	return groups
+}
+
+export async function installCounters(
+	page,
+	browser,
+	context,
+	base,
+	chats,
+	sampleAllocations,
+	inspectObjects,
+	inspectProcesses,
+) {
 	await page.addInitScript(() => {
 		const timeouts = new Set()
 		const intervals = new Set()
@@ -80,6 +155,9 @@ export async function installCounters(page, browser, context, base, chats, sampl
 			openPanels: document.querySelectorAll('.ar-dock:not([hidden])').length,
 			fullPages: document.querySelectorAll('.ar-app.ar-page').length,
 			settingEditors: document.querySelectorAll('dialog[open].ar-ui-dialog').length,
+			history: history.length,
+			resourceTimings: performance.getEntriesByType('resource').length,
+			performanceMeasures: performance.getEntriesByType('measure').length,
 		})
 	})
 	const cdp = await context.newCDPSession(page)
@@ -162,45 +240,48 @@ export async function installCounters(page, browser, context, base, chats, sampl
 		sockets: sockets.size,
 	})
 	async function snapshot(cycle, stage) {
+		const app = await page.evaluate(() => window.lifecycleCounts())
 		await cdp.send('HeapProfiler.collectGarbage')
 		await cdp.send('HeapProfiler.collectGarbage')
-		const [heap, dom, app, targets, processes] = await Promise.all([
+		const [heap, dom, targets, processes] = await Promise.all([
 			cdp.send('Runtime.getHeapUsage'),
 			cdp.send('Memory.getDOMCounters'),
-			page.evaluate(() => window.lifecycleCounts()),
 			browserCDP.send('Target.getTargets'),
 			browserCDP.send('SystemInfo.getProcessInfo'),
 		])
 		const allocationBytes = sampleAllocations
 			? allocationTotals((await cdp.send('HeapProfiler.getSamplingProfile')).profile.head, base)
 			: undefined
-		const usage = await Promise.all(
-			processes.processInfo.map(async ({ id }) => {
-				try {
-					const status = await readFile('/proc/' + id + '/status', 'utf8')
-					const kb = Number(/^VmRSS:\s+(\d+)/m.exec(status)?.[1] ?? 0)
-					const fds = (await readdir('/proc/' + id + '/fd')).length
-					return { kb, fds }
-				} catch (error) {
-					if (error.code === 'ENOENT') return null
-					throw error
-				}
-			}),
-		)
+		const memoryBoundary = stage === 'settled' || stage === 'pressure'
+		const objects = inspectObjects && memoryBoundary ? await countObjects(cdp) : undefined
+		const processDetail = inspectProcesses && memoryBoundary
+		const usage = (
+			await Promise.all(processes.processInfo.map((item) => processUsage(item, processDetail)))
+		).filter(Boolean)
 		return {
 			cycle,
 			stage,
 			heapBytes: heap.usedSize,
+			heapCapacityBytes: heap.totalSize,
+			embedderHeapBytes: heap.embedderHeapUsedSize,
+			backingStorageBytes: heap.backingStorageSize,
 			allocationBytes,
+			objects,
 			cdp: dom,
 			app,
 			network: { active: active(), total: { ...totals } },
 			pages: context.pages().length,
 			workers: targets.targetInfos.filter(({ type }) => type.endsWith('worker')).length,
-			processes: usage.filter(Boolean).length,
-			rssKiB: usage.reduce((sum, item) => sum + (item?.kb ?? 0), 0),
-			handles: usage.reduce((sum, item) => sum + (item?.fds ?? 0), 0),
+			processes: usage.length,
+			rssKiB: usage.reduce((sum, item) => sum + item.rssKiB, 0),
+			handles: usage.reduce((sum, item) => sum + item.handles, 0),
+			processGroups: processDetail ? byProcessType(usage) : undefined,
 		}
 	}
-	return { active, totals, snapshot }
+	return {
+		active,
+		totals,
+		snapshot,
+		pressure: () => cdp.send('Memory.simulatePressureNotification', { level: 'critical' }),
+	}
 }

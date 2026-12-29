@@ -42,6 +42,54 @@
 
 记录在 `/opt/astering/worklogs/a3`。`arona-lifecycle-261-final-{1440,390}.{log,exit}` 对应两组百轮，目录各有 `metrics.json`。基线焦点复现记录为 `arona-lifecycle-261-smoke2-{1440,390}.log` 与 `arona-lifecycle-261-smoke3-{1440,390}.log`，修复后两组短测为 `arona-lifecycle-261-smoke4-{1440,390}.{log,exit}`。百轮网页快照的构建和整站 Svelte 类型检查见 `arona-lifecycle261-final-{bundle,type}.{log,exit}`，类型检查零错误、零警告。暂存和共享焦点的更新快照在两个尺寸完成短测，见 `arona-lifecycle-261-dialog2-{1440,390}.{log,exit}` 与 `arona-lifecycle261-dialog2-{bundle,type}.{log,exit}`。
 
+## 同一网页快照的 360 轮续测
+
+固定 `arona-lifecycle261-final-web` 和 Rust `gate261`，桌面同一标签完成三段各 120 轮。预热和每段末尾使用同一个已登录角色、同一段没有模型回复的聊天、同一个最小化后的起始页，静置 32 秒后各回收两次。期间 18 次真实 Rust SSE 均逐条核对只启动一条，其中 9 条在设置里完成，9 条在换号时中断。全程只加载一个主文档。
+
+| 静置后指标 | 预热完成 | 120 轮 | 240 轮 | 360 轮 |
+| --- | ---: | ---: | ---: | ---: |
+| V8 已使用堆（MiB） | 8.28 | 11.96 | 12.82 | 13.61 |
+| Embedder 堆（MiB） | 3.78 | 4.35 | 4.64 | 5.23 |
+| V8 backing storage（MiB） | 1.09 | 1.09 | 1.09 | 1.09 |
+| CDP 文档 / DOM 节点 / JS 监听器 | 3 / 4587 / 146 | 4 / 4230 / 136 | 4 / 4230 / 136 | 4 / 4230 / 136 |
+| 页面历史条数 / Resource Timing 条数 | 4 / 92 | 4 / 250 | 4 / 250 | 4 / 250 |
+| Chromium RSS 求和（MiB） | 430.5 | 526.0 | 620.5 | 647.7 |
+| Chromium 文件描述符 | 156 | 164 | 179 | 176 |
+
+三个测量分段的 V8 存活堆各增 3.68、0.86 和 0.79 MiB。后两段继续增长，DOM、监听器、连接和计时器均没有随轮数增加。Resource Timing 在第 40 轮达到当前浏览器的 250 条记录上限。采样中无同源地址的分配在 240 和 360 轮均约 3.53 MiB，入口脚本同期由 3.10 增到 3.25 MiB。RSS 续增，无法从脚本分配位置确定承担这些字节的对象或原生缓存。
+
+360 轮的退出码为 0，原始标量见 `/opt/astering/worklogs/a3/arona-lifecycle-261-memory360/metrics.json`，相邻的 `.log` 和 `.exit` 中有合成模型回执和进程退出状态。网页清单 SHA256 为 `80b77ea42a85b78bdefc8a797d7f60bc4e59c524c58f5ddf160030fd30920bbf`。
+
+## 浏览器网络与进程内存对照
+
+同一网页快照另跑三段各 40 轮。`--isolated --processes` 将浏览器放在独立 Linux 网络命名空间，唯一跨出该命名空间的流量由实验回环代理交给同一个 Rust 服务。浏览器保留 Chromium HTTP 缓存，仍使用真实页面请求、SSE 和 WebSocket。此轮关闭了 Playwright 请求拦截和 V8 分配采样。进程探针输出按进程类型汇总的 PSS 和句柄种类。PSS 按使用者分摊共享页，文件描述符只分类和计数，证据里没有路径、进程号或请求正文。
+
+| 静置后指标 | 预热完成 | 40 轮 | 80 轮 | 120 轮 |
+| --- | ---: | ---: | ---: | ---: |
+| V8 已使用堆（MiB） | 8.24 | 10.90 | 11.63 | 12.15 |
+| Chromium RSS 求和（MiB） | 429.0 | 453.9 | 476.5 | 495.2 |
+| 渲染器 PSS（MiB） | 147.0 | 172.3 | 194.2 | 212.7 |
+| 其他 Chromium 进程 PSS 求和（MiB） | 101.3 | 100.5 | 100.7 | 100.7 |
+| 渲染器文件描述符 / 其中已删除的临时文件 | 43 / 6 | 46 / 9 | 48 / 11 | 50 / 13 |
+| 渲染器套接字描述符 | 11 | 11 | 11 | 11 |
+
+增长在关闭请求拦截和分配采样后仍可复现，渲染器增加了 65.7 MiB PSS，其他浏览器进程基本持平。增长的渲染器句柄全部指向 Chromium 已删除的临时文件。进程仍可通过描述符使用这些文件，句柄数本身不能确定内容或持有原因。应用连接始终是一个 WebSocket 和零个 SSE，三个后续静置点均有 136 个 JS 监听器。六次真实回合中三个在后台完成，三个在换号时中断。该对照退出码为 0，见 `/opt/astering/worklogs/a3/arona-lifecycle-261-memory-isolated120/metrics.json` 及相邻的 `.log` 和 `.exit`。
+
+第三组用 `--objects --processes --pressure` 在同样的三段结束时计数。探针在浏览器内校验两份固定生成脚本的 SHA256，再暴露 `Session`、`QueryClient` 和 `Composition` 三个原型供 CDP 计数。同一探针也统计浏览器的请求、响应、流读取器、控制器、广播通道和 WebSocket。每次读到数字就释放 CDP 对象组，输出不含实例字段、历史、正文或堆快照。正常静置采样全部完成后，才单独向 Chromium 发送一次内存压力通知，隔 32 秒额外取样。
+
+| 指标 | 预热完成 | 40 轮静置 | 80 轮静置 | 120 轮静置 | 120 轮后施压 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 已使用堆（MiB） | 8.26 | 10.66 | 11.25 | 11.23 | 10.79 |
+| `Session` / 其中已注销的实例 | 1 / 0 | 1 / 0 | 1 / 0 | 1 / 0 | 1 / 0 |
+| `QueryClient` / 查询条目 | 1 / 15 | 1 / 15 | 1 / 15 | 1 / 15 | 1 / 15 |
+| `Composition` | 2 | 1 | 1 | 1 | 1 |
+| 渲染器 PSS（MiB） | 107.7 | 172.1 | 204.9 | 198.1 | 148.8 |
+| 渲染器文件描述符 / 其中已删除的临时文件 | 42 / 5 | 46 / 9 | 50 / 13 | 54 / 17 | 39 / 2 |
+
+各采样点始终只有两个 `BroadcastChannel`、一个 `WebSocket` 和八个 `AbortController`，没有存活的 `Request`、`Response`、`ReadableStream` 或流读取器。施压后渲染器 RSS 由 276.2 降至 194.8 MiB，PSS 少了 49.3 MiB，释放了 15 个临时文件描述符。前后均只有一个应用 WebSocket、零个 SSE，界面和会话对象计数一致。第三组退出码为 0，见 `/opt/astering/worklogs/a3/arona-lifecycle-261-memory-objects120b/metrics.json` 及相邻的 `.log` 和 `.exit`。
+
+这条用户链路已验证旧登录实例、查询客户端和流没有随换号累积，并确认相当一部分渲染器原生内存在 Chromium 收到内存压力后可回收。360 轮的后两段仍各有不足 1 MiB 的 V8 存活堆增量，剩余字节的具体归属尚未确定。此次改动限于测量和复跑脚本及记录。
+
 ## 复跑
 
 ```bash
@@ -51,10 +99,14 @@ export L=/opt/astering/worklogs/a3
 export ASTERING_LAB_DIR="$L" ASTERING_TEST_PROFILE=gate261
 source "$L/pw-env"
 tag="arona-lifecycle-recheck-1440"
-flock "$L/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu \
+available_kib=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
+test "$available_kib" -ge 6291456 || exit 75
+flock "$L/lifecycle.lock" nice -n15 tools/rewrite/lab run python3 -Bu \
     tools/rewrite/arona_lifecycle.py "$L/arona-lifecycle261-final-web" "$tag" --width 1440 \
     >"$L/$tag.log" 2>&1
 printf '%s\n' "$?" >"$L/$tag.exit"
 ```
 
-可将名称和宽度对应改为 390。调试步骤使用 `--cycles 2`，只执行两种回合分支，并不构成百轮证据。用 `arona-lifecycle261-dialog2-web` 并加 `--sharing-focus` 可复跑共享与暂存草稿分支，该选项只给当前临时库的操作员开放隔离模型的共享入口。每次复跑需要不同证据目录。浏览器指标写入证据目录的 `metrics.json`。此组不替代 24 小时混合负载、3D/GPU、实体设备及其他引擎验证。
+可将名称和宽度对应改为 390。调试步骤使用 `--cycles 2`，只执行两种回合分支。用 `arona-lifecycle261-dialog2-web` 并加 `--sharing-focus` 可复跑共享与暂存草稿分支，该选项只给当前临时库的操作员开放隔离模型的共享入口。
+
+360 轮采样加 `--cycles 360 --allocations`，隔离网络对照加 `--cycles 120 --isolated --processes`，对象和压力对照加 `--cycles 120 --objects --processes --pressure`。每次复跑需要不同证据目录，目录下的 `metrics.json` 记录浏览器标量。本次覆盖 Chromium 上的阿罗娜路由、浮窗、模型设置和账号切换。24 小时混合负载、3D/GPU、实体设备和其他引擎使用独立验收。

@@ -4,13 +4,17 @@ import { join } from 'node:path'
 import { expect as baseExpect } from '@playwright/test'
 import { base, browser, chats, english, evidence, login, sameOrigin, users } from './arona-flow-lab.mjs'
 import { installCounters } from './arona-lifecycle-metrics.mjs'
+import { exposePrototypes } from './arona-lifecycle-probes.mjs'
 
 const expect = baseExpect.configure({ timeout: 10_000 })
 const width = Number(process.env.ARONA_LIFECYCLE_WIDTH)
 const cycles = Number(process.env.ARONA_LIFECYCLE_CYCLES)
 const checkSettings = process.env.ARONA_LIFECYCLE_SHARING_FOCUS === '1'
-assert.ok([390, 1440].includes(width) && [2, 100].includes(cycles))
-const period = cycles === 100 ? 20 : 1
+const inspectObjects = process.env.ARONA_LIFECYCLE_OBJECTS === '1'
+const isolated = process.env.ARONA_LIFECYCLE_ISOLATED === '1'
+assert.ok([390, 1440].includes(width) && [2, 100, 120, 360].includes(cycles))
+const period = cycles === 2 ? 1 : 20
+const interval = cycles === 360 || cycles === 120 ? cycles / 3 : 0
 const mode = process.env.ARONA_LIFECYCLE_MODE
 assert.ok(mode?.endsWith('/peer/mode'))
 const context = await browser.newContext({
@@ -50,7 +54,14 @@ page.setDefaultTimeout(10_000)
 page.on('pageerror', (error) => {
 	if (!errors.includes(error.name)) errors.push(error.name)
 })
-await sameOrigin(context, errors)
+if (isolated) {
+	// The runner's private network has only one loopback origin. Leave the HTTP cache enabled.
+	page.on('request', (request) => {
+		const url = new URL(request.url())
+		if (url.origin !== base && !['data:', 'blob:'].includes(url.protocol)) errors.push('external request')
+	})
+} else await sameOrigin(context, errors)
+if (inspectObjects) await exposePrototypes(page, base)
 for (const user of users) await english(page, user.uid)
 const metrics = await installCounters(
 	page,
@@ -59,6 +70,8 @@ const metrics = await installCounters(
 	base,
 	chats,
 	process.env.ARONA_LIFECYCLE_ALLOCATIONS === '1',
+	inspectObjects,
+	process.env.ARONA_LIFECYCLE_PROCESSES === '1',
 )
 const measureStart = performance.now()
 let phase = 'initial setup'
@@ -209,7 +222,7 @@ async function stable(checkpoint, stage) {
 	await expect.poll(() => metrics.active().opening).toBe(0)
 	await expect(panel).toBeHidden()
 	await expect(full).toHaveCount(0)
-	await page.waitForTimeout(stage === 'settled' ? 32_000 : 1000)
+	await page.waitForTimeout(stage === 'checkpoint' ? 1000 : 32_000)
 	const record = await metrics.snapshot(checkpoint, stage)
 	samples.push(record)
 	assert.equal(record.pages, 1)
@@ -245,7 +258,7 @@ try {
 	await page.goto(base + '/login', { waitUntil: 'domcontentloaded' })
 	await signIn(0)
 	const documentStart = await page.evaluate(() => performance.timeOrigin)
-	const warmups = cycles === 100 ? 5 : 1
+	const warmups = cycles === 2 ? 1 : 5
 	let owner = 0
 	for (index = -warmups + 1; index <= cycles; index++) {
 		const startedAt = performance.now()
@@ -331,9 +344,22 @@ try {
 			}
 		}
 		if (index === 0 || checkpoint) await stable(index, 'checkpoint')
+		if (interval && index % interval === 0 && index >= 0) {
+			phase = 'wait across the same route-cache interval at each memory boundary'
+			assert.equal(owner, 0)
+			// Use the chat without model turns so the visible history is the same at every boundary.
+			await pick(accounts[owner].records[1])
+			await minimize()
+			await stable(index, 'settled')
+		}
 	}
 	phase = 'wait for route cache retention to expire'
 	if (cycles === 100) await stable(cycles, 'settled')
+	if (process.env.ARONA_LIFECYCLE_PRESSURE === '1') {
+		phase = 'measure again after explicit browser memory pressure'
+		await metrics.pressure()
+		await stable(cycles, 'pressure')
+	}
 	assert.deepEqual(errors, [])
 	assert.equal(metrics.totals.documents, 1)
 	assert.equal(metrics.totals.streamResponses, cycles / period)
