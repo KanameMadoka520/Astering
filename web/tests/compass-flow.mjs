@@ -12,6 +12,7 @@ import {
 	writerTouch,
 } from './compass-flow-legacy-cases.mjs'
 import { writerScope } from './compass-flow-writer-scope.mjs'
+import { writerFocus, writerReceipt } from './compass-flow-writer-receipt.mjs'
 import { editTags } from './compass-flow-tags.mjs'
 import { readerDeleteRace, readerLinks } from './compass-flow-reader-links.mjs'
 import { coreChain, visualRoot } from './compass-flow-root-specs.mjs'
@@ -21,6 +22,7 @@ import { historyPages } from './compass-flow-history-pages.mjs'
 import { libraryRestore } from './compass-flow-library-restore.mjs'
 import { libraryPaths, privateArchive } from './compass-flow-library-paths.mjs'
 import { markdownJourney } from './compass-flow-exports.mjs'
+import { exportAccess } from './compass-flow-export-access.mjs'
 import {
 	draftJourney,
 	identityJourney,
@@ -1130,6 +1132,7 @@ try {
 		'writer-limits': writerLimits,
 		'space-switch': switchSpaces,
 		'markdown-export': (person) => markdownJourney(person, journey),
+		'export-access': (person) => exportAccess(person, journey),
 		'team-settings': (person) => teamSettingsJourney(person, journey),
 		media,
 		permissions,
@@ -1139,6 +1142,8 @@ try {
 		'library-navigation': (person) => libraryNavigation(person, journey),
 		'writer-touch': (person) => writerTouch(person, journey),
 		'writer-scope': (person) => writerScope(person, journey),
+		'writer-receipt': (person) => writerReceipt(person, journey),
+		'writer-focus': (person) => writerFocus(person, journey),
 		'writer-tags': (person) => editTags(person, journey),
 		'reader-links': (person) => readerLinks(person, journey),
 		'reader-delete-race': (person) => readerDeleteRace(person, journey),

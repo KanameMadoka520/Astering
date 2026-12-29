@@ -6,7 +6,7 @@
 	import { compassExportBaseName, compassEntryToMarkdown, compassSpaceToMarkdown } from './exportMarkdown'
 	import { buildCompassBundle, compassBodiesImageIds } from './exportBundle'
 	import { ZipTooLargeError } from './zipStore'
-	import { empty, kindName, type Space, type Entry, type Context } from './model'
+	import { denied, empty, kindName, type Space, type Entry, type Context } from './model'
 	import type { MarkdownImageOptions } from './htmlToMarkdown'
 	import { entries, entryQuery, spaceQuery } from './api'
 	let {
@@ -98,9 +98,10 @@
 							images,
 						)
 			}
+			let download: { blob: Blob; filename: string; missing: number }
 			if (files) {
 				phase = zh ? '打包图片' : 'Packing images'
-				const bundle = await buildCompassBundle({
+				download = await buildCompassBundle({
 					session,
 					spaceId: sid,
 					baseName,
@@ -114,20 +115,33 @@
 						total = n
 					},
 				})
-				guard(session, signal)
-				downloadBlob(session, bundle.blob, bundle.filename)
-				missing = bundle.missing
-				if (!missing) close()
 			} else {
-				const body = markdown()
-				guard(session, signal)
-				downloadBlob(session, new Blob([body], { type: 'text/markdown;charset=utf-8' }), baseName + '.md')
-				close()
+				download = {
+					blob: new Blob([markdown()], { type: 'text/markdown;charset=utf-8' }),
+					filename: baseName + '.md',
+					missing: 0,
+				}
 			}
+			phase = zh ? '确认访问权限' : 'Checking access'
+			const scope = spaceQuery(session, sid)
+			try {
+				await scope.queryFn({ signal })
+			} catch (reason) {
+				if (denied(reason) && !signal.aborted)
+					void session.cache.invalidateQueries({ queryKey: scope.queryKey, exact: true })
+				throw reason
+			}
+			guard(session, signal)
+			downloadBlob(session, download.blob, download.filename)
+			missing = download.missing
+			if (!missing) close()
 		} catch (e) {
 			if (!signal.aborted)
-				error =
-					e instanceof ZipTooLargeError
+				error = denied(e)
+					? zh
+						? '无法访问此条目或空间。'
+						: 'You no longer have access to this item or space.'
+					: e instanceof ZipTooLargeError
 						? zh
 							? '图片总大小超过 512 MiB，请改用纯 Markdown。'
 							: 'Image archive exceeds 512 MiB. Export Markdown only.'
@@ -169,7 +183,7 @@
 	{#if busy}<p role="status">{phase} · {done} / {total}</p>{:else if cancelled}<p role="status">
 			{zh ? '已取消导出，未保存任何文件。' : 'Export cancelled. Nothing was saved.'}
 		</p>{/if}
-	{#if error}<p class="issue">{error}</p>{/if}
+	{#if error}<p class="issue" role="alert">{error}</p>{/if}
 	{#if missing}<p>
 			{zh ? '导出中缺失的图片已在原位置标明，数量' : 'Missing images marked in place'} · {missing}
 		</p>{/if}

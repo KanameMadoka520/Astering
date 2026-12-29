@@ -1,3 +1,13 @@
+<script module lang="ts">
+	import type { Session } from '../core/session'
+
+	type TitleSelection = { start: number; end: number; direction: 'forward' | 'backward' | 'none' }
+	const createdEntry = new WeakMap<
+		Session,
+		{ id: number; revision: number; expires: number; selection?: TitleSelection }
+	>()
+</script>
+
 <script lang="ts">
 	import { onMount, onDestroy, tick, untrack } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
@@ -37,7 +47,7 @@
 	import { draftLease, identity, localCompassKey, readCompassStorage } from './storage'
 	import { compassImageIds } from './images'
 	import { size } from '../drive/model'
-	import { entryQuery, saveEntry, teamAuthor } from './api'
+	import { entryQuery, publishEntry, saveEntry, teamAuthor } from './api'
 	import { prepareCompassHtml } from './readerHtml'
 	import { sanitizeCompass } from './sanitizeCompass'
 	import Writing from './Writing.svelte'
@@ -88,6 +98,8 @@
 	let savedRevision = $state(0)
 	let accessUnverified = $state(false)
 	let checkingAccess = $state(false)
+	let checkingSave = $state(false)
+	let uncertain: { revision: number; fields: CompassDraftFields; state: Entry['state'] } | undefined
 	let bypass = false
 	let composingTag = false
 	const tagSeparator = /[,，、]/
@@ -282,6 +294,7 @@
 	async function reset() {
 		if (!remote && !confirming) return
 		dispose()
+		uncertain = undefined
 		base = remote
 		version = remote?.revision ?? 0
 		form = remote ? writing(remote) : emptyCompassDraftFields(isCompassKind(kind) ? kind : 'note')
@@ -298,6 +311,7 @@
 	}
 	async function keep() {
 		if (!remote) return
+		uncertain = undefined
 		base = remote
 		version = remote.revision
 		form.pinned = remote.pinned
@@ -367,7 +381,53 @@
 		nav.go(target)
 		bypass = false
 	}
-	async function write(copy = false) {
+	async function verifySave(target: number) {
+		const attempt = uncertain
+		if (!attempt) return true
+		checkingSave = true
+		try {
+			const fresh = await entryQuery(session, target).queryFn({ signal: life.signal })
+			if (life.signal.aborted || session.signal.aborted) return false
+			if (!can(fresh.max_permission).write) {
+				await verifyAccess(sid, target)
+				return false
+			}
+			uncertain = undefined
+			if (fresh.revision === attempt.revision) return true
+			base = fresh
+			if (
+				fresh.revision === attempt.revision + 1 &&
+				fresh.state === attempt.state &&
+				fresh.updated_by_id === session.user.id &&
+				!changedCompassDraftFields(attempt.fields, writing(fresh)).length
+			) {
+				await publishEntry(session, fresh, life.signal, true)
+				version = fresh.revision
+				savedRevision = fresh.revision
+				error = ''
+				if (changedCompassDraftFields(form, attempt.fields).some((field) => field !== 'pinned')) {
+					form.pinned = fresh.pinned
+				} else {
+					dispose()
+					form = writing(fresh)
+					stored = 'clean'
+				}
+			}
+		} catch (reason) {
+			if (life.signal.aborted || session.signal.aborted) return false
+			if (denied(reason)) {
+				await checkWritingAccess()
+				if ((reason as { status?: number }).status === 404 && !accessUnverified) orphan = true
+			}
+			error = zh
+				? '未能核对已保存的修订。草稿仍在本机，请重试核对。'
+				: 'Could not check the saved revision. Your draft is still here. Try again.'
+		} finally {
+			checkingSave = false
+		}
+		return false
+	}
+	async function write(copy = false, selection?: TitleSelection) {
 		if (!ready) return
 		checkedTitle = true
 		if (titleIssue || subtitleIssue) {
@@ -394,6 +454,7 @@
 		const target = existing?.id
 		const sent = {
 			...form,
+			tags: [...form.tags],
 			content: sanitizeCompass(form.content),
 			pinned: existing?.pinned ?? form.pinned,
 			state: existing?.state ?? ('active' as const),
@@ -403,10 +464,17 @@
 		error = ''
 		notice = ''
 		try {
+			if (target && uncertain && !(await verifySave(target))) return
 			const next = await saveEntry(session, sid, sent, life.signal, target)
 			if (life.signal.aborted) return
 			dispose()
 			if (!target) {
+				createdEntry.set(session, {
+					id: next.id,
+					revision: next.revision,
+					expires: performance.now() + 15_000,
+					selection,
+				})
 				bypass = true
 				nav.go(entryURL(next.id) + '/edit', true)
 				return
@@ -417,10 +485,14 @@
 			form = writing(next)
 		} catch (e) {
 			if (life.signal.aborted) return
-			const response = e as { status: number; code: number }
+			const response = e as { status?: number; code?: number } | undefined
 			error = problem(e, zh)
 			store()
-			if (existing && response.status === 409 && response.code !== 20104) {
+			if (existing && (!response?.status || response.status === 408 || response.status >= 500)) {
+				uncertain = { revision: existing.revision, fields: sent, state: sent.state }
+				if (navigator.onLine) await verifySave(existing.id)
+			}
+			if (existing && response?.status === 409 && response.code !== 20104) {
 				try {
 					const fresh = await session.cache.fetchQuery({ ...entryQuery(session, id), staleTime: 0 })
 					if (!life.signal.aborted) base = fresh
@@ -430,7 +502,7 @@
 						: 'Could not load the current revision. Draft retained.'
 				}
 			}
-			if (existing && response.status === 404) {
+			if (existing && response?.status === 404) {
 				orphan = true
 				error = zh
 					? '原条目已不可用。草稿仍在此处，可以另存为新条目。'
@@ -452,7 +524,15 @@
 			field instanceof HTMLElement && field.isContentEditable && selection?.rangeCount
 				? selection.getRangeAt(0).cloneRange()
 				: undefined
-		await write()
+		const titleSelection =
+			field instanceof HTMLInputElement && field === titleInput
+				? {
+						start: field.selectionStart ?? 0,
+						end: field.selectionEnd ?? 0,
+						direction: field.selectionDirection ?? ('none' as const),
+					}
+				: undefined
+		await write(false, titleSelection)
 		await tick()
 		if (!(field instanceof HTMLElement) || !field.isConnected || document.activeElement !== document.body)
 			return
@@ -462,8 +542,37 @@
 			selection?.addRange(range)
 		}
 	}
-	onMount(() =>
-		nav.guard((leaving) => {
+	async function nextField(event: KeyboardEvent, field: 'subtitle' | 'quote') {
+		if (
+			event.key !== 'Enter' ||
+			event.isComposing ||
+			event.shiftKey ||
+			event.altKey ||
+			event.ctrlKey ||
+			event.metaKey
+		)
+			return
+		event.preventDefault()
+		if (field === 'subtitle') return subtitleInput?.focus()
+		showMeta = true
+		await tick()
+		quoteInput?.focus({ preventScroll: true })
+		quoteInput?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+	}
+	onMount(() => {
+		const receipt = createdEntry.get(session)
+		createdEntry.delete(session)
+		if (receipt?.id === id && receipt.revision === version && receipt.expires >= performance.now()) {
+			savedRevision = receipt.revision
+			if (receipt.selection) {
+				const { start, end, direction } = receipt.selection
+				titleInput?.focus({ preventScroll: true })
+				titleInput?.setSelectionRange(start, end, direction)
+			}
+		} else if (!id && !recovered && matchMedia('(pointer: fine)').matches) {
+			titleInput?.focus({ preventScroll: true })
+		}
+		return nav.guard((leaving) => {
 			if (bypass || life.signal.aborted || session.signal.aborted || (!dirty && !working && !busy))
 				return true
 			if (working || busy) return false
@@ -478,8 +587,8 @@
 						? '本机不能保存草稿，离开将丢失所写文字。仍要离开吗？'
 						: 'Storage unavailable. Leave and lose this draft?',
 			)
-		}),
-	)
+		})
+	})
 	onDestroy(() => life.abort())
 </script>
 
@@ -568,15 +677,19 @@
 		{:else}
 			<div class="line controls">
 				<small role="status">
-					{busy
+					{checkingSave
 						? zh
-							? '保存中…'
-							: 'Saving…'
-						: working
+							? '正在核对已保存的修订…'
+							: 'Checking the saved revision…'
+						: busy
 							? zh
-								? '正在处理图片…'
-								: 'Processing images…'
-							: labels[stored]}
+								? '保存中…'
+								: 'Saving…'
+							: working
+								? zh
+									? '正在处理图片…'
+									: 'Processing images…'
+								: labels[stored]}
 				</small>
 				<div class="grow"></div>
 				<button
@@ -647,6 +760,8 @@
 								: undefined}
 							placeholder={zh ? '写下标题' : 'Title'}
 							disabled={busy}
+							enterkeyhint="next"
+							onkeydown={(event) => nextField(event, 'subtitle')}
 							bind:value={form.title}
 							bind:this={titleInput}
 						/>
@@ -661,6 +776,8 @@
 								: undefined}
 							placeholder={zh ? '副标题（可选）' : 'Subtitle (optional)'}
 							disabled={busy}
+							enterkeyhint="next"
+							onkeydown={(event) => nextField(event, 'quote')}
 							bind:value={form.subtitle}
 							bind:this={subtitleInput}
 						/>

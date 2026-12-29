@@ -69,6 +69,8 @@ E018 / E022 的 `compass-flow-orphan-before-a` 记录候选普通 Ctrl+S 在服�
 
 [逐项表](COMPASS-LEGACY-CASES.md)按 E018、E021–025 的旧测试顺序列出已有实证、剩余操作、日志和画面。表内展开了 E023 的 18 组书库用例和 E024 的 22 组阅读与历史用例。
 
+E022.14 和 W045 的 `compass-flow-writer-receipt-c` 区分真实离线和提交后回执丢失。双版离线保留既有条目草稿并在重连后保存一次。候选对已提交但未收到回执的修订执行只读核对，可以接着编辑，上一次已确认的修订与较新的本机文字分别保留。E023.15 与 W043 的 `compass-flow-export-access-c` 用两个会话读回跨页的 53 条团队文档、归档及回收边界。被撤回访问后，候选在写出文件前再次核对真实访问。两组均为 Chromium、gate224、各版独立数据库，退出 0。
+
 ## 复跑
 
 在已准备好的隔离实验室执行，构建名和取证目录使用新名字。复跑脚本为[隔离启动器](../../tools/rewrite/compass_flow.py)和[Playwright 流程](../../web/tests/compass-flow.mjs)。候选旧版的专项脚本仍可复验图册和星图仪。

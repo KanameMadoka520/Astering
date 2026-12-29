@@ -230,7 +230,7 @@ export async function saveEntry(
 		? await sdk.compassEntriesUpdate({ ...request, path: { entry } })
 		: await sdk.compassEntriesCreate({ ...request, path: { space } })
 	guard(session, signal)
-	return publish(session, normalizeEntry(data, entry, space))
+	return publishEntry(session, normalizeEntry(data, entry, space), signal)
 }
 export async function restore(session: Session, item: Entry, revision: number, signal: AbortSignal) {
 	guard(session, signal)
@@ -241,7 +241,7 @@ export async function restore(session: Session, item: Entry, revision: number, s
 		signal,
 	})
 	guard(session, signal)
-	return publish(session, normalizeEntry(data, item.id, item.space_id))
+	return publishEntry(session, normalizeEntry(data, item.id, item.space_id), signal)
 }
 export async function restoreToLibrary(session: Session, item: Entry, signal: AbortSignal) {
 	guard(session, signal)
@@ -255,16 +255,16 @@ export async function restoreToLibrary(session: Session, item: Entry, signal: Ab
 		signal,
 	})
 	guard(session, signal)
-	return publish(session, normalizeEntry(data, item.id, item.space_id))
+	return publishEntry(session, normalizeEntry(data, item.id, item.space_id), signal)
 }
-async function publish(session: Session, next: Entry) {
+export async function publishEntry(session: Session, next: Entry, signal: AbortSignal, readBack = false) {
 	const queryKey = entryQuery(session, next.id).queryKey
 	await session.cache.cancelQueries({ queryKey })
-	session.check()
+	guard(session, signal)
 	session.cache.setQueryData<Entry>(queryKey, (previous) =>
 		previous && previous.revision > next.revision ? previous : next,
 	)
-	refresh(session, next.space_id, next.id)
+	refresh(session, next.space_id, readBack ? undefined : next.id)
 	return next
 }
 export async function purge(session: Session, item: Entry, signal: AbortSignal) {

@@ -97,10 +97,10 @@ if __name__ == "__main__":
     parser.add_argument("engine", choices=("chromium", "firefox", "webkit"))
     parser.add_argument("suite", choices=("contrast", "editing", "first-draft", "media", "permissions", "library",
                                           "reader", "drafts", "recovery", "settings", "identity", "writer-limits",
-                                          "space-switch", "markdown-export", "team-settings", "version-conflict",
+                                          "space-switch", "markdown-export", "export-access", "team-settings", "version-conflict",
                                           "settings-conflict", "library-recovery", "orphan-draft", "history-revocation",
                                           "reader-continuity", "history-navigation", "library-navigation",
-                                          "team-contribution", "writer-touch", "writer-scope", "settings-guard",
+                                          "team-contribution", "writer-touch", "writer-scope", "writer-focus", "writer-receipt", "settings-guard",
                                           "history-pages", "library-restore", "library-paths", "library-paths-access",
                                           "active-writer-access", "active-reader-access", "locked-space-scope",
                                           "writer-tags", "reader-links", "reader-delete-race",
