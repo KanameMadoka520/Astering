@@ -35,6 +35,8 @@
 - `$L/arona-view290-wkonline1.{log,exit}` 保留完整 WebKit 对照和退出 1。仅对于标记在线的场景模拟系统在线指示，使用实际 WebKit 模块加载器和真实服务验证 HTTP。单次断线、503、拒绝及注销均符合对应断言。真正断开再恢复网络的场景仍报告离线，并同时影响多个依赖。此环境中主动刷新和新标签均可能重遇失败，Chromium 通过的离线恢复未外推为 WebKit 已恢复。
 - `$L/arona-view290-wkconnected2.{log,exit}` 退出 0。WebKit 的脚本断线、脚本 503、样式断线各按 `GET → HEAD → GET` 完成恢复。间接依赖失败保留局部提示。401、403、实际缺失的旧哈希只发原始 GET 和无凭据 HEAD，真实续期 401 直接进入登录页。所有场景都只有一个文档导航，业务写入为零。
 - `$L/arona-view290-wksafe2.{log,exit}` 退出 0。WebKit 的真实 CSP 无脚本 HTTP 请求。另一个私有回环服务只收到原始跨源 GET，未发生后续模块请求。HTML 和私人缓存头两个验证失败也保留局部提示，各只有原 GET 和无凭据 HEAD。
+- `$L/arona-view290-safe5.{log,exit}` 退出 0。Chromium 改由真实 HTTP 中继返回 302 后，本站和另一私有源各只有一次原始 GET。`safe4` 已覆盖浏览器隐去跳转时仅验证本站 HEAD 的情况。
+- `$L/arona-view290-wkdraft2.{log,exit}` 退出 0。在模拟联网指示的 WebKit 中，模型配置入口失败时，键盘触发刷新仍受未发稿保护。新标签经过公开脚本验证后打开配置，且没有 opener 或 Referrer。原标签保留一次文档导航，返回阿罗娜时草稿完全相同，业务写入为零。
 
 ## 复跑
 
