@@ -1,6 +1,7 @@
 """Exercise the built AI entry against a temporary Rust instance and database."""
 
 from hashlib import sha256
+from html.parser import HTMLParser
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,17 @@ from browser_loopback import browser_test
 from entry_contract import call, signup
 from restore import ROOT, candidate_binary, database, verify_lab
 from traffic_http import candidate
+
+
+class ViewRegistry(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.content = []
+
+    def handle_starttag(self, tag, attrs):
+        fields = dict(attrs)
+        if tag == "meta" and fields.get("name") == "astering:views":
+            self.content.append(fields.get("content") or "")
 
 
 def main():
@@ -31,14 +43,27 @@ def main():
                   settings=entries["src/conversations/Settings.svelte"]["file"])
     for path in assets.values():
         assert path.startswith("assets/") and (web / path).is_file()
+    html = (web / "index.html").read_bytes()
+    print("Rust", candidate_binary().parent.name, "web", web.name, sha256(manifest).hexdigest(),
+          "HTML", sha256(html).hexdigest(), flush=True)
+    if os.environ.get("ARONA_VIEW_EXPECT") == "recover":
+        registry = ViewRegistry()
+        registry.feed(html.decode())
+        assert len(registry.content) == 1, "expected one astering:views registry"
+        pairs = registry.content[0].split()
+        for key, path in (("Conversations", assets["entry"]), ("Settings", assets["settings"])):
+            prefix = f"conversations/{key}="
+            assert [pair for pair in pairs if pair.startswith(prefix)] == [
+                prefix + Path(path).name
+            ], f"build registry must map {prefix[:-1]} to its exact manifest file"
     wanted = os.environ.get("ARONA_VIEW_CASE", "all")
     regular = ("reset", "temporary", "css", "dependency", "offline", "forbidden", "unauthorized", "session", "offline-link")
-    groups = {"safety": ("csp", "redirect", "html-probe", "private-probe"),
+    groups = {"safety": ("csp", "redirect", "html-probe", "private-probe", "public-probe"),
+              "manual-safety": ("manual-html-probe", "manual-private-probe"),
               "worker": ("worker-entry", "worker-dependency"),
               "connected": ("reset", "temporary", "css", "dependency", "forbidden", "unauthorized", "session"),
               "manual": ("draft", "offline", "offline-link")}
-    assert wanted in ("all", "missing", "draft", *regular, *groups, *groups["safety"], *groups["worker"])
-    print("Rust", candidate_binary().parent.name, "web", web.name, sha256(manifest).hexdigest(), flush=True)
+    assert wanted in ("all", "missing", "draft", *regular, *groups, *(case for group in groups.values() for case in group))
     settings = dict(SERVICE_ENABLEREGISTRATION="true", MAILER_ENABLED="false", WEBHOOKS_ENABLED="false")
     with TemporaryDirectory(prefix="arona-view-", dir=lab) as temp, database("a") as db:
         work = Path(temp)

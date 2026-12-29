@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { isAbsolute, relative, resolve } from 'node:path'
 import { brotliCompressSync, constants, gzipSync } from 'node:zlib'
 import { transformWithOxc, type Plugin } from 'vite'
 
@@ -32,11 +32,22 @@ const manifest = {
 		['Teams', '/teams'],
 	].map(([name, url]) => ({ name, url })),
 }
+export function viewSourceId(sourceRoot: string, moduleId: string | null) {
+	if (!moduleId || !isAbsolute(moduleId)) return
+	return relative(sourceRoot, moduleId)
+		.replaceAll('\\', '/')
+		.match(/^([\w/-]+)\.svelte$/)?.[1]
+}
+
 export function application(version: string): Plugin {
+	let sourceRoot: string
 	return {
 		name: 'astering-installation',
 		apply: 'build',
 		enforce: 'post',
+		configResolved({ root }) {
+			sourceRoot = resolve(root, 'src')
+		},
 		transformIndexHtml(_, context) {
 			// Whitelist only component entries emitted in this build. This small
 			// registry stays in the document and does not add a network lookup.
@@ -48,7 +59,7 @@ export function application(version: string): Plugin {
 				const name = row.fileName.slice(7)
 				files.push(name)
 				if (row.type !== 'chunk' || !row.isDynamicEntry) continue
-				const id = row.facadeModuleId?.replaceAll('\\', '/').match(/\/src\/([\w/-]+)\.svelte$/)?.[1]
+				const id = viewSourceId(sourceRoot, row.facadeModuleId)
 				if (id && /^[\w-]+-[\w-]{8}\.js$/.test(name)) {
 					entries.push(id + '=' + name)
 					components.add(name)

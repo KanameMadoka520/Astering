@@ -20,6 +20,10 @@ const browser = await { chromium, firefox, webkit }[engine].launch({
 const entry = '/' + assets.entry
 const dependency = '/' + assets.dependency
 const publicAsset = /^\/assets\/[\w.-]+-[\w-]{8}\.(?:js|css)$/
+const probeResponses = {
+	'html-probe': { 'content-type': 'text/html', 'cache-control': 'public, immutable' },
+	'private-probe': { 'content-type': 'application/javascript', 'cache-control': 'private, no-store' },
+}
 
 function safeFailure(value) {
 	return /net::ERR_[A-Z_]+/.exec(value ?? '')?.[0] ?? 'transport failure'
@@ -59,7 +63,13 @@ async function withAssetRelay(target, fault, check) {
 			return
 		}
 		const selected = new URL(path, origin).pathname === target
-		if (selected && (fault.repeat || !results.length)) {
+		if (selected && fault.probe && (method === 'HEAD' || incoming.headers['sec-fetch-dest'] === 'empty')) {
+			outgoing
+				.writeHead(200, fault.probe)
+				.end(method === 'HEAD' ? undefined : 'window.invalidViewBodyRan = true')
+			return
+		}
+		if (selected && fault.status && (fault.repeat || !results.length)) {
 			results.push(fault.status)
 			outgoing.writeHead(fault.status, { 'cache-control': 'no-store', ...fault.headers }).end()
 			return
@@ -101,6 +111,17 @@ async function run(which) {
 		return withAssetRelay(target, { status: 503 }, (origin, replies) =>
 			exercise(which, target, origin, replies),
 		)
+	const response = probeResponses[which.replace(/^manual-/, '')]
+	if (response)
+		return withAssetRelay(target, { probe: response }, (origin) => exercise(which, target, origin))
+	if (which === 'draft') {
+		const fault = { status: 404, repeat: true }
+		return withAssetRelay(target, fault, (origin) =>
+			exercise(which, target, origin, undefined, undefined, () => {
+				fault.status = undefined
+			}),
+		)
+	}
 	if (which === 'redirect') {
 		const methods = []
 		const other = createServer((incoming, outgoing) => {
@@ -125,7 +146,7 @@ async function run(which) {
 	return exercise(which, target, upstream)
 }
 
-async function exercise(which, target, base, workerReplies, otherOrigin) {
+async function exercise(which, target, base, workerReplies, otherOrigin, restoreDraft) {
 	const mobile = which === 'missing' || which === 'session'
 	const context = await browser.newContext({
 		serviceWorkers: workerReplies ? 'allow' : 'block',
@@ -145,9 +166,10 @@ async function exercise(which, target, base, workerReplies, otherOrigin) {
 		failures: [],
 		cdp: [],
 	}
+	const manualProbe = which.startsWith('manual-') && which.endsWith('-probe')
+	const probe = manualProbe || which in probeResponses || which === 'public-probe'
 	const redirect = otherOrigin && `http://127.0.0.1:${otherOrigin.port}/isolated-probe.js`
 	let injected = 0
-	let allowSettings = false
 	let reached, interrupt
 	const firstEntry = new Promise((resolve) => (reached = resolve))
 	const goOffline = new Promise((resolve) => (interrupt = resolve))
@@ -159,6 +181,13 @@ async function exercise(which, target, base, workerReplies, otherOrigin) {
 			(url.pathname === target || /^\/api\/v2\/user(?:\/token\/refresh)?$/.test(url.pathname))
 		)
 			trace.replies.push([url.pathname, res.status()])
+		if (url.origin === base && url.pathname === target) {
+			const req = res.request()
+			const headers = res.headers()
+			const sample = [res.status(), headers['content-type'], headers['cache-control']]
+			if (req.method() === 'HEAD') trace.probeResponse = sample
+			if (req.resourceType() === 'fetch' && req.method() === 'GET') trace.refillResponse = sample
+		}
 	})
 	page.on('request', (req) => {
 		if (req.resourceType() === 'document') trace.documents++
@@ -200,28 +229,19 @@ async function exercise(which, target, base, workerReplies, otherOrigin) {
 			trace.methods.push(req.method())
 			if (req.method() === 'HEAD') {
 				const headers = await req.allHeaders()
-				assert.ok(!headers.cookie && !headers.referer && !headers.authorization)
-				if (which === 'html-probe' || which === 'private-probe') {
-					return route.fulfill({
-						status: 200,
-						contentType: which === 'html-probe' ? 'text/html' : 'application/javascript',
-						headers: { 'cache-control': which === 'html-probe' ? 'public, immutable' : 'private, no-store' },
-					})
-				}
+				trace.probeCredentials = Boolean(headers.cookie || headers.referer || headers.authorization)
+				return route.continue()
 			}
-			if (which === 'draft' && !allowSettings)
-				return route.fulfill({
-					status: 404,
-					contentType: 'text/plain',
-					headers: { 'cache-control': 'no-store' },
-				})
+			if (manualProbe && req.resourceType() === 'fetch') {
+				const headers = await req.allHeaders()
+				trace.refillCredentials = Boolean(headers.cookie || headers.referer || headers.authorization)
+			}
 			if (which === 'offline' && trace.requests === 1) {
 				reached()
 				await goOffline
 				return route.abort('internetdisconnected')
 			}
-			if (['html-probe', 'private-probe'].includes(which) && !injected++)
-				return route.abort('connectionreset')
+			if (probe && !injected++) return route.abort('connectionreset')
 			if (['reset', 'temporary', 'css', 'dependency'].includes(which) && !injected++) {
 				if (which !== 'temporary') return route.abort('connectionreset')
 				return route.fulfill({
@@ -364,10 +384,36 @@ async function exercise(which, target, base, workerReplies, otherOrigin) {
 				if (engine === 'chromium' && which === 'csp')
 					assert.equal(trace.cdp.filter(([, , blocked]) => blocked === 'csp').length, 1)
 			}
-		} else if (['html-probe', 'private-probe'].includes(which)) {
+		} else if (probe) {
 			if (expected === 'recover') {
-				assert.ok(trace.first.issue && !trace.first.chat)
-				assert.deepEqual(trace.methods, ['GET', 'HEAD'])
+				assert.ok(trace.first.online)
+				assert.ok(trace.first.events.some(([type, path]) => type === 'modulepreload' && path === target))
+				assert.equal(trace.probeCredentials, false)
+				if (which === 'public-probe') {
+					assert.deepEqual(trace.methods, ['GET', 'HEAD', 'GET'])
+					assert.equal(trace.probeResponse?.[0], 200)
+					assert.match(trace.probeResponse?.[1] ?? '', /javascript/)
+					assert.match(trace.probeResponse?.[2] ?? '', /\bpublic\b.*\bimmutable\b/)
+					assert.ok(trace.first.chat && !trace.first.issue)
+				} else {
+					const headers = probeResponses[which.replace(/^manual-/, '')]
+					assert.deepEqual(trace.methods, ['GET', 'HEAD'])
+					assert.deepEqual(trace.probeResponse, [200, headers['content-type'], headers['cache-control']])
+					assert.ok(trace.first.issue && !trace.first.chat)
+					if (manualProbe) {
+						const link = page.getByRole('link', { name: 'Open in a new tab', exact: true })
+						assert.equal(await link.getAttribute('rel'), 'noopener noreferrer')
+						await link.click()
+						await page.getByText('Some files are still unavailable.', { exact: false }).waitFor()
+						assert.deepEqual(trace.methods, ['GET', 'HEAD', 'GET'])
+						assert.deepEqual(trace.refillResponse, [200, headers['content-type'], headers['cache-control']])
+						assert.equal(trace.refillCredentials, false)
+						assert.equal(context.pages().length, 1)
+						assert.ok(await page.evaluate(() => !window.invalidViewBodyRan))
+						trace.afterManual = await state()
+						assert.ok(trace.afterManual.issue && !trace.afterManual.chat)
+					}
+				}
 			}
 		} else if (which === 'draft') {
 			assert.ok(trace.first.chat)
@@ -377,15 +423,25 @@ async function exercise(which, target, base, workerReplies, otherOrigin) {
 			await page.getByRole('button', { name: 'Account and display', exact: true }).click()
 			await page.getByRole('button', { name: 'Models & sharing', exact: true }).click()
 			const issue = page.locator('[data-module-issue]')
+			await issue.waitFor()
+			trace.draftBlockedRequests = [...trace.methods]
+			assert.ok(
+				trace.draftBlockedRequests.length && trace.draftBlockedRequests.every((method) => method === 'GET'),
+			)
 			await issue.getByRole('button', { name: 'Reload this page', exact: true }).press('Enter')
 			assert.match(await issue.innerText(), /unsent messages|unfinished work/)
 			assert.equal(trace.documents, 1)
+			assert.deepEqual(trace.methods, trace.draftBlockedRequests)
+			assert.ok(trace.replies.some(([path, status]) => path === target && status === 404))
 			if (expected === 'recover') {
-				allowSettings = true
-				const [tab] = await Promise.all([
-					page.waitForEvent('popup'),
-					issue.getByRole('link', { name: 'Open in a new tab', exact: true }).click(),
-				])
+				restoreDraft()
+				const link = issue.getByRole('link', { name: 'Open in a new tab', exact: true })
+				const popup = page.waitForEvent('popup')
+				const prepared = issue.getByText('Files restored. Open in a new tab to continue.')
+				await link.click()
+				trace.draftNewTabStaged = (await Promise.race([popup, prepared.waitFor().then(() => null)])) === null
+				if (trace.draftNewTabStaged) await link.click()
+				const tab = await popup
 				await tab.locator('[data-connection-add]').waitFor()
 				assert.equal(new URL(tab.url()).pathname, '/user/settings/ai')
 				assert.equal(new URL(page.url()).pathname, '/user/settings/ai')
@@ -433,6 +489,7 @@ async function exercise(which, target, base, workerReplies, otherOrigin) {
 		}
 		if (which !== 'offline' && (trace.first.online || !['reset', 'temporary', 'css'].includes(which)))
 			assert.equal(trace.documents, 1)
+		if (trace.methods.includes('HEAD')) assert.equal(trace.probeCredentials, false)
 		assert.equal(trace.writes, 0)
 	} finally {
 		interrupt()
