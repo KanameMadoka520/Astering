@@ -8,6 +8,7 @@
 		Star,
 		Search,
 		SlidersHorizontal,
+		LayoutList,
 		Trash2,
 		LockKeyhole,
 	} from '@lucide/svelte'
@@ -16,7 +17,9 @@
 	import type { Lang, Project } from '../board/types'
 	import { defaultView } from '../settings/preferred'
 	import { projectURL } from '../core/navigation.svelte'
+	import { openView } from '../core/viewLoader'
 	import Issue from '../shell/Issue.svelte'
+	import ModuleIssue from '../shell/ModuleIssue.svelte'
 	import Editor from './Editor.svelte'
 	import { read } from './api'
 	import { favoriteActions } from './favorites.svelte'
@@ -35,6 +38,7 @@
 	let path = $derived(nav.url.pathname.replace(/\/$/, ''))
 	let edit = $derived(path.endsWith('/edit'))
 	let remove = $derived(path.endsWith('/delete'))
+	let layouts = $derived(path.endsWith('/settings/views'))
 	let create = $derived(path === '/filters/new')
 	let term = $state('')
 	const favorites = untrack(() => favoriteActions(session))
@@ -58,6 +62,8 @@
 			? scopeFor(target.id, session.user.id!, projects, saved.data)
 			: undefined,
 	)
+	// Managing this private filter's views never upgrades access to tasks from its source projects.
+	let layoutProject = $derived(target && scope ? { ...target, max_permission: 2 as const } : undefined)
 	let view = $derived(
 		selected && {
 			...selected,
@@ -71,6 +77,11 @@
 	const index = '/filters'
 	function manage(id: number, action = 'edit') {
 		nav.go('/projects/' + id + '/settings/' + action)
+	}
+	function manageViews() {
+		if (!layoutProject) return
+		const viewId = view?.id
+		nav.go('/projects/' + layoutProject.id + '/settings/views' + (viewId ? '?view=' + viewId : ''))
 	}
 	async function favorite(project: Project, trigger: HTMLButtonElement) {
 		const id = project.id!
@@ -100,6 +111,24 @@
 	{:else}
 		<div class="stage" role="status">{zh ? '正在读取条件…' : 'Opening rule…'}</div>
 	{/if}
+{:else if layouts}
+	{#if saved.isError}
+		<Issue {lang} error={saved.error} retry={() => saved.refetch()} />
+	{:else if saved.isPending}
+		<div class="stage" role="status">{zh ? '正在读取筛选…' : 'Opening filter…'}</div>
+	{:else if layoutProject}
+		{#key layoutProject.id}
+			{#await openView('views/Layouts', () => import('../views/Layouts.svelte'))}
+				<div class="stage" role="status">{zh ? '正在打开视图…' : 'Opening views…'}</div>
+			{:then page}
+				<page.default project={layoutProject} {lang} {session} {nav} bind:masked />
+			{:catch}
+				<ModuleIssue {zh} {nav} />
+			{/await}
+		{/key}
+	{:else}
+		<Issue {lang}>{zh ? '找不到这个筛选。' : 'Filter not found.'}</Issue>
+	{/if}
 {:else if route.project}
 	{#if !masked}
 		<nav class="filter-belt" aria-label={zh ? '筛选管理' : 'Filter actions'}>
@@ -111,6 +140,9 @@
 				<button class="action" onclick={() => manage(project!.id!)}>
 					<SlidersHorizontal size={15} />{zh ? '编辑条件' : 'Edit filter'}
 				</button>
+				{#if layoutProject}<button class="action" onclick={manageViews}>
+						<LayoutList size={15} />{zh ? '管理视图' : 'Manage views'}
+					</button>{/if}
 			{/if}
 		</nav>
 	{/if}

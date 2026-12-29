@@ -84,9 +84,10 @@ export function route(raw: URL) {
 			view: Number(favorites[1]) || null,
 			task: Number(url.searchParams.get('task')) || null,
 		} as const
-	const filter = /^\/projects\/(-(?:[2-9]|[1-9]\d+))(?:\/(?:([1-9]\d*)|settings\/(edit|delete)))?\/?$/.exec(
-		url.pathname,
-	)
+	const filter =
+		/^\/projects\/(-(?:[2-9]|[1-9]\d+))(?:\/(?:([1-9]\d*)|settings\/(edit|delete|views)))?\/?$/.exec(
+			url.pathname,
+		)
 	if (filter && Number.isSafeInteger(Number(filter[1])))
 		return {
 			name: 'filters',

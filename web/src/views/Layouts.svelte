@@ -23,16 +23,32 @@
 	import { initialize, kinds, persist, columns, movedPosition, layoutValues } from './layouts'
 	import { labelFor } from './filters'
 	import Modal from '../drive/Modal.svelte'
-	let { nav, project, lang, session }: { nav: Navigation; project: Project; lang: Lang; session: Session } =
-		$props()
+	let {
+		nav,
+		project,
+		lang,
+		session,
+		masked = $bindable(false),
+	}: { nav: Navigation; project: Project; lang: Lang; session: Session; masked?: boolean } = $props()
 	const icons = { kanban: Kanban, list: ListChecks, table: Table2, gantt: ChartGantt }
 	let zh = $derived(lang === 'zh-CN')
 	let pid = $derived(project.id!)
+	let privateFilter = $derived(pid < -1)
 	let views = $derived(project.views ?? [])
 	let accessUnconfirmed = $state(false)
-	let hasWriteAccess = $derived(project.max_permission === 2 && !project.is_archived)
+	let hasWriteAccess = $derived(
+		project.max_permission === 2 &&
+			!project.is_archived &&
+			(!privateFilter || ownsProjectFilter(session, project)),
+	)
 	let can = $derived(hasWriteAccess && !accessUnconfirmed)
 	let preferred = $derived(Number(nav.url.searchParams.get('view')))
+	let returnView = $derived(privateFilter && views.some((view) => view.id === preferred) ? preferred : null)
+	let back = $derived(
+		returnView
+			? '/projects/' + pid + '/' + returnView
+			: projectURL(project, privateFilter ? session.user.settings : undefined),
+	)
 	let selected = $state.raw<ProjectView>(
 		untrack(() => views.find((v) => v.id === preferred) ?? views[0] ?? {}),
 	)
@@ -50,7 +66,7 @@
 	let stale = $derived(
 		!!selected.id && (selectedIndex < 0 || views[selectedIndex].updated !== selected.updated),
 	)
-	let ready = $derived(can && !saving && !needsReload)
+	let ready = $derived(can && !masked && !saving && !needsReload)
 	let canSave = $derived(
 		ready &&
 			!stale &&
@@ -106,6 +122,9 @@
 	function current(owner: Session, projectId: number) {
 		return owner === session && !owner.signal.aborted && !lifetime.signal.aborted && pid === projectId
 	}
+	function ownsProjectFilter(owner: Session, source: Project) {
+		return !owner.guest && !!owner.user.id && source.owner?.id === owner.user.id
+	}
 	async function readProject(owner: Session, projectId: number) {
 		const key = ['projects']
 		const before = owner.cache.getQueryData<Project[]>(key)
@@ -119,6 +138,7 @@
 			})
 			if (data.id !== projectId || ![0, 1, 2].includes(data.max_permission ?? -1))
 				throw new Error('Invalid project read')
+			if (projectId < -1 && !ownsProjectFilter(owner, data)) throw new Failure(403)
 			fresh = data
 		} catch (error) {
 			if (!(error instanceof Failure) || (error.status !== 403 && error.status !== 404)) throw error
@@ -357,11 +377,18 @@
 	</p>
 {/snippet}
 
+{#snippet editor()}
 <section class="settings">
 	<div class="page">
 		<header>
-			<button class="action" onclick={() => nav.go(projectURL(project))}>
-				<ChevronLeft size={17} />{zh ? '返回项目' : 'Project'}
+			<button class="action" onclick={() => nav.go(back)}>
+				<ChevronLeft size={17} />{privateFilter
+					? zh
+						? '返回筛选'
+						: 'Back to filter'
+					: zh
+						? '返回项目'
+						: 'Project'}
 			</button>
 			{#if !accessUnconfirmed}<span>{project.title}</span>{/if}
 		</header>
@@ -632,7 +659,20 @@
 		</div>
 	</div>
 </section>
-{#if confirm}
+{/snippet}
+{#if masked}
+	<section class="settings">
+		<div class="page">
+			<h1>{zh ? '管理视图' : 'Manage views'}</h1>
+			<button class="action" onclick={() => (masked = false)}>
+				{zh ? '退出脱敏' : 'Exit privacy mode'}
+			</button>
+		</div>
+	</section>
+{:else}
+	{@render editor()}
+{/if}
+{#if confirm && !masked}
 	<Modal
 		{lang}
 		title={zh ? '删除视图' : 'Delete view'}

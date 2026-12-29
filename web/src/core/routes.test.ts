@@ -136,9 +136,26 @@ describe('personal favorites', () => {
 			'/projects/-1/2',
 			'/projects/-1/-4',
 			'/projects/-1/settings/edit',
+			'/projects/-1/settings/views',
 			'/projects/-2/-1',
 		]) {
 			expect(route(url(path)).name).toBe('missing')
 		}
+	})
+})
+
+describe('saved filter view settings', () => {
+	it('routes legacy negative ids through the filter owner flow', () => {
+		for (const path of ['/projects/-2/settings/views', '/lists/-19/settings/views/']) {
+			const id = Number(path.match(/-\d+/)?.[0])
+			expect(route(url(path + '?view=43&task=72'))).toMatchObject({
+				name: 'filters',
+				project: id,
+				view: null,
+				task: null,
+			})
+		}
+		expect(route(url('/projects/19/settings/views')).name).toBe('layouts')
+		expect(route(url('/projects/-9007199254740993/settings/views')).name).toBe('missing')
 	})
 })
