@@ -143,8 +143,15 @@ try {
 	const returnLabel = fixed ? 'Retry same run' : 'Run now'
 	await expect(run).toHaveText(returnLabel)
 	const warning = page.getByText('No confirmation. Check the history before retrying.', { exact: true })
+	const historyShortcut = button(page, 'View run history')
 	if (fixed) await expect(warning).toBeVisible()
 	else await expect(warning).toHaveCount(0)
+	// This comparison also runs against the original frozen frontend.
+	const hasHistoryShortcut = await historyShortcut.isVisible()
+	if (hasHistoryShortcut) {
+		await activate(historyShortcut)
+		await expect(page.getByRole('heading', { name: /^Run history/ })).toBeFocused()
+	}
 	await activate(rows.first())
 	await expect(receipt).toContainText('Choose a model connection available for automations')
 	await restore('02-return-with-first-receipt')
@@ -152,8 +159,12 @@ try {
 
 	if (fixed) {
 		await activate(run)
-		await expect(page.getByText('Run accepted. You can leave this page.', { exact: true })).toBeVisible()
+		const feedback = hasHistoryShortcut
+			? 'Run failed. Check the run details.'
+			: 'Run accepted. You can leave this page.'
+		await expect(page.getByText(feedback, { exact: true })).toBeVisible()
 		await expect(warning).toHaveCount(0)
+		await expect(historyShortcut).toHaveCount(0)
 		await expect(run).toHaveText('Run now')
 		await expect(rows).toHaveCount(1)
 		const [recovered] = await finished(1)

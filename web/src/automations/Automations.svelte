@@ -19,14 +19,14 @@
 		RotateCw,
 		Search,
 	} from '@lucide/svelte'
-	import type { Automation, Project } from '@sdk/types.gen'
+	import type { Automation, AutomationRun, Project } from '@sdk/types.gen'
 	import { Failure, type Session } from '../core/session'
 	import type { Navigation } from '../core/navigation.svelte'
 	import type { Lang } from '../board/types'
 	import Modal from '../drive/Modal.svelte'
 	import Editor from './Editor.svelte'
 	import Scope from './Scope.svelte'
-	import { templates, describe, status, stamp, runFailure, toggleSpec } from './model'
+	import { templates, describe, status, stamp, runFailure, runFeedback, toggleSpec } from './model'
 	import * as api from './api'
 	import { scheduleCreation } from './creation'
 	import { beginRun, manualRuns, settleRun } from './manualRuns'
@@ -50,17 +50,20 @@
 		err = $state(''),
 		message = $state(''),
 		selected = $state('')
+	let confirmedRun = $state.raw<AutomationRun>()
 	const pending = $derived(manualRuns(session))
 	const creation = $derived(scheduleCreation(session))
 	const retry = $derived(pending.get(id))
 	let hidden = $state(false)
 	let dispatch = $state<HTMLElement>()
 	let log = $state<HTMLElement>()
+	let historyTitle = $state<HTMLHeadingElement>()
 	const directory = createQuery(() => api.list(session, page, term))
 	const detail = createQuery(() => api.read(session, id))
 	const history = createQuery(() => api.history(session, id, rpage))
 	const receipt = createQuery(() => api.receipt(session, id, selected))
 	let row = $derived(detail.data)
+	let unconfirmedRun = $derived(retry && !busy && row?.id === id)
 	let isRunning = $derived(
 		row?.last_status === 'running' || history.data?.items?.some((v) => v.status === 'running'),
 	)
@@ -84,12 +87,25 @@
 	})
 	$effect(() => {
 		void id
+		void session
 		if (dispatch) dispatch.scrollTop = 0
 		if (log) log.scrollTop = 0
 		selected = ''
 		rpage = 1
 		editing = removing = undefined
 		err = message = ''
+		confirmedRun = undefined
+	})
+	$effect(() => {
+		const confirmed = confirmedRun
+		if (!confirmed?.id || confirmed.finished) return
+		const runId = confirmed.id
+		// A later read may complete this receipt. Only take results for the same
+		// run, and keep a finished result when its history page is changed.
+		const updated = [receipt.data, ...(history.data?.items ?? [])].find(
+			(item) => item?.id === runId && (item.finished || (!confirmed.status && item.status)),
+		)
+		if (updated) confirmedRun = updated
 	})
 	$effect(() => {
 		if (directory.data && page > 1) page = Math.min(page, directory.data.total_pages || 1)
@@ -133,6 +149,10 @@
 			if (owner === session && !owner.signal.aborted) nav.go('/automations/' + result.id)
 		})
 	}
+	function focusHistory() {
+		historyTitle?.focus({ preventScroll: true })
+		historyTitle?.scrollIntoView({ block: 'start', inline: 'nearest' })
+	}
 	async function act(a: Automation, kind: 'run' | 'toggle' | 'remove') {
 		if (!a.id || busy || a.id !== id || session.signal.aborted) return
 		if (kind === 'run' && isRunning && !retry) return
@@ -141,6 +161,7 @@
 		const retrying = kind === 'run' && manualRuns(owner).has(target)
 		const attempt = kind === 'run' ? beginRun(owner, target, a.revision) : undefined
 		err = message = ''
+		confirmedRun = undefined
 		busy = true
 		loading = kind
 		try {
@@ -167,7 +188,7 @@
 				if (owner !== session || target !== id) return
 				rpage = 1
 				selected = run.id!
-				message = zh ? '已受理，可离开此页。' : 'Run accepted. You can leave this page.'
+				confirmedRun = run
 			}
 		} catch (e) {
 			if (owner !== session || owner.signal.aborted || target !== id) return
@@ -309,14 +330,16 @@
 				</p>{/if}
 		</aside>
 		<section class="log" bind:this={log}>
-			{#if err}<p role="alert" class="notice critical">{err}</p>{:else if retry && !busy && row?.id === id}<p
-					role="status"
-					class="notice"
-				>
-					{api.unconfirmed(zh)}
-				</p>{:else if message}<p role="status" class="notice">
-					{message}
-				</p>{/if}
+			{#if unconfirmedRun}
+				<div class={['notice', 'history-notice', { critical: !!err }]}>
+					<p role={err ? 'alert' : 'status'}>{err || api.unconfirmed(zh)}</p>
+					<button class="action frame" data-show-run-history onclick={focusHistory}>
+						{zh ? '查看执行历史' : 'View run history'}
+					</button>
+				</div>
+			{:else if err}<p role="alert" class="notice critical">{err}</p>
+			{:else if message}<p role="status" class="notice">{message}</p>
+			{:else if confirmedRun}<p role="status" class="notice">{runFeedback(confirmedRun.status, zh)}</p>{/if}
 			{#if !id}
 				<div class="poster">
 					<div>
@@ -488,7 +511,7 @@
 						{/if}
 					</p>
 				</article>
-				<h3>
+				<h3 class="run-history-title" tabindex="-1" bind:this={historyTitle}>
 					<History size={17} />{zh ? '执行历史' : 'Run history'}
 					{#if history.data && !history.isError}
 						<small>{history.data.total ?? 0} / 50</small>

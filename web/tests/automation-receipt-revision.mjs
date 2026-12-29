@@ -41,7 +41,8 @@ const rows = page.locator('[data-history]')
 const receipt = page.locator('[data-receipt]')
 const history = page.getByRole('heading', { name: /^Run history/ })
 const warning = page.getByText('No confirmation. Check the history before retrying.', { exact: true })
-const accepted = page.getByText('Run accepted. You can leave this page.', { exact: true })
+const failed = page.getByText('Run failed. Check the run details.', { exact: true })
+const running = page.getByText('Run in progress. You can leave this page.', { exact: true })
 const conflict = page.getByText('Schedule changed elsewhere. Check the latest version first.', {
 	exact: true,
 })
@@ -242,11 +243,17 @@ try {
 		).toBeVisible()
 		await expect(run).toHaveText('Retry same run')
 		await inView(warning)
+		const historyShortcut = button(page, 'View run history')
+		await inView(historyShortcut)
 		await noHorizontalOverflow(`${name}: pending confirmation after back`)
+		await activate(historyShortcut)
+		await expect(history).toBeFocused()
 		await inView(history)
 		if (committed) {
 			await expect(rows).toHaveCount(1)
 			await expect(rows).toHaveAttribute('aria-expanded', 'false')
+			await page.keyboard.press('Tab')
+			await expect(rows).toBeFocused()
 			await page.getByRole('button', { name: 'Delete schedule', exact: true }).focus()
 			await page.keyboard.press('Tab')
 			await expect(rows).toBeFocused()
@@ -269,15 +276,17 @@ try {
 		await activate(run)
 		if (rejected) {
 			await inView(conflict)
-			await expect(accepted).toHaveCount(0)
+			await expect(failed).toHaveCount(0)
 			await expect(rows).toHaveCount(0)
 			await expect(receipt).toHaveCount(0)
 		} else {
-			await inView(accepted)
+			await inView(failed)
 			await expect(rows).toHaveCount(1)
 		}
 		await expect(run).toHaveText('Run now')
 		await expect(warning).toHaveCount(0)
+		await expect(historyShortcut).toHaveCount(0)
+		await expect(running).toHaveCount(0)
 		assert.equal(launch.length, 2, 'One activation sends one retry')
 		const retry = launch[1]
 		assert.deepEqual(retry.request, first.request)

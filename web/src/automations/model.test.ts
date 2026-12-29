@@ -9,6 +9,7 @@ import {
 	describe as label,
 	estimate,
 	runFailure,
+	runFeedback,
 	stamp,
 	toggleSpec,
 } from './model'
@@ -161,4 +162,26 @@ describe('private scheduled work', () => {
 		])
 			expect(route(new URL('https://lab.invalid/automations' + path)).name).toBe(name)
 	})
+})
+
+describe('manual run receipt feedback', () => {
+	it.each([
+		['running', '执行中。可离开此页，执行会继续。', 'Run in progress. You can leave this page.'],
+		['succeeded', '执行已完成。', 'Run completed.'],
+		['failed', '执行失败。请查看执行记录。', 'Run failed. Check the run details.'],
+		['interrupted', '执行已中断，结果可能不完整。', 'Run interrupted. The result may be incomplete.'],
+		['canceled', '执行已停止。已完成的改动会保留。', 'Run stopped. Completed changes remain.'],
+		['needs_attention', '执行需要处理。请查看执行记录。', 'Run needs attention. Check the run details.'],
+	])('describes a %s receipt in both languages', (status, chinese, english) => {
+		expect(runFeedback(status, true)).toBe(chinese)
+		expect(runFeedback(status, false)).toBe(english)
+	})
+
+	it.each([undefined, '', 'queued', 'sent', 'constructor'])(
+		'asks the user to verify the result when the execution status is %s',
+		(status) => {
+			expect(runFeedback(status, true)).toBe('已收到执行回执。请查看历史记录核对结果。')
+			expect(runFeedback(status, false)).toBe('Run receipt received. Check the history for the outcome.')
+		},
+	)
 })

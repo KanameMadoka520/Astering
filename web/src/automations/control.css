@@ -172,6 +172,25 @@
 	margin: 22px 0 12px;
 	font-size: 1rem;
 }
+.dispatch .run-history-title {
+	scroll-margin-block-start: 10px;
+}
+.dispatch .run-history-title:focus {
+	outline: 2px solid var(--blue);
+	outline-offset: 3px;
+}
+.dispatch .history-notice {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px 12px;
+}
+.dispatch .history-notice p {
+	margin: 0;
+}
+.dispatch .history-notice .action {
+	min-height: 44px;
+}
 .dispatch .choices {
 	display: grid;
 	grid-template-columns: repeat(auto-fit, minmax(min(100%, 168px), 1fr));

@@ -255,6 +255,24 @@ export function runFailure(code: string | undefined, zh: boolean) {
 			? '执行遇到问题，请核对记录后再重试。'
 			: 'Check the run details before retrying.'
 }
+
+export function runFeedback(key: string | undefined, zh: boolean) {
+	const labels: Record<string, [string, string]> = {
+		running: ['执行中。可离开此页，执行会继续。', 'Run in progress. You can leave this page.'],
+		succeeded: ['执行已完成。', 'Run completed.'],
+		failed: ['执行失败。请查看执行记录。', 'Run failed. Check the run details.'],
+		interrupted: ['执行已中断，结果可能不完整。', 'Run interrupted. The result may be incomplete.'],
+		canceled: ['执行已停止。已完成的改动会保留。', 'Run stopped. Completed changes remain.'],
+		needs_attention: ['执行需要处理。请查看执行记录。', 'Run needs attention. Check the run details.'],
+	}
+	const index = zh ? 0 : 1
+	return key && Object.hasOwn(labels, key)
+		? labels[key][index]
+		: zh
+			? '已收到执行回执。请查看历史记录核对结果。'
+			: 'Run receipt received. Check the history for the outcome.'
+}
+
 export function status(key: string | undefined, zh: boolean) {
 	const labels: Record<string, string[]> = {
 		running: ['执行中', 'Running'],

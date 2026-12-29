@@ -29,7 +29,7 @@ const incompatible = page.getByText(
 	{ exact: true },
 )
 const invalidParameters = page.getByText('Check the time, time zone and execution settings.', { exact: true })
-const accepted = page.getByText('Run accepted. You can leave this page.', { exact: true })
+const historyShortcut = page.getByRole('button', { name: 'View run history', exact: true })
 const sent = []
 const phases = []
 const failures = []
@@ -40,6 +40,7 @@ page.on('requestfailed', (req) => failures.push([req.failure()?.errorText, new U
 const issues = []
 const fixed = experience === 'fixed'
 let invalidNext = false
+let hasHistoryShortcut = false
 
 async function waitFor(name) {
 	await expect
@@ -147,6 +148,12 @@ try {
 		await run.tap()
 		await expect(noConfirmation).toBeVisible()
 		await expect(run).toHaveText('Retry same run')
+		// Old comparison frontends predate the history shortcut.
+		hasHistoryShortcut = await historyShortcut.isVisible()
+		if (hasHistoryShortcut) {
+			await historyShortcut.tap()
+			await expect(page.getByRole('heading', { name: /^Run history/ })).toBeFocused()
+		}
 		assert.equal(sent.length, 1)
 		assert.equal(sent[0].status, 201)
 		assert.ok(Number.isInteger(sent[0].revision))
@@ -168,6 +175,7 @@ try {
 		assert.equal(sent.length, posts)
 		await run.tap()
 		await expect(fixed ? incompatible : invalidParameters).toBeVisible()
+		if (hasHistoryShortcut && fixed) await expect(historyShortcut).toBeVisible()
 		if (fixed) await expect(run).toHaveText('Retry same run')
 		else await expect(run).toHaveText('Run now')
 		assert.equal(sent[1].status, 422)
@@ -179,7 +187,11 @@ try {
 	await phase('returned', async () => {
 		assert.equal(await page.evaluate(() => performance.timeOrigin), stamp)
 		await run.tap()
-		await expect(accepted).toBeVisible()
+		const feedback = hasHistoryShortcut
+			? 'Run failed. Check the run details.'
+			: 'Run accepted. You can leave this page.'
+		await expect(page.getByText(feedback, { exact: true })).toBeVisible()
+		await expect(historyShortcut).toHaveCount(0)
 		await expect(run).toHaveText('Run now')
 		assert.equal(sent.length, 3)
 		assert.equal(sent[2].status, 201)
