@@ -277,8 +277,10 @@
 			}
 			if (cancelled) for (let i = 0; i < files.length; i++) rows[i] ??= { error: 'stopped' }
 		} finally {
-			await invalidateDrive(origin.session)
-			if (origin === target) stage = 'review'
+			if (origin === target && !lifetime.signal.aborted && !origin.session.signal.aborted) stage = 'review'
+			// A directory refresh can outlast the upload, especially after stopping it.
+			// The receipt and the option to leave are available while that read finishes.
+			void invalidateDrive(origin.session).catch(() => undefined)
 		}
 	}
 </script>

@@ -71,7 +71,7 @@ if __name__ == "__main__":
     parser.add_argument("engine", choices=("chromium", "firefox", "webkit"))
     parser.add_argument("suite", choices=(
         "cache", "taskcache", "browser", "batch", "batchfields", "categories", "lifecycle", "storage", "storagechat", "network",
-        "bulknetwork", "ownership", "ownershipretry", "uploadbatch", "surfaces", "referencechain",
+        "bulknetwork", "ownership", "ownershipretry", "uploadbatch", "uploadnav", "surfaces", "referencechain",
     ))
     parser.add_argument("--version", choices=("both", "legacy", "candidate"), default="both")
     parser.add_argument("--width", type=int, choices=(320, 390, 1440), help="storage cleanup viewport")

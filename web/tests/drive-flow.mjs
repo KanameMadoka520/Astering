@@ -1152,6 +1152,123 @@ function signal() {
 	return { promise, notify }
 }
 
+async function uploadNavigation(owner) {
+	const { page } = owner
+	const upcoming = page.locator('a[href="/tasks/by/upcoming"]').first()
+	const stop = command(page, 'Stop upload')
+	const done = command(page, 'Done')
+	const warning = page.getByRole('dialog', { name: 'Uploads are still running' })
+	const pending = signal()
+	const releasePending = signal()
+	const committed = signal()
+	const releaseCommitted = signal()
+	const refreshStarted = signal()
+	const releaseRefresh = signal()
+	const normal = 'upload-continue-before-leaving.txt'
+	const cancelled = 'upload-first-file-already-committed.txt'
+	const unsent = 'upload-second-file-must-not-start.txt'
+	const written = []
+	let holdList = false
+	await page.setViewportSize({ width: 1440, height: 900 })
+	await visit(page, '/drive')
+	await page.route('**/api/v2/drive/files*', async (route) => {
+		const request = route.request()
+		if (request.method() === 'GET' && holdList) {
+			refreshStarted.notify()
+			await releaseRefresh.promise
+		}
+		if (request.method() !== 'POST') return route.continue()
+		const name = [normal, cancelled, unsent].find((item) => request.postDataBuffer()?.includes(item))
+		assert.ok(name)
+		written.push(name)
+		if (name === normal) {
+			pending.notify()
+			await releasePending.promise
+		} else if (name === cancelled) {
+			const response = await route.fetch({ maxRetries: 0 })
+			assert.equal(response.status(), 200)
+			committed.notify()
+			await releaseCommitted.promise
+			await route.abort('aborted').catch(() => undefined)
+			return
+		}
+		await route.continue()
+	})
+	const start = async (...names) => {
+		await drive(page)
+			.locator('input[type=file]')
+			.setInputFiles(names.map((name) => fixture(name)))
+		if (!legacy) await command(page, 'Start upload').click()
+	}
+	try {
+		await start(normal)
+		await pending.promise
+		assert.equal((await owner.list(normal)).total, 0)
+		if (legacy) {
+			await upcoming.click()
+			await expect(warning).toBeVisible()
+			const keep = button(warning, 'Keep uploading')
+			await expect(keep).toBeFocused()
+			await keep.click()
+		} else {
+			await expect(stop).toBeEnabled()
+			const target = await upcoming.boundingBox()
+			assert.ok(target)
+			await page.mouse.click(target.x + target.width / 2, target.y + target.height / 2)
+			await page.keyboard.press('Escape')
+			await expect(stop).toBeEnabled()
+			assert.equal(await page.evaluate(() => !!document.activeElement?.closest('dialog[open]')), true)
+		}
+		await expect(page).toHaveURL(origin + '/drive')
+		await shot(page, '1440-upload-kept-before-releasing')
+		releasePending.notify()
+		if (legacy) {
+			await expect(page.locator('.drive-upload-status')).toContainText('Uploaded 1 of 1 files')
+		} else {
+			await expect(modal(page).getByRole('status')).toContainText('Uploaded 1 / 1')
+			await done.click()
+		}
+		await expect(row(page, normal)).toBeVisible()
+		assert.equal((await owner.list(normal)).total, 1)
+		await upcoming.click()
+		await expect(page).toHaveURL(origin + '/tasks/by/upcoming')
+		await visit(page, '/drive')
+
+		await start(cancelled, unsent)
+		await committed.promise
+		assert.equal((await owner.list(cancelled)).total, 1)
+		if (legacy) {
+			await upcoming.click()
+			await expect(warning).toBeVisible()
+			await button(warning, 'Leave and cancel uploads').click()
+		} else {
+			holdList = true
+			await stop.click()
+			await refreshStarted.promise
+			try {
+				await expect(done).toBeEnabled({ timeout: 3500 })
+			} catch (error) {
+				await shot(page, '1440-stopped-waiting-for-directory')
+				throw error
+			}
+			await expect(modal(page).getByRole('status')).toContainText('Remaining uploads stopped.')
+			await expect(modal(page)).toContainText('No reliable receipt')
+			await shot(page, '1440-upload-stopped-without-waiting-for-directory')
+			await done.click()
+			await upcoming.click()
+		}
+		await expect(page).toHaveURL(origin + '/tasks/by/upcoming')
+		assert.deepEqual(written, [normal, cancelled])
+		assert.equal((await owner.list(cancelled)).total, 1)
+		assert.equal((await owner.list(unsent)).total, 0)
+		console.log(version, 'kept a pending upload, stopped an in-flight batch, and left Drive without replay')
+	} finally {
+		releasePending.notify()
+		releaseCommitted.notify()
+		releaseRefresh.notify()
+	}
+}
+
 async function network(owner) {
 	const { page } = owner
 	const prepared = await owner.upload(fixture('batch-acknowledgement.txt'))
@@ -1382,6 +1499,7 @@ const scenarios = {
 	storage,
 	storagechat,
 	network,
+	uploadnav: uploadNavigation,
 	bulknetwork,
 	surfaces: (owner) => driveSurfaces({ owner, actor, button, row, shot, visit, expect, legacy }),
 	referencechain: (owner) =>

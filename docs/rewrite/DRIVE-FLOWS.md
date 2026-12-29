@@ -84,7 +84,7 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/drive_flow.py pw185 drive-flow-c
 |---|---|
 | 8，22–36 | `drive-flow-batch-review` 验证第 2 页末件回收后退到真实 60 件。`drive-flow-browser-d` 验证搜索和回收站均可上传，原搜索清空，新件无需换文档即可见。 |
 | 38、51、305 | `drive-uploadbatch-c.log` 双版检查首图确认取消后网盘与任务附件均无上传请求，服务端查无两件文件。两张原图和一份文本只经过一次图片处理确认，服务各收三次写入，独立下载三份原件核对字节。截图为 `drive-flow-uploadbatch-c/{legacy,candidate}/390-{single-image-choice,mixed-upload-complete}.png`。 |
-| 67、92 | `drive-flow-network-d` 双版复现写入后回执丢失和取消离开，候选再模拟第二件明确失败，单独重试且不重发未知结果。旧版在站内导航显示专用对话框，候选在该证据中通过浏览历史触发确认。旧脚本的 HTTP 500 在候选按不确定结果处理，提示先核对网盘，候选的可明确重试分支用 413 验证。 |
+| 67、92 | `drive-flow-network-d` 双版复现写入后回执丢失和取消离开，候选再模拟第二件明确失败，单独重试且不重发未知结果。旧脚本的 HTTP 500 在候选按不确定结果处理，提示先核对网盘，候选的可明确重试分支用 413 验证。`drive-uploadnav-b.log` 双版用 1440 真鼠标核对上传中保持任务、实际保存后进入近期，以及中途停止后可退出。 |
 | 121 | `drive-uploadbatch-c.log` 双版以没有历史的新账号打开阿罗娜。旧版再点「Conversations」触发目录读取，候选进入页面后主动读取。目录真实返回空列表，页面无连接或轮询提示，也未读取任何会话或建立会话 SSE。截图为 `drive-flow-uploadbatch-c/{legacy,candidate}/390-assistant-without-conversation.png`。 |
 | 128–159 | `drive-ownership-d.log` 检查不透明详情、长所有者名字无横向溢出、移动面板居中、关闭图标在触点中央。`drive-surfaces-c.log` 在原 1440 和 360 切换暗色状态，并真实写入同账户的暗色偏好后重载。两种情况下双版输入与详情表面逐值相等，持久暗色的文件名与其底色对比至少 4.5:1。关闭后搜索无结果，清除筛选恢复同一文件。真实暗色截图见 `drive-flow-surfaces-c/{legacy,candidate}/{1440,360}-details-dark.png`。 |
 | 193–301 | 独立账户拥有项目并把操作权授给原件所有者。原件被任务实际引用后，项目拥有者能下载任务附件，但无权浏览网盘原件或引用接口。回收复核在真正的引用 GET 暂缓期间收起旧空态并禁止确认。撤销项目权限后引用保留匿名占位，标题、链接和已勾选确认从页面消失，原件和任务附件仍可按权限原样下载。 |
@@ -93,11 +93,15 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/drive_flow.py pw185 drive-flow-c
 
 重新授权后直接打开引用在较早候选构建里曾被缓存的项目目录挡住。`drive-ownership-e.log` 记录 .81 可以打开而修复前候选显示不可用。通用任务深链修订后，候选从同一文档打开真实任务，看到实际附件名。证据为 `deep-drive-205a.log` 与 `drive-flow-ownership-deep-205a/candidate/360-restored-task-reference.png`。`drive-ownership-retry-a.log` 另证目录 GET 第一次回 503 时显示重试，经用户点击只再读一次，任务附件在原文档出现，全程零网盘、项目及任务写入。截图在 `drive-flow-ownership-retry-a/candidate/360-{catalog-retry-required,restored-task-reference}.png`。
 
+`drive-uploadnav-b.log/.exit` 对照 .81 与 gate245。上传未放行时，点击近期，旧版弹窗聚焦「继续上传」，候选将焦点留在上传对话框，点击遮罩或按 Esc 仍保持上传。放行后各实际保存一次，网盘可见，用户可进入近期。第二批的第一件由实际服务保存，浏览器回执暂缓，用户主动停止。旧版从近期确认离开并取消，候选显示首件回执不明及第二件未上传，可以在目录 GET 暂缓期间点击「完成」并进入近期。双版各仅发送两批的第一件，独立读取确认两件各一份、第二批未开始的文件无记录。A 轮候选曾在等目录读取时禁用停止、关闭和完成，无法退出。前后截图见 `drive-flow-uploadnav-a/candidate/1440-stopped-waiting-for-directory.png` 和 `drive-flow-uploadnav-b/candidate/1440-upload-stopped-without-waiting-for-directory.png`。双版上传保持截图见 `drive-flow-uploadnav-b/{legacy,candidate}/1440-upload-kept-before-releasing.png`。
+
 ```bash
 export ASTERING_TEST_PROFILE=gate193
 tools/rewrite/lab run python3 -Bu tools/rewrite/drive_flow.py pw205 drive-flow-ownership-repro chromium ownership
 tools/rewrite/lab run python3 -Bu tools/rewrite/drive_flow.py pw205 drive-flow-ownership-retry-repro chromium ownershipretry --version candidate
 tools/rewrite/lab run python3 -Bu tools/rewrite/drive_flow.py pw205 drive-flow-uploadbatch-repro chromium uploadbatch
+export ASTERING_TEST_PROFILE=gate245
+tools/rewrite/lab run flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 python3 -Bu tools/rewrite/drive_flow.py drive-uploadnav-b drive-flow-uploadnav-repeat chromium uploadnav
 ```
 
 ## 一原件同时成为背景、附件和聊天材料
