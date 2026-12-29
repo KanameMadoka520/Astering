@@ -94,6 +94,7 @@
 			{/if}
 			<button
 				class="ba-control"
+				data-detail-close={detail ? '' : undefined}
 				aria-label={closeLabel}
 				aria-busy={closing || undefined}
 				aria-disabled={closing || undefined}

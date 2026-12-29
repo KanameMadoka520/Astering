@@ -31,6 +31,7 @@
 	import './board.css'
 
 	let props: BoardProps = $props()
+	const projectHeading = $props.id()
 	const board = new BoardModel(() => props)
 	$effect(() =>
 		props.guard?.((silent) => {
@@ -420,18 +421,20 @@
 	<Survey />
 	<div class="ba-header">
 		<div class="ba-title">
-			<button
-				class="ba-project"
-				title={mask ? t('project') : props.project.title}
-				aria-label={t('info')}
-				aria-disabled={mask}
-				onclick={() => {
-					if (!mask) board.tool = { kind: 'info' }
-				}}
-			>
-				<span>{mask ? t('project') : props.project.title}</span>
-				{#if !mask}<ChevronDown size={16} />{/if}
-			</button>
+			<h1 class="ba-project-heading" aria-labelledby={projectHeading}>
+				<button
+					class="ba-project"
+					title={mask ? t('project') : props.project.title}
+					aria-label={t('info')}
+					aria-disabled={mask}
+					onclick={() => {
+						if (!mask) board.tool = { kind: 'info' }
+					}}
+				>
+					<span id={projectHeading}>{mask ? t('project') : props.project.title}</span>
+					{#if !mask}<ChevronDown size={16} />{/if}
+				</button>
+			</h1>
 			{#if props.onfavorite && !mask}
 				<button
 					class="ba-control ba-icon ba-star"

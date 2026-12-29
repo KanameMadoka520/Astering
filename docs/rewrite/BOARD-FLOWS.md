@@ -218,3 +218,15 @@ tools/rewrite/lab run flock "$L/interactive.lock" nice -n15 python3 -Bu tools/re
 `board-filtered-move-a3` 复现候选在 390 下点按打开任务，选择新栏目，写入成功并按 Escape 关闭详情。目标栏目已打开，原搜索和优先级仍有效，但浏览器把焦点交给了旧深链的 `#main-content`，没有回到已移动任务。候选现在在带片段的历史返回后还焦，浏览器已经将焦点留在其他控件时尊重该选择。
 
 `board-filtered-move-c2` 在实际 .81 与 gate217 的 Chromium 390 模拟触屏中双版退出 0。四条合成任务的真实优先级和名称决定命中结果，确认后浏览器各发一次真实移栏写入，关详情和重新点开均保持搜索及优先级。候选带 `#main-content` 与无片段两种入口均回到正确卡片，无片段的详情使用 Escape 关闭。真实只读成员只能看已授权任务，直接移栏被拒。所有者撤权后，候选授权项目列表移除项目，旧版具体请求拒绝，另有两版单独的真实任务读取拒绝。只读与撤权步骤无成功写入。证据为 `$L/board-filtered-move-c2/{legacy,candidate}/`，生产构建、49 项单测、零 Svelte 错误和警告见 `task-mobile-build-c1`。用[同一启动器](../../tools/rewrite/board_parity_edges.py)的 `--scenario filtered-move` 和[浏览器步骤](../../web/tests/board-parity-edges.mjs)复跑。实体设备及其他引擎未测。
+
+## W070 · 任务详情的关闭与页末跳转
+
+在 gate245 的万卡合成项目打开任务详情，桌面页末跳转出现后，原构建把单键操作从仍获焦的关闭按钮转交给页末按钮。隔离 Chromium 基线在 1366 复现，关闭按钮按 `?` 无反馈，页末按钮会打开快捷键帮助。修正将焦点边界绑定到实际关闭按钮。
+
+候选在 390 和 1366 验证关闭按钮上的 `?` 打开帮助，启用单键操作后 `E` 打开正文编辑器。桌面页末按钮上的 `?` 和 `E` 无快捷动作，Enter 滚到内容底部并将焦点交给目的标记。两宽关闭详情均回到原卡片，浏览器无业务写入。结果在 `$L/sol-board-close-keys-before1.log` 和 `$L/sol-board-close-keys-native2.log`，两次退出均为 0。
+
+## 项目列表和看板的读屏导航
+
+项目列表和看板用现有项目名作为一级标题。列表的完成、收藏和调整顺序按钮保留原行动名称，用所在行的任务标题作为读屏描述。内联修改标题时，描述仍引用已保存的标题。脱敏时隐藏行操作，项目名和任务名使用通用标签。
+
+`accessibility-f` 在 gate245 的 Chromium 320、1366 两宽通过。可访问性树确认两种视图的一级标题与项目名一致，两个任务的完成和收藏按钮各读出正确任务描述。进入两种视图的脱敏模式后，可访问性树和名称属性中均查不到三个合成专名，浏览器文档标题为 `Astering`。同一构建的 1366 补测确认按 F2 进入内联更名、聚焦编辑器及按 Escape 取消后，完成与收藏始终描述对应任务，且没有业务写入。证据在 `$L/accessibility-f/{320,1366}-summary.json` 和 `$L/sol-board-ax-edit2.log`。使用[隔离启动器](../../tools/rewrite/accessibility_audit.py)的 `accessibility-f-web accessibility-repeat --strict` 参数复跑读屏核对。

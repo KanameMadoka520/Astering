@@ -76,7 +76,7 @@
 		if (
 			!(target instanceof HTMLButtonElement) ||
 			(target !== trigger &&
-				target !== dialog.querySelector(':scope > .inside > header > button') &&
+				target !== dialog.querySelector(':scope > .inside > header > button[data-detail-close]') &&
 				!Array.from(dialog.querySelectorAll(':scope > .inside > .content > .navigation > button')).includes(
 					target,
 				))

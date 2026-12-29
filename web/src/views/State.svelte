@@ -3,7 +3,7 @@
 	import { completed } from '../board/cards'
 	import type { BoardModel } from '../board/model.svelte'
 	import type { Card } from '../board/hierarchy'
-	let { board, task }: { board: BoardModel; task: Card } = $props()
+	let { board, task, description }: { board: BoardModel; task: Card; description?: string } = $props()
 	let t = $derived(board.t)
 	let routine = $derived(task.routine?.enabled)
 	let done = $derived(completed(task))
@@ -24,6 +24,7 @@
 <button
 	class={['state', { done }]}
 	aria-label={label}
+	aria-describedby={description}
 	aria-pressed={done}
 	title={label}
 	disabled={pending || locked}

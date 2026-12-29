@@ -156,6 +156,11 @@
 .ba-title {
 	flex: 1;
 }
+.ba-project-heading {
+	min-width: 0;
+	margin: 0;
+	font: inherit;
+}
 .ba-board .ba-project {
 	max-width: 100%;
 	font-weight: 840;

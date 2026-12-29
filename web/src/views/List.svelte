@@ -41,6 +41,7 @@
 		pages,
 	}: { board: BoardModel; tasks: Card[]; params: Params; session: Session; grouped: boolean; pages: number } =
 		$props()
+	const listId = $props.id()
 	let t = $derived(board.t)
 	let zh = $derived(board.props.lang === 'zh-CN')
 	let pid = $derived(board.props.project.id!)
@@ -336,11 +337,13 @@
 		{#each range.items as row, relative (row.key)}
 			{const i = $derived(range.first + relative)}
 			{const task = $derived(row.task)}
+			{const description = $derived(listId + '-' + row.key)}
 			{const due = $derived(dueTime(task))}
 			{const key = $derived('task:' + task.id)}
 			{const progress = $derived(board.index.progress.get(task.id))}
 			{const path = $derived(trail(board.index, task.id))}
 			{const locked = $derived(board.mask || row.context || !board.editable(task))}
+			{const editingTitle = $derived(!locked && (editing === task.id || board.drafts.has(task.id)))}
 			{const favorite = $derived(!locked && !session.guest)}
 			<li
 				class={{ done: completed(task), context: row.context, lifted: grip?.index === i }}
@@ -352,7 +355,7 @@
 				style:--depth={Math.min(row.depth, 4)}
 				style:--mark={safeColor(task.hex_color)}
 			>
-				{#if !row.context && !board.mask}<State {board} {task} />{:else}<span class="space"></span>{/if}
+				{#if !row.context && !board.mask}<State {board} {task} {description} />{:else}<span class="space"></span>{/if}
 				<div class="entry">
 					{#if board.mask}<span>{t('task')} · {i + 1}</span>
 					{:else}
@@ -376,8 +379,9 @@
 							{/if}
 							{#if task.is_unread}<i title={zh ? '未读' : 'Unread'}></i>{/if}
 						</div>
-						{#if !locked && (editing === task.id || board.drafts.has(task.id))}
+						{#if editingTitle}
 							<TitleEdit {board} {task} onfinish={() => (editing = undefined)} />
+							<span id={description} hidden>{task.title}</span>
 						{:else}
 							<div class="subject">
 								{#if row.local}
@@ -394,6 +398,7 @@
 								{#if row.context}<span>{task.title}</span>
 								{:else}
 									<button
+										id={description}
 										class="name"
 										data-open={task.id}
 										onpointerdown={(e) => {
@@ -461,6 +466,7 @@
 							<button
 								class="favorite ba-control ba-icon"
 								aria-label={zh ? '收藏任务' : 'Favorite task'}
+								aria-describedby={description}
 								title={zh ? '收藏任务' : 'Favorite task'}
 								aria-pressed={!!task.is_favorite}
 								disabled={board.pending.has(key) || board.props.paused}
@@ -476,6 +482,7 @@
 							<button
 								class="handle ba-control ba-icon"
 								aria-label={zh ? '调整顺序' : 'Reorder'}
+								aria-describedby={description}
 								title={zh ? '拖动或点击调整顺序' : 'Drag or select to reorder'}
 								disabled={busy}
 								onpointerdown={(e) => begin(e, i)}

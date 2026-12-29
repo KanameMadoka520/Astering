@@ -84,6 +84,7 @@
 		scope?: import('../filters/access').FilterScope
 		masked?: boolean
 	} = $props()
+	const projectHeading = $props.id()
 	const [kind, pid, vid] = untrack(() => [view.view_kind as Kind, project.id!, view.id!] as const)
 	let zone = $derived(zoneFor(session.user.settings?.timezone))
 	let clock = $derived(zoned(zone))
@@ -471,14 +472,16 @@
 <section class="ba-board views" data-view={kind} data-voice-reference={!board.mask ? '/projects/' + pid : undefined} aria-label={t('view')}>
 	<div class="ba-header">
 		<div class="ba-title">
-			<button
-				class="ba-project"
-				title={masked ? t('project') : project.title}
-				disabled={masked}
-				onclick={() => (board.tool = { kind: 'info' })}
-			>
-				<span>{masked ? t('project') : project.title}</span>
-			</button>
+			<h1 class="ba-project-heading" aria-labelledby={projectHeading}>
+				<button
+					class="ba-project"
+					title={masked ? t('project') : project.title}
+					disabled={masked}
+					onclick={() => (board.tool = { kind: 'info' })}
+				>
+					<span id={projectHeading}>{masked ? t('project') : project.title}</span>
+				</button>
+			</h1>
 			{#if !board.write && !scope && !masked}<span class="ba-access">
 					{t(project.is_archived ? 'archived' : 'read')}
 				</span>{/if}
