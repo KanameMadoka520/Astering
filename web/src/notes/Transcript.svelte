@@ -67,6 +67,10 @@
 		fragment = $state('')
 	let frozen = $state.raw<Page>()
 	const request = createQuery(() => segmentQuery(session, id, cursor))
+	const lastSegmentID = () => session.cache.getQueryData<Page>(latest(id))?.next
+	let captionAccessLost = $derived(
+		[401, 403, 404].includes((request.error as { status?: number })?.status ?? 0),
+	)
 	let page = $derived(frozen ?? request.data)
 	let rows = $derived(page?.items ?? [])
 	let all = $derived(rows.length > 0 && rows.every((r) => selection.includes(r.id)))
@@ -363,6 +367,8 @@
 	{id}
 	{receive}
 	{recover}
+	{lastSegmentID}
+	{captionAccessLost}
 	visible={active}
 	segmentCount={note.segment_count}
 	bind:recording

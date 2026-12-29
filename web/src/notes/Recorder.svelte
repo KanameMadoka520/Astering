@@ -5,12 +5,13 @@
 	import { liveSpeechQuery } from '../core/liveSpeech'
 	import { elapsed, type Context, type Receipt } from './model'
 	import { normalize, persist, preferenceQuery, type Preferences } from './preferences'
-	import { capture } from './capture.svelte'
+	import { capture, type UnconfirmedCaption } from './capture.svelte'
 	import { deviceCapture } from '../native/capture.svelte'
 	import Offline from '../native/Offline.svelte'
 	import { holdMicrophone, microphoneInUse } from '../native/playback'
 	import Modal from '../drive/Modal.svelte'
 	import Instrument from './Instrument.svelte'
+	import CaptionRecovery from './CaptionRecovery.svelte'
 	import { size } from '../drive/model'
 	import { readPreference, writePreference } from '../shell/prefs'
 	import { qualityLevel } from '../terrain/schedule'
@@ -21,6 +22,8 @@
 		id,
 		receive,
 		recover,
+		lastSegmentID,
+		captionAccessLost,
 		visible,
 		segmentCount,
 		recording = $bindable(false),
@@ -29,6 +32,8 @@
 		id: number
 		receive: (receipt: Receipt) => void
 		recover: () => void
+		lastSegmentID: () => number | undefined
+		captionAccessLost: boolean
 		visible: boolean
 		segmentCount: number
 		recording: boolean
@@ -38,6 +43,7 @@
 	const account = untrack(() => session)
 	const life = new AbortController()
 	onDestroy(() => life.abort())
+	let captions = $state.raw<UnconfirmedCaption[]>([])
 	const connections = createQuery(() => ({
 		...liveSpeechQuery(session),
 		refetchInterval: ({ state }) => (state.data?.some((item) => item.shared_by) ? 30000 : false),
@@ -80,6 +86,12 @@
 		keepAwake: () => current.live_notes_keep_awake,
 		onSegment: (receipt) => receive(receipt),
 		onRecover: () => recover(),
+		lastSegmentID: () => lastSegmentID(),
+		onUnconfirmed: (draft) => {
+			// Keep only recent captions in the open note, never in the query cache or browser storage.
+			captions = [...captions.filter((item) => item.key !== draft.key).slice(-4), draft]
+		},
+		onClearUnconfirmed: () => (captions = []),
 	}
 	const device = account.deviceSid
 		? untrack(() => deviceCapture(account, requested, () => current.live_notes_engine))
@@ -216,6 +228,22 @@
 	$effect(() => {
 		if (active && !device && !connections.isFetching && !connections.isError && !selection) rec.revoke()
 	})
+	$effect(() => {
+		if (!captionAccessLost) return
+		rec.revoke()
+	})
+	$effect(() => {
+		const list = connections.data
+		if (!list || connections.isFetching || connections.isError || !captions.length) return
+		const allowed = captions.filter((draft) => list.some((item) => item.id === draft.connectionID))
+		if (allowed.length !== captions.length) captions = allowed
+	})
+	async function dismissCaption(key: string) {
+		captions = captions.filter((draft) => draft.key !== key)
+		await tick()
+		if (!life.signal.aborted && document.activeElement === document.body)
+			settingsButton?.focus({ preventScroll: true })
+	}
 	async function change(patch: Partial<Preferences>) {
 		if (saving || active || !prefs.data) return
 		pending = { ...pending, ...patch }
@@ -503,6 +531,20 @@
 			{meter.partial}
 		</p>{/if}
 </section>
+{#each captions as draft (draft.key)}
+	<CaptionRecovery
+		{session}
+		{lang}
+		{id}
+		{draft}
+		dismiss={() => dismissCaption(draft.key)}
+		revoke={() => rec.revoke()}
+		confirmed={() => {
+			captions = captions.map((item) => (item.key === draft.key ? { ...item, text: '' } : item))
+			recover()
+		}}
+	/>
+{/each}
 {#if options}
 	<Modal
 		{lang}

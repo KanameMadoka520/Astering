@@ -15,6 +15,15 @@ export type LiveNoteTranscriptState = {
 
 export type LiveNoteReceipt = { segment: AsterNoteSegment; stats: LiveNoteTranscriptState }
 
+export type UnconfirmedCaption = {
+	key: string
+	text: string
+	recordingID: string
+	connectionID: string
+	clientID?: string
+	after?: number
+}
+
 export type LiveNoteServerDiagnostics = {
 	elapsed_ms: number
 	received_bytes: number
@@ -121,6 +130,9 @@ type Session = {
 	quietStartedAt?: number
 	unconfirmed: boolean
 	lastReceiptCount: number
+	lastReceiptID?: number
+	partialID?: string
+	partialAfter?: number
 }
 
 const MAX_BUFFER_SECONDS = 30
@@ -159,6 +171,9 @@ export function capture(
 		appendToArticle?: () => boolean
 		onSegment: (receipt: Receipt) => void
 		onRecover?: () => void
+		lastSegmentID?: () => number | undefined
+		onUnconfirmed?: (draft: UnconfirmedCaption) => void
+		onClearUnconfirmed?: () => void
 	},
 ) {
 	const display = $state(initialDisplay())
@@ -166,6 +181,7 @@ export function capture(
 	let generation = 0
 	let session: Session | undefined
 	let disposed = false
+	let retainCaption = true
 
 	function closeCapture(s: Session) {
 		if (s.captureClosed) return
@@ -313,6 +329,24 @@ export function capture(
 		}
 	}
 
+	function keepCaption(s: Session) {
+		if (!retainCaption || !display.partial.trim()) return
+		options.onUnconfirmed?.({
+			key: s.recordingID + ':' + s.wire,
+			text: display.partial,
+			recordingID: s.recordingID,
+			connectionID: s.connectionID,
+			clientID: s.partialID,
+			after: s.partialAfter,
+		})
+	}
+
+	function clearCaptions() {
+		display.partial = ''
+		if (session) session.partialID = undefined
+		options.onClearUnconfirmed?.()
+	}
+
 	function fail(s: Session, code: string) {
 		if (!s.current()) return cleanup(s)
 		if (s.disposed) return
@@ -323,8 +357,10 @@ export function capture(
 			code === 'connection' ||
 			code === 'note_unavailable'
 		) {
-			display.partial = ''
+			clearCaptions()
 		} else if (s.unconfirmed || s.sent > 0) {
+			keepCaption(s)
+			display.partial = ''
 			options.onRecover?.()
 		}
 		s.reason = code
@@ -337,8 +373,11 @@ export function capture(
 		if (s.sent > 0) {
 			display.recoveryWarning = true
 			s.unconfirmed = true
+			keepCaption(s)
 		}
 		display.partial = ''
+		s.partialID = undefined
+		s.partialAfter = undefined
 		display.rotating = false
 		// Never replay bytes handed to a failed wire: its last final may have committed without a receipt.
 		s.offset += Math.round((s.sent / s.rate) * 1000)
@@ -485,8 +524,11 @@ export function capture(
 		if (!s.current() || s.disposed) return
 		if (event.type === 'error') {
 			receiveTrace(event)
-			if (typeof event.text === 'string' && new TextEncoder().encode(event.text).byteLength <= 64 * 1024)
+			if (typeof event.text === 'string' && new TextEncoder().encode(event.text).byteLength <= 64 * 1024) {
 				display.partial = event.text
+				s.partialID = undefined
+				s.partialAfter = s.lastReceiptID
+			}
 			if (['network', 'interrupted', 'already_recording'].includes(event.code)) {
 				retry(s, noteID, connectionID)
 				return
@@ -526,13 +568,21 @@ export function capture(
 		} else if (event.type === 'partial') {
 			if (typeof event.text !== 'string' || event.text.length > 65536) return fail(s, 'protocol')
 			if (event.text.trim()) s.lastTranscriptAt = performance.now()
+			const clientID = typeof event.id === 'string' && event.id.length <= 36 ? event.id : undefined
+			if (s.partialID !== clientID || !display.partial) s.partialAfter = s.lastReceiptID
 			display.partial = event.text
+			s.partialID = clientID
 		} else if (event.type === 'segment') {
 			const receipt = normalizeReceipt({ segment: event.segment, stats: event.stats }, noteID)
+			s.lastReceiptID = Math.max(s.lastReceiptID ?? 0, receipt.segment.id)
 			if (receipt.stats.segment_count > s.lastReceiptCount) {
 				s.lastReceiptCount = receipt.stats.segment_count
 				s.lastTranscriptAt = performance.now()
-				display.partial = ''
+				if (!s.partialID || s.partialID === event.id) {
+					display.partial = ''
+					s.partialID = undefined
+					s.partialAfter = undefined
+				}
 				display.savedSegments++
 			}
 			options.onSegment(receipt)
@@ -655,6 +705,7 @@ export function capture(
 			!options.connectionID()
 		)
 			return
+		retainCaption = true
 		display.error = ''
 
 		display.partial = ''
@@ -707,6 +758,7 @@ export function capture(
 			connectedAt: 0,
 			unconfirmed: false,
 			lastReceiptCount: 0,
+			lastReceiptID: options.lastSegmentID?.(),
 		}
 		session = s
 		display.state = 'permission'
@@ -837,7 +889,12 @@ export function capture(
 		}
 	}
 	const onPageHide = () => {
+		retainCaption = false
+		clearCaptions()
 		void stop('background')
+	}
+	const onPageShow = () => {
+		retainCaption = true
 	}
 	const onOffline = () => {
 		if (session?.node && !session.retryTimer && !session.disposed)
@@ -846,18 +903,21 @@ export function capture(
 	const halt = () => {
 		disposed = true
 		generation++
+		clearCaptions()
 		if (session) cleanup(session)
 	}
 	account.signal.addEventListener('abort', halt, { once: true })
 	document.addEventListener('visibilitychange', onHidden)
 	document.addEventListener('freeze', onPageHide)
 	window.addEventListener('pagehide', onPageHide)
+	window.addEventListener('pageshow', onPageShow)
 	window.addEventListener('offline', onOffline)
 	onDestroy(() => {
 		account.signal.removeEventListener('abort', halt)
 		document.removeEventListener('visibilitychange', onHidden)
 		document.removeEventListener('freeze', onPageHide)
 		window.removeEventListener('pagehide', onPageHide)
+		window.removeEventListener('pageshow', onPageShow)
 		window.removeEventListener('offline', onOffline)
 		halt()
 	})
@@ -865,6 +925,7 @@ export function capture(
 	// close the stream before any additional frame can be sent.
 	const revoke = () => {
 		if (session) fail(session, 'permission_changed')
+		else clearCaptions()
 	}
 	return { display, active, start, stop, revoke }
 }

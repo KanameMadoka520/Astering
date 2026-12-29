@@ -54,6 +54,24 @@ export function noteQuery(session: Session, id: number) {
 		},
 	}
 }
+async function readSegments(session: Session, id: number, after: number, signal: AbortSignal): Promise<Page> {
+	const { data } = await sdk.noteSegmentsList({
+		client: session.client,
+		path: { id },
+		query: after < 0 ? { latest: true, per_page: 100 } : { after_id: after, per_page: 100 },
+		signal,
+	})
+	guard(session, signal)
+	const items = (data.items ?? []).map((r) => segment(r, id))
+	const next = data.next_cursor ?? items.at(-1)?.id ?? 0
+	if (
+		items.length > 100 ||
+		items.some((s, i) => s.id <= (items[i - 1]?.id ?? after)) ||
+		(data.has_more && next <= after)
+	)
+		throw new Error('Invalid cursor')
+	return { items, hasMore: !!data.has_more, total: data.total ?? items.length, next, incomplete: false }
+}
 export function segmentQuery(session: Session, id: number, after: number) {
 	return {
 		queryKey: [...pages(id), after],
@@ -67,24 +85,25 @@ export function segmentQuery(session: Session, id: number, after: number) {
 				: false,
 		refetchOnWindowFocus: false,
 		refetchOnReconnect: false,
-		queryFn: async ({ signal }: { signal: AbortSignal }): Promise<Page> => {
-			const { data } = await sdk.noteSegmentsList({
-				client: session.client,
-				path: { id },
-				query: after < 0 ? { latest: true, per_page: 100 } : { after_id: after, per_page: 100 },
-				signal,
-			})
-			guard(session, signal)
-			const items = (data.items ?? []).map((r) => segment(r, id))
-			const next = data.next_cursor ?? items.at(-1)?.id ?? 0
-			if (
-				items.length > 100 ||
-				items.some((s, i) => s.id <= (items[i - 1]?.id ?? after)) ||
-				(data.has_more && next <= after)
-			)
-				throw new Error('Invalid cursor')
-			return { items, hasMore: !!data.has_more, total: data.total ?? items.length, next, incomplete: false }
-		},
+		queryFn: ({ signal }: { signal: AbortSignal }) => readSegments(session, id, after, signal),
+	}
+}
+export async function savedCaption(
+	session: Session,
+	id: number,
+	draft: { clientID?: string; recordingID: string; after?: number },
+	signal: AbortSignal,
+) {
+	let cursor = draft.after ?? -1
+	// Only an exact match is conclusive. Bound the work when concurrent
+	// edits move the original segment beyond the pages we can check here.
+	for (let i = 0; i < 3; i++) {
+		const page = await readSegments(session, id, cursor, signal)
+		const match = page.items.find(
+			(row) => row.client_id === draft.clientID && row.recording_id === draft.recordingID,
+		)
+		if (match || !page.hasMore || !draft.clientID) return match
+		cursor = page.next
 	}
 }
 export function changed(session: Session, notify = false) {
