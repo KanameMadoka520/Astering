@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { chromium, webkit, expect as baseExpect } from '@playwright/test'
+import { chromium, firefox, webkit, expect as baseExpect } from '@playwright/test'
 
 const { LAB_ORIGIN: base, SHOWCASE_READING_OUTPUT: output, ENGINE: engine } = process.env
 assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/)
@@ -14,12 +14,22 @@ const slug = 'observatory-visiting-hours'
 const title = '山间观测站 · 对外开放日程'
 const heading = '参访须知'
 const projectName = '山间观测台'
+const sharedProjectName = '借阅观测台'
 const visitAlias = '预约参观 ObservationAppointmentWithoutSpaces ABCDEFGHIJKLM'
 const privateMarker = 'PRIVATE-READING-WITNESS'
 const photo = 'https://images.fixture.invalid/station.png'
 const damaged = 'https://images.fixture.invalid/map.png'
 const primaryCaption = '观测站屋顶与远方的山脊'
 const damagedCaption = '北侧入口经石径进入；行动不便的访客请使用南侧斜坡。'
+const publicationText = [
+	privateMarker,
+	title,
+	heading,
+	projectName,
+	sharedProjectName,
+	visitAlias,
+	damagedCaption,
+]
 const report = { engine, checks: [] }
 const content = `<h2>${heading}</h2><p>下方时段均为北京时间。预约参观请以访客公开日程为准。</p>
 <figure><img src="${photo}" alt="${primaryCaption}"><figcaption>观测站南面，示意图</figcaption></figure>
@@ -44,11 +54,15 @@ async function call(path, { method = 'GET', body, token, status = 200 } = {}) {
 		},
 		body: body === undefined ? undefined : JSON.stringify(body),
 	})
-	assert.equal(res.status, status, method + ' ' + path)
-	return status < 300 && status !== 204 ? res.json() : undefined
+	const expected = Array.isArray(status) ? status : [status]
+	assert.ok(
+		expected.includes(res.status),
+		`${method} ${path}: expected ${expected.join(' or ')}, got ${res.status}`,
+	)
+	return res.ok && res.status !== 204 ? res.json() : undefined
 }
 
-async function setup() {
+async function register() {
 	const username = 'reading-' + randomUUID().slice(0, 8)
 	const password = randomUUID() + randomUUID()
 	await call('/register', {
@@ -58,8 +72,37 @@ async function setup() {
 	})
 	const { token } = await call('/login', { method: 'POST', body: { username, password } })
 	assert.ok(token)
+	return { token, username }
+}
+
+async function setup() {
+	const { token, username } = await register()
+	const holder = await register()
 	const own = (path, body, status = 200) => call(path, { method: 'POST', body, token, status })
 	const { id } = await own('/projects', { title: privateMarker + ' PROJECT' }, 201)
+	const { id: shared } = await call('/projects', {
+		method: 'POST',
+		body: { title: privateMarker + ' SHARED' },
+		token: holder.token,
+		status: 201,
+	})
+	const share = () =>
+		call(`/projects/${shared}/users`, {
+			method: 'POST',
+			body: { username, permission: 0 },
+			token: holder.token,
+			status: 201,
+		})
+	const revoke = async () => {
+		await call(`/projects/${shared}/users/${username}`, {
+			method: 'DELETE',
+			token: holder.token,
+			status: 204,
+		})
+		await call(`/projects/${shared}`, { token, status: [403, 404] })
+	}
+	await share()
+	await call(`/projects/${shared}`, { token })
 	const hour = 3600000
 	const day = 24 * hour
 	const start = Math.floor((Date.now() + 8 * hour) / day) * day - 8 * hour
@@ -87,21 +130,28 @@ async function setup() {
 		format: 'html',
 		content: '',
 		custom_layout: false,
-		projects: [{ id, alias: projectName, mode: 'busy' }],
+		projects: [
+			{ id, alias: projectName, mode: 'busy' },
+			{ id: shared, alias: sharedProjectName, mode: 'busy' },
+		],
 		tasks: [
 			{ id: appointment, alias: visitAlias, hidden: false },
 			{ id: boundary, alias: '第八天边界事项', hidden: false },
 		],
 	}
-	return { own, draft, iso }
+	return { own, draft, iso, revoke, share }
 }
 
-const browser = await { chromium, webkit }[engine].launch({ executablePath: process.env.BROWSER_PATH })
+const browser = await { chromium, firefox, webkit }[engine].launch({
+	executablePath: process.env.BROWSER_PATH,
+})
+report.version = browser.version()
+console.log('Browser', engine, report.version)
 const context = await browser.newContext({
 	locale: 'zh-CN',
 	timezoneId: 'America/New_York',
 	viewport: { width: 320, height: 768 },
-	isMobile: true,
+	isMobile: engine !== 'firefox',
 	hasTouch: true,
 	reducedMotion: 'reduce',
 })
@@ -172,6 +222,7 @@ await context.route('**/*', async (route) => {
 page.on('pageerror', (error) => errors.push({ name: error.name, message: error.message }))
 const frame = page.frameLocator('iframe')
 const publishedTitle = page.getByRole('heading', { name: title, exact: true })
+const unavailable = page.getByRole('heading', { name: '页面未公开或暂时无法访问' })
 const json = '/public/' + slug
 const publicPath = '/p/' + slug
 const shot = async (label) => page.screenshot({ path: join(output, label + '.png'), animations: 'disabled' })
@@ -182,9 +233,37 @@ function noCredentials(items) {
 function normalizedFree(view) {
 	return view.free.map(({ start, end }) => [start === view.generated_at ? 'now' : start, end])
 }
+const publicationResponse = () => page.waitForResponse((response) => response.url() === api + json)
+async function expectPublicError(response, status) {
+	assert.equal(response.status(), status)
+	assert.match(response.headers()['cache-control'] ?? '', /no-store/i)
+	const body = await response.text()
+	assert.ok(
+		publicationText.every((text) => !body.includes(text)),
+		'the error body retains publication text',
+	)
+}
+async function expectCleared(notice) {
+	await expect(notice).toBeVisible()
+	await expect(publishedTitle).toHaveCount(0)
+	await expect(page.locator('.publication, iframe')).toHaveCount(0)
+	await expect(page.locator('main')).not.toContainText(privateMarker)
+	await expect(page).toHaveTitle('Astering')
+	assert.ok(
+		await page.evaluate((labels) => {
+			const state = [
+				document.documentElement.outerHTML,
+				JSON.stringify(localStorage),
+				JSON.stringify(sessionStorage),
+			]
+			return labels.every((label) => state.every((value) => !value.includes(label)))
+		}, publicationText),
+		'the browser retains publication text after clearing',
+	)
+}
 
 try {
-	const { own, draft, iso } = await setup()
+	const { own, draft, iso, revoke, share } = await setup()
 	await own('/showcase/settings', draft)
 	const preview = await own('/showcase/preview', draft)
 	await call(json, { status: 404 })
@@ -193,7 +272,7 @@ try {
 	assert.deepEqual(published.events, preview.page.events)
 	assert.deepEqual(normalizedFree(published), normalizedFree(preview.page))
 	assert.equal(Date.parse(published.until), Date.parse(iso(8, 0)))
-	assert.deepEqual(published.projects, [projectName])
+	assert.deepEqual(published.projects, [projectName, sharedProjectName])
 	assert.deepEqual(
 		published.events.map((row) => row.title),
 		[visitAlias, '忙碌', '第八天边界事项'],
@@ -207,6 +286,8 @@ try {
 	console.log('Browser initial navigator.onLine', report.initialOnlineFlag)
 	await expect(publishedTitle).toBeVisible()
 	await expect(page.getByText(projectName, { exact: true }).first()).toBeVisible()
+	await expect(page.getByText(sharedProjectName, { exact: true }).first()).toBeVisible()
+	await expect(page.locator('main')).not.toContainText(privateMarker)
 	const browse = page.locator('.calendar')
 	const all = button(browse, '全部')
 	const next = button(browse, '后七天')
@@ -366,9 +447,7 @@ try {
 	const imageRequests = requests.filter(({ path }) => path.endsWith('.png')).length
 	const offline = page.getByRole('heading', { name: '当前离线' })
 	await page.evaluate(() => window.dispatchEvent(new Event('offline')))
-	await expect(offline).toBeVisible()
-	await expect(page.locator('iframe')).toHaveCount(0)
-	await expect(page).toHaveTitle('Astering')
+	await expectCleared(offline)
 	const manual = button(page, '重试')
 	if (await manual.isVisible()) {
 		await manual.press('Enter')
@@ -383,24 +462,44 @@ try {
 		await page.evaluate(() => window.dispatchEvent(new Event('online')))
 		await expect(publishedTitle).toBeVisible()
 	}
-	if (engine === 'chromium') {
+	await revoke()
+	const revoked = publicationResponse()
+	await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+	await expectPublicError(await revoked, 503)
+	await expectCleared(unavailable)
+	assert.equal(requests.filter(({ path }) => path.endsWith('.png')).length, imageRequests)
+	verify('Revoking the shared project withholds the publication and removes its previous rendering', true)
+	await shot('06a-revoked-320')
+	await share()
+	const recovered = publicationResponse()
+	await manual.press('Enter')
+	assert.equal((await recovered).status(), 200)
+	await expect(publishedTitle).toBeVisible()
+	await expect(frame.getByRole('heading', { name: heading })).toBeVisible()
+	await expect(button(page, '允许本次加载')).toBeVisible()
+	assert.equal(requests.filter(({ path }) => path.endsWith('.png')).length, imageRequests)
+	verify('Regranting access allows manual retry without reusing image consent', true)
+	await shot('06b-restored-320')
+
+	if (engine !== 'webkit') {
 		await context.setOffline(true)
 		await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(false)
-		await expect(offline).toBeVisible()
-		await expect(publishedTitle).toHaveCount(0)
-		await expect(page.locator('iframe')).toHaveCount(0)
+		await expectCleared(offline)
 	}
 	await own('/showcase/unpublish')
 	await call(json, { status: 404 })
-	if (engine === 'chromium') {
-		const reconnected = page.waitForResponse((response) => response.url() === api + json)
+	const reconnected = publicationResponse()
+	if (engine !== 'webkit') {
 		await context.setOffline(false)
-		verify('A real reconnect reads the withdrawn publication again', (await reconnected).status() === 404)
-	} else await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
-	await expect(page.getByRole('heading', { name: '页面未公开或暂时无法访问' })).toBeVisible()
-	await expect(publishedTitle).toHaveCount(0)
-	await expect(page.locator('iframe')).toHaveCount(0)
-	await expect(page).toHaveTitle('Astering')
+		await expectPublicError(await reconnected, 404)
+		verify('A real reconnect reads the withdrawn publication again', true, { status: 404 })
+	} else {
+		await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+		await expectPublicError(await reconnected, 404)
+		verify('Refreshing reads the withdrawn publication again', true, { status: 404 })
+	}
+	await expectCleared(unavailable)
+	assert.equal(requests.filter(({ path }) => path.endsWith('.png')).length, imageRequests)
 	const publicReads = requests.filter(({ path }) => path.startsWith('/api/v2/'))
 	verify(
 		'Anonymous reader makes only projected reads and image requests without credentials',

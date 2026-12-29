@@ -20,15 +20,32 @@ Chromium 实际断网时先擦除显示内容。作者在访客离线期间撤�
 
 旧 `showcase-flow` 候选专项在当天联系时段内精确比对两次响应的当前起点，因服务器按时刻分别截取而在第 434 行提前退出。此轮新增验收只将各自等于 `generated_at` 的起点视作当时，未来时段仍逐个比对。原项目成员撤权证据见 [公开主页与日程脱敏验收](SHOWCASE-FLOWS.md)。
 
+## Firefox 图片恢复与匿名权限
+
+Firefox 155.0 使用与既有公开日程验收同源的 `pw310field` 和优化后端 `opt304`。320×768 触屏视口在 200% 根字号下没有横向溢出，日期格和翻周可操作。正文在隔离框内独立测试，字号为 16→32 CSS 像素，零横向溢出。等待同意时有两份完整文字说明、零外图请求。访客允许后，正常 PNG 解码为 480 像素宽，截断 PNG 显示失败说明并把焦点交给「重试图片」。说明的实测对比度为 21:1。Enter 重试只请求失败的图，重新解码成功后焦点回正文。[既有 Firefox 键盘与日期网格专项](SHOWCASE-COMPACT.md)
+
+测试账户将另一个合成账户所有的项目加入真实公开日程，两项目的可公开别名在访客页面可见。项目所有者撤掉发布者的成员权限，发布者直接读项目被拒。原匿名标签页重新读取时收到 HTTP 503，旧标题、日程、自定义正文和图片框均清空。恢复成员权限后，访客用键盘主动重试收到 200，外图仍需再次同意。访客浏览器进入离线状态后，作者撤下公开页。Firefox 和 Chromium 恢复联网触发真实新读并收到 404，WebKit 经同一文档的可见性事件触发同源读取。两种错误响应均带 `Cache-Control: no-store`，响应正文、访客 DOM、`localStorage` 和 `sessionStorage` 均无旧公开文字和内部夹具标记。每个引擎发起 6 次公开 JSON 请求，以及 3 次获准的外图请求，其中一张图重试一次。请求均无 Cookie、Authorization 或 Referer。
+
+Firefox 155.0、Chromium 153.0.8010.12、WebKit 26.6 使用相同断言均退出 0。结果、逐项检查和截图在 `$L/showcase-reading-310g-{firefox,chromium,webkit}`，外层日志及退出码使用同名 `.log`、`.exit`。Firefox 画面包含 `05b-image-description-320.png` 的失败说明、`06a-revoked-320.png` 的项目撤权、`06b-restored-320.png` 的恢复后重新征求同意，以及 `06-withdrawn-320.png` 的发布撤下。
+
 ## 单独复验
 
-使用本机已安装的 Playwright 和隔离 `gate263` 环境。候选示例的 `showcase-reading-f-web` 是新版 Vite 构建，基线可使用 `pw268` 加 `--observe`。证据目录名称每次唯一。
+使用本机 Playwright、`opt304` 与 `pw310field`，每次创建空的临时数据库并运行迁移。浏览器只接测试的回环站点，外图为拦截后提供的合成字节。运行器记录后端 SHA-256 `1480bd37adc66f68d9e84e96f04132cec1d342b1423de98dedc9726076cfd648`，Vite 清单 SHA-256 `5d116ba9815c529cde7ac444f7ff8b22f3f089fb732174b161c0c4c52a617087`。证据目录名称每次唯一。
 
 ```bash
-flock "$L/interactive.lock" nice -n15 tools/rewrite/lab run python3 -Bu \
-  tools/rewrite/showcase_reading.py showcase-reading-f-web showcase-reading-local-c chromium
-flock "$L/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu \
-  tools/rewrite/showcase_reading.py showcase-reading-f-web showcase-reading-local-w webkit
+cd /opt/astering/feat-astering-3
+source /opt/astering/tools/env.sh
+export L=/opt/astering/worklogs/a3 ASTERING_LAB_DIR=/opt/astering/worklogs/a3
+export ASTERING_TEST_PROFILE=opt304
+. "$L/pw-env"
+umask 077
+for engine in firefox chromium webkit; do
+  run="showcase-reading-check-$engine"
+  status=0
+  flock "$L/interactive.lock" tools/rewrite/lab run nice -n15 python3 -Bu \
+    tools/rewrite/showcase_reading.py pw310field "$run" "$engine" > "$L/$run.log" 2>&1 || status=$?
+  printf '%s\n' "$status" > "$L/$run.exit"
+done
 ```
 
-最终浏览器日志为 `$L/showcase-reading-g-{chromium,webkit}.log`，构建和类型日志为 `$L/showcase-reading-f-{build,type}.log`。基线为 `$L/showcase-reading-baseline-d-chromium.log`、`$L/showcase-reading-baseline-e-webkit.log`。两轮截图中的 `02-schedule-320-200pct.png` 对照首屏，`03-schedule-desktop.png` 为 1366 CSS 像素的同一公开投影，`05b-image-description-320.png` 为失败后完整说明，`06-withdrawn-320.png` 为已撤下状态。本次字号通过各文档根字号模拟，浏览器为本机 Chromium 和 WebKit。实体手机、Android WebView、系统字体设置和实际外图站点未复验。见 [独立启动器](../../tools/rewrite/showcase_reading.py) 和 [浏览器脚本](../../web/tests/showcase-reading.mjs)。
+早期 Chromium 和 WebKit 证据为 `$L/showcase-reading-g-{chromium,webkit}.log`，构建和类型日志为 `$L/showcase-reading-f-{build,type}.log`。基线为 `$L/showcase-reading-baseline-d-chromium.log`、`$L/showcase-reading-baseline-e-webkit.log`，使用 `gate263` 和 `pw268 --observe`。早期与本次截图中的 `02-schedule-320-200pct.png` 对照首屏，`03-schedule-desktop.png` 为 1366 CSS 像素的同一公开投影。本次字号通过各文档根字号模拟，实体手机、Android WebView、系统字体设置和实际外图站点未复验。[独立启动器](../../tools/rewrite/showcase_reading.py) · [浏览器脚本](../../web/tests/showcase-reading.mjs)
