@@ -13,7 +13,13 @@
 
 项目、会话和模型连接各有自己的权限。你可以把任务交给团队，单独分享一条模型连接，或让阿罗娜通过 MCP 和计划任务处理重复工作。星图用来留下支撑这些行动的原则、目标与记录。
 
-本分支正在开发 Rust、Axum、PostgreSQL 和 Svelte 5 组成的新版本。[重构验收记录](docs/rewrite/STATUS.md)列出了实测结果与未完成项。下列已发布版本的部署和升级说明仍适用于原版本。
+### 试用 Astering 3.0
+
+3.0 候选版将 Rust 和 Axum 服务与 Svelte 5 网页打包在一起，使用 PostgreSQL。请在独立环境使用空数据库、独立文件目录和测试账号，按[中文安装与运维指南](docs/rewrite/OPERATOR-GUIDE.zh-CN.md)或 [English operator guide](docs/rewrite/OPERATOR-GUIDE.en.md) 操作。可以先读[验收进展](docs/rewrite/STATUS.md)了解已验证的功能和待验项目。
+
+### 使用已发布版本
+
+下方的下载、安装和升级步骤适用于已发布的 2.7.1 系列。原有站点继续沿用对应版本的配置，尤其不要把候选版指向现有数据库或文件目录。
 
 - 服务端版本：`v2.7.1-aster.81`；Android 客户端：`2.7.1-aster.78`
 - 源码与问题反馈：[KanameMadoka520/Astering](https://github.com/KanameMadoka520/Astering)
