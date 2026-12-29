@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { chromium, expect, firefox, webkit } from '@playwright/test'
+import { silentWav } from './speech-provider-fixture.mjs'
 
 const { base, password, output, engine, width } = JSON.parse(readFileSync(0, 'utf8'))
 assert.match(base, /^http:\/\/127\.0\.0\.1:[0-9]+$/)
@@ -59,6 +60,7 @@ try {
 		page.waitForResponse((response) => response.url() === settings && response.request().method() === 'POST')
 	await expect(region).toHaveValue('beijing')
 	await expect(dialog.getByLabel('工作空间 ID', { exact: true })).not.toBeVisible()
+	await expect(dialog.getByLabel('工作空间 ID', { exact: true })).not.toHaveAttribute('required')
 	await expect(dialog.getByLabel('词表 ID（可选）', { exact: true })).not.toHaveAttribute('required')
 	await secret.fill(crypto.randomUUID())
 	const initial = saved()
@@ -74,6 +76,41 @@ try {
 	assert.equal(owned(first).base_url, beijing)
 	assert.equal(owned(first).speech?.workspace_id ?? '', '')
 	assert.ok(!Object.hasOwn(owned(first), 'api_key'))
+	const diagnostics = []
+	const handshakeWarning = '此测试仅验证连接握手，不代表识别质量。'
+	const fileText = '这是一段实际文件测试的夹具转写。'
+	await page.route(api + '/ai/test', async (route) => {
+		const request = route.request()
+		assert.equal(request.method(), 'POST')
+		const body = request.postDataJSON()
+		assert.equal(body.connection_id, id)
+		if (body.audio) {
+			assert.equal(body.filename, 'recording.wav')
+			assert.equal(Buffer.from(body.audio, 'base64').toString('ascii', 0, 4), 'RIFF')
+			diagnostics.push('file')
+			await route.fulfill({ json: { endpoint: beijing, text: fileText, elapsed_ms: 80, audio_duration_ms: 200 } })
+		} else {
+			assert.equal(body.filename, '')
+			diagnostics.push('handshake')
+			await route.fulfill({ json: { endpoint: beijing, text: '', warning: handshakeWarning, elapsed_ms: 25 } })
+		}
+	})
+	const handshake = dialog.getByText('连接握手已通过', { exact: true })
+	const runTest = button(dialog, '运行识别测试')
+	await expect(runTest).toHaveAttribute('aria-disabled', 'true')
+	await button(dialog, '无音频测试连接').click()
+	await expect(handshake).toBeVisible()
+	await expect(dialog.getByText(handshakeWarning, { exact: true })).toBeVisible()
+	await expect(runTest).toHaveAttribute('aria-disabled', 'true')
+	assert.deepEqual(diagnostics, ['handshake'])
+	await dialog.locator('input[type="file"]').setInputFiles({
+		name: 'silence.wav', mimeType: 'audio/wav', buffer: silentWav(),
+	})
+	await runTest.click()
+	await expect(dialog.getByText(fileText, { exact: true })).toBeVisible()
+	await expect(handshake).toHaveCount(0)
+	assert.deepEqual(diagnostics, ['handshake', 'file'])
+	await page.screenshot({ path: `${output}/aliyun-legacy-audio-${width}.png`, animations: 'disabled' })
 
 	await region.selectOption('singapore')
 	const refused = saved()
@@ -106,7 +143,7 @@ try {
 	await page.screenshot({ path: `${output}/aliyun-legacy-${width}.png`, animations: 'disabled' })
 	assert.deepEqual(incidents, [])
 	console.log(
-		'PASS isolated .81 regional settings, scoped key replacement, same-protocol model retention',
+		'PASS isolated .81 regional settings, scoped keys, retained protocol and distinct synthetic diagnostics',
 		engine,
 		width,
 	)

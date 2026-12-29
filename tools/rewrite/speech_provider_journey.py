@@ -16,7 +16,7 @@ def main():
     parser.add_argument("web", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument("engine", choices=("chromium", "webkit", "firefox"))
-    parser.add_argument("width", type=int, choices=(320, 390, 1366))
+    parser.add_argument("width", type=int, choices=(320, 390, 1366, 1440))
     parser.add_argument("language", choices=("zh-CN", "en"))
     parser.add_argument("--legacy", action="store_true", help="compare the .81 Chinese provider controls")
     parser.add_argument("--openai", action="store_true", help="verify the two 24 kHz presets and their options")

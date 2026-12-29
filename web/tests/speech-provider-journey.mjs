@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { chromium, expect, firefox, webkit } from '@playwright/test'
+import { silentWav } from './speech-provider-fixture.mjs'
 
 const { base, password, output, engine, width, language } = JSON.parse(readFileSync(0, 'utf8'))
 assert.match(base, /^http:\/\/127\.0\.0\.1:[0-9]+$/)
@@ -57,23 +58,6 @@ function saveResponse() {
 		(response) => new URL(response.url()).pathname === api && response.request().method() === 'POST',
 	)
 }
-function wave() {
-	const pcm = Buffer.alloc(44 + 6400)
-	pcm.write('RIFF', 0)
-	pcm.writeUInt32LE(pcm.length - 8, 4)
-	pcm.write('WAVEfmt ', 8)
-	pcm.writeUInt32LE(16, 16)
-	pcm.writeUInt16LE(1, 20)
-	pcm.writeUInt16LE(1, 22)
-	pcm.writeUInt32LE(16000, 24)
-	pcm.writeUInt32LE(32000, 28)
-	pcm.writeUInt16LE(2, 32)
-	pcm.writeUInt16LE(16, 34)
-	pcm.write('data', 36)
-	pcm.writeUInt32LE(pcm.length - 44, 40)
-	return pcm
-}
-
 try {
 	await page.goto(base + '/user/settings/ai', { waitUntil: 'domcontentloaded' })
 	await page.locator('input[autocomplete=username]').fill(zh ? 'mapper' : 'reader')
@@ -123,7 +107,7 @@ try {
 		diagnostics.push(file ? 'WAV fixture' : 'handshake')
 		if (file) {
 			assert.equal(payload.filename, 'silence.wav')
-			assert.ok(Buffer.from(payload.audio, 'base64').equals(wave()))
+			assert.ok(Buffer.from(payload.audio, 'base64').equals(silentWav()))
 		} else assert.equal(payload.filename ?? '', '')
 		await route.fulfill({
 			json: {
@@ -136,15 +120,19 @@ try {
 		})
 	})
 	await card.locator('[data-test-connection]').click()
+	const audioTest = dialog.getByRole('button', { name: text('开始测试', 'Run test'), exact: true })
+	await expect(audioTest).toHaveCount(0)
 	await dialog.getByRole('button', { name: text('验证握手', 'Check handshake') }).click()
 	const handshake = dialog.getByText(text('会话握手成功。', 'Session handshake successful.'))
 	await expect(handshake).toBeVisible()
 	await dialog
 		.locator('[data-speech-file]')
-		.setInputFiles({ name: 'silence.wav', mimeType: 'audio/wav', buffer: wave() })
+		.setInputFiles({ name: 'silence.wav', mimeType: 'audio/wav', buffer: silentWav() })
 	await expect(handshake).toHaveCount(0)
-	await dialog.getByRole('button', { name: text('开始测试', 'Run test') }).click()
+	await expect(audioTest).toBeEnabled()
+	await audioTest.click()
 	await expect(dialog.getByText('Synthetic recording accepted.')).toBeVisible()
+	await expect(handshake).toHaveCount(0)
 	assert.deepEqual(diagnostics, ['handshake', 'WAV fixture'])
 	await dialog
 		.getByRole('button', { name: text('关闭', 'Close'), exact: true })
