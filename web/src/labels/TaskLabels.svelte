@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { shortcut } from '../board/shortcut'
 	import OnDemand from '../tasks/OnDemand.svelte'
 	import { Plus, Tags, X, Check, ChevronRight, ChevronLeft } from '@lucide/svelte'
@@ -85,7 +86,7 @@
 
 {#if writable || ids.size}
 	<div class="applied">
-		<Tags size={16} /> <strong>{zh ? '标签' : 'Labels'}</strong>
+		<Tags size={16} /> <strong>{localize('label.title', zh ? '标签' : 'Labels')}</strong>
 		{#each task.labels ?? [] as label (label.id)}
 			<span style:--swatch={safeColor(label.hex_color)}>
 				{label.title}
@@ -111,7 +112,7 @@
 					}
 				}}
 			>
-				{#if open}<X size={15} />{zh ? '收起' : 'Close'}{:else}<Plus size={15} />{zh
+				{#if open}<X size={15} />{localize('misc.close', zh ? '收起' : 'Close')}{:else}<Plus size={15} />{zh
 						? '添加标签'
 						: 'Add label'}{/if}
 			</button>{/if}
@@ -175,7 +176,7 @@
 							<button
 								class="icon-key"
 								disabled={page === 1}
-								aria-label={zh ? '上一页' : 'Previous'}
+								aria-label={localize('misc.previous', zh ? '上一页' : 'Previous')}
 								onclick={() => page--}
 							>
 								<ChevronLeft size={16} />
@@ -183,7 +184,7 @@
 							<button
 								class="icon-key"
 								disabled={page >= (tags.data.total_pages ?? 1)}
-								aria-label={zh ? '下一页' : 'Next'}
+								aria-label={localize('misc.next', zh ? '下一页' : 'Next')}
 								onclick={() => page++}
 							>
 								<ChevronRight size={16} />

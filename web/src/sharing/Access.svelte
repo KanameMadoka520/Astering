@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import {
 		ArrowUpRight,
@@ -71,9 +72,7 @@
 	let roster = $derived(items.map((entry) => ({ entry, up: inherited(sources.data ?? [], entry) })))
 	let addLabel = $derived(
 		tab === 'link'
-			? zh
-				? '新建链接'
-				: 'Create link'
+			? localize('project.share.links.create', zh ? '新建链接' : 'Create link')
 			: tab === 'team'
 				? zh
 					? '共享给团队'
@@ -216,7 +215,13 @@
 	{:else}
 		{#if message}<p role="status" class="notice">{message}</p>{/if}
 		<div class="section-title">
-			<h2>{tab === 'link' ? (zh ? '访客链接' : 'Guest links') : zh ? '直接授权' : 'Direct grants'}</h2>
+			<h2>
+				{tab === 'link'
+					? localize('project.share.links.title', zh ? '访客链接' : 'Guest links')
+					: zh
+						? '直接授权'
+						: 'Direct grants'}
+			</h2>
 			<span class="digits">{list.data.total}</span>
 		</div>
 		{#if tab === 'link'}

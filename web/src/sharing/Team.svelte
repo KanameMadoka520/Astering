@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { tick } from 'svelte'
 	import { Failure } from '../core/session'
@@ -116,12 +117,8 @@
 		const name = label({ kind: 'user', item: person }, zh)
 		const title = toggle
 			? person.admin
-				? zh
-					? '降为成员'
-					: 'Make member'
-				: zh
-					? '设为管理员'
-					: 'Make admin'
+				? localize('team.edit.makeMember', zh ? '降为成员' : 'Make member')
+				: localize('team.edit.makeAdmin', zh ? '设为管理员' : 'Make admin')
 			: me
 				? zh
 					? '退出团队'
@@ -173,7 +170,11 @@
 				<span class="role">
 					{data.is_public && allowPublic ? (zh ? '公开' : 'Public') : zh ? '非公开' : 'Private'}
 				</span>
-				<span class={['role', { admin }]}>{admin ? (zh ? '管理员' : 'Admin') : zh ? '成员' : 'Member'}</span>
+				<span class={['role', { admin }]}>
+					{admin
+						? localize('team.attributes.admin', zh ? '管理员' : 'Admin')
+						: localize('team.attributes.member', zh ? '成员' : 'Member')}
+				</span>
 			</span>
 			<h2 class="row-name">{data.name}</h2>
 			{#if data.description}<Document html={data.description} />{/if}
@@ -229,7 +230,7 @@
 							remove(data!)
 						}}
 					>
-						<Trash2 size={15} />{zh ? '删除团队' : 'Delete team'}
+						<Trash2 size={15} />{localize('team.edit.delete.header', zh ? '删除团队' : 'Delete team')}
 					</button>
 				</div>
 			{/if}
@@ -256,14 +257,14 @@
 				</button>
 				{#if admin}<button
 						class="action solid add-member"
-						aria-label={zh ? '添加成员' : 'Add member'}
+						aria-label={localize('team.edit.addUser', zh ? '添加成员' : 'Add member')}
 						disabled={stateQuery.isFetching}
 						onclick={(e) => {
 							trigger = e.currentTarget
 							adding = true
 						}}
 					>
-						<UserPlus size={17} /><span>{zh ? '添加成员' : 'Add member'}</span>
+						<UserPlus size={17} /><span>{localize('team.edit.addUser', zh ? '添加成员' : 'Add member')}</span>
 					</button>{/if}
 			</div>
 			{#if message}<p role="status" class="notice">{message}</p>{/if}
@@ -276,7 +277,7 @@
 						</small>
 					</div>
 					{#if row.person.admin}<span class="role admin">
-							<ShieldCheck size={14} />{zh ? '管理员' : 'Admin'}
+							<ShieldCheck size={14} />{localize('team.attributes.admin', zh ? '管理员' : 'Admin')}
 						</span>{/if}
 					{#if row.toggle || row.remove}
 						<div class="sharing-actions" role="group" aria-label={'@' + row.person.username}>
@@ -288,7 +289,9 @@
 										modify(row.person, true)
 									}}
 								>
-									{row.person.admin ? (zh ? '降为成员' : 'Make member') : zh ? '设为管理员' : 'Make admin'}
+									{row.person.admin
+										? localize('team.edit.makeMember', zh ? '降为成员' : 'Make member')
+										: localize('team.edit.makeAdmin', zh ? '设为管理员' : 'Make admin')}
 								</button>{/if}
 							{#if row.remove}<button
 									class="action critical"
@@ -298,9 +301,10 @@
 										modify(row.person, false)
 									}}
 								>
-									{#if row.me}<LogOut size={15} />{zh ? '退出' : 'Leave'}{:else}<X size={15} />{zh
-											? '移除'
-											: 'Remove'}{/if}
+									{#if row.me}<LogOut size={15} />{localize(
+											'team.edit.leave.title',
+											zh ? '退出' : 'Leave',
+										)}{:else}<X size={15} />{zh ? '移除' : 'Remove'}{/if}
 								</button>{/if}
 						</div>
 					{:else if row.lastAdmin && row.me}<small>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { Check, Copy, ShieldCheck } from '@lucide/svelte'
 	import { onMount, tick, untrack } from 'svelte'
 	import Modal from '../drive/Modal.svelte'
@@ -103,9 +104,7 @@
 			? zh
 				? '获取分享链接'
 				: 'Get share link'
-			: zh
-				? '新建分享链接'
-				: 'Create share link'}
+			: localize('project.share.links.create', zh ? '新建分享链接' : 'Create share link')}
 	locked={busy}
 	{close}
 >
@@ -121,7 +120,7 @@
 					</span>{/if}
 			</div>
 			<label class="field">
-				{zh ? '首选视图' : 'Opening view'}
+				{localize('project.share.links.view', zh ? '首选视图' : 'Opening view')}
 				<select
 					bind:value={view}
 					onchange={(event) => {
@@ -169,7 +168,7 @@
 			disabled={busy}
 		/>
 		<label class="field">
-			{zh ? '链接备注（可选）' : 'Link name (optional)'}<input
+			{localize('project.share.links.name', zh ? '链接备注（可选）' : 'Link name (optional)')}<input
 				autocomplete="off"
 				placeholder={zh ? '例如，发给评审组' : 'e.g. Review group'}
 				disabled={busy}
@@ -177,7 +176,7 @@
 			/>
 		</label>
 		<label class="field">
-			{zh ? '访问密码（可选）' : 'Password (optional)'}<input
+			{localize('project.share.links.password', zh ? '访问密码（可选）' : 'Password (optional)')}<input
 				type="password"
 				autocomplete="new-password"
 				disabled={busy}
@@ -210,16 +209,25 @@
 	{/if}
 	{#snippet footer()}
 		<button class="action frame" disabled={busy} onclick={close}>
-			{openId || error ? (zh ? '关闭' : 'Close') : zh ? '取消' : 'Cancel'}
+			{openId || error
+				? localize('misc.close', zh ? '关闭' : 'Close')
+				: localize('misc.cancel', zh ? '取消' : 'Cancel')}
 		</button>
 		{#if error && openId}<button class="action solid" disabled={busy} onclick={() => resolve(openId!)}>
 				{zh ? '重试获取链接' : 'Retry loading link'}
 			</button>{:else if !error}
 			{#if !openId}<button class="action solid" onclick={create} disabled={!valid}>
-					{busy ? (zh ? '正在创建…' : 'Creating…') : zh ? '创建链接' : 'Create link'}
+					{busy
+						? zh
+							? '正在创建…'
+							: 'Creating…'
+						: localize('project.share.links.create', zh ? '创建链接' : 'Create link')}
 				</button>
 			{:else if link}<button class="action solid" onclick={copy}>
-					{#if copied}<Check size={16} />{:else}<Copy size={16} />{/if}{zh ? '复制链接' : 'Copy link'}
+					{#if copied}<Check size={16} />{:else}<Copy size={16} />{/if}{localize(
+						'misc.copy',
+						zh ? '复制链接' : 'Copy link',
+					)}
 				</button>{/if}
 		{/if}
 	{/snippet}

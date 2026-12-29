@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { ArrowLeft, Plus, UsersRound } from '@lucide/svelte'
 	import { type Context, route } from './model'
@@ -16,7 +17,7 @@
 </script>
 
 {#key session}
-	<section class="sharing-ui drive-ui" aria-label={zh ? '团队' : 'Teams'}>
+	<section class="sharing-ui drive-ui" aria-label={localize('team.title', zh ? '团队' : 'Teams')}>
 		{#key selected}
 			<div class="sharing-sheet">
 				<header class={['sharing-head', { inside: selected !== 'directory' }]}>
@@ -29,20 +30,16 @@
 							</span>{/if}
 						<h1>
 							{selected === 'directory'
-								? zh
-									? '团队'
-									: 'Teams'
+								? localize('team.title', zh ? '团队' : 'Teams')
 								: selected === 'new'
-									? zh
-										? '新建团队'
-										: 'New team'
+									? localize('quickActions.cmds.newTeam', zh ? '新建团队' : 'New team')
 									: zh
 										? '团队资料'
 										: 'Team profile'}
 						</h1>
 					</div>
 					{#if selected === 'directory'}<button class="action solid" onclick={() => nav.go('/teams/new')}>
-							<Plus size={16} />{zh ? '新建团队' : 'New team'}
+							<Plus size={16} />{localize('quickActions.cmds.newTeam', zh ? '新建团队' : 'New team')}
 						</button>{/if}
 				</header>
 				{#if info.isError}

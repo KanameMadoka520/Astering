@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { onMount, tick, untrack } from 'svelte'
 	import {
 		Search,
@@ -110,23 +111,25 @@
 	let rows = $derived([...suggestions, ...local.rows, ...result.rows, ...(loading ? [] : directory)])
 	let active = $derived(rows[selected])
 	let tabs = $derived([
-		['all', zh ? '全部' : 'All'],
-		['tasks', zh ? '任务' : 'Tasks'],
-		['projects', zh ? '项目' : 'Projects'],
-		['labels', zh ? '标签' : 'Labels'],
-		['teams', zh ? '团队' : 'Teams'],
+		['all', localize('projectList.statusAll', zh ? '全部' : 'All')],
+		['tasks', localize('quickActions.tasks', zh ? '任务' : 'Tasks')],
+		['projects', localize('quickActions.projects', zh ? '项目' : 'Projects')],
+		['labels', localize('quickActions.labels', zh ? '标签' : 'Labels')],
+		['teams', localize('quickActions.teams', zh ? '团队' : 'Teams')],
 	] as const)
 	let type = $derived({
-		task: zh ? '任务' : 'Task',
-		project: zh ? '项目' : 'Project',
-		label: zh ? '标签' : 'Label',
-		team: zh ? '团队' : 'Team',
+		task: localize('quickActions.resultTypes.task', zh ? '任务' : 'Task'),
+		project: localize('quickActions.resultTypes.project', zh ? '项目' : 'Project'),
+		label: localize('quickActions.resultTypes.label', zh ? '标签' : 'Label'),
+		team: localize('quickActions.resultTypes.team', zh ? '团队' : 'Team'),
 		jump: zh ? '前往' : 'Open',
-		new: zh ? '新建' : 'Create',
+		new: localize('misc.create', zh ? '新建' : 'Create'),
 		help: zh ? '帮助' : 'Help',
 	})
 	let title = $derived(
-		creating ? (zh ? '新建任务' : 'New task') : zh ? '搜索与快速操作' : 'Search and actions',
+		creating
+			? localize('quickActions.cmds.newTask', zh ? '新建任务' : 'New task')
+			: localize('quickActions.title', zh ? '搜索与快速操作' : 'Search and actions'),
 	)
 	const icons = {
 		new: SquarePlus,
@@ -334,13 +337,17 @@
 	<header>
 		<Search size={18} />
 		<h2>{title}</h2>
-		<button class="icon-key" onclick={dismiss} aria-label={zh ? '关闭' : 'Close'}><X size={18} /></button>
+		<button class="icon-key" onclick={dismiss} aria-label={localize('misc.close', zh ? '关闭' : 'Close')}>
+			<X size={18} />
+		</button>
 	</header>
 	{#if creating}
 		<div class="composer">
 			{#if projectProblem}
 				<p role="alert">{zh ? '暂时无法核对项目权限。' : 'Could not verify project permissions.'}</p>
-				<button class="action" onclick={projectProblem.reload}>{zh ? '重试' : 'Retry'}</button>
+				<button class="action" onclick={projectProblem.reload}>
+					{localize('sharing.retry', zh ? '重试' : 'Retry')}
+				</button>
 			{/if}
 			<label>
 				{zh ? '目标项目' : 'Destination project'}
@@ -417,7 +424,10 @@
 				oncompositionend={() => (composing = false)}
 				onblur={() => (composing = false)}
 				aria-label={title}
-				placeholder={zh ? '输入任务、项目、标签或团队…' : 'Find tasks, projects, labels or teams…'}
+				placeholder={localize(
+					'quickActions.placeholder',
+					zh ? '输入任务、项目、标签或团队…' : 'Find tasks, projects, labels or teams…',
+				)}
 				oninput={(e) => {
 					query = e.currentTarget.value
 					reset()
@@ -470,14 +480,16 @@
 			{#if loading || (directoryLoading && !rows.length)}{zh ? '正在查找…' : 'Searching…'}{:else if error}{zh
 					? '部分结果暂时无法读取。'
 					: 'Some results unavailable.'}
-				<button class="action" onclick={() => refresh++}>{zh ? '重试' : 'Retry'}</button>
+				<button class="action" onclick={() => refresh++}>
+					{localize('sharing.retry', zh ? '重试' : 'Retry')}
+				</button>
 			{:else if result.missing === 'project'}{zh
 					? '未找到唯一项目，请使用完整名称或项目代号。'
 					: 'Use an exact, unique project name or identifier.'}
 			{:else if result.missing === 'label'}{zh
 					? '请使用最多 8 个明确的标签名。如有重名，请在标签页选择。'
 					: 'Use up to eight unambiguous label names or select one in Labels.'}
-			{:else if !rows.length}{zh ? '未找到匹配项。' : 'No matches.'}
+			{:else if !rows.length}{localize('filters.noResults', zh ? '未找到匹配项。' : 'No matches.')}
 			{:else if !query && all}{zh ? '快捷操作与最近的项目' : 'Actions and recent projects'}
 			{:else}{zh ? '本页 ' + rows.length + ' 项' : 'Showing ' + rows.length}{/if}
 		</div>
@@ -525,7 +537,7 @@
 				<button
 					class="icon-key"
 					disabled={loading || page < 2}
-					aria-label={zh ? '上一页' : 'Previous page'}
+					aria-label={localize('misc.previous', zh ? '上一页' : 'Previous page')}
 					onclick={() => advance(page - 1)}
 				>
 					<ChevronLeft size={17} />
@@ -534,14 +546,14 @@
 				<button
 					class="icon-key"
 					disabled={loading || !(result.more || (!all && local.more))}
-					aria-label={zh ? '下一页' : 'Next page'}
+					aria-label={localize('misc.next', zh ? '下一页' : 'Next page')}
 					onclick={() => advance(page + 1)}
 				>
 					<ChevronRight size={17} />
 				</button>
 			{/if}
 			<button class="action primary" onclick={startNew}>
-				<SquarePlus size={16} />{zh ? '新建任务' : 'New task'}
+				<SquarePlus size={16} />{localize('quickActions.cmds.newTask', zh ? '新建任务' : 'New task')}
 			</button>
 		</footer>
 	{/if}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { openView } from '../core/viewLoader'
 	import {
 		Search,
@@ -26,7 +27,7 @@
 
 	let { session, lang, nav }: { session: Session; lang: Lang; nav: Navigation } = $props()
 	let zh = $derived(lang === 'zh-CN')
-	let title = $derived(zh ? '标签' : 'Labels')
+	let title = $derived(localize('label.title', zh ? '标签' : 'Labels'))
 	let filter = $state(''),
 		q = $state(''),
 		page = $state(1),
@@ -175,7 +176,7 @@
 				<h1>{title} <small class="digits">{list.data?.total ?? '–'}</small></h1>
 			</div>
 			<button class="action solid" onclick={() => nav.go('/labels/new')}>
-				<Plus size={18} />{zh ? '新建标签' : 'New label'}
+				<Plus size={18} />{localize('label.create.header', zh ? '新建标签' : 'New label')}
 			</button>
 		</header>
 		<div class="tools">
@@ -193,7 +194,7 @@
 					class="icon-key"
 					disabled={page <= 1}
 					onclick={() => page--}
-					aria-label={zh ? '上一页' : 'Previous page'}
+					aria-label={localize('misc.previous', zh ? '上一页' : 'Previous page')}
 				>
 					<ChevronLeft size={17} />
 				</button>
@@ -202,7 +203,7 @@
 					class="icon-key"
 					disabled={page >= (list.data?.total_pages ?? 0)}
 					onclick={() => page++}
-					aria-label={zh ? '下一页' : 'Next page'}
+					aria-label={localize('misc.next', zh ? '下一页' : 'Next page')}
 				>
 					<ChevronRight size={17} />
 				</button>
@@ -267,21 +268,22 @@
 		<h2>
 			<Tag size={20} />{editing
 				? source
-					? zh
-						? '编辑标签'
-						: 'Edit label'
-					: zh
-						? '新建标签'
-						: 'New label'
+					? localize('label.edit.header', zh ? '编辑标签' : 'Edit label')
+					: localize('label.create.header', zh ? '新建标签' : 'New label')
 				: title}
 		</h2>
-		<button class="icon-key" disabled={busy} aria-label={zh ? '关闭' : 'Close'} onclick={dismiss}>
+		<button
+			class="icon-key"
+			disabled={busy}
+			aria-label={localize('misc.close', zh ? '关闭' : 'Close')}
+			onclick={dismiss}
+		>
 			<X size={18} />
 		</button>
 	</header>
 	{#if editing}
 		<label>
-			{zh ? '名称' : 'Name'}<input
+			{localize('label.attributes.title', zh ? '名称' : 'Name')}<input
 				type="text"
 				bind:this={name}
 				bind:value={draft}
@@ -290,14 +292,14 @@
 				onkeydown={saveOnEnter}
 			/>
 		</label>
-		<Palette {lang} bind:color name={zh ? '颜色' : 'Color'} />
-		<p>{zh ? '描述' : 'Description'}</p>
+		<Palette {lang} bind:color name={localize('label.attributes.color', zh ? '颜色' : 'Color')} />
+		<p>{localize('label.attributes.description', zh ? '描述' : 'Description')}</p>
 		{#await openView('editor/Editor', () => import('../editor/Editor.svelte'))}
 			<p role="status">{zh ? '正在准备编辑器…' : 'Loading editor…'}</p>
 		{:then page}
 			<page.default
 				{lang}
-				label={zh ? '描述' : 'Description'}
+				label={localize('label.attributes.description', zh ? '描述' : 'Description')}
 				initial={description}
 				disabled={busy}
 				change={(value) => (description = value)}
@@ -314,23 +316,26 @@
 			</footer>
 		{:else}
 			<footer>
-				<button class="action" disabled={busy} onclick={dismiss}>{zh ? '取消' : 'Cancel'}</button><button
-					class="action primary"
-					disabled={!canSave}
-					onclick={commit}
-				>
-					{busy ? (zh ? '保存中…' : 'Saving…') : zh ? '保存' : 'Save'}
+				<button class="action" disabled={busy} onclick={dismiss}>
+					{localize('misc.cancel', zh ? '取消' : 'Cancel')}
+				</button><button class="action primary" disabled={!canSave} onclick={commit}>
+					{busy
+						? localize('misc.saving', zh ? '保存中…' : 'Saving…')
+						: localize('misc.save', zh ? '保存' : 'Save')}
 				</button>
 			</footer>
 		{/if}
 	{:else if selected}
 		{#if detail.isError}<Issue {lang} error={detail.error} retry={() => detail.refetch()} />
-		{:else if !detail.data || detail.isFetching}<p role="status">{zh ? '正在读取…' : 'Loading…'}</p>
+		{:else if !detail.data || detail.isFetching}<p role="status">
+				{localize('misc.loading', zh ? '正在读取…' : 'Loading…')}
+			</p>
 		{:else}
 			<h3 style:--paint={safeColor(detail.data.hex_color)}>{detail.data.title}</h3>
 			<Document html={detail.data.description ?? ''} />
 			<p class="owner">
-				{zh ? '创建者' : 'Created by'} · {detail.data.created_by?.name || detail.data.created_by?.username}
+				{localize('task.attributes.createdBy', zh ? '创建者' : 'Created by')} · {detail.data.created_by
+					?.name || detail.data.created_by?.username}
 			</p>
 			{#if detail.data.max_permission === 2}
 				{#if confirm}
@@ -341,7 +346,7 @@
 					</p>
 					<footer>
 						<button class="action" disabled={busy} onclick={() => (confirm = false)}>
-							{zh ? '取消' : 'Cancel'}
+							{localize('misc.cancel', zh ? '取消' : 'Cancel')}
 						</button>
 						<button class="action solid" disabled={busy} onclick={commit}>
 							{zh ? '确认删除' : 'Delete now'}
@@ -350,9 +355,9 @@
 				{:else}
 					<footer>
 						<button class="action" onclick={() => (confirm = true)}>
-							<Trash2 size={16} />{zh ? '删除' : 'Delete'}
+							<Trash2 size={16} />{localize('misc.delete', zh ? '删除' : 'Delete')}
 						</button><button class="action solid" onclick={() => edit(detail.data)}>
-							{zh ? '编辑标签' : 'Edit label'}
+							{localize('label.edit.header', zh ? '编辑标签' : 'Edit label')}
 						</button>
 					</footer>
 				{/if}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { openView } from '../core/viewLoader'
 	import { onMount, untrack } from 'svelte'
 	import {
@@ -61,11 +62,12 @@
 	)
 	let virtualCount = $derived(Math.ceil(virtualRows.length / virtualPageSize))
 	let virtualPosition = $derived(Math.min(virtualPage, Math.max(0, virtualCount - 1)))
-	let statuses = $derived(
-		zh
-			? { active: '进行中', completed: '已完成', archived: '已归档', all: '全部' }
-			: { active: 'Active', completed: 'Completed', archived: 'Archived', all: 'All' },
-	)
+	let statuses = $derived({
+		active: localize('projectStatus.active', zh ? '进行中' : 'Active'),
+		completed: localize('projectStatus.completed', zh ? '已完成' : 'Completed'),
+		archived: localize('project.archived', zh ? '已归档' : 'Archived'),
+		all: localize('projectList.statusAll', zh ? '全部' : 'All'),
+	})
 	let shown = $derived(catalogRows(projects, status, pinned, text))
 	let stats = $derived(catalogStats(projects))
 	let names = $derived(new Map(projects.map((project) => [project.id, project.title])))
@@ -86,7 +88,8 @@
 	let recent = $derived(recentChoice !== false && latest.length > 0)
 	function toggleRecent() {
 		recentChoice = !recent
-		if (recentKey && !session.signal.aborted) writePreference(recentKey + '.mode', recentChoice ? 'recent' : 'index')
+		if (recentKey && !session.signal.aborted)
+			writePreference(recentKey + '.mode', recentChoice ? 'recent' : 'index')
 	}
 	let rows = $derived(
 		compact
@@ -243,12 +246,12 @@
 	{:else}
 		<header>
 			<h1>
-				{zh ? '项目' : 'Projects'}
+				{localize('project.projects', zh ? '项目' : 'Projects')}
 				<span id={key + '-count'} class="digits">{shown.length} / {projects.length}</span>
 			</h1>
 			<div class="search">
 				<button class="action primary" onclick={() => (editing = 'create')}>
-					<Plus size={18} />{zh ? '新建项目' : 'New project'}
+					<Plus size={18} />{localize('project.create.header', zh ? '新建项目' : 'New project')}
 				</button>
 				{#if projects.length || virtualProjects.length}
 					<label>
@@ -262,7 +265,7 @@
 								}
 							}
 							placeholder={zh ? '项目名、编号或 #ID' : 'Name, code or #ID'}
-							aria-label={zh ? '搜索项目' : 'Search projects'}
+							aria-label={localize('project.search', zh ? '搜索项目' : 'Search projects')}
 						/>
 					</label>
 					<button
@@ -273,7 +276,7 @@
 							virtualPage = 0
 						}}
 					>
-						<Star size={16} />{zh ? '仅收藏' : 'Favorites'}
+						<Star size={16} />{localize('project.pseudo.favorites.title', zh ? '仅收藏' : 'Favorites')}
 					</button>
 				{/if}
 			</div>
@@ -298,12 +301,17 @@
 	{#if !compact && !rows.length}
 		{#if projects.length}
 			<div class="empty" data-empty="no-matches">
-				<p>{zh ? '没有项目符合当前搜索和状态。' : 'No projects match the current search and status.'}</p>
+				<p>
+					{localize(
+						'projectList.noMatches',
+						zh ? '没有项目符合当前搜索和状态。' : 'No projects match the current search and status.',
+					)}
+				</p>
 				<button class="action" onclick={clearFilters}>{zh ? '清除筛选' : 'Clear Filters'}</button>
 			</div>
 		{:else}
 			<div class="empty" data-empty="no-projects">
-				<h2>{zh ? '还没有项目' : 'No projects yet'}</h2>
+				<h2>{localize('projectList.emptyTitle', zh ? '还没有项目' : 'No projects yet')}</h2>
 				<p>{zh ? '创建一个项目，开始安排任务。' : 'Create a project to plan your tasks.'}</p>
 			</div>
 		{/if}
@@ -365,14 +373,18 @@
 				<span class="digits" id={key + '-id-' + p.id}>{p.identifier || '#' + p.id}</span>
 				<strong>
 					{p.title}{#if session.user.settings?.default_project_id === p.id}<small class="primary">
-							{zh ? '默认' : 'Default'}
+							{localize('misc.default', zh ? '默认' : 'Default')}
 						</small>{/if}{#if p.is_favorite}
 						<svg width="13" height="13" aria-hidden="true"><use href={'#' + key + '-star'} /></svg>{/if}
 					{#if parent}<small class="parent">{parent}</small>{/if}
 				</strong>
 				<span class="role">
-					{#if p.is_completed}<span class="milestone">{zh ? '已完成' : 'Completed'}</span>{/if}
-					{#if !compact && p.is_archived}<span class="milestone">{zh ? '已归档' : 'Archived'}</span>{/if}
+					{#if p.is_completed}<span class="milestone">
+							{localize('projectStatus.completed', zh ? '已完成' : 'Completed')}
+						</span>{/if}
+					{#if !compact && p.is_archived}<span class="milestone">
+							{localize('project.archived', zh ? '已归档' : 'Archived')}
+						</span>{/if}
 					{p.max_permission === 2
 						? zh
 							? '管理'
@@ -389,7 +401,7 @@
 			{#if !compact && (p.max_permission ?? 0) >= (p.is_archived ? 2 : 1)}
 				<button
 					class="icon-key revise"
-					title={p.is_archived ? (zh ? '恢复' : 'Restore') : zh ? '编辑' : 'Edit'}
+					title={p.is_archived ? (zh ? '恢复' : 'Restore') : localize('menu.edit', zh ? '编辑' : 'Edit')}
 					aria-label={(p.is_archived ? (zh ? '恢复 ' : 'Restore ') : zh ? '编辑 ' : 'Edit ') + p.title}
 					onclick={() => (editing = p)}
 					aria-describedby={key + '-id-' + p.id}

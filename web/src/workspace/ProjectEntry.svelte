@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { openView } from '../core/viewLoader'
 	import { untrack } from 'svelte'
 	import { ArrowUpRight, ArrowLeft, Pencil, CornerDownRight, Archive, ArchiveRestore } from '@lucide/svelte'
@@ -64,13 +65,15 @@
 				? '找不到项目，或你没有权限进行此操作。'
 				: 'Project not found or you lack permission for this action.'}
 		</p>
-		<a class="action solid" href="/projects" onclick={link}>{zh ? '项目列表' : 'Projects'}</a>
+		<a class="action solid" href="/projects" onclick={link}>
+			{localize('project.projects', zh ? '项目列表' : 'Projects')}
+		</a>
 	</div>
 {:else}
 	<div class="entry">
 		<header>
 			<a href="/projects" class="action" onclick={link}>
-				<ArrowLeft size={17} />{zh ? '项目列表' : 'Projects'}
+				<ArrowLeft size={17} />{localize('project.projects', zh ? '项目列表' : 'Projects')}
 			</a>
 			{#if project}
 				<a href={path} class="action solid" onclick={link}>
@@ -100,15 +103,23 @@
 									? '进行中'
 									: 'Active'}
 					</span>
-					<span>{zh ? '创建于' : 'Created'} {date(project.created)}</span>
-					<span>{zh ? '更新于' : 'Updated'} {date(project.updated)}</span>
+					<span>{localize('misc.created', zh ? '创建于' : 'Created')} {date(project.created)}</span>
+					<span>
+						{localize('task.attributes.updated', zh ? '更新于' : 'Updated')}
+						{date(project.updated)}
+					</span>
 					{#if parent}<a href={'/projects/' + parent.id + '/info'} onclick={link}>
-							{zh ? '上级项目' : 'Parent'} · {parent.title}
+							{localize('project.parent', zh ? '上级项目' : 'Parent')} · {parent.title}
 						</a>{/if}
 				</div>
-				<h2>{zh ? '项目说明' : 'Description'}</h2>
+				<h2>{localize('project.edit.description', zh ? '项目说明' : 'Description')}</h2>
 				{#if project.description}<Document html={project.description} />{:else}
-					<p class="empty">{zh ? '还没有添加项目说明。' : 'This project has no description yet.'}</p>
+					<p class="empty">
+						{localize(
+							'project.noDescriptionAvailable',
+							zh ? '还没有添加项目说明。' : 'This project has no description yet.',
+						)}
+					</p>
 				{/if}
 				{#if children.length}
 					<h2>{zh ? '子项目' : 'Subprojects'} <small>{children.length}</small></h2>
@@ -121,7 +132,7 @@
 				<footer>
 					{#if !project.is_archived && (project.max_permission ?? 0) >= 1}
 						<a class="action" href={path + '/settings/edit'} onclick={link}>
-							<Pencil size={16} />{zh ? '编辑项目' : 'Edit project'}
+							<Pencil size={16} />{localize('project.edit.header', zh ? '编辑项目' : 'Edit project')}
 						</a>
 						<a class="action" href={path + '/new'} onclick={link}>
 							<CornerDownRight size={16} />{zh ? '新建子项目' : 'New subproject'}
@@ -131,7 +142,10 @@
 						<a class="action" href={path + '/settings/archive'} onclick={link}>
 							{#if project.is_archived}<ArchiveRestore size={16} />{zh
 									? '恢复项目'
-									: 'Restore project'}{:else}<Archive size={16} />{zh ? '归档项目' : 'Archive project'}{/if}
+									: 'Restore project'}{:else}<Archive size={16} />{localize(
+									'project.archive.archive',
+									zh ? '归档项目' : 'Archive project',
+								)}{/if}
 						</a>
 					{/if}
 				</footer>

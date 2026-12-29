@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { Search, X, Check } from '@lucide/svelte'
 	import { tick, untrack } from 'svelte'
 	import { Failure } from '../core/session'
@@ -183,7 +184,7 @@
 						input?.focus()
 					}}
 				>
-					{zh ? '重试' : 'Retry'}
+					{localize('sharing.retry', zh ? '重试' : 'Retry')}
 				</button>
 			{:else if !query.trim() && kind === 'user'}<p>
 					{zh ? '只列出当前账号可以找到的用户。' : 'Only users visible to your account can appear here.'}
@@ -201,7 +202,7 @@
 	{#if error}<p class="critical" role="alert">{error}</p>{/if}
 	{#snippet footer()}
 		<button class="action frame" disabled={busy} onclick={close}>
-			{error ? (zh ? '关闭并刷新' : 'Close and refresh') : zh ? '取消' : 'Cancel'}
+			{error ? (zh ? '关闭并刷新' : 'Close and refresh') : localize('misc.cancel', zh ? '取消' : 'Cancel')}
 		</button>
 		{#if !error}<button
 				class="action solid"

@@ -6,6 +6,7 @@
 </script>
 
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { showSeparateTabLink } from '../shell/separateTab'
 	import { openView } from '../core/viewLoader'
 	import { onMount, tick, untrack } from 'svelte'
@@ -96,7 +97,11 @@
 			(p) => !p.is_archived && !excluded.has(p.id!) && (p.max_permission ?? 0) >= (creating ? 1 : 2),
 		),
 	)
-	let heading = $derived(creating ? (zh ? '新建项目' : 'Create project') : zh ? '编辑项目' : 'Edit project')
+	let heading = $derived(
+		creating
+			? localize('project.create.header', zh ? '新建项目' : 'Create project')
+			: localize('project.edit.header', zh ? '编辑项目' : 'Edit project'),
+	)
 	onMount(() => {
 		dialog?.showModal()
 		const release = nav.guard(ask)
@@ -237,7 +242,7 @@
 				class="icon-key"
 				type="button"
 				disabled={busy}
-				aria-label={zh ? '关闭' : 'Close'}
+				aria-label={localize('misc.close', zh ? '关闭' : 'Close')}
 				onclick={cancel}
 			>
 				<X size={20} />
@@ -256,7 +261,9 @@
 			{#if matches?.length}
 				<p>{zh ? '以下是你可以访问的同名项目。' : 'These matching projects are available to review.'}</p>
 				{#if !separateTab}<p>
-						{zh ? '保留当前窗口，在浏览器中核对以下项目。' : 'Keep this form open and check these projects in a browser.'}
+						{zh
+							? '保留当前窗口，在浏览器中核对以下项目。'
+							: 'Keep this form open and check these projects in a browser.'}
 					</p>{/if}
 				<ul>
 					{#each matches as match (match.id)}
@@ -309,7 +316,7 @@
 			{/if}
 		{:else}
 			<label>
-				{zh ? '项目名称' : 'Name'}<input
+				{localize('project.title', zh ? '项目名称' : 'Name')}<input
 					name="title"
 					type="text"
 					required
@@ -328,7 +335,7 @@
 			</label>
 			{#if (creating && editable.length) || (original?.max_permission === 2 && (editable.length || original.parent_project_id))}
 				<label>
-					{zh ? '上级项目' : 'Parent project'}<select bind:value={parent}>
+					{localize('project.parent', zh ? '上级项目' : 'Parent project')}<select bind:value={parent}>
 						<option value={0}>{zh ? '无上级项目' : 'Top level'}</option>
 						{#if original?.parent_project_id && !editable.some((p) => p.id === original?.parent_project_id)}
 							<option disabled value={original.parent_project_id}>
@@ -351,7 +358,7 @@
 					if (e.currentTarget.open) editingText = true
 				}}
 			>
-				<summary>{zh ? '项目说明' : 'Description'}</summary>
+				<summary>{localize('project.edit.description', zh ? '项目说明' : 'Description')}</summary>
 				{#if editingText}
 					{#if keepMarkup}
 						<p>
@@ -371,7 +378,7 @@
 							<module.default
 								{lang}
 								initial={oldText}
-								label={zh ? '项目说明' : 'Description'}
+								label={localize('project.edit.description', zh ? '项目说明' : 'Description')}
 								disabled={busy}
 								change={(html) => (description = html)}
 							/>
@@ -385,9 +392,12 @@
 					{/if}
 				{/if}
 			</details>
-			<Palette {lang} bind:color name={zh ? '项目颜色' : 'Project color'} />
+			<Palette {lang} bind:color name={localize('project.edit.color', zh ? '项目颜色' : 'Project color')} />
 			<button type="button" class="action pin" aria-pressed={fav} onclick={() => (fav = !fav)}>
-				<Star size={16} fill={fav ? 'currentColor' : 'none'} />{zh ? '收藏项目' : 'Favorite project'}
+				<Star size={16} fill={fav ? 'currentColor' : 'none'} />{localize(
+					'project.favorite',
+					zh ? '收藏项目' : 'Favorite project',
+				)}
 			</button>
 			{#if original?.max_permission === 2 && !changed}
 				<button
@@ -398,7 +408,7 @@
 						confirm = 'archive'
 					}}
 				>
-					<Archive size={16} />{zh ? '归档项目' : 'Archive project'}
+					<Archive size={16} />{localize('project.archive.archive', zh ? '归档项目' : 'Archive project')}
 				</button>
 			{/if}
 			{#if original?.max_permission === 2 && !changed}
@@ -428,7 +438,7 @@
 					else cancel()
 				}}
 			>
-				{zh ? '取消' : 'Cancel'}
+				{localize('misc.cancel', zh ? '取消' : 'Cancel')}
 			</button>
 			{#if review}
 				<button
@@ -441,20 +451,14 @@
 				</button>
 			{:else}<button class="action primary" type="submit" disabled={busy}>
 					{busy
-						? zh
-							? '保存中…'
-							: 'Saving…'
+						? localize('misc.saving', zh ? '保存中…' : 'Saving…')
 						: confirm
-							? zh
-								? '确认'
-								: 'Confirm'
+							? localize('misc.confirm', zh ? '确认' : 'Confirm')
 							: creating
 								? zh
 									? '创建并打开'
 									: 'Create and open'
-								: zh
-									? '保存'
-									: 'Save'}
+								: localize('misc.save', zh ? '保存' : 'Save')}
 				</button>{/if}
 		</footer>
 	</form>

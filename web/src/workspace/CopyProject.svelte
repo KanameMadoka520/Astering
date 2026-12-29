@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { onMount, untrack } from 'svelte'
 	import { Copy, Files, UsersRound, LockKeyhole } from '@lucide/svelte'
 	import { projectsDuplicate } from '@sdk/sdk.gen'
@@ -34,7 +35,12 @@
 	}))
 	let checking = $derived(shares && (audience.isPending || audience.isFetching))
 	let canCopy = $derived(
-		!busy && !unknown && !session.guest && project.id === original.id && (!parent || !!destination) && !checking,
+		!busy &&
+			!unknown &&
+			!session.guest &&
+			project.id === original.id &&
+			(!parent || !!destination) &&
+			!checking,
 	)
 	function formatCount(count: number) {
 		return count.toLocaleString(lang)
@@ -83,7 +89,13 @@
 	}
 </script>
 
-<Modal title={zh ? '复制项目' : 'Duplicate project'} kicker="AST / COPY" {lang} {close} locked={busy}>
+<Modal
+	title={localize('project.duplicate.title', zh ? '复制项目' : 'Duplicate project')}
+	kicker="AST / COPY"
+	{lang}
+	{close}
+	locked={busy}
+>
 	<div class="copy-panel">
 		<strong>{original.title}</strong>
 		<p>
@@ -129,15 +141,31 @@
 							{zh ? '重新核对' : 'Retry share check'}
 						</button>
 					{:else if audience.data}
-						<dl class="share-counts" aria-label={zh ? '原项目的直接共享' : 'Direct shares of the original project'}>
-							<div><dt>{zh ? '用户' : 'Users'}</dt><dd>{formatCount(audience.data.users)}</dd></div>
-							<div><dt>{zh ? '团队' : 'Teams'}</dt><dd>{formatCount(audience.data.teams)}</dd></div>
+						<dl
+							class="share-counts"
+							aria-label={zh ? '原项目的直接共享' : 'Direct shares of the original project'}
+						>
+							<div>
+								<dt>{localize('admin.labels.users', zh ? '用户' : 'Users')}</dt>
+								<dd>{formatCount(audience.data.users)}</dd>
+							</div>
+							<div>
+								<dt>{localize('team.title', zh ? '团队' : 'Teams')}</dt>
+								<dd>{formatCount(audience.data.teams)}</dd>
+							</div>
 							{#if audience.data.links !== undefined}
-								<div><dt>{zh ? '公开链接' : 'Public links'}</dt><dd>{formatCount(audience.data.links)}</dd></div>
+								<div>
+									<dt>{zh ? '公开链接' : 'Public links'}</dt>
+									<dd>{formatCount(audience.data.links)}</dd>
+								</div>
 							{/if}
 						</dl>
 						{#if audience.data.linksEnabled && audience.data.links === undefined}
-							<p>{zh ? '公开链接数量仅项目管理员可查看。' : 'Only project admins can see the public link count.'}</p>
+							<p>
+								{zh
+									? '公开链接数量仅项目管理员可查看。'
+									: 'Only project admins can see the public link count.'}
+							</p>
 						{:else if !audience.data.linksEnabled}
 							<p>{zh ? '当前站点已停用公开链接。' : 'Public links are disabled on this site.'}</p>
 						{/if}
@@ -158,7 +186,9 @@
 		{#if warning}<p role="alert">{warning}</p>{/if}
 	</div>
 	{#snippet footer()}
-		<button class="action" disabled={busy} onclick={close}>{zh ? '关闭' : 'Close'}</button>
+		<button class="action" disabled={busy} onclick={close}>
+			{localize('misc.close', zh ? '关闭' : 'Close')}
+		</button>
 		{#if unknown}<button
 				class="action solid"
 				onclick={() => {
@@ -169,7 +199,13 @@
 				{zh ? '核对项目' : 'Check projects'}
 			</button>
 		{:else}<button class="action solid" onclick={copy} disabled={!canCopy}>
-				<Copy size={16} />{shares ? (zh ? '创建共享副本' : 'Create shared copy') : zh ? '创建副本' : 'Create copy'}
+				<Copy size={16} />{shares
+					? zh
+						? '创建共享副本'
+						: 'Create shared copy'
+					: zh
+						? '创建副本'
+						: 'Create copy'}
 			</button>{/if}
 	{/snippet}
 </Modal>

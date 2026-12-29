@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { ArrowLeft, RefreshCw, ShieldCheck, UsersRound, UserRound, Link2 } from '@lucide/svelte'
 	import { projectURL } from '../core/navigation.svelte'
@@ -94,15 +95,26 @@
 	}
 </script>
 
-<section class="sharing-ui drive-ui" aria-label={zh ? '项目共享' : 'Project sharing'}>
-	<div class="sharing-sheet" data-voice-reference={data?.max_permission === 2 && !locked && !verificationError && !verifyingOwnAccess && !record.isError
-		? '/projects/' + data.id : undefined}>
+<section
+	class="sharing-ui drive-ui"
+	aria-label={localize('project.share.header', zh ? '项目共享' : 'Project sharing')}
+>
+	<div
+		class="sharing-sheet"
+		data-voice-reference={data?.max_permission === 2 &&
+		!locked &&
+		!verificationError &&
+		!verifyingOwnAccess &&
+		!record.isError
+			? '/projects/' + data.id
+			: undefined}
+	>
 		<header class="sharing-head">
 			<div>
 				<button class="action" onclick={() => nav.go(projectURL(project))}>
 					<ArrowLeft size={16} /><span class="return-project">{project.title}</span>
 				</button>
-				<h1>{zh ? '项目共享' : 'Project sharing'}</h1>
+				<h1>{localize('project.share.header', zh ? '项目共享' : 'Project sharing')}</h1>
 			</div>
 			{#if data?.owner && !record.isError}
 				<div class="owner">
@@ -138,14 +150,14 @@
 			{/if}
 			<div class="sharing-actions selection" role="group" aria-label={zh ? '共享方式' : 'Access types'}>
 				<button class="action" aria-pressed={selected === 'user'} onclick={() => (tab = 'user')}>
-					<UserRound size={17} />{zh ? '用户' : 'Users'}
+					<UserRound size={17} />{localize('admin.labels.users', zh ? '用户' : 'Users')}
 				</button>
 				<button class="action" aria-pressed={selected === 'team'} onclick={() => (tab = 'team')}>
-					<UsersRound size={17} />{zh ? '团队' : 'Teams'}
+					<UsersRound size={17} />{localize('team.title', zh ? '团队' : 'Teams')}
 				</button>
 				{#if info.data?.links}
 					<button class="action" aria-pressed={selected === 'link'} onclick={() => (tab = 'link')}>
-						<Link2 size={17} />{zh ? '链接' : 'Links'}
+						<Link2 size={17} />{localize('project.share.links.title', zh ? '链接' : 'Links')}
 					</button>
 				{:else if info.isError}<button class="action" onclick={() => info.refetch()}>
 						<RefreshCw size={17} />{zh ? '重试读取链接设置' : 'Retry link settings'}

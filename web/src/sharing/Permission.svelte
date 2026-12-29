@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { role } from './model'
 	let {
 		zh,
@@ -10,19 +11,23 @@
 </script>
 
 <fieldset {disabled}>
-	<legend>{team ? (zh ? '团队角色' : 'Team role') : zh ? '项目权限' : 'Project permission'}</legend>
+	<legend>
+		{team
+			? localize('team.edit.role', zh ? '团队角色' : 'Team role')
+			: localize('project.share.permission.title', zh ? '项目权限' : 'Project permission')}
+	</legend>
 	<div>
 		{#each team ? [0, 2] : [0, 1, 2] as n}
 			<label class={{ chosen: level === n }}>
 				<input type="radio" name="level" bind:group={level} value={n} />{team
 					? n === 2
-						? zh
-							? '管理员'
-							: 'Admin'
-						: zh
-							? '成员'
-							: 'Member'
-					: role(n, zh)}
+						? localize('team.attributes.admin', zh ? '管理员' : 'Admin')
+						: localize('team.attributes.member', zh ? '成员' : 'Member')
+					: n === 0
+						? localize('project.share.permission.read', role(n, zh))
+						: n === 1
+							? localize('project.share.permission.readWrite', role(n, zh))
+							: localize('project.share.permission.admin', role(n, zh))}
 			</label>
 		{/each}
 	</div>

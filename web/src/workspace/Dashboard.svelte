@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { openView } from '../core/viewLoader'
 	import { onMount, untrack, tick } from 'svelte'
 	import { SvelteSet } from 'svelte/reactivity'
@@ -97,9 +98,13 @@
 	let mapTitle = $derived(
 		folded ? (zh ? '展开项目地图' : 'Show project map') : zh ? '收起项目地图' : 'Hide project map',
 	)
-	let allTasks = $derived(zh ? '全部待办' : 'All open tasks')
-	let homeTitle = $derived(zh ? '工作台' : 'Workspace')
-	let labels = $derived(zh ? ['全部', '今天', '已逾期'] : ['All', 'Today', 'Overdue'])
+	let allTasks = $derived(localize('workspace.capture.showAll', zh ? '全部待办' : 'All open tasks'))
+	let homeTitle = $derived(localize('navigation.overview', zh ? '工作台' : 'Workspace'))
+	let labels = $derived([
+		localize('projectList.statusAll', zh ? '全部' : 'All'),
+		localize('input.datepicker.today', zh ? '今天' : 'Today'),
+		localize('workspace.groups.overdue', zh ? '已逾期' : 'Overdue'),
+	])
 	let preference = $state(defaultAgenda(agendaKey))
 	let current = $derived(selection(nav.url.searchParams, preference))
 	let originalChoices = $derived(stations(projects))
@@ -138,7 +143,7 @@
 	let destination = $derived(
 		current.project
 			? choices.find((p) => p.id === current.project)
-			: choices.find((p) => p.id === first?.project_id) ?? choices[0],
+			: (choices.find((p) => p.id === first?.project_id) ?? choices[0]),
 	)
 	let ordinal = $derived(choices.findIndex((p) => p === destination) + 1)
 	let visible = $derived(!folded && choices.length > 0)
@@ -299,7 +304,10 @@
 	function link(event: MouseEvent, url: string, task?: number) {
 		if (event.shiftKey || event.metaKey || event.altKey || event.ctrlKey || event.button !== 0) return
 		event.preventDefault()
-		const point = event.currentTarget instanceof HTMLAnchorElement ? rememberLink(session, event.currentTarget) : undefined
+		const point =
+			event.currentTarget instanceof HTMLAnchorElement
+				? rememberLink(session, event.currentTarget)
+				: undefined
 		nav.go(url)
 		if (point && task) rememberAgendaDetail(session, point, task, nav)
 	}
@@ -454,7 +462,9 @@
 		}
 		const timer = setInterval(updateToday, 30000)
 		document.addEventListener('visibilitychange', resume)
-		const stop = session.site.listen(connected => { if (connected) void resume() })
+		const stop = session.site.listen((connected) => {
+			if (connected) void resume()
+		})
 		return () => {
 			clearInterval(timer)
 			document.removeEventListener('visibilitychange', resume)
@@ -543,7 +553,9 @@
 				<p class="station-status" role="status">{stationStatus}</p>
 			{:else if !session.guest}
 				<a class="action primary" href="/projects/new" onclick={(e) => link(e, '/projects/new')}>
-					<Plus size={19} /><span>{zh ? '新建项目' : 'New project'}</span><ArrowRight size={20} />
+					<Plus size={19} /><span>
+						{localize('project.create.header', zh ? '新建项目' : 'New project')}
+					</span><ArrowRight size={20} />
 				</a>
 			{/if}
 			{#if welcome && guide && !session.guest}
@@ -582,15 +594,15 @@
 		<section class="agenda" bind:this={rows}>
 			<header>
 				<h2 bind:this={heading} tabindex="-1">
-					{zh ? '待办任务' : 'Open tasks'}
+					{localize('workspace.views.current', zh ? '待办任务' : 'Open tasks')}
 					{#if data?.total !== undefined}<span class="digits count">{number.format(data.total)}</span>{/if}
 				</h2>
 				<div class="actions">
 					{#if editable}
 						<button
 							class="icon-key add"
-							aria-label={zh ? '快速添加任务' : 'Quick add task'}
-							title={zh ? '快速添加任务' : 'Quick add task'}
+							aria-label={localize('quickActions.cmds.newTask', zh ? '快速添加任务' : 'Quick add task')}
+							title={localize('quickActions.cmds.newTask', zh ? '快速添加任务' : 'Quick add task')}
 							onclick={() => (composing = true)}
 							bind:this={create}
 						>
@@ -612,7 +624,9 @@
 					<div class="scope">
 						{#if !hiddenScope && (focused || saved)}<b>{focused?.title ?? saved?.title}</b>{/if}
 						{#if current.labels.length}<span>
-								{zh ? '标签' : 'Labels'} · {current.labels.map((id) => '#' + id).join(', ')}
+								{localize('label.title', zh ? '标签' : 'Labels')} · {current.labels
+									.map((id) => '#' + id)
+									.join(', ')}
 							</span>{/if}
 						{#if !filter}
 							<button class="action" onclick={reset}><Undo2 size={16} />{allTasks}</button>
@@ -683,7 +697,7 @@
 											? '正在更新待办任务…'
 											: 'Refreshing open tasks…'}
 						{#if online && request.isError}<button class="action" onclick={retry}>
-								{zh ? '重试' : 'Retry'}
+								{localize('sharing.retry', zh ? '重试' : 'Retry')}
 							</button>{/if}
 					</div>
 				{/if}
@@ -736,7 +750,9 @@
 						<p>{empty}</p>
 						{#if current.view === 'today'}
 							<a class="action" href="/tasks/by/upcoming" onclick={(e) => link(e, '/tasks/by/upcoming')}>
-								{zh ? '查看近期任务' : 'See upcoming tasks'}<ArrowUpRight size={15} />
+								{localize('workspace.seeUpcoming', zh ? '查看近期任务' : 'See upcoming tasks')}<ArrowUpRight
+									size={15}
+								/>
 							</a>
 						{:else}
 							<a class="action" href="/calendar" onclick={(e) => link(e, '/calendar')}>
@@ -749,7 +765,9 @@
 								href="/user/settings/migrate"
 								onclick={(e) => link(e, '/user/settings/migrate')}
 							>
-								{zh ? '导入项目' : 'Import projects'}<ArrowUpRight size={15} />
+								{localize('home.project.import', zh ? '导入项目' : 'Import projects')}<ArrowUpRight
+									size={15}
+								/>
 							</a>
 						{/if}
 					</div>
@@ -762,7 +780,7 @@
 						<button
 							class="icon-key"
 							aria-disabled={locked || page <= 1}
-							aria-label={zh ? '上一页' : 'Previous page'}
+							aria-label={localize('misc.previous', zh ? '上一页' : 'Previous page')}
 							onclick={() => turn(page - 1)}
 						>
 							<ChevronLeft size={18} />
@@ -770,7 +788,7 @@
 						<button
 							class="icon-key"
 							aria-disabled={locked || page >= pages}
-							aria-label={zh ? '下一页' : 'Next page'}
+							aria-label={localize('misc.next', zh ? '下一页' : 'Next page')}
 							onclick={() => turn(page + 1)}
 						>
 							<ChevronRight size={18} />
@@ -812,7 +830,11 @@
 <dialog bind:this={options} aria-label={settingsTitle}>
 	<header>
 		<h2>{settingsTitle}</h2>
-		<button class="icon-key" aria-label={zh ? '关闭' : 'Close'} onclick={() => options?.close()}>
+		<button
+			class="icon-key"
+			aria-label={localize('misc.close', zh ? '关闭' : 'Close')}
+			onclick={() => options?.close()}
+		>
 			<X size={20} />
 		</button>
 	</header>
@@ -838,7 +860,9 @@
 			? '地图显示最多三个未归档项目。收藏优先，同组按最近更新时间排列。选择站点可查看项目待办。'
 			: 'The map shows up to three active projects, favorites first, then recent updates. Select a station to see open tasks.'}
 	</p>
-	<button class="action solid" onclick={() => options?.close()}>{zh ? '完成' : 'Done'}</button>
+	<button class="action solid" onclick={() => options?.close()}>
+		{localize('task.attributes.done', zh ? '完成' : 'Done')}
+	</button>
 </dialog>
 
 <style>

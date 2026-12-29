@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { ArrowUpRight, UsersRound, Globe2, RefreshCw, Search } from '@lucide/svelte'
 	import { type Context } from './model'
@@ -78,10 +79,15 @@
 			<article class="sharing-panel">
 				<div class="identity">
 					<span class="digits">#{team.id}</span>
-					{#if team.is_public && allowPublic}<Globe2 size={15} />{zh ? '公开' : 'Public'}{/if}
+					{#if team.is_public && allowPublic}<Globe2 size={15} />{localize(
+							'team.attributes.isPublic',
+							zh ? '公开' : 'Public',
+						)}{/if}
 					{#if members.get(team.id)?.admin}<span class="role admin">
-							{zh ? '管理员' : 'Admin'}
-						</span>{:else if members.get(team.id)}<span class="role">{zh ? '成员' : 'Member'}</span>{/if}
+							{localize('team.attributes.admin', zh ? '管理员' : 'Admin')}
+						</span>{:else if members.get(team.id)}<span class="role">
+							{localize('team.attributes.member', zh ? '成员' : 'Member')}
+						</span>{/if}
 				</div>
 				<h2 class="row-name">{team.name}</h2>
 				<div class="roster">
@@ -113,7 +119,9 @@
 									: '. Then refresh this list to open the team.'}
 							</p>
 							{#each team.members ?? [] as member (member.id)}<p class="row-name person">
-									{#if member.admin}<span class="role admin">{zh ? '管理员' : 'Admin'}</span>{/if}
+									{#if member.admin}<span class="role admin">
+											{localize('team.attributes.admin', zh ? '管理员' : 'Admin')}
+										</span>{/if}
 									{member.name || ''} @{member.username}
 								</p>{/each}
 						</details>

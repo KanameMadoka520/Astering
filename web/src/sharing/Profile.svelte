@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { openView } from '../core/viewLoader'
 	import type { TeamReadBody } from '@sdk/types.gen'
 	import { untrack } from 'svelte'
@@ -67,7 +68,7 @@
 
 <article class="sharing-panel profile">
 	<label class="field">
-		{zh ? '团队名称' : 'Team name'}
+		{localize('team.attributes.name', zh ? '团队名称' : 'Team name')}
 		<input
 			bind:value={name}
 			disabled={busy}
@@ -79,13 +80,13 @@
 				{zh ? '名称需为 1 至 250 个字符。' : 'Use 1 to 250 characters.'}
 			</span>{/if}
 	</label>
-	<div class="field">{zh ? '团队简介' : 'About the team'}</div>
+	<div class="field">{localize('team.attributes.description', zh ? '团队简介' : 'About the team')}</div>
 	{#await editor}<p role="status">{zh ? '加载编辑器…' : 'Loading editor…'}</p>
 	{:then module}{#if module}
 			<module.default
 				{lang}
 				initial={start.description || ''}
-				label={zh ? '团队简介' : 'Team description'}
+				label={localize('team.attributes.description', zh ? '团队简介' : 'Team description')}
 				change={(html) => (description = html)}
 				disabled={busy}
 			/>
@@ -110,20 +111,14 @@
 	{#if fault}<p role="alert" class="critical">{fault}</p>{/if}
 	<div class="sharing-actions">
 		<button class="action frame" onclick={cancel} disabled={busy}>
-			{fault ? (zh ? '返回核对' : 'Back to review') : zh ? '取消' : 'Cancel'}
+			{fault ? (zh ? '返回核对' : 'Back to review') : localize('misc.cancel', zh ? '取消' : 'Cancel')}
 		</button>
 		<button class="action solid" disabled={!valid} onclick={save}>
 			<Check size={16} />{busy
-				? zh
-					? '保存中…'
-					: 'Saving…'
+				? localize('misc.saving', zh ? '保存中…' : 'Saving…')
 				: team
-					? zh
-						? '保存修改'
-						: 'Save changes'
-					: zh
-						? '创建团队'
-						: 'Create team'}
+					? localize('misc.save', zh ? '保存修改' : 'Save changes')
+					: localize('team.create.title', zh ? '创建团队' : 'Create team')}
 		</button>
 	</div>
 </article>
