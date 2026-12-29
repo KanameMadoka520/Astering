@@ -25,3 +25,7 @@
 阿拉伯语下按日历逻辑起点记录横向位置，时间尺固定到同一侧。键盘左右箭头沿屏幕视觉方向选择日期，单个数字时段和议程统计按自身书写方向隔离。任务名和日列仍遵从界面方向。
 
 在 `pw336e`，390px 周视图冷开 1 月 7 日 09:15 的定时活动时，活动左边缘为 -425px。横滚后时间刻度滚出视口，月视图方向键与日期位置相反。`pw338a` 与 opt324 的 Chromium 在 390 和 1366 两宽通过。390 的目标活动 x=102，横滚前后时间刻度均在 333–383px。跨周返回、周与月键盘、计时区间和统计行的字形顺序、打开任务关闭后不写入均通过。模型和时间轴 23 项单测通过。运行 `tools/rewrite/lab run python3 -Bu tools/rewrite/calendar_rtl.py <bundle> <proof>`。留证 `rtl-calendar-336e.d/pw338a.log` 和 `calendar-rtl-pw338a`。
+
+## 看板方向回归
+
+在本机隔离环境执行 `tools/rewrite/lab run python3 -Bu tools/rewrite/board_direction.py <bundle> board-direction-<proof>`。测试建立临时数据库、独立账户及多栏看板，结束后删除临时数据。浏览器按实体方向键、Home 和 End，再横滑并等待滚动收敛，以超过半栏出现在视口中判定所选栏可见。使用 pw338a 和 opt324，Chromium 通过阿拉伯语 1366、390 和英语 1366 三组。390 为触屏模拟。结果与构建摘要见 `board-direction-338a`。
