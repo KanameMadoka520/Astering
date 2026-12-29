@@ -346,8 +346,15 @@ impl State {
         if self.pending.front().is_none_or(|c| c.id != call.id) || call.function.name != d.name {
             return Err(ToolError::Invalid);
         }
-        let review = self.input.review(d, &plan)?;
+        let review = self.requires_review(d, &plan)?;
         self.prepare_checked(call, plan, review, false)
+    }
+    pub fn requires_review(
+        &self,
+        d: &Definition,
+        plan: &Plan,
+    ) -> std::result::Result<bool, ToolError> {
+        Ok(self.input.review(d, plan)? || self.force_review)
     }
     fn prepare_checked(
         &mut self,
@@ -447,6 +454,9 @@ impl State {
                 json!({"error_code":e.to_string(),"next":{"name":"find_mcp_tools","note":"Load the exact external tool for this turn."}})
             }else if e==ToolError::NotLoaded {
                 json!({"error_code":e.to_string(),"next":{"name":"find_tools","arguments":{"query":call.function.name}}})
+            } else if e == ToolError::AlreadyVerified {
+                json!({"error_code":e.to_string(),"executed":false,
+                    "note":"This operation is already verified in the current turn. No new write was made. Check the original result using an authorized reference and verify the live target before changing it."})
             } else {json!({"error_code":e.to_string()})});
         let value = data.to_string();
         let round = self.result["budget"]["rounds"].clone();

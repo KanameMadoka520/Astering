@@ -232,6 +232,23 @@ impl Worker {
         }
         Ok(model)
     }
+    fn compacted_chat(&self) -> bool {
+        !self.lease.actor.is_automation()
+            && self.engine.interactive
+            && self.engine.result["auto_compactions"]
+                .as_array()
+                .is_some_and(|checkpoints| {
+                    checkpoints.iter().any(|row| row["status"] == "completed")
+                })
+    }
+
+    async fn model_ledger(&self) -> Option<Message> {
+        if !self.compacted_chat() {
+            return None;
+        }
+        history::after_checkpoint(&self.lease, &self.engine.input, &self.turn).await
+    }
+
     async fn advance(
         &mut self,
         step: Step,
@@ -308,6 +325,8 @@ impl Worker {
                     .await
                     .map_err(|e| e.to_string())?;
                 let api = &self.lease.api;
+                let ledger = self.model_ledger().await;
+                self.engine.set_ephemeral_input(ledger.as_ref());
                 if compact::automatic(&self.lease, &mut self.engine, &selection, false).await? {
                     sessions.close_all().await;
                     return Ok(None);
@@ -327,17 +346,33 @@ impl Worker {
                 };
                 let started = now();
                 let answer = {
-                    let request = api.gateway.request(
-                        &selection.provider,
-                        &self.engine.messages,
-                        &visible,
-                        &mut progress,
-                    );
+                    let request = async {
+                        if let Some(ledger) = &ledger {
+                            api.gateway
+                                .request_with_evidence(
+                                    &selection.provider,
+                                    &self.engine.messages,
+                                    ledger,
+                                    &visible,
+                                    &mut progress,
+                                )
+                                .await
+                        } else {
+                            api.gateway
+                                .request(
+                                    &selection.provider,
+                                    &self.engine.messages,
+                                    &visible,
+                                    &mut progress,
+                                )
+                                .await
+                        }
+                    };
                     tokio::pin!(request);
                     loop {
                         tokio::select! {
-                            result=&mut request=>break result,
-                            _=tokio::time::sleep(Duration::from_secs(2))=>{self.authorized().await?;}
+                            result = &mut request => break result,
+                            _ = tokio::time::sleep(Duration::from_secs(2)) => { self.authorized().await?; }
                         }
                     }
                 };
@@ -477,6 +512,33 @@ impl Worker {
                 .prepare(&self.lease.actor, call)
                 .await?
         };
+        if self.compacted_chat()
+            && !self.engine.requires_review(&def, &plan)?
+            && let Some(original) = history::checkpoint_task_candidate(&self.turn, call, &plan)
+        {
+            // A normal domain GET verifies that the actor can still see the
+            // exact task with the same revision and placement. It does not
+            // expose the task body or allocate another write operation.
+            let read = Call {
+                id: "checkpoint-task-current".into(),
+                kind: "function".into(),
+                function: astering_agent_runtime::Function {
+                    name: "get_task".into(),
+                    arguments: json!({"id": original.id}).to_string(),
+                },
+            };
+            match self
+                .lease
+                .api
+                .tools
+                .execute(&self.lease.actor, &read, &Default::default(), Uuid::nil())
+                .await
+            {
+                Ok(task) if original.is_current(&task) => return Err(ToolError::AlreadyVerified),
+                Ok(_) | Err(ToolError::Missing) => (),
+                Err(error) => return Err(error),
+            }
+        }
         let execution = self.engine.prepare(&def, call, plan)?;
         // Bind exactly one validated thumbnail and blob to this operation.
         // Never repeat a download after the mutation has been checkpointed.

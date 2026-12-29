@@ -196,6 +196,18 @@ pub trait Gateway: Send + Sync {
         tools: &[Definition],
         delta: &mut (dyn FnMut(&str) + Send),
     ) -> Result<Answer>;
+    /// Insert request-scoped evidence without retaining it in the checkpoint.
+    async fn request_with_evidence(
+        &self,
+        p: &Provider,
+        messages: &[Message],
+        evidence: &Message,
+        tools: &[Definition],
+        delta: &mut (dyn FnMut(&str) + Send),
+    ) -> Result<Answer> {
+        let messages: Vec<_> = outbound_messages(messages, evidence).cloned().collect();
+        self.request(p, &messages, tools, delta).await
+    }
     async fn request_with_diagnostics(
         &self,
         p: &Provider,
@@ -205,6 +217,15 @@ pub trait Gateway: Send + Sync {
         (self.request(p, messages, &[], delta).await, None)
     }
 }
+// Keep the receipt next to the historical summary and before current instructions.
+fn outbound_messages<'a>(
+    messages: &'a [Message],
+    evidence: &'a Message,
+) -> impl Iterator<Item = &'a Message> {
+    let (prefix, tail) = messages.split_at(2.min(messages.len()));
+    prefix.iter().chain(std::iter::once(evidence)).chain(tail)
+}
+
 /// Validate the entire answer set and force the connector to use only that
 /// pinned set. Redirects, system proxies and implicit HTTP retries are off.
 pub struct Network;
@@ -290,6 +311,18 @@ impl Gateway for Network {
     ) -> Result<Answer> {
         let client = p.client().await?;
         send(&client, p, p.url.clone(), messages, tools, delta, None).await
+    }
+    async fn request_with_evidence(
+        &self,
+        p: &Provider,
+        messages: &[Message],
+        evidence: &Message,
+        tools: &[Definition],
+        delta: &mut (dyn FnMut(&str) + Send),
+    ) -> Result<Answer> {
+        let client = p.client().await?;
+        let json = body(p, outbound_messages(messages, evidence), tools)?;
+        wire(&client, p, p.url.clone(), json, delta, None, None).await
     }
     async fn request_with_diagnostics(
         &self,

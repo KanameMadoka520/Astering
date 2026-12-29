@@ -37,6 +37,8 @@ pub(super) struct Calibration {
     provider: u64,
     at: usize,
     rebased_at: usize,
+    outbound_extra: u64,
+    measured_extra: u64,
 }
 
 fn estimate(messages: &[Message]) -> u64 {
@@ -66,18 +68,24 @@ impl State {
         if usage.input > 0 && usage.reported {
             self.context.at = self.messages.len();
             self.context.provider = usage.input;
+            self.context.measured_extra = self.context.outbound_extra;
         }
+    }
+    pub fn set_ephemeral_input(&mut self, message: Option<&Message>) {
+        self.context.outbound_extra = message.map_or(0, |row| estimate(std::slice::from_ref(row)));
     }
     pub fn estimate_context(&mut self, policy: ContextPolicy) -> u64 {
         let known = self.context.provider > 0 && self.context.at <= self.messages.len();
         let tokens = if known {
             self.context
                 .provider
+                .saturating_sub(self.context.measured_extra)
                 .saturating_add(estimate(&self.messages[self.context.at..]))
         } else {
             estimate(&self.messages)
-        };
-        self.result["context_status"] = json!({"tokens":tokens,"estimated":!known || self.messages.len()!=self.context.at,
+        }
+        .saturating_add(self.context.outbound_extra);
+        self.result["context_status"] = json!({"tokens":tokens,"estimated":!known || self.messages.len()!=self.context.at || self.context.measured_extra!=self.context.outbound_extra,
             "context_window":policy.window,"threshold_tokens":policy.threshold(),"source":if known{"provider"}else{"estimate"}});
         tokens
     }
@@ -86,6 +94,7 @@ impl State {
         policy: ContextPolicy,
         force: bool,
         started: &str,
+        authorize_receipts_on_resume: bool,
     ) -> Option<(usize, String)> {
         let before = self.estimate_context(policy);
         if policy.disabled
@@ -101,26 +110,81 @@ impl State {
         // A system prompt, the current permission envelope and the user's
         // latest request/steering are retained verbatim. These are never
         // summarized into the only copy of a command.
+        let operations = self.result["operations"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice);
+        let protected = operations
+            .iter()
+            .filter(|op| {
+                authorize_receipts_on_resume
+                    && op["external"].is_null()
+                    && op["verified"] == true
+                    && op["status"] == "succeeded"
+            })
+            .filter_map(|op| op["id"].as_str().filter(|id| !id.is_empty()))
+            .collect::<BTreeSet<_>>();
+        let mut hidden_results = BTreeSet::new();
+        let mut hidden_calls = std::collections::BTreeMap::<usize, BTreeSet<&str>>::new();
+        if !protected.is_empty() {
+            let mut last_assistant = None;
+            for (index, message) in self.messages.iter().enumerate().skip(self.history_start) {
+                if message.role == "assistant" {
+                    last_assistant = Some(index);
+                }
+                if message.role == "tool"
+                    && let Some(source) = last_assistant
+                    && self.messages[source]
+                        .tool_calls
+                        .iter()
+                        .any(|call| call.id == message.tool_call_id)
+                    && serde_json::from_str::<Value>(&message.content).is_ok_and(|data| {
+                        data["result_ref"]
+                            .as_str()
+                            .is_some_and(|id| protected.contains(id))
+                    })
+                {
+                    hidden_results.insert(index);
+                    hidden_calls
+                        .entry(source)
+                        .or_default()
+                        .insert(message.tool_call_id.as_str());
+                }
+            }
+        }
         let mut history = String::new();
         for (i, m) in self.messages.iter().enumerate().skip(1) {
-            if i >= self.history_start && m.role == "user" {
+            if i >= self.history_start && (m.role == "user" || hidden_results.contains(&i)) {
                 continue;
             }
-            // Message serialization explicitly excludes signed native state
-            // and raw image content.
-            history.push_str(&serde_json::to_string(m).ok()?);
+            // Preserve prose and unrelated calls, but leave exact write arguments
+            // and result bodies in the receipt store for live re-authorization.
+            let mut projected;
+            let row = if let Some(hidden) = hidden_calls.get(&i) {
+                projected = m.clone();
+                projected
+                    .tool_calls
+                    .retain(|call| !hidden.contains(call.id.as_str()));
+                if projected.content.is_empty() && projected.tool_calls.is_empty() {
+                    continue;
+                }
+                &projected
+            } else {
+                m
+            };
+            // Serialization excludes signed native state and raw image content.
+            history.push_str(&serde_json::to_string(row).ok()?);
             history.push('\n')
         }
-        if history.trim().is_empty() {
+        if history.trim().is_empty() && operations.is_empty() {
             return None;
         }
-        // Preserve the immutable receipt IDs, including uncertain or failed
-        // writes, even when the previous transcript was already compacted.
-        if let Some(ops) = self.result["operations"].as_array() {
-            for op in ops {
-                history.push_str(&json!({"receipt":{"tool":op["tool"],"id":op["id"],"status":op["status"],"error_code":op["error_code"],"verified":op["verified"]}}).to_string());
-                history.push('\n')
+        for op in operations {
+            let mut receipt = json!({"tool":op["tool"],"status":op["status"],"error_code":op["error_code"],"verified":op["verified"]});
+            if !op["id"].as_str().is_some_and(|id| protected.contains(id)) {
+                receipt["id"] = op["id"].clone();
             }
+            history.push_str(&json!({"receipt":receipt}).to_string());
+            history.push('\n')
         }
         let earlier: Vec<_> = self
             .image_refs
@@ -268,15 +332,15 @@ mod tests {
         });
         engine.usage.input = 180_000;
         assert_eq!(engine.estimate_context(policy), 1500);
-        assert!(engine.start_checkpoint(policy, false, "a").is_none());
+        assert!(engine.start_checkpoint(policy, false, "a", false).is_none());
         engine
             .messages
             .push(Message::new("tool", "中".repeat(3200)));
         assert!(engine.estimate_context(policy) > 4500);
         policy.disabled = true;
-        assert!(engine.start_checkpoint(policy, true, "a").is_none());
+        assert!(engine.start_checkpoint(policy, true, "a", false).is_none());
         policy.disabled = false;
-        assert!(engine.start_checkpoint(policy, false, "a").is_some());
+        assert!(engine.start_checkpoint(policy, false, "a", false).is_some());
         assert_eq!(ContextPolicy::default().threshold(), 128_000);
     }
     #[test]
@@ -300,7 +364,9 @@ mod tests {
             ..Default::default()
         };
         assert!(matches!(engine.next_step(), Step::Model));
-        let (i, data) = engine.start_checkpoint(policy, false, "time").unwrap();
+        let (i, data) = engine
+            .start_checkpoint(policy, false, "time", false)
+            .unwrap();
         assert!(
             data.contains("old-img") && data.contains("retrieved") && data.contains("receipt-1")
         );
@@ -321,7 +387,11 @@ mod tests {
         assert_eq!(engine.image_refs, vec![(3, 1, "new-img".to_string())]);
         assert!(engine.available.is_empty());
         assert_eq!(engine.result["budget"]["rounds"], 0);
-        assert!(engine.start_checkpoint(policy, true, "time").is_none());
+        assert!(
+            engine
+                .start_checkpoint(policy, true, "time", false)
+                .is_none()
+        );
         let resume: State = serde_json::from_slice(&serde_json::to_vec(&engine).unwrap()).unwrap();
         assert_eq!(resume.image_refs, engine.image_refs);
         assert_eq!(resume.anchor, engine.anchor);
@@ -333,10 +403,92 @@ mod tests {
         assert!(!resume.messages[0].content.contains("America/New_York"));
     }
     #[test]
+    fn reauthorized_checkpoint_omits_only_paired_verified_payloads() {
+        let mut engine = state();
+        let call = |id, name, arguments: &str| {
+            serde_json::from_value::<Call>(json!({"id":id,"type":"function",
+                "function":{"name":name,"arguments":arguments}}))
+            .unwrap()
+        };
+        let mut response = Message::new("assistant", "Keep this public progress.");
+        response.tool_calls = vec![
+            call("write", "update_task", r#"{"title":"protected argument"}"#),
+            call(
+                "load",
+                "read_tool_result",
+                r#"{"result_ref":"verified-ref"}"#,
+            ),
+            call("inspect", "get_task", r#"{"id":10}"#),
+        ];
+        engine.messages.extend([
+            response,
+            Message::tool(
+                "write",
+                r#"{"result_ref":"verified-ref","title":"protected result"}"#,
+            ),
+            Message::tool(
+                "load",
+                r#"{"result_ref":"verified-ref","content":"protected copy"}"#,
+            ),
+            Message::tool("inspect", r#"{"result_ref":"read-only-ref","id":10}"#),
+        ]);
+        let mut reused = Message::new("assistant", "Continue with independent discovery.");
+        reused.tool_calls = vec![call("write", "get_task", r#"{"id":11}"#)];
+        engine.messages.extend([
+            reused,
+            Message::tool("write", r#"{"result_ref":"reused-provider-id","id":11}"#),
+        ]);
+        engine.result["operations"] = json!([
+            {"id":"verified-ref","tool":"update_task","verified":true,"status":"succeeded"},
+            {"id":"failed-ref","tool":"create_task","verified":false,"status":"failed","error_code":"RESOURCE_CONFLICT"}
+        ]);
+        let (_, clean) = engine
+            .start_checkpoint(ContextPolicy::default(), true, "time", true)
+            .unwrap();
+        assert!(!clean.contains("protected") && !clean.contains("verified-ref"));
+        for required in [
+            "Keep this public progress",
+            "read-only-ref",
+            "reused-provider-id",
+            "failed-ref",
+            "RESOURCE_CONFLICT",
+            "update_task",
+        ] {
+            assert!(clean.contains(required));
+        }
+        let (_, unattended) = engine
+            .start_checkpoint(ContextPolicy::default(), true, "time", false)
+            .unwrap();
+        assert!(unattended.contains("verified-ref") && unattended.contains("protected result"));
+    }
+
+    #[test]
+    fn ephemeral_receipt_does_not_double_count_provider_usage() {
+        let mut engine = state();
+        let policy = ContextPolicy::default();
+        let ledger = Message::new("assistant", "One operation was verified previously.");
+        let base = engine.estimate_context(policy);
+        let estimate_extra = estimate(std::slice::from_ref(&ledger));
+        engine.set_ephemeral_input(Some(&ledger));
+        assert_eq!(engine.estimate_context(policy), base + estimate_extra);
+        engine.calibrate(Usage {
+            input: 1_500,
+            reported: true,
+            ..Default::default()
+        });
+        assert_eq!(engine.estimate_context(policy), 1_500);
+        engine.set_ephemeral_input(None);
+        assert_eq!(engine.estimate_context(policy), 1_500 - estimate_extra);
+        assert_eq!(engine.result["context_status"]["estimated"], true);
+    }
+
+    #[test]
     fn summary_must_shrink_and_keep_originals_on_failure() {
         let mut engine = state();
         let policy = ContextPolicy::default();
-        let (i, _) = engine.start_checkpoint(policy, true, "time").unwrap();
+        let (i, _) = engine
+            .start_checkpoint(policy, true, "time", false)
+            .unwrap();
         assert_eq!(
             engine
                 .commit_checkpoint(i, "long".repeat(8000), policy)

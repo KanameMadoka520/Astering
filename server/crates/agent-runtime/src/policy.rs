@@ -140,6 +140,8 @@ pub enum ToolError {
     Missing,
     #[error("RESOURCE_CONFLICT")]
     Conflict,
+    #[error("OPERATION_ALREADY_VERIFIED")]
+    AlreadyVerified,
     #[error("WRITE_UNCERTAIN")]
     Unknown,
     #[error("TOOL_UNAVAILABLE")]

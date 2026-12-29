@@ -325,7 +325,11 @@ impl Answer {
     }
 }
 
-pub(crate) fn body(p: &Provider, messages: &[Message], tools: &[Definition]) -> Result<Value> {
+pub(crate) fn body<'a>(
+    p: &Provider,
+    messages: impl IntoIterator<Item = &'a Message>,
+    tools: &[Definition],
+) -> Result<Value> {
     let defs: Vec<_> = tools.iter().map(Definition::schema).collect();
     let mut req = json!({"model":p.model,"stream":p.streaming});
     let max = p.max_output_tokens;

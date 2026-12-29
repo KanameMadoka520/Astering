@@ -113,6 +113,13 @@ CHECKPOINTS = {
         "ready", "discovered real task creation", "proposed a reviewable task creation",
         "received a single verified task creation before the failure", "resumed with the same verified task receipt",
     ],
+    "compact-write": [
+        "ready", "saved a long prior turn", "proposed the one scoped write",
+        "summary input retains the verified status without the write body or reference",
+        "resumed context retains the verified reference before 503", "retried with the same verified reference",
+        "read the authorized task result without a second write", "second summary omits the re-read receipt payload",
+        "second checkpoint retains the authorized reference and original constraints",
+    ],
     "board": [
         "ready", "read live board order", "proposed reorder with live scope version", "verified board order receipt",
     ],
@@ -310,6 +317,16 @@ def main(suite):
     env = {name: os.environ[name] for name in allowed if name in os.environ}
     if suite == "aloud" and os.environ.get("ARONA_REOPEN_STREAM") == "1":
         env["ARONA_REOPEN_STREAM"] = "1"
+    revoked_checkpoint = suite == "compact-write" and os.environ.get("ARONA_COMPACT_WRITE_REVOKE") == "1"
+    if revoked_checkpoint:
+        env["ARONA_COMPACT_WRITE_REVOKE"] = "1"
+    repeated_checkpoint = suite == "compact-write" and os.environ.get("ARONA_COMPACT_WRITE_REPEAT") == "1"
+    changed_checkpoint = suite == "compact-write" and os.environ.get("ARONA_COMPACT_WRITE_CHANGED") == "1"
+    assert sum((revoked_checkpoint, repeated_checkpoint, changed_checkpoint)) <= 1
+    if repeated_checkpoint:
+        env["ARONA_COMPACT_WRITE_REPEAT"] = "1"
+    if changed_checkpoint:
+        env["ARONA_COMPACT_WRITE_CHANGED"] = "1"
     if suite == "output-speed" and "ARONA_SPEED_WIDTH" in os.environ:
         width = os.environ["ARONA_SPEED_WIDTH"]
         assert width in ("320", "390", "1440")
@@ -371,7 +388,7 @@ def main(suite):
             "compass-edit", "note-create", "note-delete", "parallel", "web-background",
             "parallel-compact", "board-background", "task-dialog", "automation-clock", "steer-recover", "runtime-timeline", "configuration",
             "project-grant", "segment-profile", "unread-race", "list-order", "column-delete", "chat-navigation",
-            "output-speed", "voice-file", "write-retry", "long-unread", "visible-timeline", "task-images",
+            "output-speed", "voice-file", "write-retry", "compact-write", "long-unread", "visible-timeline", "task-images",
         ):
             documents["common"] = program.encode()
             program = Path(__file__).with_name(f"arona_{model_suite.replace('-', '_')}_peer.py").read_text()
@@ -385,7 +402,7 @@ def main(suite):
                 connection["input_types"] = ["text", "image"]
             if suite in ("sources", "web-background") or package_width is not None:
                 connection["web_search_protocol"] = "openai-chat"
-            if suite == "runtime-timeline":
+            if suite in ("runtime-timeline", "compact-write"):
                 connection["auto_compact_tokens"] = 4100
             if suite == "usage-scopes":
                 connection.update(context_window=200000, auto_compact_tokens=180000)
@@ -512,6 +529,16 @@ def main(suite):
                     raise
                 trace = events()
                 expected = CHECKPOINTS[suite]
+                if revoked_checkpoint:
+                    expected = [*expected[:5], "retry withheld the revoked reference", "read of the stale reference was denied"]
+                if repeated_checkpoint:
+                    expected = [*expected, "proposed the same write using a different argument key order",
+                                "same-turn replay made no new write and required no review",
+                                "received an explicit new instruction in the original turn",
+                                "explicit new instruction created a distinct task without review"]
+                if changed_checkpoint:
+                    expected = [*expected, "proposed the same write using a different argument key order",
+                                "changed original revision permitted a distinct task without review"]
                 if package_width == "1440":
                     expected = [
                         expected[0],

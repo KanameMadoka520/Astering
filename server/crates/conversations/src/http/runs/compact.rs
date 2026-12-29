@@ -392,7 +392,10 @@ pub(super) async fn automatic(
     model: &Selection,
     force: bool,
 ) -> std::result::Result<bool, String> {
-    let Some((index, history)) = engine.start_checkpoint(model.context, force, &now()) else {
+    let authorize_receipts_on_resume = engine.interactive && !lease.actor.is_automation();
+    let Some((index, history)) =
+        engine.start_checkpoint(model.context, force, &now(), authorize_receipts_on_resume)
+    else {
         return Ok(false);
     };
     if let Some(turn) = lease.slot.turn.lock().as_mut() {
@@ -406,6 +409,9 @@ pub(super) async fn automatic(
     engine.checkpoint_progress(index, job.progress, job.usage);
     result?;
     engine.commit_checkpoint(index, job.summary, model.context)?;
+    if authorize_receipts_on_resume {
+        history::mark_checkpoint_reconciliation(&mut engine.result, index);
+    }
     Ok(true)
 }
 
