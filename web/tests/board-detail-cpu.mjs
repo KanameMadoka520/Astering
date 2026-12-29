@@ -26,7 +26,18 @@ if (mapDirectory) {
 	assert.ok(maps.size > 20)
 }
 
-function sourcePhases(profile, origin, navigationStart, start, actions) {
+function interactionPhases(actions) {
+	const modalEnd = actions.modalAt + actions.dialog
+	return [
+		['queue', 0, actions.input],
+		['beforeModal', actions.input, actions.modalAt],
+		['modal', actions.modalAt, modalEnd],
+		['beforePaint', modalEnd, actions.text],
+		['afterPaint', actions.text, actions.full],
+	].filter(([, lower, upper]) => Number.isFinite(lower) && Number.isFinite(upper) && upper > lower)
+}
+
+function sourcePhases(profile, origin, navigationStart, start, phases) {
 	const sources = new Map()
 	const parents = new Map()
 	const frames = new Map()
@@ -42,12 +53,6 @@ function sourcePhases(profile, origin, navigationStart, start, actions) {
 		if (file && !path.includes('/node_modules/')) sources.set(id, file[1] + '/' + file[2])
 		else if (path.includes('/node_modules/')) frames.set(id, 'Dependencies')
 	}
-	const phases = [
-		['queue', 0, actions.input],
-		['beforeModal', actions.input, actions.modalAt],
-		['modal', actions.modalAt, actions.modalAt + actions.dialog],
-		['beforePaint', actions.modalAt + actions.dialog, actions.text],
-	].filter(([, lower, upper]) => Number.isFinite(lower) && Number.isFinite(upper) && upper > lower)
 	const counts = phases.map(() => new Map())
 	let now = profile.startTime / 1000 - navigationStart * 1000 - start
 	for (let index = 0; index < profile.samples.length; index++) {
@@ -72,6 +77,29 @@ function sourcePhases(profile, origin, navigationStart, start, actions) {
 		const longest = [...counts[phase]].sort((a, b) => b[1] - a[1]).slice(0, 9)
 		return [label, Object.fromEntries(longest.map(([key, time]) => [key, ms(time)]))]
 	}))
+}
+
+function layoutPhases(events, navigationStart, start, phases) {
+	const result = {}
+	const origin = navigationStart * 1000 + start
+	for (const [label, lower, upper] of phases) {
+		const costs = { style: 0, layout: 0, stylePasses: 0, layouts: 0 }
+		for (const { name, at, dur } of events) {
+			if (name !== 'Layout' && name !== 'UpdateLayoutTree') continue
+			const begin = at - origin
+			const time = Math.min(begin + dur, upper) - Math.max(begin, lower)
+			if (time <= 0) continue
+			if (name === 'Layout') {
+				costs.layout += time
+				costs.layouts += 1
+			} else {
+				costs.style += time
+				costs.stylePasses += 1
+			}
+		}
+		result[label] = { ...costs, style: ms(costs.style), layout: ms(costs.layout) }
+	}
+	return result
 }
 
 function prepare(trace) {
@@ -249,7 +277,7 @@ async function beginTrace(cdp) {
 	const events = []
 	let main
 	const collect = ({ value }) => {
-		for (const { name, ph, dur, args, pid, tid } of value) {
+		for (const { name, ph, ts, dur, args, pid, tid } of value) {
 			if (name === 'EventDispatch' && args?.data?.type === 'click') main = pid + '/' + tid
 			if (
 				ph === 'X' &&
@@ -267,6 +295,7 @@ async function beginTrace(cdp) {
 				events.push({
 					main: pid + '/' + tid,
 					name,
+					at: ts / 1000,
 					dur: dur / 1000,
 					n: args?.elementCount ?? args?.beginData?.elementCount ?? 0,
 				})
@@ -296,7 +325,8 @@ async function beginTrace(cdp) {
 			samples[category] = (samples[category] ?? 0) + hitCount
 		}
 		assert.ok(main, 'No main-frame click in trace')
-		for (const { name, dur, n } of events.filter((e) => e.main === main)) {
+		const mainEvents = events.filter((e) => e.main === main)
+		for (const { name, dur, n } of mainEvents) {
 			const v = (timeline[name] ??= { total: 0, longest: 0, elements: 0 })
 			v.total += dur
 			v.longest = Math.max(v.longest, dur)
@@ -306,10 +336,14 @@ async function beginTrace(cdp) {
 			v.total = ms(v.total)
 			v.longest = ms(v.longest)
 		}
+		const phases = actions.text ? interactionPhases(actions) : []
+		const source =
+			maps.size && phases.length ? sourcePhases(profile, origin, navigationStart, start, phases) : undefined
 		return {
 			timeline,
 			samples,
-			phases: maps.size && actions.text ? sourcePhases(profile, origin, navigationStart, start, actions) : undefined,
+			layoutPhases: phases.length ? layoutPhases(mainEvents, navigationStart, start, phases) : undefined,
+			phases: source,
 		}
 	}
 }
