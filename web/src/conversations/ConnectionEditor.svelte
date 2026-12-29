@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { KeyRound, X } from '@lucide/svelte'
 	import { untrack, onMount, tick } from 'svelte'
 	import SearchProbe from './SearchProbe.svelte'
@@ -314,7 +315,7 @@
 				class="icon-key"
 				type="button"
 				disabled={busy}
-				aria-label={zh ? '关闭' : 'Close'}
+				aria-label={localize('misc.close', zh ? '关闭' : 'Close')}
 				onclick={dismiss}
 			>
 				<X size={20} />
@@ -693,10 +694,10 @@
 					</button>
 				{/if}
 				<button type="button" class="action" disabled={busy} onclick={dismiss}>
-					{zh ? '取消' : 'Cancel'}
+					{localize('misc.cancel', zh ? '取消' : 'Cancel')}
 				</button>
 				<button data-connection-save class="action primary" type="submit" disabled={blocked}>
-					{busy ? (zh ? '正在保存…' : 'Saving…') : zh ? '保存连接' : 'Save connection'}
+					{busy ? (localize('misc.saving', zh ? '正在保存…' : 'Saving…')) : zh ? '保存连接' : 'Save connection'}
 				</button>
 			{/if}
 		</footer>

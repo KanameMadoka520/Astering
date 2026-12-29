@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { continuation, executionIssue } from './recovery'
 	import { Volume2, Square, ArrowDownToLine, ArrowUpToLine, Check, Copy, GitBranch } from '@lucide/svelte'
 	import {
@@ -574,7 +575,7 @@
 			{#if history?.pageError}
 				{zh ? '读取对话记录失败。' : 'History could not be loaded.'}
 				<button class="action" onclick={() => (retryNavigation ? retryNavigation() : history?.retry())}>
-					{zh ? '重试' : 'Retry'}
+					{localize('sharing.retry', zh ? '重试' : 'Retry')}
 				</button>
 			{:else}
 				{zh ? '正在读取对话记录…' : 'Loading conversation history…'}

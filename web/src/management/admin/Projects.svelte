@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../../i18n/messages.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import type { Project } from '@sdk/types.gen'
 	import { ArrowRightLeft, SlidersHorizontal, Search } from '@lucide/svelte'
@@ -151,7 +152,7 @@
 				: 'Select a matching user, enter a positive owner ID or leave blank.'}
 		</p>
 	{:else if list.isError}<p class="mg-error" role="alert">{adminFailure(list.error, zh)}</p>
-		<button class="action" onclick={() => list.refetch()}>{zh ? '重试' : 'Retry'}</button>
+		<button class="action" onclick={() => list.refetch()}>{localize('sharing.retry', zh ? '重试' : 'Retry')}</button>
 	{:else if list.data}
 		<Pager
 			{zh}

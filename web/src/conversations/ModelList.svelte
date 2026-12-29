@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { ListFilter, RefreshCw, X } from '@lucide/svelte'
 	import { tcyAiModels } from '@sdk/sdk.gen'
 	import type { ListedModel, ModelList } from '@sdk/types.gen'
@@ -224,7 +225,7 @@
 			</small>
 			{#if rows.length > limit}
 				<button type="button" class="action" disabled={page === 0} onclick={(e) => turnPage(page - 1, e)}>
-					{zh ? '上一页' : 'Previous'}
+					{localize('misc.previous', zh ? '上一页' : 'Previous')}
 				</button>
 				<button
 					type="button"
@@ -232,7 +233,7 @@
 					disabled={(page + 1) * limit >= rows.length}
 					onclick={(e) => turnPage(page + 1, e)}
 				>
-					{zh ? '下一页' : 'Next'}
+					{localize('misc.next', zh ? '下一页' : 'Next')}
 				</button>
 			{/if}
 		</div>

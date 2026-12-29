@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { ArrowUpRight, Crosshair, Flag, AlertTriangle } from '@lucide/svelte'
 	import { SvelteSet } from 'svelte/reactivity'
 	import { windowOf } from './dates'
@@ -126,7 +127,7 @@
 			<a href={url} onclick={(e) => go(e, url)}>{item.title}<ArrowUpRight size={14} /></a>
 			<div>
 				{#if item.is_completed}<span>{zh ? '已完成' : 'Completed'}</span>{/if}
-				{#if item.is_archived}<span>{zh ? '已归档' : 'Archived'}</span>{/if}
+				{#if item.is_archived}<span>{localize('project.archived', zh ? '已归档' : 'Archived')}</span>{/if}
 				{#if item.overdue_tasks}<span class="overdue">
 						<AlertTriangle size={13} />
 						{zh ? '逾期' : 'Overdue'}

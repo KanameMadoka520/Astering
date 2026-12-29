@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import type { Tidier } from './tidy.svelte'
 	let { tidy, zh }: { tidy: Tidier; zh: boolean } = $props()
 </script>
@@ -22,7 +23,7 @@
 			<button class="action" data-tidy-undo onclick={() => tidy.undo()}>{zh ? '恢复原文' : 'Undo'}</button>
 		{/if}
 		<button class="action" onclick={() => tidy.reset()}>
-			{tidy.pending ? (zh ? '取消' : 'Cancel') : zh ? '收起' : 'Dismiss'}
+			{tidy.pending ? (localize('misc.cancel', zh ? '取消' : 'Cancel')) : zh ? '收起' : 'Dismiss'}
 		</button>
 		{#if tidy.proposal}
 			<details>

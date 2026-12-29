@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { tcyAiPrompt } from '@sdk/sdk.gen'
 	import type { AssistantOptions, TcyAiPromptResponse } from '@sdk/types.gen'
 	import type { Session } from '../core/session'
@@ -45,5 +46,5 @@
 		</small>
 		<pre>{result.system_prompt}</pre>
 		<pre>{result.tool_schema}</pre>
-	{:else}<small role="status">{zh ? '正在读取…' : 'Loading…'}</small>{/if}
+	{:else}<small role="status">{localize('misc.loading', zh ? '正在读取…' : 'Loading…')}</small>{/if}
 </details>

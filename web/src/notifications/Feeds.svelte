@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { Copy, KeyRound } from '@lucide/svelte'
 	import type { Navigation } from '../core/navigation.svelte'
 	import type { Lang } from '../board/types'
@@ -48,7 +49,7 @@
 				<button class="action frame" onclick={copy}><Copy size={16} />{zh ? '复制地址' : 'Copy URL'}</button>
 				<span role="status">{copyStatus}</span>
 			</div>
-			<p>{zh ? '用户名' : 'Username'} · <strong>{session.user.username}</strong></p>
+			<p>{localize('user.auth.username', zh ? '用户名' : 'Username')} · <strong>{session.user.username}</strong></p>
 			<p>
 				{zh
 					? '在阅读器的密码栏填写仅授予 feeds:access 的 API 令牌。请勿使用登录密码，避免把令牌放进订阅网址。'

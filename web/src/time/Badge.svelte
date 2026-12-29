@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { Timer } from '@lucide/svelte'
 	import type { Session } from '../core/session'
@@ -22,7 +23,7 @@
 	<Timer size={20} class="running" />
 	<span title={display(duration(current.data, now))}>{display(duration(current.data, now))}</span>
 {:else}
-	<Timer size={20} />{zh ? '工时追踪' : 'Time tracking'}
+	<Timer size={20} />{localize('timeTracking.title', zh ? '工时追踪' : 'Time tracking')}
 {/if}
 
 <style>

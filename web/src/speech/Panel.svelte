@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { onDestroy, onMount, tick, untrack } from 'svelte'
 	import { ChevronDown, ChevronUp, CornerDownLeft, Mic, Settings2, Square, X } from '@lucide/svelte'
 	import * as api from '@sdk/sdk.gen'
@@ -1188,7 +1189,7 @@
 				<p role="alert">
 					{zh ? '未能读取可用连接。' : 'Could not load connections.'}
 				</p>
-				<button class="action" onclick={() => void load()}>{zh ? '重试' : 'Retry'}</button>
+				<button class="action" onclick={() => void load()}>{localize('sharing.retry', zh ? '重试' : 'Retry')}</button>
 			</div>
 		{/if}
 		{#if capture || working}
@@ -1236,7 +1237,7 @@
 					{#if elapsed > 0}
 						· {elapsed.toFixed(1)} s{/if}
 				</small>
-				<button class="action" onclick={cancel}>{zh ? '取消' : 'Cancel'}</button>
+				<button class="action" onclick={cancel}>{localize('misc.cancel', zh ? '取消' : 'Cancel')}</button>
 			</div>
 		{/if}
 		{#if !captionsHidden && heard && (ondictate || !sensitiveSpeech(heard))}<p class="v-heard" title={heard}>
@@ -1398,7 +1399,7 @@
 									? '执行指令'
 									: 'Run command'}
 						</button>
-						<button class="action" onclick={cancel}>{zh ? '取消' : 'Cancel'}</button>
+						<button class="action" onclick={cancel}>{localize('misc.cancel', zh ? '取消' : 'Cancel')}</button>
 					</div>
 				{/if}
 			{/if}

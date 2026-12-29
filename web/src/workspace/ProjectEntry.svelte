@@ -92,9 +92,9 @@
 				<div class="meta">
 					<span>
 						{project.is_archived
-							? zh
+							? localize('project.archived', zh
 								? '已归档'
-								: 'Archived'
+								: 'Archived')
 							: project.is_completed
 								? zh
 									? '已完成'

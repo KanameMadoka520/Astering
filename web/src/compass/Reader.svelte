@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { openView } from '../core/viewLoader'
 	import { untrack, onDestroy, tick } from 'svelte'
@@ -272,7 +273,7 @@
 			<p role="status">{zh ? '正在重新检查访问权限…' : 'Checking access again…'}</p>
 		{:else}
 			<p class="issue" role="alert">{zh ? '暂时无法确认访问权限。' : 'Could not verify access.'}</p>
-			<button class="action solid" onclick={checkReadingAccess}>{zh ? '重试' : 'Retry'}</button>
+			<button class="action solid" onclick={checkReadingAccess}>{localize('sharing.retry', zh ? '重试' : 'Retry')}</button>
 		{/if}
 	</div>
 {:else}
@@ -306,7 +307,7 @@
 				{#if row.pinned}<PinOff size={17} />{:else}<Pin size={17} />{/if}
 			</button>{/if}
 		{#if acl.write && !trash}
-			{const editLabel = $derived(localDraft ? (zh ? '继续草稿' : 'Continue draft') : zh ? '编辑' : 'Edit')}
+			{const editLabel = $derived(localDraft ? (zh ? '继续草稿' : 'Continue draft') : localize('menu.edit', zh ? '编辑' : 'Edit'))}
 			<button
 				class="action solid"
 				aria-label={editLabel}
@@ -470,7 +471,7 @@
 				{#if acl.write}
 					{#if status === 'active'}
 						<button class="action" onclick={() => act('archive')}>
-							<Archive size={16} />{zh ? '归档' : 'Archive'}
+							<Archive size={16} />{localize('menu.archive', zh ? '归档' : 'Archive')}
 						</button>
 					{:else}
 						<button class="action" onclick={() => act('restore')}>
@@ -524,7 +525,7 @@
 					disabled={!canConfirm}
 					onclick={() => selected && act(selected.action)}
 				>
-					{zh ? '确认' : 'Confirm'}
+					{localize('misc.confirm', zh ? '确认' : 'Confirm')}
 				</button>{/snippet}
 		</Modal>
 	{/if}

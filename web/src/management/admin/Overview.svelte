@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../../i18n/messages.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import type { PanelProps } from '../access'
 	import { Layers, Users, FolderClosed, ListChecks, RotateCw, ArrowUpRight } from '@lucide/svelte'
@@ -12,14 +13,14 @@
 
 {#if counts.isError}
 	<p class="mg-error" role="alert">{adminFailure(counts.error, zh)}</p>
-	<button class="action" onclick={() => counts.refetch()}>{zh ? '重试' : 'Retry'}</button>
+	<button class="action" onclick={() => counts.refetch()}>{localize('sharing.retry', zh ? '重试' : 'Retry')}</button>
 {:else if counts.data}
 	{const item = $derived(counts.data)}
 	{const totals = $derived([
 		{ label: zh ? '账号' : 'Accounts', count: item.users, icon: Users, path: '/admin/users' },
 		{ label: zh ? '团队' : 'Teams', count: item.teams, icon: Layers },
-		{ label: zh ? '项目' : 'Projects', count: item.projects, icon: FolderClosed, path: '/admin/projects' },
-		{ label: zh ? '任务' : 'Tasks', count: item.tasks, icon: ListChecks },
+		{ label: localize('project.projects', zh ? '项目' : 'Projects'), count: item.projects, icon: FolderClosed, path: '/admin/projects' },
+		{ label: localize('quickActions.tasks', zh ? '任务' : 'Tasks'), count: item.tasks, icon: ListChecks },
 	])}
 	{const shares = $derived([
 		{ label: zh ? '个人授权' : 'User shares', count: item.shares?.user_shares },

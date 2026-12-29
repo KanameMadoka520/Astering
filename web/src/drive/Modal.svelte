@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { onMount, type Snippet } from 'svelte'
 	import { X } from '@lucide/svelte'
 	import type { Lang } from '../board/types'
@@ -48,7 +49,7 @@
 			<button
 				class="icon-key"
 				disabled={locked}
-				aria-label={lang === 'zh-CN' ? '关闭' : 'Close'}
+				aria-label={localize('misc.close', lang === 'zh-CN' ? '关闭' : 'Close')}
 				onclick={close}
 			>
 				<X size={20} />

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { Failure } from '../core/session'
 	import type { Lang } from '../board/types'
 	let {
@@ -21,5 +22,5 @@
 			{zh ? '当前开发版本暂未支持这项操作。' : 'Unavailable in this development build.'}
 		</p>
 	{:else}<p>{zh ? '加载失败，请检查网络后重试。' : 'Could not load. Check your connection.'}</p>{/if}
-	{#if retry}<button class="action solid" onclick={retry}>{zh ? '重试' : 'Retry'}</button>{/if}
+	{#if retry}<button class="action solid" onclick={retry}>{localize('sharing.retry', zh ? '重试' : 'Retry')}</button>{/if}
 </div>

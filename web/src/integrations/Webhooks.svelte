@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { onMount } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { Eye, EyeOff, Pencil, Plus, Trash2, Webhook } from '@lucide/svelte'
@@ -235,7 +236,7 @@
 									<Pencil size={15} />{zh ? '修改事件' : 'Edit events'}
 								</button>
 								<button class="action frame critical" onclick={() => begin(row, true)}>
-									<Trash2 size={15} />{zh ? '删除' : 'Delete'}
+									<Trash2 size={15} />{localize('misc.delete', zh ? '删除' : 'Delete')}
 								</button>
 							</div>
 						</article>
@@ -374,7 +375,7 @@
 					else clear()
 				}}
 			>
-				{review && !uncertain ? (zh ? '返回' : 'Back') : zh ? '关闭' : 'Close'}
+				{review && !uncertain ? (zh ? '返回' : 'Back') : localize('misc.close', zh ? '关闭' : 'Close')}
 			</button>
 			<button class={['action', mode === 'delete' ? 'danger' : 'solid']} disabled={!ready} onclick={apply}>
 				{busy

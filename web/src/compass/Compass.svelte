@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { openView } from '../core/viewLoader'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { untrack } from 'svelte'
@@ -228,7 +229,7 @@
 					{zh ? '返回星图' : 'Back to Compass'}
 				</button>
 				{#if !unavailable}
-					<button class="action solid" onclick={retry}>{zh ? '重试' : 'Retry'}</button>
+					<button class="action solid" onclick={retry}>{localize('sharing.retry', zh ? '重试' : 'Retry')}</button>
 				{/if}
 			</div>
 		</div>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { units } from './model'
 	import { ChevronLeft, ChevronRight } from '@lucide/svelte'
 	let {
@@ -28,7 +29,7 @@
 				class="action"
 				aria-disabled={busy || page < 2}
 				onclick={() => !busy && page > 1 && go(page - 1)}
-				aria-label={zh ? '上一页' : 'Previous page'}
+				aria-label={localize('misc.previous', zh ? '上一页' : 'Previous page')}
 			>
 				<ChevronLeft size={17} />
 			</button>
@@ -56,7 +57,7 @@
 				class="action"
 				aria-disabled={busy || page >= count}
 				onclick={() => !busy && page < count && go(page + 1)}
-				aria-label={zh ? '下一页' : 'Next page'}
+				aria-label={localize('misc.next', zh ? '下一页' : 'Next page')}
 			>
 				<ChevronRight size={17} />
 			</button>

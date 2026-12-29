@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { ArrowUpRight } from '@lucide/svelte'
 	import { references } from '../drive/service'
@@ -55,7 +56,7 @@
 		{:else}<p role="status">{zh ? '正在核对引用…' : 'Checking references…'}</p>{/if}
 	{:else}
 		<div class="facts">
-			<b>{zh ? '附件' : 'Attachments'} · {row.attachment_count}</b>
+			<b>{localize('task.attachment.title', zh ? '附件' : 'Attachments')} · {row.attachment_count}</b>
 			<span>{formatDate(row.updated, lang, zone, true)}</span>
 			<span>{zh ? '记录占用' : 'Chat data'} · {size(row.bytes)}</span>
 		</div>

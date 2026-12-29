@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import DisplaySettings from './DisplaySettings.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { ArrowRight, Plus, RotateCw, SlidersHorizontal, Star, Trash2, X } from '@lucide/svelte'
@@ -220,7 +221,7 @@
 >
 	<header>
 		<SlidersHorizontal size={19} /><strong>{zh ? '场景与偏好' : 'Scenarios and preferences'}</strong>
-		<button class="icon-key" aria-label={zh ? '关闭' : 'Close'} disabled={busy} onclick={close}>
+		<button class="icon-key" aria-label={localize('misc.close', zh ? '关闭' : 'Close')} disabled={busy} onclick={close}>
 			<X size={20} />
 		</button>
 	</header>
@@ -347,7 +348,7 @@
 							class="action"
 							onclick={() => projects.refetch()}
 						>
-							{zh ? '重试' : 'Retry'}
+							{localize('sharing.retry', zh ? '重试' : 'Retry')}
 						</button>
 					</p>{/if}
 				{#if writer && draft.options.tool_modules.project_tasks === 'write'}
@@ -491,7 +492,7 @@
 							: 'Remove this scenario on all devices? Sent messages are unaffected.'}
 					</p>
 					<div class="ap-row">
-						<button class="action" onclick={() => (removing = false)}>{zh ? '取消' : 'Cancel'}</button>
+						<button class="action" onclick={() => (removing = false)}>{localize('misc.cancel', zh ? '取消' : 'Cancel')}</button>
 						<button
 							class="action solid"
 							data-confirm-remove
@@ -521,7 +522,7 @@
 			{#if retry}<button class="action" disabled={busy} onclick={() => load(true)}>
 					<RotateCw size={15} />{zh ? '重新读取' : 'Reload'}
 				</button>{/if}
-			<button class="action" disabled={busy} onclick={close}>{zh ? '关闭' : 'Close'}</button>
+			<button class="action" disabled={busy} onclick={close}>{localize('misc.close', zh ? '关闭' : 'Close')}</button>
 			{#if onapply}<button
 					class="action primary"
 					data-apply

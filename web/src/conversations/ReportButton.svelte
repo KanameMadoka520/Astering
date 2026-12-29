@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { Activity, Clipboard, Download, X } from '@lucide/svelte'
 	import { save } from './api'
 	import { report, type Snapshot } from './report'
@@ -44,7 +45,7 @@
 	<dialog class="ar-modal ar-report" aria-label={label} {@attach modal} oncancel={close}>
 		<div class="ar-line">
 			<strong>{label}</strong>
-			<button class="icon-key" type="button" aria-label={zh ? '关闭' : 'Close'} onclick={close}>
+			<button class="icon-key" type="button" aria-label={localize('misc.close', zh ? '关闭' : 'Close')} onclick={close}>
 				<X size={18} />
 			</button>
 		</div>

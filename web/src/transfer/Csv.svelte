@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { onDestroy, tick } from 'svelte'
 	import { ArrowRight, FileSpreadsheet, RefreshCw } from '@lucide/svelte'
 	import type { DetectionResult, PreviewResult } from '@sdk/types.gen'
@@ -124,7 +125,7 @@
 
 <section class="csv" bind:this={selection} tabindex="-1">
 	<div class="group spread">
-		<h2 class="group"><FileSpreadsheet size={19} />{zh ? '选择 CSV 文件' : 'Select CSV file'}</h2>
+		<h2 class="group"><FileSpreadsheet size={19} />{localize('migrate.csv.selectFile', zh ? '选择 CSV 文件' : 'Select CSV file')}</h2>
 		<input
 			type="file"
 			accept=".csv,text/csv,text/plain"
@@ -160,7 +161,7 @@
 						? '正在上传并生成预览…'
 						: 'Uploading and generating a preview…'}
 			</p>
-			<button class="action frame" onclick={() => controller?.abort()}>{zh ? '取消' : 'Cancel'}</button>
+			<button class="action frame" onclick={() => controller?.abort()}>{localize('misc.cancel', zh ? '取消' : 'Cancel')}</button>
 		</div>
 		<progress aria-label={zh ? '准备导入' : 'Prepare import'}></progress>
 	{:else if file && !plan}<button class="action frame" onclick={() => file && run(file, 'detect')}>
@@ -189,7 +190,7 @@
 		{/if}
 		<div class="cfg">
 			<label class="field">
-				{zh ? '分隔符' : 'Delimiter'}
+				{localize('migrate.csv.delimiter', zh ? '分隔符' : 'Delimiter')}
 				<select bind:value={plan.delimiter} disabled={!!busy}>
 					<option value=",">{zh ? '逗号' : 'Comma'} ,</option>
 					<option value=";">{zh ? '分号' : 'Semicolon'} ;</option>
@@ -259,10 +260,10 @@
 		{#if shown.length > limit}
 			<div class="group spread">
 				<button class="action frame" disabled={page <= 1} onclick={() => page--}>
-					{zh ? '上一页' : 'Previous'}
+					{localize('misc.previous', zh ? '上一页' : 'Previous')}
 				</button><span>{page} / {Math.ceil(shown.length / limit)}</span>
 				<button class="action frame" disabled={page * limit >= shown.length} onclick={() => page++}>
-					{zh ? '下一页' : 'Next'}
+					{localize('misc.next', zh ? '下一页' : 'Next')}
 				</button>
 			</div>
 		{/if}
@@ -308,7 +309,7 @@
 						<div class="group">
 							{#if task.project}<span class="chip">{task.project}</span>{/if}
 							{#if task.done}<span class="chip">{zh ? '已完成' : 'Done'}</span>{/if}
-							{#if task.priority}<span class="chip">{zh ? '优先级' : 'Priority'} {task.priority}</span>{/if}
+							{#if task.priority}<span class="chip">{localize('task.attributes.priority', zh ? '优先级' : 'Priority')} {task.priority}</span>{/if}
 							{#each task.labels ?? [] as label}<span class="chip">{label}</span>{/each}
 						</div>
 					</div>

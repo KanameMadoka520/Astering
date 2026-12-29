@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { FileText, Download, RefreshCw, X, FileQuestion } from '@lucide/svelte'
 	import { tick, untrack } from 'svelte'
 	import type { ChatAttachment } from '@sdk/types.gen'
@@ -129,7 +130,7 @@
 				<strong>{file.name}</strong><button
 					class="icon-key"
 					onclick={() => preview?.close()}
-					aria-label={zh ? '关闭' : 'Close'}
+					aria-label={localize('misc.close', zh ? '关闭' : 'Close')}
 				>
 					<X size={20} />
 				</button>
@@ -154,7 +155,7 @@
 							: 'Could not load attachment'}
 			</small>
 		{:else if loading}
-			<small role="status">{zh ? '正在读取…' : 'Loading…'}</small>
+			<small role="status">{localize('misc.loading', zh ? '正在读取…' : 'Loading…')}</small>
 		{:else}
 			<small>
 				{size(file.size)}{#if file.drive_file_id}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { onDestroy, onMount, tick, untrack } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { ChevronDown, Mic, Square, SlidersHorizontal } from '@lucide/svelte'
@@ -453,9 +454,9 @@
 			onclick={toggle}
 		>
 			{#if active}<Square size={14} fill="currentColor" />{meter.state === 'permission'
-					? zh
+					? localize('misc.cancel', zh
 						? '取消'
-						: 'Cancel'
+						: 'Cancel')
 					: zh
 						? '结束'
 						: 'Stop'}{:else}<Mic size={16} />{zh ? '开始听写' : 'Dictate'}{/if}

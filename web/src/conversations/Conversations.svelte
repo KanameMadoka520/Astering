@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { anticipateFormatting } from './Message.svelte'
 	import { loadTranscript as transcriptModule } from './loadTranscript'
 	import { openView } from '../core/viewLoader'
@@ -694,7 +695,7 @@
 {#snippet fault()}
 	{#if failure}
 		<div class="ar-warning" role="alert">
-			{failure}<button class="icon-key" onclick={() => (failure = '')} aria-label={zh ? '关闭' : 'Close'}>
+			{failure}<button class="icon-key" onclick={() => (failure = '')} aria-label={localize('misc.close', zh ? '关闭' : 'Close')}>
 				<X size={15} />
 			</button>
 		</div>
@@ -776,7 +777,7 @@
 						class="action"
 						onclick={() => current.refetch()}
 					>
-						{zh ? '重试' : 'Retry'}
+						{localize('sharing.retry', zh ? '重试' : 'Retry')}
 					</button>
 				</div>{/if}
 			{#key id}
@@ -902,7 +903,7 @@
 								: 'Add to draft'
 							: target.title || unnamed}
 			</strong>
-			<button class="icon-key" aria-label={zh ? '关闭' : 'Close'} onclick={dismiss}><X size={20} /></button>
+			<button class="icon-key" aria-label={localize('misc.close', zh ? '关闭' : 'Close')} onclick={dismiss}><X size={20} /></button>
 		</header>
 		{#if covered}{@render fault()}{/if}
 		{#if targetActive && (command === 'manage' || command === 'erase')}
@@ -940,10 +941,10 @@
 			>
 				{#if target.archived}<ArchiveRestore size={17} />{zh ? '移出归档' : 'Restore'}{:else}<Archive
 						size={17}
-					/>{zh ? '归档' : 'Archive'}{/if}
+					/>{localize('menu.archive', zh ? '归档' : 'Archive')}{/if}
 			</button>
 			<button class="action issue" disabled={working || targetActive} onclick={() => show('erase', target)}>
-				<Trash2 size={17} />{zh ? '删除' : 'Delete'}
+				<Trash2 size={17} />{localize('misc.delete', zh ? '删除' : 'Delete')}
 			</button>
 		{:else if command === 'create' || command === 'rename'}
 			<form
@@ -969,7 +970,7 @@
 					/>
 				</label>
 				<button class="action solid" disabled={working || (command !== 'create' && !title.trim())}>
-					{command === 'create' ? (zh ? '创建' : 'Create') : zh ? '保存' : 'Save'}
+					{command === 'create' ? (localize('misc.create', zh ? '创建' : 'Create')) : localize('misc.save', zh ? '保存' : 'Save')}
 				</button>
 			</form>
 		{:else if command === 'erase'}
@@ -980,7 +981,7 @@
 					: 'The transcript and context will be permanently deleted. Drive originals, task attachments and completed actions will stay.'}
 			</p>
 			<div class="ar-choices">
-				<button class="action" onclick={close}>{zh ? '取消' : 'Cancel'}</button><button
+				<button class="action" onclick={close}>{localize('misc.cancel', zh ? '取消' : 'Cancel')}</button><button
 					class="action ar-danger"
 					disabled={working || targetActive}
 					onclick={removeConversation}
@@ -1022,7 +1023,7 @@
 				{totalTurns} {turnLabel} · {attachments} {zh ? '个附件' : attachments === 1 ? 'file' : 'files'}
 			</p>
 			<p>
-				{zh ? '记录' : 'Transcript'} · {size(chat.storage?.record_bytes)}<br />{zh ? '附件' : 'Attachments'} · {size(
+				{zh ? '记录' : 'Transcript'} · {size(chat.storage?.record_bytes)}<br />{localize('task.attachment.title', zh ? '附件' : 'Attachments')} · {size(
 					chat.storage?.attachment_bytes,
 				)}<br />{zh ? '合计（包含共享文件）' : 'Total incl. shared files'} · {size(chat.storage?.total_bytes)}
 			</p>

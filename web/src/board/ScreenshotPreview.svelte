@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { onMount } from 'svelte'
 	import {
 		ChartGantt,
@@ -100,7 +101,7 @@
 		</div>
 		<span class="mode"><ViewIcon size={16} />{viewName}</span>
 		<span class="summary">{zh ? '已完成' : 'Completed'} <b>{lanes[3].items.length} / {tasks.length}</b></span>
-		<span class="order"><ListFilter size={16} />{zh ? '排序' : 'Sort'}</span>
+		<span class="order"><ListFilter size={16} />{localize('project.list.sort', zh ? '排序' : 'Sort')}</span>
 	</div>
 	<div class="ba-layout sample" data-example-view={kind}>
 		<Survey />
@@ -182,8 +183,8 @@
 								{#each days as day}<th scope="col">{day}</th>{/each}
 							{:else}
 								<th scope="col">{zh ? '状态' : 'Status'}</th>
-								<th scope="col">{zh ? '标签' : 'Labels'}</th>
-								<th scope="col">{zh ? '截止时间' : 'Due date'}</th>
+								<th scope="col">{localize('quickActions.labels', zh ? '标签' : 'Labels')}</th>
+								<th scope="col">{localize('task.attributes.dueDate', zh ? '截止时间' : 'Due date')}</th>
 								<th scope="col">{zh ? '进度' : 'Progress'}</th>
 							{/if}
 						</tr>

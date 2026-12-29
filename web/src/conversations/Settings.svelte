@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { tick, untrack } from 'svelte'
 	import { SvelteMap } from 'svelte/reactivity'
 	import { createQuery } from '@tanstack/svelte-query'
@@ -476,7 +477,7 @@
 						<p class="issue" role="alert">
 							{zh ? '暂时无法核对笔记听写支持情况。' : 'Could not verify which connections work with Notes.'}
 							<button class="action" disabled={live.isFetching} onclick={() => void live.refetch()}>
-								{zh ? '重试' : 'Retry'}
+								{localize('sharing.retry', zh ? '重试' : 'Retry')}
 							</button>
 						</p>
 					{:else}
@@ -579,7 +580,7 @@
 								<Activity size={15} />{zh ? '测试' : 'Test'}
 							</button>
 							<button class="action" data-edit disabled={busy} onclick={() => edit(item)}>
-								<Pencil size={15} />{zh ? '编辑' : 'Edit'}
+								<Pencil size={15} />{localize('menu.edit', zh ? '编辑' : 'Edit')}
 							</button>
 							{#if !voice}<button
 									class="action"
@@ -652,7 +653,7 @@
 		>
 			<header>
 				<h2 id="remove-model">{zh ? '删除连接' : 'Delete connection'}</h2>
-				<button class="icon-key" aria-label={zh ? '关闭' : 'Close'} disabled={busy} onclick={cancelRemoval}>
+				<button class="icon-key" aria-label={localize('misc.close', zh ? '关闭' : 'Close')} disabled={busy} onclick={cancelRemoval}>
 					<X size={20} />
 				</button>
 			</header>
@@ -667,7 +668,7 @@
 			</div>
 			<footer>
 				<button class="action" disabled={busy} onclick={cancelRemoval}>
-					{zh ? '取消' : 'Cancel'}
+					{localize('misc.cancel', zh ? '取消' : 'Cancel')}
 				</button><button
 					class="action solid"
 					disabled={busy}

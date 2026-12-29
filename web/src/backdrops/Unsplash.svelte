@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { untrack } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { backgroundsUnsplashSearch } from '@sdk/sdk.gen'
@@ -126,11 +127,11 @@
 			</div>
 			<div class="pages">
 				<button class="action frame" disabled={disabled || page <= 1} onclick={() => page--}>
-					{zh ? '上一页' : 'Previous'}
+					{localize('misc.previous', zh ? '上一页' : 'Previous')}
 				</button>
 				{page}
 				<button class="action frame" disabled={disabled || !result.data.more} onclick={() => page++}>
-					{zh ? '下一页' : 'Next'}
+					{localize('misc.next', zh ? '下一页' : 'Next')}
 				</button>
 			</div>
 		{:else}<progress aria-label={zh ? '搜索中' : 'Searching'}></progress>{/if}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { isolateDraft } from './offlineDraft'
 	import { openView } from '../core/viewLoader'
 	import { onNextPeriod } from '../tasks/periods'
@@ -241,7 +242,7 @@
 	{:else if board.isError && (!board.data || !recoverable)}
 		{#if active}
 			<div class="problem">
-				<button class="action" onclick={() => apply()}>{zh ? '清除筛选' : 'Clear filters'}</button>
+				<button class="action" onclick={() => apply()}>{localize('filters.clear', zh ? '清除筛选' : 'Clear filters')}</button>
 			</div>
 		{/if}
 		{#if !masked && rule.expression && board.error instanceof Failure && [400, 422].includes(board.error.status)}
@@ -281,7 +282,7 @@
 					<span>{zh ? '此任务已删除。' : 'This task was deleted.'}</span>
 				{:else}
 					<span>{zh ? '无法打开此任务，请确认权限和网络。' : 'Check your access and connection.'}</span>
-					<button class="action" onclick={retry}>{zh ? '重试' : 'Retry'}</button>
+					<button class="action" onclick={retry}>{localize('sharing.retry', zh ? '重试' : 'Retry')}</button>
 				{/if}
 				<button class="action" onclick={() => nav.select(null)}>{zh ? '返回看板' : 'Back to board'}</button>
 			</div>

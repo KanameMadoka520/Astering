@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { onDestroy } from 'svelte'
 	import { Download, Image, EyeOff } from '@lucide/svelte'
 	import type { Session } from '../core/session'
@@ -64,7 +65,7 @@
 						: 'Preview image'}{/if}
 			</button>{/if}
 		<button class="action frame" disabled={busy} onclick={() => request(false)}>
-			<Download size={16} />{zh ? '下载' : 'Download'}
+			<Download size={16} />{localize('misc.download', zh ? '下载' : 'Download')}
 		</button>
 	</div>
 	{#if busy}<p role="status">{zh ? '正在读取历史文件…' : 'Loading saved file…'}</p>{/if}

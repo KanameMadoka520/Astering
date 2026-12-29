@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { tick } from 'svelte'
 	import { Failure } from '../core/session'
@@ -188,7 +189,7 @@
 			<div class="mg-error mg-line">
 				<p role="alert">{readFailure(users.error, zh)}</p>
 				<button class="action" onclick={refresh} disabled={users.isFetching}>
-					{zh ? '重试' : 'Retry'}
+					{localize('sharing.retry', zh ? '重试' : 'Retry')}
 				</button>
 			</div>
 		{:else if stats}
@@ -353,11 +354,11 @@
 								</div>
 								<div class="metrics">
 									<div>
-										<small>{zh ? '项目' : 'Projects'}</small>
+										<small>{localize('project.projects', zh ? '项目' : 'Projects')}</small>
 										<div class="mg-count">{row.projects_owned}</div>
 									</div>
 									<div>
-										<small>{zh ? '任务' : 'Tasks'}</small>
+										<small>{localize('quickActions.tasks', zh ? '任务' : 'Tasks')}</small>
 										<div class="mg-count">{row.tasks_owned}</div>
 									</div>
 									<div>

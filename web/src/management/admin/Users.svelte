@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../../i18n/messages.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { Search, Plus } from '@lucide/svelte'
 	import type { AdminUser } from '@sdk/types.gen'
@@ -41,13 +42,13 @@
 		<div class="mg-actions">
 			<button class="action"><Search size={16} />{zh ? '搜索' : 'Search'}</button>
 			<button type="button" class="action primary" onclick={() => edit(null)}>
-				<Plus size={16} />{zh ? '创建用户' : 'Create user'}
+				<Plus size={16} />{localize('admin.users.createTitle', zh ? '创建用户' : 'Create user')}
 			</button>
 		</div>
 	</form>
 	{#if done}<p class="mg-safe" role="status">{done}</p>{/if}
 	{#if list.isError}<p class="mg-error" role="alert">{adminFailure(list.error, zh)}</p>
-		<button class="action" onclick={() => list.refetch()}>{zh ? '重试' : 'Retry'}</button>
+		<button class="action" onclick={() => list.refetch()}>{localize('sharing.retry', zh ? '重试' : 'Retry')}</button>
 	{:else if list.data}
 		<Pager {zh} {page} total={list.data.total} pages={list.data.total_pages} go={(value) => (page = value)} />
 		<div class="mg-items">

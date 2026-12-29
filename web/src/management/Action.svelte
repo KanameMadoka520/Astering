@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import * as sdk from '@sdk/sdk.gen'
 	import type { AccountManagementUser, AccountManagementResult } from '@sdk/types.gen'
 	import { onMount } from 'svelte'
@@ -156,7 +157,7 @@
 		{#if checking}<p role="status">{zh ? '正在重新核对权限…' : 'Rechecking access…'}</p>{/if}
 		<div class="mg-actions">
 			<button class="action" type="button" aria-disabled={busy} onclick={() => !busy && close(failed)}>
-				{failed ? (zh ? '返回核对' : 'Review list') : zh ? '取消' : 'Cancel'}
+				{failed ? (zh ? '返回核对' : 'Review list') : localize('misc.cancel', zh ? '取消' : 'Cancel')}
 			</button>
 			<button
 				class="action mg-danger"

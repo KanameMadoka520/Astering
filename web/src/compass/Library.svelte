@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { openView } from '../core/viewLoader'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { tick, onDestroy, untrack } from 'svelte'
@@ -413,7 +414,7 @@
 						/>
 					</label>
 					<button class="action frame" onclick={options}>
-						<SlidersHorizontal size={15} />{zh ? '筛选' : 'Filters'}
+						<SlidersHorizontal size={15} />{localize('filters.title', zh ? '筛选' : 'Filters')}
 					</button>
 					<button
 						class="icon-key"
@@ -446,8 +447,8 @@
 					</button>
 					<button
 						class="action"
-						aria-label={zh ? '列表' : 'List'}
-						title={zh ? '列表' : 'List'}
+						aria-label={localize('project.list.title', zh ? '列表' : 'List')}
+						title={localize('project.list.title', zh ? '列表' : 'List')}
 						aria-pressed={!gallery}
 						onclick={() => layout(false)}
 					>
@@ -603,7 +604,7 @@
 					<button
 						class="icon-key"
 						disabled={book.page <= 1}
-						aria-label={zh ? '上一页' : 'Previous'}
+						aria-label={localize('misc.previous', zh ? '上一页' : 'Previous')}
 						onclick={() => move({ page: Math.max(1, Math.min(pages, book.page - 1)) })}
 					>
 						<ChevronLeft size={17} />
@@ -612,7 +613,7 @@
 					<button
 						class="icon-key"
 						disabled={book.page >= pages}
-						aria-label={zh ? '下一页' : 'Next'}
+						aria-label={localize('misc.next', zh ? '下一页' : 'Next')}
 						onclick={() => move({ page: book.page + 1 })}
 					>
 						<ChevronRight size={17} />

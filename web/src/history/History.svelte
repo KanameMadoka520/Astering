@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { onMount, tick } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import {
@@ -307,7 +308,7 @@
 		</label>
 		<select
 			value={criteria.project ?? 0}
-			aria-label={zh ? '项目' : 'Project'}
+			aria-label={localize('task.attributes.project', zh ? '项目' : 'Project')}
 			onchange={(e) => focus(Number(e.currentTarget.value))}
 		>
 			<option value={0}>{zh ? '全部项目' : 'All projects'}</option>
@@ -333,7 +334,7 @@
 			</select>
 		{/if}
 		{#if filtered}<button class="action" onclick={() => select(allKinds())}>
-				<X size={15} />{zh ? '清除筛选' : 'Clear filters'}
+				<X size={15} />{localize('filters.clear', zh ? '清除筛选' : 'Clear filters')}
 			</button>{/if}
 		<button
 			class="icon-key"
@@ -373,7 +374,7 @@
 						class="action solid"
 						onclick={() => request.refetch()}
 					>
-						{zh ? '重试' : 'Retry'}
+						{localize('sharing.retry', zh ? '重试' : 'Retry')}
 					</button>{/if}
 			</div>
 		{/if}
@@ -451,9 +452,9 @@
 			{#if events?.scope}
 				<div class="quality">
 					<strong>{zh ? '当前项目状态 · 不限年份' : 'Current states across all years'}</strong>
-					<span>{zh ? '项目' : 'Projects'} {events.scope.projects ?? 0}</span>
+					<span>{localize('project.projects', zh ? '项目' : 'Projects')} {events.scope.projects ?? 0}</span>
 					<span>{zh ? '已完成' : 'Complete'} {events.scope.completed ?? 0}</span>
-					<span>{zh ? '已归档' : 'Archived'} {events.scope.archived ?? 0}</span>
+					<span>{localize('project.archived', zh ? '已归档' : 'Archived')} {events.scope.archived ?? 0}</span>
 				</div>
 			{/if}
 			<div class="records" bind:this={heading} tabindex="-1">
@@ -526,11 +527,11 @@
 			{#if totalPages > 1}
 				<footer>
 					<button class="action" disabled={viewed.page <= 1} onclick={() => page(viewed.page - 1)}>
-						<ChevronLeft size={15} />{zh ? '上一页' : 'Previous'}
+						<ChevronLeft size={15} />{localize('misc.previous', zh ? '上一页' : 'Previous')}
 					</button>
 					<span>{viewed.page} / {totalPages}</span>
 					<button class="action" disabled={viewed.page >= totalPages} onclick={() => page(viewed.page + 1)}>
-						{zh ? '下一页' : 'Next'}<ChevronRight size={15} />
+						{localize('misc.next', zh ? '下一页' : 'Next')}<ChevronRight size={15} />
 					</button>
 				</footer>
 			{/if}

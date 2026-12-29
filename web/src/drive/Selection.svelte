@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { onMount } from 'svelte'
 	import { ArrowUpRight, ShieldCheck, Check } from '@lucide/svelte'
 	import type { Session } from '../core/session'
@@ -203,7 +204,7 @@
 			</label>
 		{/if}
 		<button class="action frame" disabled={locked} onclick={close}>
-			{stage === 'done' ? (zh ? '完成' : 'Done') : zh ? '取消' : 'Cancel'}
+			{stage === 'done' ? (zh ? '完成' : 'Done') : localize('misc.cancel', zh ? '取消' : 'Cancel')}
 		</button>
 		{#if stage !== 'done' && ready.length}
 			<button class={['action', action === 'trash' ? 'danger' : 'solid']} disabled={!canSubmit} onclick={run}>

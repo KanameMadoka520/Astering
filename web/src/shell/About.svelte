@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { info } from '@sdk/sdk.gen'
 	import SourceLink from './SourceLink.svelte'
@@ -87,7 +88,7 @@
 				<dt><Server size={16} /> {zh ? '服务端版本' : 'Server version'}</dt>
 				<dd>
 					{#if api.isError}<button class="action" onclick={() => api.refetch()}>
-							{zh ? '重试' : 'Retry'}
+							{localize('sharing.retry', zh ? '重试' : 'Retry')}
 						</button>
 					{:else if api.isPending}…{:else}{api.data?.version || (zh ? '未提供' : 'Not reported')}{/if}
 				</dd>

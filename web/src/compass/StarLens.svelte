@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { onMount, untrack } from 'svelte'
 	import { Layers3, Map, Minus, Plus, RotateCcw } from '@lucide/svelte'
 	import type { Book, Space, Context, Entry } from './model'
@@ -232,10 +233,10 @@
 				>
 					<Layers3 size={15} />{open ? (zh ? '合拢' : 'Assemble') : zh ? '拆解' : 'Explode'}
 				</button>
-				<button onkeydown={turn} aria-label={zh ? '缩小' : 'Zoom out'} onclick={() => control?.zoom(0.83)}>
+				<button onkeydown={turn} aria-label={localize('misc.zoomOut', zh ? '缩小' : 'Zoom out')} onclick={() => control?.zoom(0.83)}>
 					<Minus size={17} />
 				</button>
-				<button onkeydown={turn} aria-label={zh ? '放大' : 'Zoom in'} onclick={() => control?.zoom(1.2)}>
+				<button onkeydown={turn} aria-label={localize('misc.zoomIn', zh ? '放大' : 'Zoom in')} onclick={() => control?.zoom(1.2)}>
 					<Plus size={17} />
 				</button>
 				<button onkeydown={turn} aria-label={zh ? '复位' : 'Reset'} onclick={reset}>

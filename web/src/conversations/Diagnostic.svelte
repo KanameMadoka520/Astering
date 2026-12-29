@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { Activity, Check, X } from '@lucide/svelte'
 	import { tcyAiTest } from '@sdk/sdk.gen'
 	import type { Connection, AiTextResponseBody } from '@sdk/types.gen'
@@ -93,7 +94,7 @@
 <dialog {@attach modal} class="ar-ui-dialog ar-small" aria-labelledby="test-heading" oncancel={dismiss}>
 	<header>
 		<h2 id="test-heading"><Activity size={18} />{zh ? '测试连接' : 'Test connection'}</h2>
-		<button class="icon-key" aria-label={zh ? '关闭' : 'Close'} onclick={dismiss}><X size={17} /></button>
+		<button class="icon-key" aria-label={localize('misc.close', zh ? '关闭' : 'Close')} onclick={dismiss}><X size={17} /></button>
 	</header>
 	<div class="ar-dialog-body">
 		<div>
@@ -183,7 +184,7 @@
 		{/if}
 	</div>
 	<footer>
-		<button class="action" onclick={dismiss}>{zh ? '关闭' : 'Close'}</button>
+		<button class="action" onclick={dismiss}>{localize('misc.close', zh ? '关闭' : 'Close')}</button>
 		<button
 			class="action primary"
 			data-test-now

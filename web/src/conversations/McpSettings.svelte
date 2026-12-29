@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { Pencil, Plus, RefreshCw, Trash2, X } from '@lucide/svelte'
 	import { SvelteMap } from 'svelte/reactivity'
@@ -244,9 +245,9 @@
 						? zh
 							? '可申请写入'
 							: 'Writes allowed'
-						: zh
+						: localize('project.share.permission.read', zh
 							? '只读'
-							: 'Read only'} · {c.has_key
+							: 'Read only')} · {c.has_key
 					? zh
 						? '密钥已保存'
 						: 'Key stored'
@@ -286,7 +287,7 @@
 	>
 		<header>
 			<h2>{removing ? (zh ? '移除服务' : 'Remove server') : 'MCP'}</h2>
-			<button class="icon-key" disabled={!!busy} onclick={dismiss} aria-label={zh ? '关闭' : 'Close'}>
+			<button class="icon-key" disabled={!!busy} onclick={dismiss} aria-label={localize('misc.close', zh ? '关闭' : 'Close')}>
 				<X size={18} />
 			</button>
 		</header>
@@ -519,7 +520,7 @@
 					{zh ? '暂存于此页' : 'Keep on this page'}
 				</button>
 			{:else if removing}
-				<button class="action" disabled={!!busy} onclick={close}>{zh ? '取消' : 'Cancel'}</button>
+				<button class="action" disabled={!!busy} onclick={close}>{localize('misc.cancel', zh ? '取消' : 'Cancel')}</button>
 				<button class="action issue" disabled={!!busy || stale} onclick={() => submit('remove')}>
 					{zh ? '确认移除' : 'Confirm removal'}
 				</button>
@@ -543,7 +544,7 @@
 					disabled={!!busy || stale || !addressReady || (!!form.enabled && !keyReady)}
 					onclick={() => submit('save')}
 				>
-					{busy === 'save' ? (zh ? '保存中…' : 'Saving…') : zh ? '保存' : 'Save'}
+					{busy === 'save' ? (localize('misc.saving', zh ? '保存中…' : 'Saving…')) : localize('misc.save', zh ? '保存' : 'Save')}
 				</button>
 			{/if}
 		</footer>

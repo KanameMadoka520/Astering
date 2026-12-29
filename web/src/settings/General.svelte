@@ -492,9 +492,9 @@
 					? zh
 						? '正在读取设置…'
 						: 'Reading settings…'
-					: zh
+					: localize('misc.saving', zh
 						? '正在保存…'
-						: 'Saving…'}
+						: 'Saving…')}
 			{:else if dirty}{zh ? '更改尚未保存' : 'Unsaved changes'}
 			{:else if saved}{localize('user.settings.general.savedSuccess', zh ? '更改已保存。' : 'Changes saved.')}{/if}
 		</div>

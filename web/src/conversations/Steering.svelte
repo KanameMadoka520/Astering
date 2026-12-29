@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { RotateCw, CornerDownLeft, X } from '@lucide/svelte'
 	import type { Item, Steering } from './steering.svelte'
 	let {
@@ -58,7 +59,7 @@
 								data-steer-retry
 								onclick={() => queue.retry(item.request_id, running)}
 							>
-								<RotateCw size={14} />{zh ? '重试' : 'Retry'}
+								<RotateCw size={14} />{localize('sharing.retry', zh ? '重试' : 'Retry')}
 							</button>
 						{/if}
 						{#if restore && !['sending', 'unknown', 'lost_access'].includes(item.state) && item.message.length <= (running ? 64000 : 12000)}

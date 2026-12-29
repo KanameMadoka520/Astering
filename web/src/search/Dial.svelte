@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { onMount, untrack, tick } from 'svelte'
 	import {
 		LayoutDashboard,
@@ -240,7 +241,7 @@
 		<button class="action" onclick={search} data-dial-search aria-label={zh ? '搜索' : 'Search'}>
 			<Search size={16} /><span>{zh ? '搜索' : 'Search'}</span>
 		</button>
-		<button class="icon-key" onclick={close} aria-label={zh ? '关闭' : 'Close'}><X size={20} /></button>
+		<button class="icon-key" onclick={close} aria-label={localize('misc.close', zh ? '关闭' : 'Close')}><X size={20} /></button>
 	</header>
 	<div class="wd-layout">
 		<div class="wd-instrument">

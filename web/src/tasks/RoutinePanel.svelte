@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { onDestroy } from 'svelte'
 	import { refreshTaskLists } from '../filters/access'
 	import { recordedAt, recordedBy, sameProgress, simpleDaily } from './periods'
@@ -359,7 +360,7 @@
 				aria-pressed={section === 'configure'}
 				onclick={() => r && configure(r)}
 			>
-				{zh ? '设置' : 'Settings'}
+				{localize('navigation.settings', zh ? '设置' : 'Settings')}
 			</button>
 		{/if}
 	</nav>
@@ -460,7 +461,7 @@
 			<div class="period">
 				<button
 					class="icon-key"
-					aria-label={zh ? '上个月' : 'Previous month'}
+					aria-label={localize('input.datepicker.previousMonth', zh ? '上个月' : 'Previous month')}
 					aria-disabled={!canGoBack}
 					onclick={() => shift(-1)}
 				>
@@ -469,7 +470,7 @@
 				<b class="digits" aria-live="polite">{currentMonth}</b>
 				<button
 					class="icon-key"
-					aria-label={zh ? '下个月' : 'Next month'}
+					aria-label={localize('input.datepicker.nextMonth', zh ? '下个月' : 'Next month')}
 					aria-disabled={!canGoForward}
 					onclick={() => shift(1)}
 				>
@@ -596,7 +597,7 @@
 					{zh ? '设置周期' : 'Set up'}
 				</button>{/if}
 		{/if}
-	{:else}<p role="status">{zh ? '正在加载…' : 'Loading…'}</p>{/if}
+	{:else}<p role="status">{localize('misc.loading', zh ? '正在加载…' : 'Loading…')}</p>{/if}
 	{#if error}<p role="alert">{error}</p>{/if}
 	{#if reviewProgress}
 		{#if reviewed}
@@ -643,7 +644,7 @@
 				disabled={busy || (section === 'status' && (!dirty || reviewProgress))}
 				class="action highlight"
 			>
-				<Save size={16} />{busy ? (zh ? '正在保存…' : 'Saving…') : zh ? '保存打卡' : 'Save changes'}
+				<Save size={16} />{busy ? (localize('misc.saving', zh ? '正在保存…' : 'Saving…')) : zh ? '保存打卡' : 'Save changes'}
 			</button>
 		{/if}
 	{/snippet}

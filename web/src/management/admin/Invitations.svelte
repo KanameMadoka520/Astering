@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../../i18n/messages.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import * as sdk from '@sdk/sdk.gen'
 	import { onDestroy } from 'svelte'
@@ -86,7 +87,7 @@
 	</form>
 	{#if done}<p class="mg-safe" role="status">{done}</p>{/if}
 	{#if list.isError}<p class="mg-error" role="alert">{adminFailure(list.error, zh)}</p>
-		<button class="action" onclick={() => list.refetch()}>{zh ? '重试' : 'Retry'}</button>
+		<button class="action" onclick={() => list.refetch()}>{localize('sharing.retry', zh ? '重试' : 'Retry')}</button>
 	{:else if list.data}
 		<Pager {page} {zh} total={list.data.total} pages={list.data.total_pages} go={(n) => (page = n)} />
 		<div class="mg-items">
@@ -155,7 +156,7 @@
 		</p>
 		{#if error}<p class="mg-error" role="alert">{error}</p>{/if}
 		<div class="mg-actions">
-			<button class="action" disabled={busy} onclick={() => dialog?.close()}>{zh ? '取消' : 'Cancel'}</button>
+			<button class="action" disabled={busy} onclick={() => dialog?.close()}>{localize('misc.cancel', zh ? '取消' : 'Cancel')}</button>
 			<button class="action mg-danger" disabled={busy} onclick={revoke}>
 				{zh ? '确认撤销' : 'Confirm revocation'}
 			</button>

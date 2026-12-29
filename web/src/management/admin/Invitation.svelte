@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../../i18n/messages.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import * as sdk from '@sdk/sdk.gen'
 	import { onMount } from 'svelte'
@@ -235,7 +236,7 @@
 							{#if (options.data.total_pages ?? 0) > 1}
 								<div class="mg-actions">
 									<button type="button" class="action" disabled={page <= 1 || busy} onclick={() => page--}>
-										{zh ? '上一页' : 'Previous'}
+										{localize('misc.previous', zh ? '上一页' : 'Previous')}
 									</button>
 									{page} / {options.data.total_pages}
 									<button
@@ -244,7 +245,7 @@
 										disabled={page >= (options.data.total_pages ?? 1) || busy}
 										onclick={() => page++}
 									>
-										{zh ? '下一页' : 'Next'}
+										{localize('misc.next', zh ? '下一页' : 'Next')}
 									</button>
 								</div>
 							{/if}
@@ -259,7 +260,7 @@
 				{#if error}<p role="alert" class="mg-error">{error}</p>{/if}
 				<div class="mg-actions">
 					<button type="button" class="action" disabled={busy} onclick={close}>
-						{zh ? '取消' : 'Cancel'}
+						{localize('misc.cancel', zh ? '取消' : 'Cancel')}
 					</button>
 					<button class="action primary" disabled={!review || !name.trim() || busy}>
 						{zh ? '创建链接' : 'Create link'}

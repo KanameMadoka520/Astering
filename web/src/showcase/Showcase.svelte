@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { openView } from '../core/viewLoader'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { settings, errorText } from './service'
@@ -13,7 +14,7 @@
 {:else if query.isError}
 	<div class="stage" role="alert">
 		<p>{errorText(query.error, zh)}</p>
-		<button class="action solid" onclick={() => query.refetch()}>{zh ? '重试' : 'Retry'}</button>
+		<button class="action solid" onclick={() => query.refetch()}>{localize('sharing.retry', zh ? '重试' : 'Retry')}</button>
 	</div>
 {:else if query.data}
 	{#key session}

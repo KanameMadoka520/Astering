@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { onMount, tick } from 'svelte'
 	import { Download, Minimize2, X, ZoomIn } from '@lucide/svelte'
 	import type { Session } from '../core/session'
@@ -127,7 +128,7 @@
 						? '暂时无法显示原图。可以重试，或返回详情下载文件。'
 						: 'Could not show the original. Retry or download it from Details.'}
 				</p>
-				<button class="action frame" onclick={load}>{zh ? '重试' : 'Retry'}</button>
+				<button class="action frame" onclick={load}>{localize('sharing.retry', zh ? '重试' : 'Retry')}</button>
 			</div>
 		{:else}
 			<div class="state" role="status">{zh ? '正在读取原图…' : 'Loading original…'}</div>

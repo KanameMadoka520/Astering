@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { onMount } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { ListFilter, Pencil, Plus, RefreshCw, Square, Trash2 } from '@lucide/svelte'
@@ -129,11 +130,11 @@
 		<header>
 			<div>
 				<span class="digits"><span class="tape"></span> ASTERING / TIME LOG</span>
-				<h1>{zh ? '工时追踪' : 'Time tracking'}</h1>
+				<h1>{localize('timeTracking.title', zh ? '工时追踪' : 'Time tracking')}</h1>
 				<p class="hint">{clock.zone} · {zh ? '按开始时间排列' : 'Ordered by start time'}</p>
 			</div>
 			<button class="action frame" onclick={() => (mode = 'filter')}>
-				<ListFilter size={16} />{zh ? '筛选' : 'Filters'}
+				<ListFilter size={16} />{localize('filters.title', zh ? '筛选' : 'Filters')}
 			</button>
 			<button
 				class="action solid"
@@ -143,7 +144,7 @@
 					mode = 'new'
 				}}
 			>
-				<Plus size={16} />{zh ? '记录工时' : 'Log time'}
+				<Plus size={16} />{localize('timeTracking.logTime', zh ? '记录工时' : 'Log time')}
 			</button>
 		</header>
 		<section class="summary">
@@ -187,7 +188,7 @@
 						{/if}
 					</div>
 					<button class="action solid" disabled={busy} onclick={() => active && choose(active, 'stop')}>
-						<Square size={14} />{zh ? '停止计时' : 'Stop timer'}
+						<Square size={14} />{localize('timeTracking.stop', zh ? '停止计时' : 'Stop timer')}
 					</button>
 				</div>
 			{:else if !current.isPending}<p class="hint">
@@ -206,7 +207,7 @@
 			<div class="group">
 				{#if filters}
 					<span class="chip">
-						{today ? (zh ? '今天' : 'Today') : (filters.from || '…') + ' → ' + (filters.to || '…')}
+						{today ? (localize('input.datepicker.today', zh ? '今天' : 'Today')) : (filters.from || '…') + ' → ' + (filters.to || '…')}
 					</span>
 					{#if filters.project}<span class="chip">
 							{byId.get(filters.project)?.title || '#' + filters.project}
@@ -222,7 +223,7 @@
 			{:else if listing.isError}<p role="alert" class="issue">
 					{zh ? '未能读取工时。请检查筛选范围、成员和访问权限。' : 'Check filters, person and access.'}
 				</p>
-				<button class="action frame" onclick={() => listing.refetch()}>{zh ? '重试' : 'Retry'}</button>
+				<button class="action frame" onclick={() => listing.refetch()}>{localize('sharing.retry', zh ? '重试' : 'Retry')}</button>
 			{:else if listing.data}
 				{#if listing.data.skipped}<p class="issue">
 						{zh ? '有记录不完整，已排除在合计之外。' : 'Incomplete entries excluded from the total.'}
@@ -256,10 +257,10 @@
 							<strong class="elapsed">{display(duration(row, now))}</strong>
 							{#if row.user_id === session.user.id}
 								<button class="action frame" disabled={busy} onclick={() => choose(row, 'edit')}>
-									<Pencil size={15} />{zh ? '编辑' : 'Edit'}
+									<Pencil size={15} />{localize('menu.edit', zh ? '编辑' : 'Edit')}
 								</button>
 								<button class="action frame critical" disabled={busy} onclick={() => choose(row, 'delete')}>
-									<Trash2 size={15} />{zh ? '删除' : 'Delete'}
+									<Trash2 size={15} />{localize('misc.delete', zh ? '删除' : 'Delete')}
 								</button>
 							{/if}
 						</div>
@@ -281,7 +282,7 @@
 {:else if mode === 'stop'}
 	<Modal
 		{lang}
-		title={zh ? '停止计时' : 'Stop timer'}
+		title={localize('timeTracking.stop', zh ? '停止计时' : 'Stop timer')}
 		kicker={clock.zone}
 		locked={busy}
 		close={() => close()}
@@ -289,7 +290,7 @@
 		{#if selected}<p>{title(selected)} · {date(selected.start_time)}</p>
 			<strong>{display(duration(selected, now))}</strong>{/if}
 		{#snippet footer()}
-			<button class="action frame" disabled={busy} onclick={() => close()}>{zh ? '取消' : 'Cancel'}</button>
+			<button class="action frame" disabled={busy} onclick={() => close()}>{localize('misc.cancel', zh ? '取消' : 'Cancel')}</button>
 			<button class="action solid" disabled={busy} onclick={finish}>{zh ? '确认停止' : 'Stop now'}</button>
 		{/snippet}
 	</Modal>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import type { Snippet } from 'svelte'
 	import Modal from '../drive/Modal.svelte'
 	import type { Context, Prompt } from './model'
@@ -60,7 +61,7 @@
 		</label>{/if}
 	{#snippet footer()}
 		<button class="action frame" disabled={busy} onclick={() => close(!!error)}>
-			{error ? (zh ? '关闭并刷新' : 'Close and refresh') : zh ? '取消' : 'Cancel'}
+			{error ? (zh ? '关闭并刷新' : 'Close and refresh') : localize('misc.cancel', zh ? '取消' : 'Cancel')}
 		</button>
 		{#if !error}<button
 				class={['action', prompt.danger ? 'danger' : 'solid']}

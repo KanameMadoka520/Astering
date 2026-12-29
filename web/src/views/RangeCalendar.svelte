@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { ChevronLeft, ChevronRight } from '@lucide/svelte'
 	import { tick } from 'svelte'
 	import { monthGrid, otherMonth } from '../tasks/due'
@@ -86,7 +87,7 @@
 		<button
 			type="button"
 			class="ba-control"
-			aria-label={zh ? '上个月' : 'Previous month'}
+			aria-label={localize('input.datepicker.previousMonth', zh ? '上个月' : 'Previous month')}
 			aria-disabled={otherMonth(cursor, -1) === cursor}
 			onclick={() => page(-1)}
 		>
@@ -96,7 +97,7 @@
 		<button
 			type="button"
 			class="ba-control"
-			aria-label={zh ? '下个月' : 'Next month'}
+			aria-label={localize('input.datepicker.nextMonth', zh ? '下个月' : 'Next month')}
 			aria-disabled={otherMonth(cursor, 1) === cursor}
 			onclick={() => page(1)}
 		>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { tick } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import {
@@ -112,7 +113,7 @@
 	<div class="inside">
 		<div class={['heading', { expanded: !close }]}>
 			{#if !close}<p class="digits"><span class="tape"></span> ASTERING / SIGNAL</p>
-				<h1>{zh ? '通知中心' : 'Notifications'}</h1>{/if}
+				<h1>{localize('notification.title', zh ? '通知中心' : 'Notifications')}</h1>{/if}
 			<div class="summary">
 				{#if data && !query.isError}
 					<b class={{ active: !!unread?.count }}>{unread?.count}{unread?.exact ? '' : '+'}</b>
@@ -240,7 +241,7 @@
 							class="action frame"
 							disabled={busy || page <= 1}
 							onclick={() => jump(page - 1)}
-							aria-label={zh ? '上一页' : 'Previous page'}
+							aria-label={localize('misc.previous', zh ? '上一页' : 'Previous page')}
 						>
 							<ChevronLeft size={17} />
 						</button>
@@ -249,7 +250,7 @@
 							class="action frame"
 							disabled={busy || page >= data.pages}
 							onclick={() => jump(page + 1)}
-							aria-label={zh ? '下一页' : 'Next page'}
+							aria-label={localize('misc.next', zh ? '下一页' : 'Next page')}
 						>
 							<ChevronRight size={17} />
 						</button>
@@ -274,7 +275,7 @@
 		</p>
 		{#snippet footer()}
 			<button class="action" disabled={busy} onclick={() => (confirm = false)}>
-				{zh ? '取消' : 'Cancel'}
+				{localize('misc.cancel', zh ? '取消' : 'Cancel')}
 			</button>
 			<button class="action frame critical" disabled={busy} onclick={() => apply({ op: 'remove' })}>
 				{zh ? '确认清空全部通知' : 'Delete all notifications'}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { Failure } from '../core/session'
 	import { openView } from '../core/viewLoader'
 	import { onDestroy, onMount, tick, untrack } from 'svelte'
@@ -434,7 +435,7 @@
 		<p role="alert">
 			{zh ? '组件暂时无法加载，草稿仍在当前页面。' : 'Could not load this section. Your draft is still here.'}
 		</p>
-		<button class="action frame" onclick={action}>{zh ? '重试' : 'Retry'}</button>
+		<button class="action frame" onclick={action}>{localize('sharing.retry', zh ? '重试' : 'Retry')}</button>
 	</div>
 {/snippet}
 <div class="workspace">
@@ -516,12 +517,12 @@
 			</button>
 			<button
 				class="action solid"
-				aria-label={zh ? '保存' : 'Save'}
-				title={zh ? '保存' : 'Save'}
+				aria-label={localize('misc.save', zh ? '保存' : 'Save')}
+				title={localize('misc.save', zh ? '保存' : 'Save')}
 				disabled={lock || !dirty || conflict}
 				onclick={write}
 			>
-				<Save size={16} /><span>{zh ? '保存' : 'Save'}</span>
+				<Save size={16} /><span>{localize('misc.save', zh ? '保存' : 'Save')}</span>
 			</button>
 			<button
 				class="icon-key"
@@ -550,7 +551,7 @@
 						disabled={lock}
 						onclick={refresh}
 					>
-						{conflict ? (zh ? '比较版本' : 'Compare') : zh ? '重试' : 'Retry'}
+						{conflict ? (zh ? '比较版本' : 'Compare') : localize('sharing.retry', zh ? '重试' : 'Retry')}
 					</button>{/if}
 			</div>{/if}
 		<div class="sheet">
@@ -740,7 +741,7 @@
 				{zh ? '笔记已更新，请重新检查。' : 'Note changed. Review it again.'}
 			</p>{/if}
 		{#snippet footer()}<button class="action" disabled={deleting} onclick={closeDelete}>
-				{zh ? '取消' : 'Cancel'}
+				{localize('misc.cancel', zh ? '取消' : 'Cancel')}
 			</button>
 			<button
 				class="action danger"

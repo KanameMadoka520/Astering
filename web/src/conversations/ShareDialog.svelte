@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { Search, X, ChevronLeft, ChevronRight } from '@lucide/svelte'
 	import { untrack } from 'svelte'
 	import type {
@@ -119,7 +120,7 @@
 <dialog class="ar-ui-dialog" {@attach modal} aria-labelledby="share-connection" oncancel={back}>
 	<header>
 		<h2 id="share-connection">{zh ? '共享连接' : 'Share connection'} · {entry.name}</h2>
-		<button class="icon-key" disabled={busy} aria-label={zh ? '关闭' : 'Close'} onclick={back}>
+		<button class="icon-key" disabled={busy} aria-label={localize('misc.close', zh ? '关闭' : 'Close')} onclick={back}>
 			<X size={20} />
 		</button>
 	</header>
@@ -219,7 +220,7 @@
 						<button
 							class="icon-key"
 							disabled={page <= 1}
-							aria-label={zh ? '上一页' : 'Previous page'}
+							aria-label={localize('misc.previous', zh ? '上一页' : 'Previous page')}
 							onclick={() => page--}
 						>
 							<ChevronLeft />
@@ -228,7 +229,7 @@
 						<button
 							class="icon-key"
 							disabled={page >= (data.total_pages ?? 0)}
-							aria-label={zh ? '下一页' : 'Next page'}
+							aria-label={localize('misc.next', zh ? '下一页' : 'Next page')}
 							onclick={() => page++}
 						>
 							<ChevronRight />
@@ -266,7 +267,7 @@
 	{#if failure}<p class="issue" role="alert">{failure}</p>{/if}
 	<footer>
 		<button class="action" disabled={busy} onclick={back}>
-			{confirm ? (zh ? '返回' : 'Back') : zh ? '关闭' : 'Close'}
+			{confirm ? (zh ? '返回' : 'Back') : localize('misc.close', zh ? '关闭' : 'Close')}
 		</button>
 		{#if confirm}
 			<button class="action solid" data-confirm-share disabled={busy} onclick={submit}>

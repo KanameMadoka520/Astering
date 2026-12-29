@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { onMount, tick } from 'svelte'
 	import {
@@ -343,7 +344,7 @@
 							>
 								<option value="all">{zh ? '全部会话' : 'All chats'}</option><option value="active">
 									{zh ? '未归档' : 'Active'}
-								</option><option value="archived">{zh ? '已归档' : 'Archived'}</option>
+								</option><option value="archived">{localize('project.archived', zh ? '已归档' : 'Archived')}</option>
 							</select>
 							<select
 								aria-label={zh ? '执行状态' : 'Status'}
@@ -360,7 +361,7 @@
 						<div class="filters extended">
 							{#if files}
 								<select
-									aria-label={zh ? '排序' : 'Sort'}
+									aria-label={localize('project.list.sort', zh ? '排序' : 'Sort')}
 									value={filter.fileOrder}
 									onchange={(e) => set({ fileOrder: e.currentTarget.value as Filter['fileOrder'] })}
 								>
@@ -374,7 +375,7 @@
 								</select>
 							{:else}
 								<select
-									aria-label={zh ? '排序' : 'Sort'}
+									aria-label={localize('project.list.sort', zh ? '排序' : 'Sort')}
 									value={filter.chatOrder}
 									onchange={(e) => set({ chatOrder: e.currentTarget.value as Filter['chatOrder'] })}
 								>
@@ -424,7 +425,7 @@
 						<span class="space"></span>
 						<span role="status">
 							{#if waiting}
-								{zh ? '正在读取…' : 'Loading…'}
+								{localize('misc.loading', zh ? '正在读取…' : 'Loading…')}
 							{:else if listing.isError}
 								{zh ? '清单不可用' : 'List unavailable'}
 							{:else if currentList}
@@ -491,7 +492,7 @@
 					{#if pages > 1}<div class="pager">
 							<button
 								class="icon-key"
-								aria-label={zh ? '上一页' : 'Previous page'}
+								aria-label={localize('misc.previous', zh ? '上一页' : 'Previous page')}
 								disabled={waiting || filter.page === 1}
 								onclick={() => goToPage(filter.page - 1)}
 							>
@@ -500,7 +501,7 @@
 							<span class="digits">{filter.page} / {pages}</span>
 							<button
 								class="icon-key"
-								aria-label={zh ? '下一页' : 'Next page'}
+								aria-label={localize('misc.next', zh ? '下一页' : 'Next page')}
 								disabled={waiting || filter.page >= pages}
 								onclick={() => goToPage(filter.page + 1)}
 							>
@@ -525,7 +526,7 @@
 					focusTab()
 				}}
 			>
-				{zh ? '取消' : 'Cancel'}
+				{localize('misc.cancel', zh ? '取消' : 'Cancel')}
 			</button>
 			<button class="action solid" bind:this={reviewButton} disabled={stale || waiting} onclick={submit}>
 				{zh ? '预览清理' : 'Review'}<ArrowRight size={15} />

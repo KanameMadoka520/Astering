@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { Archive, ArchiveRestore, ArrowUpRight, CircleCheck, RotateCcw, History } from '@lucide/svelte'
 	import type { ProjectHistoryItem } from '@sdk/types.gen'
 	import type { Lang } from '../board/types'
@@ -63,7 +64,7 @@
 			<span>
 				{zh ? '目前' : 'Now'} ·
 				{#if item.is_completed}{zh ? '已完成' : 'Complete'}{/if}
-				{#if item.is_archived}{zh ? '已归档' : 'Archived'}{/if}
+				{#if item.is_archived}{localize('project.archived', zh ? '已归档' : 'Archived')}{/if}
 				{#if !item.is_completed && !item.is_archived}{zh ? '进行中' : 'Active'}{/if}
 			</span>
 		</li>

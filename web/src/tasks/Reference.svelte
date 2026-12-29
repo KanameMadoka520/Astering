@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { tick, onDestroy, onMount } from 'svelte'
 	import { X } from '@lucide/svelte'
 	import { taskCommentsRead } from '@sdk/sdk.gen'
@@ -84,12 +85,12 @@
 				<X size={15} />
 			</button>
 		</header>
-		{#if loading}<p role="status">{zh ? '正在读取…' : 'Loading…'}</p>
+		{#if loading}<p role="status">{localize('misc.loading', zh ? '正在读取…' : 'Loading…')}</p>
 		{:else if failed}
 			<p role="alert">
 				{zh ? '无法访问原评论，它可能已经被删除。' : 'The comment is unavailable. It may have been deleted.'}
 			</p>
-			<button class="ba-control" onclick={() => reveal(id)}>{zh ? '重试' : 'Retry'}</button>
+			<button class="ba-control" onclick={() => reveal(id)}>{localize('sharing.retry', zh ? '重试' : 'Retry')}</button>
 		{:else if row}
 			<strong>{row.author?.name || row.author?.username || '—'}</strong>
 			<TaskBody {lang} {session} {task} html={row.comment ?? ''} />

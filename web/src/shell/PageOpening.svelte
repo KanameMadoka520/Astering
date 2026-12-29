@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { onDestroy } from 'svelte'
 	import { ArrowRight, CloudOff, RotateCcw, X, ExternalLink } from '@lucide/svelte'
 	import type { Navigation } from '../core/navigation.svelte'
@@ -261,7 +262,7 @@
 				{#if current.tries > 1}
 					{#if confirming}
 						<button class="action frame" onclick={() => (phase = 'idle')} disabled={phase === 'preparing'}>
-							{zh ? '取消' : 'Cancel'}
+							{localize('misc.cancel', zh ? '取消' : 'Cancel')}
 						</button>
 					{/if}
 					{#if transfer}

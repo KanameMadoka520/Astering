@@ -776,13 +776,13 @@
 			href="/time-tracking"
 			aria-current={route.name === 'timeTracking' ? 'page' : undefined}
 			onclick={(e) => go(e, '/time-tracking')}
-			title={zh ? '工时追踪' : 'Time tracking'}
-			aria-label={zh ? '工时追踪' : 'Time tracking'}
+			title={localize('timeTracking.title', zh ? '工时追踪' : 'Time tracking')}
+			aria-label={localize('timeTracking.title', zh ? '工时追踪' : 'Time tracking')}
 		>
 			{#await openView('time/Badge', () => import('../time/Badge.svelte'))}
-				<Clock3 size={20} />{zh ? '工时追踪' : 'Time tracking'}
+				<Clock3 size={20} />{localize('timeTracking.title', zh ? '工时追踪' : 'Time tracking')}
 			{:then part}<part.default {session} {zh} />
-			{:catch}<Clock3 size={20} />{zh ? '工时追踪' : 'Time tracking'}{/await}
+			{:catch}<Clock3 size={20} />{localize('timeTracking.title', zh ? '工时追踪' : 'Time tracking')}{/await}
 		</a>
 	{/if}
 	<a
@@ -867,7 +867,7 @@
 					disabled={projects.isFetching}
 					onclick={() => projects.refetch({ cancelRefetch: false })}
 				>
-					{projects.isFetching ? (zh ? '加载中…' : 'Loading…') : zh ? '重试' : 'Retry'}
+					{projects.isFetching ? (zh ? '加载中…' : 'Loading…') : localize('sharing.retry', zh ? '重试' : 'Retry')}
 				</button>
 			</div>
 		{:else}

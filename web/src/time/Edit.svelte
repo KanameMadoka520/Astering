@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { onMount, untrack } from 'svelte'
 	import { WandSparkles } from '@lucide/svelte'
 	import type { Session } from '../core/session'
@@ -161,9 +162,9 @@
 			? zh
 				? '编辑工时'
 				: 'Edit time entry'
-			: zh
+			: localize('timeTracking.logTime', zh
 				? '记录工时'
-				: 'Log time'}
+				: 'Log time')}
 	kicker={clock.zone}
 	locked={busy}
 	close={() => close()}
@@ -264,13 +265,13 @@
 			disabled={busy}
 			onclick={() => (action === 'confirm' ? (action = undefined) : close())}
 		>
-			{action === 'confirm' ? (zh ? '返回' : 'Back') : zh ? '关闭' : 'Close'}
+			{action === 'confirm' ? (zh ? '返回' : 'Back') : localize('misc.close', zh ? '关闭' : 'Close')}
 		</button>
 		<button class={['action', mode === 'delete' ? 'danger' : 'solid']} disabled={!ready} onclick={apply}>
 			{busy
-				? zh
+				? localize('misc.saving', zh
 					? '正在保存…'
-					: 'Saving…'
+					: 'Saving…')
 				: mode === 'delete'
 					? zh
 						? '确认删除'

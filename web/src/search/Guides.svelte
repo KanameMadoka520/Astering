@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { CircleHelp, ArrowLeft, ArrowRight, Check, Compass, Globe2, MessageSquare, X } from '@lucide/svelte'
 	import { onMount, tick, untrack } from 'svelte'
 	import type { Navigation } from '../core/navigation.svelte'
@@ -217,7 +218,7 @@
 		<header>
 			<CircleHelp size={18} /><span>{topic ? titles[topic][lang] : title}</span>
 			{#if topic}<b aria-hidden="true">0{topics.indexOf(topic) + 1} / 03</b>{/if}
-			<button class="icon-key" aria-label={zh ? '关闭' : 'Close'} onclick={close}><X size={18} /></button>
+			<button class="icon-key" aria-label={localize('misc.close', zh ? '关闭' : 'Close')} onclick={close}><X size={18} /></button>
 		</header>
 		{#if !step}
 			<svg class="route-strip" aria-hidden="true" viewBox="0 0 336 52" fill="none" stroke="currentColor">

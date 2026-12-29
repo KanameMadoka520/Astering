@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { onDestroy, untrack } from 'svelte'
 	import { CircleCheck, CloudUpload, RotateCw, X } from '@lucide/svelte'
 	import { type Session, Failure } from '../core/session'
@@ -158,9 +159,9 @@
 				</button>
 			{:else if !running && (row.phase === 'stopped' || row.phase === 'failed')}
 				<button class="action" onclick={() => start(!!compressed && !row.conversionFailed, row)}>
-					{#if row.conversionFailed}{zh ? '传原件' : 'Original'}{:else}<RotateCw size={14} />{zh
+					{#if row.conversionFailed}{zh ? '传原件' : 'Original'}{:else}<RotateCw size={14} />{localize('sharing.retry', zh
 							? '重试'
-							: 'Retry'}{/if}
+							: 'Retry')}{/if}
 				</button>
 			{/if}
 		</li>

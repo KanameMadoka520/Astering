@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { AlarmClock, ChevronDown, RefreshCw } from '@lucide/svelte'
 	import { formatDate } from '../drive/model'
@@ -77,9 +78,9 @@
 			{#if toggleAvailable}
 				<button class="action frame" disabled={busy || current.isFetching} onclick={toggle}>
 					{busy
-						? zh
+						? localize('misc.saving', zh
 							? '保存中…'
-							: 'Saving…'
+							: 'Saving…')
 						: enabled
 							? zh
 								? '关闭每日保存'

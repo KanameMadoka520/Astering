@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import type { AssistantOptions, Project } from '@sdk/types.gen'
 	let { options: o, projects, zh }: { options: AssistantOptions; projects: Project[]; zh: boolean } = $props()
 	let write = $derived(o.mode === 'write')
@@ -33,9 +34,9 @@
 							? zh
 								? '读写'
 								: 'Write'
-							: zh
+							: localize('project.share.permission.read', zh
 								? '只读'
-								: 'Read only'}
+								: 'Read only')}
 				</b>
 			</span>
 		{/each}

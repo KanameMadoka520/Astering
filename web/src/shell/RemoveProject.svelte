@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { onMount, tick, untrack } from 'svelte'
 	import { Trash2, TriangleAlert } from '@lucide/svelte'
 	import { projectsDelete } from '@sdk/sdk.gen'
@@ -159,7 +160,7 @@
 				: 'Project history cannot undo this. Tasks, comments, check-ins and shared links in these projects will be permanently removed.'}
 		</p>
 		<div class="summary">
-			{#each [[zh ? '项目' : 'Projects', plan.projects.length], [zh ? '任务' : 'Tasks', tasks], [zh ? '历史版本' : 'Versions', versions]] as row}
+			{#each [[localize('project.projects', zh ? '项目' : 'Projects'), plan.projects.length], [localize('quickActions.tasks', zh ? '任务' : 'Tasks'), tasks], [zh ? '历史版本' : 'Versions', versions]] as row}
 				<div>{row[0]}<strong class="digits">{row[1]}</strong></div>
 			{/each}
 		</div>
@@ -185,7 +186,7 @@
 		</label>
 	{/if}
 	{#snippet footer()}
-		<button class="action" onclick={close} disabled={saving}>{zh ? '取消' : 'Cancel'}</button>
+		<button class="action" onclick={close} disabled={saving}>{localize('misc.cancel', zh ? '取消' : 'Cancel')}</button>
 		{#if issue}<button class="action frame" onclick={refresh}>{zh ? '重新核对' : 'Check again'}</button>
 		{:else}<button class="action danger" disabled={!allowed} onclick={remove}>
 				<Trash2 size={16} />{saving ? (zh ? '删除中…' : 'Deleting…') : zh ? '永久删除' : 'Delete permanently'}

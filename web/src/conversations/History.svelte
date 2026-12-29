@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { anticipateFormatting } from './Message.svelte'
 	import {
 		Search,
@@ -154,7 +155,7 @@
 			aria-pressed={scope === 'archived'}
 			onclick={() => change('archived')}
 		>
-			<Archive size={15} />{zh ? '已归档' : 'Archived'}
+			<Archive size={15} />{localize('project.archived', zh ? '已归档' : 'Archived')}
 		</button>
 		<button class={{ chosen: scope === 'all' }} aria-pressed={scope === 'all'} onclick={() => change('all')}>
 			{zh ? '全部' : 'All'}
@@ -163,7 +164,7 @@
 	{#if refreshFailed}
 		<div class="ar-row ar-warning">
 			<span role="status">{zh ? '暂时无法刷新当前页。' : 'Could not refresh this page of conversations.'}</span>
-			<button class="action" onclick={retry}>{zh ? '重试' : 'Retry'}</button>
+			<button class="action" onclick={retry}>{localize('sharing.retry', zh ? '重试' : 'Retry')}</button>
 		</div>
 	{/if}
 	<div class="ar-records" bind:this={list} aria-busy={loading}>
@@ -208,7 +209,7 @@
 									{zh ? '轮' : row.turn_count === 1 ? 'turn' : 'turns'}
 								</span>
 								{#if row.running}<strong>{zh ? '工作中' : 'Working'}</strong>{/if}
-								{#if row.unread}<strong class="ar-unread">{zh ? '未读' : 'Unread'}</strong>{/if}
+								{#if row.unread}<strong class="ar-unread">{localize('notification.unread', zh ? '未读' : 'Unread')}</strong>{/if}
 								{#if scope === 'all' && row.archived}<Archive size={12} />{/if}
 							</span>
 						</div>
@@ -232,7 +233,7 @@
 				onclick={() => {
 					if (!loading && page > 1) page--
 				}}
-				aria-label={zh ? '上一页' : 'Previous page'}
+				aria-label={localize('misc.previous', zh ? '上一页' : 'Previous page')}
 			>
 				<ChevronLeft size={17} />
 			</button>
@@ -258,7 +259,7 @@
 				onclick={() => {
 					if (!loading && page < pages) page++
 				}}
-				aria-label={zh ? '下一页' : 'Next page'}
+				aria-label={localize('misc.next', zh ? '下一页' : 'Next page')}
 			>
 				<ChevronRight size={17} />
 			</button>

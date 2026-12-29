@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { onDestroy, tick, untrack } from 'svelte'
 	import {
@@ -405,7 +406,7 @@
 				<button
 					class="icon-key"
 					disabled={page <= 1 || directories.isFetching}
-					aria-label={zh ? '上一页' : 'Previous page'}
+					aria-label={localize('misc.previous', zh ? '上一页' : 'Previous page')}
 					onclick={() => flip(page - 1)}
 				>
 					<ChevronLeft size={16} />
@@ -414,7 +415,7 @@
 				<button
 					class="icon-key"
 					disabled={page >= count || directories.isFetching}
-					aria-label={zh ? '下一页' : 'Next page'}
+					aria-label={localize('misc.next', zh ? '下一页' : 'Next page')}
 					onclick={() => flip(page + 1)}
 				>
 					<ChevronRight size={16} />
@@ -439,7 +440,7 @@
 					{zh ? '返回目录' : 'Back to notes'}
 				</button>
 				{#if !denied && isId(id)}<button class="action solid" onclick={() => record.refetch()}>
-						{zh ? '重试' : 'Retry'}
+						{localize('sharing.retry', zh ? '重试' : 'Retry')}
 					</button>{/if}
 			</div>
 		{:else if record.data?.id === id}
@@ -515,7 +516,7 @@
 				</p>{/if}
 		</form>
 		{#snippet footer()}<button class="action" disabled={adding} onclick={() => closeCreation()}>
-				{zh ? '取消' : 'Cancel'}
+				{localize('misc.cancel', zh ? '取消' : 'Cancel')}
 			</button>
 			{#if creationError === 'unknown' || creationError === 'conflict'}<button
 					class="action frame"
@@ -537,7 +538,7 @@
 						class="action highlight"
 						disabled={adding || !title.trim() || [...title.trim()].length > 250}
 					>
-						{creationError === 'unknown' ? (zh ? '重试创建' : 'Retry creation') : zh ? '创建' : 'Create'}
+						{creationError === 'unknown' ? (zh ? '重试创建' : 'Retry creation') : localize('misc.create', zh ? '创建' : 'Create')}
 					</button>{/if}
 			{/if}
 		{/snippet}

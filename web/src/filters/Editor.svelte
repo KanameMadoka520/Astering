@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { openView } from '../core/viewLoader'
 	import { onMount, untrack } from 'svelte'
 	import { ArrowLeft, Plus, Trash2, ArrowRight, Star, Check } from '@lucide/svelte'
@@ -302,9 +303,9 @@
 				{#if !remove}
 					<output class="filter-state">
 						{pending
-							? zh
+							? localize('misc.saving', zh
 								? '保存中…'
-								: 'Saving…'
+								: 'Saving…')
 							: unchanged
 								? zh
 									? '未修改'
@@ -317,7 +318,7 @@
 					</output>
 				{/if}
 				<button type="button" class="action" onclick={back} disabled={pending}>
-					{zh ? '取消' : 'Cancel'}
+					{localize('misc.cancel', zh ? '取消' : 'Cancel')}
 				</button>
 				<button type="submit" class={['action solid', { danger: remove }]} disabled={blocked}>
 					{#if remove}<Trash2 size={16} />{zh ? '确认删除筛选' : 'Delete filter'}

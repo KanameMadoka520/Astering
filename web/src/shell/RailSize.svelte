@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { onDestroy, untrack } from 'svelte'
 	import { frontend } from '../settings/preferred'
 	import { patchUserSettingsRead } from '@sdk/sdk.gen'
@@ -134,7 +135,7 @@
 	{#if failed}
 		<div class="problem" role="status">
 			{zh ? '侧栏宽度未保存' : 'Sidebar width not saved'}
-			<button class="action" onclick={() => void persist()}>{zh ? '重试' : 'Retry'}</button>
+			<button class="action" onclick={() => void persist()}>{localize('sharing.retry', zh ? '重试' : 'Retry')}</button>
 		</div>
 	{/if}
 {/if}

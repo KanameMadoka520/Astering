@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { onDestroy } from 'svelte'
 	import { Copy, RefreshCw, Smartphone } from '@lucide/svelte'
 	import type { DeviceCapture } from './capture.svelte'
@@ -201,7 +202,7 @@
 									disabled={loading}
 									onclick={() => list(page?.next_cursor)}
 								>
-									{zh ? '下一页' : 'Next'}
+									{localize('misc.next', zh ? '下一页' : 'Next')}
 								</button>{/if}
 							<button
 								class="action frame critical"

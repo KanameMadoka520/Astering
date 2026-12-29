@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import * as sdk from '@sdk/sdk.gen'
 	import { Failure } from '../core/session'
@@ -49,7 +50,7 @@
 	</div>
 	{#if list.isError}
 		<p role="alert" class="mg-error">{readFailure(list.error, zh)}</p>
-		<button class="action" onclick={() => list.refetch()}>{zh ? '重试' : 'Retry'}</button>
+		<button class="action" onclick={() => list.refetch()}>{localize('sharing.retry', zh ? '重试' : 'Retry')}</button>
 	{:else if list.data && !list.isFetching}
 		<div class="mg-items">
 			{#each list.data.items ?? [] as log (log.id)}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { onMount } from 'svelte'
 	import { KeyRound, Link2, LogOut } from '@lucide/svelte'
 	import LanguageChoice from '../i18n/LanguageChoice.svelte'
@@ -98,7 +99,7 @@
 				<p role="alert">
 					{zh ? '暂时无法访问项目。请稍后重试。' : 'Could not access the project. Please try again later.'}
 				</p>
-				<button class="action" disabled={busy} onclick={enter}>{zh ? '重试' : 'Retry'}</button>
+				<button class="action" disabled={busy} onclick={enter}>{localize('sharing.retry', zh ? '重试' : 'Retry')}</button>
 			{:else if mode === 'open'}
 				<p role="status">{zh ? '正在核对访问权限…' : 'Checking access…'}</p>
 			{:else}

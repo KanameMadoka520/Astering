@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { onMount } from 'svelte'
 	import { ArrowRight, ExternalLink } from '@lucide/svelte'
 	import type { Session } from '../core/session'
@@ -227,7 +228,7 @@
 						{zh ? '用户名或邮箱' : 'Username or email'}<input bind:value={username} required />
 					</label>
 					<label class="field">
-						{zh ? '密码' : 'Password'}<input
+						{localize('user.auth.password', zh ? '密码' : 'Password')}<input
 							type="password"
 							bind:value={password}
 							autocomplete="off"

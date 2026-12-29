@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { tick, onMount, untrack } from 'svelte'
 	import {
@@ -202,7 +203,7 @@
 	{#if pages > 1}<div class="pages">
 			<button
 				class="icon-key"
-				aria-label={zh ? '上一页' : 'Previous'}
+				aria-label={localize('misc.previous', zh ? '上一页' : 'Previous')}
 				disabled={current <= 1}
 				onclick={() => go(current - 1)}
 			>
@@ -211,7 +212,7 @@
 			<span class="digits">{current}/{pages}</span>
 			<button
 				class="icon-key"
-				aria-label={zh ? '下一页' : 'Next'}
+				aria-label={localize('misc.next', zh ? '下一页' : 'Next')}
 				disabled={current >= pages}
 				onclick={() => go(current + 1)}
 			>
@@ -380,7 +381,7 @@
 				</div>
 			{:else if detail.isError}<p class="notice" role="alert">
 					{api.error(detail.error, zh)}
-					<button class="action" onclick={() => detail.refetch()}>{zh ? '重试' : 'Retry'}</button>
+					<button class="action" onclick={() => detail.refetch()}>{localize('sharing.retry', zh ? '重试' : 'Retry')}</button>
 				</p>
 			{:else if !row}<p role="status">{zh ? '正在读取计划详情…' : 'Loading schedule…'}</p>
 			{:else}
@@ -461,7 +462,7 @@
 										: 'Run now'}
 						</button>
 						<button class="action frame" data-edit disabled={busy} onclick={() => (editing = row)}>
-							<Pencil size={15} />{zh ? '编辑' : 'Edit'}
+							<Pencil size={15} />{localize('menu.edit', zh ? '编辑' : 'Edit')}
 						</button>
 						<button class="action frame" data-toggle aria-disabled={busy} onclick={() => act(row!, 'toggle')}>
 							{#if row.enabled}<Pause size={15} />{zh ? '暂停' : 'Pause'}{:else}<Play size={15} />{zh
@@ -495,7 +496,7 @@
 				</h3>
 				{#if history.isError}<p class="notice" role="alert">
 						{api.error(history.error, zh)}<button class="action" onclick={() => history.refetch()}>
-							{zh ? '重试' : 'Retry'}
+							{localize('sharing.retry', zh ? '重试' : 'Retry')}
 						</button>
 					</p>
 				{:else if history.isPending}<p class="hint">{zh ? '正在读取记录…' : 'Loading history…'}</p>
@@ -534,7 +535,7 @@
 										disabled={receipt.isFetching}
 										onclick={() => receipt.refetch()}
 									>
-										{zh ? '重试' : 'Retry'}
+										{localize('sharing.retry', zh ? '重试' : 'Retry')}
 									</button>
 								{:else if receipt.data}
 									{const v = $derived(receipt.data)}
@@ -604,7 +605,7 @@
 				: 'The schedule and its summaries will be deleted. Chats and completed changes remain. Stop an active run from its chat.'}
 		</p>
 		{#snippet footer()}<button class="action frame" disabled={busy} onclick={() => (removing = undefined)}>
-				{zh ? '取消' : 'Cancel'}
+				{localize('misc.cancel', zh ? '取消' : 'Cancel')}
 			</button><button
 				class="action danger"
 				data-confirm-remove

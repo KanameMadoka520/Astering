@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { onMount, tick } from 'svelte'
 	import { ArrowRight, CircleCheck, Info, ShieldAlert } from '@lucide/svelte'
 	import { inspect, execute } from './service'
@@ -289,7 +290,7 @@
 					{zh ? '上一步' : 'Back'}
 				</button>
 			{:else}
-				<button class="action" onclick={close}>{zh ? '取消' : 'Cancel'}</button>
+				<button class="action" onclick={close}>{localize('misc.cancel', zh ? '取消' : 'Cancel')}</button>
 			{/if}
 			{#if expired || stage === 'error'}
 				<button class="action solid" onclick={load}>{zh ? '重新预览' : 'Review again'}</button>

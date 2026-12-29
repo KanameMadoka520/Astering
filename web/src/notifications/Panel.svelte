@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { onMount } from 'svelte'
 	import { X, Maximize2 } from '@lucide/svelte'
 	import type { Lang } from '../board/types'
@@ -48,8 +49,8 @@
 			</button>
 			<button
 				class="icon-key"
-				title={lang === 'zh-CN' ? '关闭' : 'Close'}
-				aria-label={lang === 'zh-CN' ? '关闭' : 'Close'}
+				title={localize('misc.close', lang === 'zh-CN' ? '关闭' : 'Close')}
+				aria-label={localize('misc.close', lang === 'zh-CN' ? '关闭' : 'Close')}
 				onclick={dismiss}
 			>
 				<X size={19} />

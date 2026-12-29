@@ -735,7 +735,7 @@
 							<span class="subject">
 								<strong dir="auto" title={task.title}>{task.title}</strong>
 								<small>
-									{#if task.is_unread}<b>{zh ? '未读' : 'Unread'}</b>{/if}
+									{#if task.is_unread}<b>{localize('notification.unread', zh ? '未读' : 'Unread')}</b>{/if}
 									<span>{project?.title || task.identifier}</span>
 									{#if task.priority}<span><Flag size={12} />{task.priority}</span>{/if}
 									{#if task.repeat_after || task.repeat_mode}<Repeat size={14} />{/if}

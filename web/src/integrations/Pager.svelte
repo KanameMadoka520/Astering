@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { ChevronRight, ChevronLeft } from '@lucide/svelte'
 	let {
 		page,
@@ -16,11 +17,11 @@
 			disabled={page <= 1 || busy}
 			onclick={() => go(Math.max(1, Math.min(pages, page - 1)))}
 		>
-			<ChevronLeft size={16} />{zh ? '上一页' : 'Previous'}
+			<ChevronLeft size={16} />{localize('misc.previous', zh ? '上一页' : 'Previous')}
 		</button>
 		<span class="digits">{page} / {Math.max(1, pages)}</span>
 		<button class="action frame" disabled={page >= pages || busy} onclick={() => go(page + 1)}>
-			{zh ? '下一页' : 'Next'}<ChevronRight size={16} />
+			{localize('misc.next', zh ? '下一页' : 'Next')}<ChevronRight size={16} />
 		</button>
 	</nav>
 {/if}

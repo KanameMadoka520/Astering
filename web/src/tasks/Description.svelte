@@ -481,9 +481,9 @@
 					{saving
 						? localize('misc.saving', zh ? '正在保存…' : 'Saving…')
 						: saved
-							? zh
+							? localize('misc.saved', zh
 								? '已保存'
-								: 'Saved'
+								: 'Saved')
 							: cleanShortcut
 								? cleanMessage
 								: confirm

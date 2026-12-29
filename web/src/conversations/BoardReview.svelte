@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import type { BoardProposal } from './boardProposal'
 	import { filterID } from '../filters/model'
 	let { plan, zh }: { plan: BoardProposal; zh: boolean } = $props()
@@ -24,7 +25,7 @@
 <section class="ar-board-review" aria-label={zh ? '看板变更范围' : 'Board changes'}>
 	<header>
 		<span>
-			{plan.project < 0 ? (zh ? '个人筛选' : 'Personal filter') : zh ? '项目' : 'Project'} #{plan.project < 0
+			{plan.project < 0 ? (zh ? '个人筛选' : 'Personal filter') : localize('task.attributes.project', zh ? '项目' : 'Project')} #{plan.project < 0
 				? filterID(plan.project)
 				: plan.project}
 		</span>

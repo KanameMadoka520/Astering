@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { onMount, tick } from 'svelte'
 	import {
 		ArrowLeft,
@@ -327,14 +328,14 @@
 	<button class="ba-control ba-icon" aria-label={zh ? '前一时段' : 'Earlier'} onclick={() => shift(-1)}>
 		<ArrowLeft size={16} />
 	</button>
-	<button class="ba-control" onclick={locate}><LocateFixed size={15} />{zh ? '今天' : 'Today'}</button>
+	<button class="ba-control" onclick={locate}><LocateFixed size={15} />{localize('input.datepicker.today', zh ? '今天' : 'Today')}</button>
 	<button class="ba-control ba-icon" aria-label={zh ? '后一时段' : 'Later'} onclick={() => shift(1)}>
 		<ArrowRight size={16} />
 	</button>
 	<button
 		class="ba-control ba-icon"
 		disabled={zoom <= 0}
-		aria-label={zh ? '缩小' : 'Zoom out'}
+		aria-label={localize('misc.zoomOut', zh ? '缩小' : 'Zoom out')}
 		onclick={() => adjust(zoom - 1)}
 	>
 		<Minus size={16} />
@@ -342,7 +343,7 @@
 	<button
 		class="ba-control ba-icon"
 		disabled={zoom >= scales.length - 1}
-		aria-label={zh ? '放大' : 'Zoom in'}
+		aria-label={localize('misc.zoomIn', zh ? '放大' : 'Zoom in')}
 		onclick={() => adjust(zoom + 1)}
 	>
 		<Plus size={16} />

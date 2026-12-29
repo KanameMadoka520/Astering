@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { shortcut } from '../board/shortcut'
 	import { ArrowUpRight, Check, Link2, Unlink, Plus, Search, X } from '@lucide/svelte'
 	import { onDestroy, tick } from 'svelte'
@@ -219,10 +220,10 @@
 							error = ''
 						}}
 					>
-						{zh ? '取消' : 'Cancel'}
+						{localize('misc.cancel', zh ? '取消' : 'Cancel')}
 					</button>
 					<button class="ba-control ba-solid" disabled={busy} onclick={change}>
-						{busy ? (zh ? '保存中…' : 'Saving…') : zh ? '确认' : 'Confirm'}
+						{busy ? (localize('misc.saving', zh ? '保存中…' : 'Saving…')) : localize('misc.confirm', zh ? '确认' : 'Confirm')}
 					</button>
 				</footer>
 			</div>

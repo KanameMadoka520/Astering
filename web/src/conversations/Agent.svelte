@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import Deferred from '../shell/Deferred.svelte'
 	import { openView } from '../core/viewLoader'
 	import { chooseRemotes, precondition } from './precondition'
@@ -896,7 +897,7 @@
 							: 'The model response stopped. Completed changes remain.'}
 			</span>
 			<button class="action" disabled={lock} onclick={() => decide('retry')}>
-				<RotateCw size={15} />{zh ? '重试' : 'Retry'}
+				<RotateCw size={15} />{localize('sharing.retry', zh ? '重试' : 'Retry')}
 			</button>
 		</div>
 	{/if}
@@ -1208,7 +1209,7 @@
 >
 	<header class="ar-line">
 		<strong>{zh ? '本次对话' : 'This conversation'}</strong>
-		<button class="icon-key" onclick={() => dialog?.close()} aria-label={zh ? '关闭' : 'Close'}>
+		<button class="icon-key" onclick={() => dialog?.close()} aria-label={localize('misc.close', zh ? '关闭' : 'Close')}>
 			<X size={19} />
 		</button>
 	</header>
@@ -1412,7 +1413,7 @@
 	{#if operation}
 		<header class="ar-line">
 			<strong>{reviewTitle}</strong>
-			<button class="icon-key" onclick={() => review?.close()} aria-label={zh ? '关闭' : 'Close'}>
+			<button class="icon-key" onclick={() => review?.close()} aria-label={localize('misc.close', zh ? '关闭' : 'Close')}>
 				<X size={19} />
 			</button>
 		</header>

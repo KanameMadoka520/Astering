@@ -249,11 +249,11 @@
 >
 	<header>
 		<h2><Megaphone size={19} />{label}</h2>
-		<button class="icon-key" aria-label={zh ? '关闭' : 'Close'} onclick={close}><X size={20} /></button>
+		<button class="icon-key" aria-label={localize('misc.close', zh ? '关闭' : 'Close')} onclick={close}><X size={20} /></button>
 	</header>
 	{#if announcement.isError}
 		<p>{zh ? '暂时无法读取公告。' : 'Could not load this announcement.'}</p>
-		<button class="action" onclick={() => announcement.refetch()}>{zh ? '重试' : 'Retry'}</button>
+		<button class="action" onclick={() => announcement.refetch()}>{localize('sharing.retry', zh ? '重试' : 'Retry')}</button>
 	{:else if editing}
 		<label>
 			{zh ? '标题' : 'Title'}<input
@@ -343,7 +343,7 @@
 					discard = false
 				}}
 			>
-				{zh ? '取消' : 'Cancel'}
+				{localize('misc.cancel', zh ? '取消' : 'Cancel')}
 			</button>
 			<button class="action solid" disabled={busy} onclick={() => (discard ? close() : publish())}>
 				{discard ? (zh ? '丢弃' : 'Discard') : zh ? '确认清除' : 'Clear now'}
@@ -352,7 +352,7 @@
 	{:else if canEdit}
 		<footer>
 			{#if editing}
-				<button class="action" disabled={busy} onclick={close}>{zh ? '取消' : 'Cancel'}</button>
+				<button class="action" disabled={busy} onclick={close}>{localize('misc.cancel', zh ? '取消' : 'Cancel')}</button>
 				<button
 					class="action primary"
 					disabled={busy || conflict || !dirty || (!shown && !title.trim() && !content)}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import Deferred from '../shell/Deferred.svelte'
 	import { openView } from '../core/viewLoader'
 	import { onDestroy, onMount, tick } from 'svelte'
@@ -405,7 +406,7 @@
 			{#if picker}<button
 					class="icon-key"
 					disabled={busy}
-					aria-label={zh ? '关闭' : 'Close'}
+					aria-label={localize('misc.close', zh ? '关闭' : 'Close')}
 					onclick={onclose}
 				>
 					<X size={20} />
@@ -561,7 +562,7 @@
 		{#if request.isError}
 			<div class="stage" role="alert">
 				<p class="issue">{explain(failure(request.error, false), lang)}</p>
-				<button class="action frame" onclick={() => request.refetch()}>{zh ? '重试' : 'Retry'}</button>
+				<button class="action frame" onclick={() => request.refetch()}>{localize('sharing.retry', zh ? '重试' : 'Retry')}</button>
 			</div>
 		{:else if request.isPending}
 			<div class="stage">
@@ -591,7 +592,7 @@
 									: 'No files yet'}
 				</h2>
 				{#if active}<button class="action frame" onclick={() => clear(filter.mode)}>
-						{zh ? '清除筛选' : 'Clear filters'}
+						{localize('filters.clear', zh ? '清除筛选' : 'Clear filters')}
 					</button>
 				{:else if filter.mode === 'pinned' && !picker}<p class="hint">
 						{zh ? '可在文件详情中置顶。' : 'Pin files in Details.'}

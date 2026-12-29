@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { onMount } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import {
@@ -100,7 +101,7 @@
 				</p>
 				<div>
 					<button class="action frame" onclick={() => info.refetch()}>
-						<RefreshCw size={16} />{zh ? '重试' : 'Retry'}
+						<RefreshCw size={16} />{localize('sharing.retry', zh ? '重试' : 'Retry')}
 					</button>
 				</div>
 			</section>

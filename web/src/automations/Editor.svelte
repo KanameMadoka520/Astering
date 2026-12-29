@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import Deferred from '../shell/Deferred.svelte'
 	import { openView } from '../core/viewLoader'
 	import { onMount, untrack } from 'svelte'
@@ -404,7 +405,7 @@
 			{:else if config.isError}
 				<p class="notice critical" role="alert">
 					{zh ? '模型连接读取失败。' : 'Could not load model connections.'}
-					<button class="action" onclick={() => config.refetch()}>{zh ? '重试' : 'Retry'}</button>
+					<button class="action" onclick={() => config.refetch()}>{localize('sharing.retry', zh ? '重试' : 'Retry')}</button>
 				</p>
 			{:else if !model?.allowed}<p class="notice">
 					{zh
@@ -418,7 +419,7 @@
 				<button class="action frame" onclick={() => (profiles = true)}>
 					{zh ? '选择或调整场景模板' : 'Choose or edit a scenario'}
 				</button>
-				<b>{o.mode === 'write' ? (zh ? '可修改' : 'Can write') : zh ? '只读' : 'Read only'}</b>
+				<b>{o.mode === 'write' ? (zh ? '可修改' : 'Can write') : localize('project.share.permission.read', zh ? '只读' : 'Read only')}</b>
 			</div>
 			<Scope options={o} {projects} {zh} />
 			<label class="field">
@@ -546,7 +547,7 @@
 				if (leave()) cancel()
 			}}
 		>
-			{recovery ? (zh ? '关闭并保留草稿' : 'Close and keep draft') : zh ? '取消' : 'Cancel'}
+			{recovery ? (zh ? '关闭并保留草稿' : 'Close and keep draft') : localize('misc.cancel', zh ? '取消' : 'Cancel')}
 		</button>
 		<button
 			class="action highlight"

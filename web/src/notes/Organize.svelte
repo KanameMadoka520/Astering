@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { untrack, onDestroy } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import {
@@ -192,7 +193,7 @@
 			<p role="alert">
 				{zh ? '未能读取整理状态，笔记仍可正常编辑。' : 'Could not read the job. Editing remains available.'}
 			</p>
-			<button class="action frame" onclick={() => jobQuery.refetch()}>{zh ? '重试' : 'Retry'}</button>
+			<button class="action frame" onclick={() => jobQuery.refetch()}>{localize('sharing.retry', zh ? '重试' : 'Retry')}</button>
 		{:else if jobQuery.isPending}<p role="status">{zh ? '正在读取整理状态…' : 'Loading…'}</p>
 		{:else if action}
 			{#if outdated}<p class="issue">
@@ -213,7 +214,7 @@
 			</p>
 			<div class="row">
 				<button class="action" disabled={busy} onclick={() => (action = undefined)}>
-					{zh ? '取消' : 'Cancel'}
+					{localize('misc.cancel', zh ? '取消' : 'Cancel')}
 				</button><button
 					class={['action', action === 'append' ? 'solid' : 'danger']}
 					disabled={busy || outdated || (action !== 'discard' && locked)}
@@ -221,7 +222,7 @@
 						if (action) void run(action)
 					}}
 				>
-					{zh ? '确认' : 'Confirm'}
+					{localize('misc.confirm', zh ? '确认' : 'Confirm')}
 				</button>
 			</div>
 		{:else if job}

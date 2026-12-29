@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { onDestroy, tick, untrack } from 'svelte'
 	import {
@@ -579,9 +580,9 @@
 				</p>{/if}
 		</div>
 		{#snippet footer()}<button class="action" disabled={saving} onclick={dismiss}>
-				{zh ? '取消' : 'Cancel'}
+				{localize('misc.cancel', zh ? '取消' : 'Cancel')}
 			</button><button class="action solid" disabled={saving || locked || !valid} onclick={submit}>
-				{failed ? (zh ? '重试' : 'Retry') : zh ? '保存分段' : 'Save segment'}
+				{failed ? (localize('sharing.retry', zh ? '重试' : 'Retry')) : zh ? '保存分段' : 'Save segment'}
 			</button>{/snippet}
 	</Modal>
 {/if}

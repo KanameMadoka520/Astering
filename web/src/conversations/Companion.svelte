@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { openView } from '../core/viewLoader'
 	import { tick, onMount } from 'svelte'
 	import { recover, selectChat } from './memory'
@@ -119,8 +120,8 @@
 				{:catch}
 					{#if open}<div class="ar-error" role="alert">
 							{zh ? '浮窗加载失败' : 'Panel failed to load'}<button class="action" onclick={load}>
-								{zh ? '重试' : 'Retry'}
-							</button><button class="action" onclick={minimize}>{zh ? '关闭' : 'Close'}</button>
+								{localize('sharing.retry', zh ? '重试' : 'Retry')}
+							</button><button class="action" onclick={minimize}>{localize('misc.close', zh ? '关闭' : 'Close')}</button>
 						</div>{/if}
 				{/await}
 			{/if}

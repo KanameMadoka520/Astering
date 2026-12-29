@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { openView } from '../core/viewLoader'
 	import { onMount, tick } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
@@ -397,9 +398,9 @@
 										' · ' +
 										size(rate) +
 										'/s'
-									: zh
+									: localize('misc.saving', zh
 										? '正在保存…'
-										: 'Saving…'}
+										: 'Saving…')}
 						</span>
 						{#if operation && source?.kind === 'upload'}<button
 								class="action frame"
@@ -447,7 +448,7 @@
 								disabled={locked || recovery}
 								onclick={() => (erase = record.data)}
 							>
-								<Trash2 size={16} />{zh ? '移除背景' : 'Remove background'}
+								<Trash2 size={16} />{localize('project.background.remove', zh ? '移除背景' : 'Remove background')}
 							</button>
 						{/if}
 					</div>
@@ -546,7 +547,7 @@
 		</p>
 		{#snippet footer()}
 			<button class="action frame" disabled={busy} onclick={() => (erase = undefined)}>
-				{zh ? '取消' : 'Cancel'}
+				{localize('misc.cancel', zh ? '取消' : 'Cancel')}
 			</button>
 			<button
 				class="action danger"

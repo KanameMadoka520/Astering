@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { LogOut } from '@lucide/svelte'
 	let { zh, busy, action }: { zh: boolean; busy: boolean; action: () => void } = $props()
 	let modal: HTMLDialogElement
@@ -16,7 +17,7 @@
 			: 'This signs out the current session and all remembered accounts in this browser, including other tabs. Save your work first. Account data and other devices are unaffected.'}
 	</p>
 	<div>
-		<button type="button" class="action" onclick={() => modal.close()}>{zh ? '取消' : 'Cancel'}</button>
+		<button type="button" class="action" onclick={() => modal.close()}>{localize('misc.cancel', zh ? '取消' : 'Cancel')}</button>
 		<button
 			type="button"
 			class="action all"

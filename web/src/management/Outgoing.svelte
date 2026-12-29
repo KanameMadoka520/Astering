@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import * as sdk from '@sdk/sdk.gen'
 	import { onDestroy } from 'svelte'
@@ -264,7 +265,7 @@
 				<div class="mg-actions">
 					<button class="action primary" disabled={!changed || stale || (warning && !review)}>
 						<Save size={16} />
-						{busy ? (zh ? '正在保存…' : 'Saving…') : zh ? '保存发信配置' : 'Save mail settings'}
+						{busy ? (localize('misc.saving', zh ? '正在保存…' : 'Saving…')) : zh ? '保存发信配置' : 'Save mail settings'}
 					</button>
 					{#if changed}<button type="button" class="action" onclick={() => original && reset(original)}>
 							{zh ? '放弃修改' : 'Discard changes'}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { RefreshCw, Globe2 } from '@lucide/svelte'
 	import type { Lang } from '../board/types'
 	import type { Publication as Page } from './model'
@@ -118,7 +119,7 @@
 			{/if}
 			{#if offline || failed}
 				<button class="action solid" onclick={refresh} disabled={loading}>
-					<RefreshCw size={17} />{zh ? '重试' : 'Retry'}
+					<RefreshCw size={17} />{localize('sharing.retry', zh ? '重试' : 'Retry')}
 				</button>
 			{/if}
 			<Brand />

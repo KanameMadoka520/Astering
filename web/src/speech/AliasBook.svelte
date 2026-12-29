@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { onDestroy, tick } from 'svelte'
 	import { Pencil, Plus, Trash2 } from '@lucide/svelte'
 	import { createQuery } from '@tanstack/svelte-query'
@@ -239,10 +240,10 @@
 					bind:value={phrase}
 				/>
 				{#if editing}<button type="button" class="action" disabled={saving} onclick={resetForm}>
-						{zh ? '取消' : 'Cancel'}
+						{localize('misc.cancel', zh ? '取消' : 'Cancel')}
 					</button>{/if}
 				<button class="action" disabled={locked || !valid}>
-					{#if !editing}<Plus size={16} />{/if}{editing ? (zh ? '保存' : 'Save') : zh ? '添加' : 'Add'}
+					{#if !editing}<Plus size={16} />{/if}{editing ? (localize('misc.save', zh ? '保存' : 'Save')) : zh ? '添加' : 'Add'}
 				</button>
 			</div>
 		</form>
@@ -273,7 +274,7 @@
 							bind:this={cancelRemoval}
 							onclick={() => (removing = undefined)}
 						>
-							{zh ? '取消' : 'Cancel'}
+							{localize('misc.cancel', zh ? '取消' : 'Cancel')}
 						</button>
 						<button type="button" class="action" disabled={locked} onclick={() => remove(item)}>
 							{zh ? '确认删除' : 'Confirm removal'}

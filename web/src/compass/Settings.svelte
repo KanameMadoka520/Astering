@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import Deferred from '../shell/Deferred.svelte'
 	import { openView } from '../core/viewLoader'
 	import { reserveLauncher } from '../conversations/launcher'
@@ -628,7 +629,7 @@
 							bypass = false
 						}}
 					>
-						{zh ? '取消' : 'Cancel'}
+						{localize('misc.cancel', zh ? '取消' : 'Cancel')}
 					</button>{/if}
 				{#if allow}<button
 						class="action yellow"

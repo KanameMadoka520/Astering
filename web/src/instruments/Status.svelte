@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { Activity, RefreshCw, X, Server, Box } from '@lucide/svelte'
 	import { onMount } from 'svelte'
 	import type { Monitor } from './monitor.svelte'
@@ -31,7 +32,7 @@
 		>
 			<RefreshCw size={17} />
 		</button>
-		<button class="icon-key" aria-label={zh ? '关闭' : 'Close'} onclick={() => dialog.close()}>
+		<button class="icon-key" aria-label={localize('misc.close', zh ? '关闭' : 'Close')} onclick={() => dialog.close()}>
 			<X size={20} />
 		</button>
 	</header>

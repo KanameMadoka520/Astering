@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { onMount } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { RefreshCw, Send } from '@lucide/svelte'
@@ -342,7 +343,7 @@
 							{#if status}<p role="status">{status}</p>{/if}
 							<div class="row">
 								<button class="action solid" disabled={stale || !!invalid || !dirty}>
-									{posting === 'save' ? (zh ? '正在保存…' : 'Saving…') : zh ? '保存设置' : 'Save settings'}
+									{posting === 'save' ? (localize('misc.saving', zh ? '正在保存…' : 'Saving…')) : zh ? '保存设置' : 'Save settings'}
 								</button>
 								<button
 									type="button"

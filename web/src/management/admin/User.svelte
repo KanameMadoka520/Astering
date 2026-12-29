@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../../i18n/messages.svelte'
 	import * as sdk from '@sdk/sdk.gen'
 	import type { AdminUser } from '@sdk/types.gen'
 	import { onMount } from 'svelte'
@@ -219,7 +220,7 @@
 			{/if}
 		{:else}
 			<label>
-				{zh ? '用户名' : 'Username'}<input
+				{localize('user.auth.username', zh ? '用户名' : 'Username')}<input
 					required
 					maxlength="250"
 					bind:value={username}
@@ -303,7 +304,7 @@
 		{#if error}<p class="mg-error" role="alert">{error}</p>{/if}
 		<div class="mg-actions">
 			<button type="button" class="action" onclick={() => close()} disabled={busy}>
-				{zh ? '取消' : 'Cancel'}
+				{localize('misc.cancel', zh ? '取消' : 'Cancel')}
 			</button>
 			<button class={['action', current === 'now' ? 'mg-danger' : 'primary']} disabled={!ready}>
 				{labels[current]}

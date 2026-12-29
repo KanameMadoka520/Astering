@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../../i18n/messages.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import type { PanelProps } from '../access'
 	import { adminFailure, users } from './service'
@@ -61,7 +62,7 @@
 			{:else if results.isError}
 				<span role="alert">{adminFailure(results.error, zh)}</span>
 				<button type="button" class="action" onclick={() => results.refetch()}>
-					{zh ? '重试' : 'Retry'}
+					{localize('sharing.retry', zh ? '重试' : 'Retry')}
 				</button>
 			{:else}
 				{#each results.data?.items ?? [] as row (row.id)}

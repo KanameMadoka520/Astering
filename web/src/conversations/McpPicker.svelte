@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import type { McpConnection } from '@sdk/types.gen'
 	import type { Session } from '../core/session'
@@ -80,9 +81,9 @@
 								? zh
 									? '允许写入'
 									: 'Writes allowed'
-								: zh
+								: localize('project.share.permission.read', zh
 									? '只读'
-									: 'Read only'}
+									: 'Read only')}
 					</span>
 				</label>
 				{#if changed}

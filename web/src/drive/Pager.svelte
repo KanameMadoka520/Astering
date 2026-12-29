@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { ArrowRight, ChevronLeft, ChevronRight } from '@lucide/svelte'
 	import { pageNumber } from './model'
 	let {
@@ -32,7 +33,7 @@
 		class="icon-key"
 		data-drive-page="previous"
 		type="button"
-		aria-label={zh ? '上一页' : 'Previous page'}
+		aria-label={localize('misc.previous', zh ? '上一页' : 'Previous page')}
 		disabled={disabled || page <= 1}
 		onclick={() => go(page - 1)}
 	>
@@ -82,7 +83,7 @@
 			class="icon-key"
 			data-drive-page="next"
 			type="button"
-			aria-label={zh ? '下一页' : 'Next page'}
+			aria-label={localize('misc.next', zh ? '下一页' : 'Next page')}
 			disabled={disabled || page >= pages}
 			onclick={() => go(page + 1)}
 		>

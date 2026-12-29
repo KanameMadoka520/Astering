@@ -210,9 +210,9 @@
 				onclick={save}
 			>
 				{busy
-					? zh
+					? localize('misc.saving', zh
 						? '正在保存…'
-						: 'Saving…'
+						: 'Saving…')
 					: team
 						? zh
 							? '确认添加'

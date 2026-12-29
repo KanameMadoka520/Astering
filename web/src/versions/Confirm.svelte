@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { ChevronDown } from '@lucide/svelte'
 	import Modal from '../drive/Modal.svelte'
 	import { Failure } from '../core/session'
@@ -181,7 +182,7 @@
 		</div>{/if}
 	{#snippet footer()}
 		<button class="action frame" disabled={busy} onclick={close}>
-			{blocked ? (zh ? '关闭并核对' : 'Close and review') : zh ? '取消' : 'Cancel'}
+			{blocked ? (zh ? '关闭并核对' : 'Close and review') : localize('misc.cancel', zh ? '取消' : 'Cancel')}
 		</button>
 		{#if !blocked}<button
 				class={['action', intent.mode === 'save' ? 'solid' : 'danger']}

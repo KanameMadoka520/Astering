@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { reserveLauncher } from '../conversations/launcher'
 	import { onMount, untrack } from 'svelte'
 	import {
@@ -312,7 +313,7 @@
 		{#if issue}<p role="alert" class="issue">{issue}</p>{/if}
 		{#snippet footer()}
 			<button class="action" disabled={!!busy} onclick={() => ask(undefined)}>
-				{zh ? '取消' : 'Cancel'}
+				{localize('misc.cancel', zh ? '取消' : 'Cancel')}
 			</button>
 			<button
 				class="action solid"

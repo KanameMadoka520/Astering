@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../../i18n/messages.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import * as sdk from '@sdk/sdk.gen'
 	import type { Project, AdminUser } from '@sdk/types.gen'
@@ -159,6 +160,6 @@
 				{:else}<p role="status">{zh ? '正在查找接收者…' : 'Searching recipients…'}</p>{/if}
 			{/if}
 		{/if}
-		<button class="action" disabled={busy} onclick={() => close()}>{zh ? '取消' : 'Cancel'}</button>
+		<button class="action" disabled={busy} onclick={() => close()}>{localize('misc.cancel', zh ? '取消' : 'Cancel')}</button>
 	</div>
 </dialog>
