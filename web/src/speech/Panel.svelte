@@ -1,6 +1,5 @@
 <script lang="ts">
 	import { onDestroy, onMount, tick, untrack } from 'svelte'
-	import { MediaQuery } from 'svelte/reactivity'
 	import { ChevronDown, ChevronUp, CornerDownLeft, Mic, Settings2, Square, X } from '@lucide/svelte'
 	import * as api from '@sdk/sdk.gen'
 	import type { NavigationCapabilities, VoiceAliasBook, VoiceChoice } from '@sdk/types.gen'
@@ -115,7 +114,7 @@
 		output = messages.returned[locale]
 		stopReading(speech)
 	}
-	let commandBox = $state<HTMLInputElement>(),
+	let commandBox = $state<HTMLInputElement | HTMLTextAreaElement>(),
 		choiceList = $state<HTMLOListElement>()
 	let draft = $state('')
 	let draftPage = $state<URL>()
@@ -203,11 +202,10 @@
 	let delay = $state<Pause>(pref.delay)
 	let auto = $state(pref.auto)
 	let reviewing = $state(false)
-	const phone = new MediaQuery('max-width: 760px')
+	let composing = false
 	let typingAgain = $state(false)
 	let compact = $derived(
 		typingAgain &&
-			phone.current &&
 			mode === 'continuous' &&
 			!show &&
 			!capture &&
@@ -328,6 +326,7 @@
 	}
 	let operation: AbortController | undefined
 	function clearCommand() {
+		composing = false
 		typingAgain = false
 		hint = undefined
 		if (reviewing) text = ''
@@ -421,7 +420,10 @@
 				}
 				if (capture && mode === 'continuous') {
 					const today = calendarDateAt(new Date(), session.user.settings?.timezone || 'UTC')
-					if (continuation && performance.now() < until) input = completePart(continuation, input, today)
+					if (continuation && performance.now() < until) {
+						input = completePart(continuation, input, today)
+						heard = input
+					}
 					continuation = unfinishedPart(input) ?? ''
 					if (continuation) {
 						classification = 'incomplete'
@@ -615,8 +617,14 @@
 			working = false
 		}
 	}
+	function reviewKey(event: KeyboardEvent) {
+		if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229 || composing) return
+		event.preventDefault()
+		if (!event.repeat) type()
+	}
 	function type() {
-		if (busy || loading || refreshing || !text.trim() || text.length > 240 || missingProfile) return
+		if (busy || composing || loading || refreshing || !text.trim() || text.length > 240 || missingProfile)
+			return
 		const input = text
 		text = ''
 		show = false
@@ -719,7 +727,8 @@
 			},
 			onpartial: (partial) => {
 				if (partial.trim()) spoken?.caption(performance.now())
-				heard = partial.slice(-240)
+				const joining = continuation && performance.now() < until
+				heard = joining ? (continuation + ' … ' + partial).slice(-240) : partial.slice(-240)
 				if (
 					!nav ||
 					ondictate ||
@@ -732,7 +741,7 @@
 					capture !== recorder ||
 					nav.preparingPage ||
 					capturePage !== nav.url.href ||
-					(continuation && performance.now() < until)
+					joining
 				)
 					return
 				const model = canAnticipate && previewProfile === profile ? selected : undefined
@@ -771,6 +780,7 @@
 						spoken?.submit(performance.now())
 						finishSpeech('review')
 						reviewing = true
+						composing = false
 						text = words
 						continuation = ''
 						heard = output = problem = ''
@@ -840,16 +850,29 @@
 		if (!node || !(small || compact) || ondictate || !nav || nav.current.task) return
 		const main = document.getElementById('main-content')
 		if (!main) return
+		let frame = 0
 		const position = () => {
+			frame = 0
 			const overlap = Math.ceil(node.offsetTop + node.offsetHeight - main.getBoundingClientRect().top + 8)
-			main.style.setProperty('--voice-space', Math.max(0, overlap) + 'px')
+			const value = Math.max(0, overlap) + 'px'
+			if (main.style.getPropertyValue('--voice-space') !== value)
+				main.style.setProperty('--voice-space', value)
 		}
-		const size = new ResizeObserver(position)
+		// Changing padding can resize both the observed page and its children.
+		// Measure the first layout now, then coalesce observer updates outside
+		// the current notification cycle so that WebKit finishes every delivery.
+		const schedule = () => {
+			if (!frame) frame = requestAnimationFrame(position)
+		}
+		const size = new ResizeObserver(schedule)
 		size.observe(node, { box: 'border-box' })
 		size.observe(main, { box: 'border-box' })
+		window.addEventListener('resize', schedule)
 		position()
 		return () => {
 			size.disconnect()
+			window.removeEventListener('resize', schedule)
+			cancelAnimationFrame(frame)
 			main.style.removeProperty('--voice-space')
 		}
 	})
@@ -1118,23 +1141,45 @@
 						type()
 					}}
 				>
-					<input
-						type="text"
-						bind:this={commandBox}
-						aria-label={zh ? '输入指令' : 'Type a command'}
-						aria-describedby={missingProfile ? profileNotice : undefined}
-						maxlength={240}
-						autocomplete="off"
-						disabled={loading}
-						readonly={working || refreshing}
-						onkeydown={focusChoice}
-						oninput={() => {
-							if (draft) draft = heard = output = problem = ''
-						}}
-						bind:value={text}
-						placeholder={zh ? '试试“打开明天的日历”' : 'Try “Open my calendar tomorrow”'}
-					/>
-					{#if !reviewing}
+					{#if reviewing}
+						<textarea
+							class="v-review"
+							bind:this={commandBox}
+							aria-label={zh ? '输入指令' : 'Type a command'}
+							aria-describedby={missingProfile ? profileNotice : undefined}
+							rows={3}
+							maxlength={240}
+							enterkeyhint="go"
+							autocomplete="off"
+							disabled={loading}
+							readonly={working || refreshing}
+							oncompositionstart={() => (composing = true)}
+							oncompositionend={() => (composing = false)}
+							onkeydown={reviewKey}
+							bind:value={text}></textarea>
+					{:else}
+						<input
+							type="text"
+							bind:this={commandBox}
+							aria-label={zh ? '输入指令' : 'Type a command'}
+							aria-describedby={missingProfile ? profileNotice : undefined}
+							maxlength={240}
+							autocomplete="off"
+							disabled={loading}
+							readonly={working || refreshing}
+							onkeydown={focusChoice}
+							oninput={() => {
+								if (draft) draft = heard = output = problem = ''
+							}}
+							bind:value={text}
+							placeholder={typingAgain && mode === 'continuous'
+								? zh
+									? '输入下一条指令'
+									: 'Type the next command'
+								: zh
+									? '试试“打开明天的日历”'
+									: 'Try “Open my calendar tomorrow”'}
+						/>
 						<button
 							class="icon-key"
 							disabled={!text.trim() || working || loading || refreshing || missingProfile}

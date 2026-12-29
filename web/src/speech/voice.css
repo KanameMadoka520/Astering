@@ -160,6 +160,7 @@
 }
 .voice-unit input[type='text'],
 .voice-unit input:not([type]),
+.voice-unit textarea.v-review,
 .voice-unit select {
 	width: 100%;
 	min-width: 0;
@@ -170,6 +171,14 @@
 	padding: 8px;
 	border-radius: 3px;
 	min-height: 42px;
+}
+.voice-unit textarea.v-review {
+	field-sizing: content;
+	line-height: 1.4;
+	min-block-size: calc(3lh + 18px);
+	max-block-size: min(13lh, 38dvh);
+	overflow-wrap: anywhere;
+	resize: vertical;
 }
 .voice-unit select {
 	text-overflow: ellipsis;
@@ -278,6 +287,19 @@
 	}
 }
 @media (width<440px) {
+	.voice-unit.v-compact .v-body:has(.v-heard):has(.v-receipt a) {
+		grid-template-columns: minmax(0, 1fr) auto;
+	}
+	.voice-unit.v-compact .v-body:has(.v-heard) .v-receipt:has(a) {
+		display: contents;
+	}
+	.voice-unit.v-compact .v-body:has(.v-heard) .v-receipt a {
+		grid-area: 1 / 2 / 3;
+		min-height: 44px;
+	}
+	.voice-unit.v-compact .v-body:has(.v-receipt a) .v-heard {
+		grid-column: 1;
+	}
 	.voice-unit header small {
 		display: none;
 	}

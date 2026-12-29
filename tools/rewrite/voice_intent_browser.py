@@ -58,6 +58,15 @@ def captions(work, env, settings):
         listener.bind(("127.0.0.1", 0))
         listen = f"127.0.0.1:{listener.getsockname()[1]}"
     settings.update(SERVICE_INTERFACE=listen, SERVICE_PUBLICURL=f"http://{listen}/")
+    script = {
+        "partial": "Where should I look for it?",
+        "corrected": "Open drive",
+        "settings": "打开语音控制设置",
+        "prefix": "帮我打开。",
+        "suffix": "我的网盘",
+        "unclear": "得打开我上次看过的日历",
+        "stop": "停止录音",
+    }
     observed = set()
     errors = []
 
@@ -74,11 +83,9 @@ def captions(work, env, settings):
                     pcm = self.rfile.read(n)
                     assert len(pcm) == n and any(pcm)
                     stage = state.read_text()
-                    assert stage in ("partial", "corrected")
+                    assert stage in script
                     observed.add(stage)
-                    result = (
-                        b"Open drive" if stage == "corrected" else b"Where should I look for it?"
-                    )
+                    result = script[stage].encode()
                 self.wfile.write(struct.pack("!I", len(result)) + result)
             except Exception:
                 errors.append("invalid site recognition request")
@@ -91,7 +98,7 @@ def captions(work, env, settings):
         finally:
             srv.shutdown()
             thread.join()
-        assert not errors and observed == {"partial", "corrected"}
+        assert not errors and observed == set(script)
 
 
 def exercise(web, out, engine, width, early):
@@ -201,7 +208,11 @@ def exercise(web, out, engine, width, early):
                     done.set()
                     observer.join()
                     print("TLS checkpoints", events(), flush=True)
-                expected = ["ready"] + ["preview"] * 4 if early else EXPECTED
+                expected = (
+                    ["ready", "preview", "preview", "preview", "reviewed", "preview"]
+                    if early
+                    else EXPECTED
+                )
                 for _ in range(40):
                     if events() == expected:
                         break
