@@ -71,6 +71,7 @@
 	import AccountAvatar from '../settings/AccountAvatar.svelte'
 	import { projectURL, type Navigation } from '../core/navigation.svelte'
 	import { readPreference, writePreference, type Theme } from './prefs'
+	import { navigationKeys, navigationPrefix } from './navigationKeys'
 	import { localTaskDrafts, clearTaskDrafts } from '../tasks/drafts'
 	import { countDeviceDrafts, clearDeviceDrafts } from '../compass/storage'
 	import Issue from './Issue.svelte'
@@ -404,10 +405,11 @@
 					(route.name === 'upcoming' && labels.upcoming) ||
 					(route.name === 'aiSettings' && labels.aiSettings) ||
 					(route.name === 'management' && (zh ? '管理与安全' : 'Management')) ||
-					(route.name === 'about' && (localize('about.title', zh ? '关于' : 'About'))) ||
+					(route.name === 'about' && localize('about.title', zh ? '关于' : 'About')) ||
 					(route.name === 'settings' && labels.settings) ||
 					(route.name === 'showcase' && labels.showcase) ||
-					(route.name === 'notifications' && (localize('notification.title', zh ? '通知中心' : 'Notifications'))) ||
+					(route.name === 'notifications' &&
+						localize('notification.title', zh ? '通知中心' : 'Notifications')) ||
 					(route.name === 'feeds' && (zh ? '通知订阅' : 'Notification feed')) ||
 					(route.name === 'push' && (zh ? '手机推送' : 'Mobile push')) ||
 					(route.name === 'bots' && (zh ? '机器人账户' : 'Bot accounts')) ||
@@ -593,31 +595,76 @@
 		if (which === 'guide') hideWelcome()
 		popup = which
 	}
-	let homeKey: { url: string; until: number } | undefined
-	function clearHomeKey() {
-		homeKey = undefined
+	let navigationKey: { url: URL; until: number; dialog?: HTMLDialogElement } | undefined
+	function clearNavigationKey() {
+		navigationKey = undefined
 	}
-	function keydown(event: KeyboardEvent) {
-		const pendingHome = homeKey
-		clearHomeKey()
+	function canUseShortcut(event: KeyboardEvent) {
 		if (
 			masked ||
 			session.guest ||
+			session.signal.aborted ||
 			popup ||
 			event.defaultPrevented ||
 			event.repeat ||
 			event.isComposing ||
 			event.keyCode === 229 ||
-			event.altKey ||
-			document.querySelector('dialog[open]')
+			event.altKey
 		)
-			return
+			return false
 		const active = event.target
-		if (
+		return !(
 			active instanceof HTMLElement &&
-			(active.isContentEditable || active.closest('textarea,input,select,[role=textbox]'))
+			(active.isContentEditable || active.closest('textarea,input,select,[role=textbox],[role=combobox]'))
+		)
+	}
+	function navigateByKey(event: KeyboardEvent) {
+		if (event.repeat) return
+		const starts = event.code === navigationPrefix
+		const pending = navigationKey
+		clearNavigationKey()
+		if (
+			(!starts && !pending) ||
+			!event.isTrusted ||
+			!canUseShortcut(event) ||
+			event.ctrlKey ||
+			event.metaKey ||
+			event.shiftKey
 		)
 			return
+		const dialogs = document.querySelectorAll<HTMLDialogElement>('dialog[open]')
+		const dialog = dialogs[0]
+		// A task drawer is also a navigable page. Nested confirmations and other dialogs own their keys.
+		if (
+			dialog &&
+			(dialogs.length !== 1 ||
+				!dialog.classList.contains('detail') ||
+				!(event.target instanceof Node && dialog.contains(event.target)))
+		)
+			return
+		if (starts) {
+			event.preventDefault()
+			navigationKey = { url: nav.url, until: event.timeStamp + 1500, dialog }
+			return
+		}
+		if (
+			pending?.url !== nav.url ||
+			pending.dialog !== dialog ||
+			event.timeStamp > pending.until ||
+			!Object.hasOwn(navigationKeys, event.code)
+		)
+			return
+		event.preventDefault()
+		// Capture a recognized second stroke before it can activate an individual task shortcut.
+		event.stopPropagation()
+		const destination = navigationKeys[event.code as keyof typeof navigationKeys]
+		routeGate?.cancel()
+		const from = nav.url
+		nav.go(destination.path)
+		if (nav.url !== from) focusPage()
+	}
+	function keydown(event: KeyboardEvent) {
+		if (!canUseShortcut(event) || document.querySelector('dialog[open]')) return
 		if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
 			event.preventDefault()
 			launch('search')
@@ -632,16 +679,6 @@
 		} else if (event.key === '?' && !event.metaKey && !event.ctrlKey) {
 			event.preventDefault()
 			launch('guide')
-		} else if (!home && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
-			if (event.key === 'g') homeKey = { url: nav.url.href, until: event.timeStamp + 1000 }
-			else if (
-				event.key === 'o' &&
-				pendingHome?.url === nav.url.href &&
-				event.timeStamp <= pendingHome.until
-			) {
-				event.preventDefault()
-				nav.go('/')
-			}
 		}
 	}
 	function toggle() {
@@ -651,11 +688,12 @@
 </script>
 
 <svelte:window
+	onkeydowncapture={navigateByKey}
 	onkeydown={keydown}
-	onblur={clearHomeKey}
-	onpointerdown={clearHomeKey}
-	onfocusin={clearHomeKey}
-	oncompositionstart={clearHomeKey}
+	onblur={clearNavigationKey}
+	onpointerdown={clearNavigationKey}
+	onfocusin={clearNavigationKey}
+	oncompositionstart={clearNavigationKey}
 />
 {#snippet notificationBell()}
 	<Bell {lang} {session} {online} open={notificationsOpen} onOpen={() => (notificationsOpen = true)} />
@@ -871,7 +909,11 @@
 					disabled={projects.isFetching}
 					onclick={() => projects.refetch({ cancelRefetch: false })}
 				>
-					{projects.isFetching ? (zh ? '加载中…' : 'Loading…') : localize('sharing.retry', zh ? '重试' : 'Retry')}
+					{projects.isFetching
+						? zh
+							? '加载中…'
+							: 'Loading…'
+						: localize('sharing.retry', zh ? '重试' : 'Retry')}
 				</button>
 			</div>
 		{:else}
@@ -1421,7 +1463,9 @@
 				</select>
 			</label>
 			<LanguageChoice {language} />
-			<button class="action" onclick={() => language(zh ? 'en' : 'zh-CN')}><Languages size={18} />{zh ? 'English' : '简体中文'}</button>
+			<button class="action" onclick={() => language(zh ? 'en' : 'zh-CN')}>
+				<Languages size={18} />{zh ? 'English' : '简体中文'}
+			</button>
 			{#if !session.deviceSid && !session.guest && !masked}<AddHome {zh} settings />{/if}
 			{#if !masked}
 				<hr />

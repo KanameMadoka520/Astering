@@ -575,13 +575,21 @@
 												bind:value={col.filter.filter}
 												placeholder="done = false"
 											/>
+											<label class="toggle">
+												<input type="checkbox" bind:checked={col.filter.filter_include_nulls} />
+												{localize(
+													'filters.attributes.includeNulls',
+													zh ? '包含筛选字段为空的任务' : 'Include tasks with missing values',
+												)}
+											</label>
 										</div>
 									{/each}
 									<button
 										type="button"
 										class="action add"
 										disabled={form.columns.length >= 50}
-										onclick={() => form.columns.push({ title: '', filter: { filter: '' } })}
+										onclick={() =>
+											form.columns.push({ title: '', filter: { filter: '', filter_include_nulls: false } })}
 									>
 										<Plus size={16} />{zh ? '添加栏目规则' : 'Add column rule'}
 									</button>
@@ -645,9 +653,11 @@
 									/>
 								</label>
 								<label class="toggle">
-									<input type="checkbox" bind:checked={form.include} />{zh
-										? '包含筛选字段为空的任务'
-										: 'Include tasks with missing values'}
+									<input type="checkbox" bind:checked={form.include} />
+									{localize(
+										'filters.attributes.includeNulls',
+										zh ? '包含筛选字段为空的任务' : 'Include tasks with missing values',
+									)}
 								</label>
 							</div>
 						</fieldset>

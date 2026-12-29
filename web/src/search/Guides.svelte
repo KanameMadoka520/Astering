@@ -3,6 +3,7 @@
 	import { CircleHelp, ArrowLeft, ArrowRight, Check, Compass, Globe2, MessageSquare, X } from '@lucide/svelte'
 	import { onMount, tick, untrack } from 'svelte'
 	import type { Navigation } from '../core/navigation.svelte'
+	import { navigationKeys, navigationPrefix } from '../shell/navigationKeys'
 	import { guides, position, titles } from './guides'
 	import { loadProgress, saveProgress, topics, type Topic } from './progress'
 	let {
@@ -218,7 +219,9 @@
 		<header>
 			<CircleHelp size={18} /><span>{topic ? titles[topic][lang] : title}</span>
 			{#if topic}<b aria-hidden="true">0{topics.indexOf(topic) + 1} / 03</b>{/if}
-			<button class="icon-key" aria-label={localize('misc.close', zh ? '关闭' : 'Close')} onclick={close}><X size={18} /></button>
+			<button class="icon-key" aria-label={localize('misc.close', zh ? '关闭' : 'Close')} onclick={close}>
+				<X size={18} />
+			</button>
 		</header>
 		{#if !step}
 			<svg class="route-strip" aria-hidden="true" viewBox="0 0 336 52" fill="none" stroke="currentColor">
@@ -292,7 +295,7 @@
 				</button>
 			{/each}
 			<details>
-				<summary>{zh ? '常用快捷键' : 'Keyboard shortcuts'}</summary>
+				<summary>{localize('keyboardShortcuts.title', zh ? '常用快捷键' : 'Keyboard shortcuts')}</summary>
 				<dl>
 					<dt>← / →</dt>
 					<dd>{zh ? '上一步或下一步' : 'Previous or next step'}</dd>
@@ -302,6 +305,15 @@
 					<dd>{zh ? '全局搜索' : 'Global search'}</dd>
 					<dt>?</dt>
 					<dd>{zh ? '打开指南' : 'Open guides'}</dd>
+					{#each Object.entries(navigationKeys) as [key, destination] (key)}
+						<dt><bdi>{navigationPrefix.slice(-1)} → {key.slice(-1)}</bdi></dt>
+						<dd>
+							{localize(
+								'keyboardShortcuts.navigation.' + destination.name,
+								zh ? destination.zh : destination.en,
+							)}
+						</dd>
+					{/each}
 					<dt>Alt N</dt>
 					<dd>{zh ? '在看板新建任务' : 'Add on a board'}</dd>
 					<dt>F2</dt>

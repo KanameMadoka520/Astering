@@ -6,7 +6,7 @@
 	import { ordered, fieldFor, columnKeys, type Params, type Column, type Field } from './filters'
 	import { localize } from '../i18n/messages.svelte'
 	import { columnLabel } from './labels'
-	import { epoch, lastAllDayDate } from './schedule'
+	import { epoch, isDay, lastAllDayDate } from './schedule'
 	import { followLink } from './links'
 	import { priorities } from '../tasks/properties'
 	import State from './State.svelte'
@@ -30,22 +30,6 @@
 	let active = $derived(columnKeys.filter((k) => visible.includes(k)))
 	let zh = $derived(board.props.lang === 'zh-CN')
 	let priorityNames = $derived(priorities(zh))
-	let zone = $derived(board.props.timezone || 'GMT')
-	let fmt = $derived.by(() => {
-		const options = {
-			year: 'numeric',
-			month: '2-digit',
-			day: '2-digit',
-			hour: '2-digit',
-			minute: '2-digit',
-			hourCycle: 'h23',
-		} as const
-		try {
-			return new Intl.DateTimeFormat(board.props.lang, { ...options, timeZone: zone })
-		} catch {
-			return new Intl.DateTimeFormat(board.props.lang, { ...options, timeZone: 'GMT' })
-		}
-	})
 	let root = $state<HTMLElement>()
 	let left = $state(0),
 		inner = $state(0),
@@ -54,9 +38,9 @@
 	let direct = $derived(active.includes('title') || active.includes('index'))
 	let offset = $derived(active.includes('title') ? 'title' : active[0])
 	let account = $derived(board.props.session && !board.props.session.guest)
-	function formatted(value?: string) {
-		const t = epoch(value)
-		return t === undefined ? '—' : fmt.format(t)
+	function civilDate(task: Card, column: Column) {
+		if (column === 'startDate' && task.all_day_start && isDay(task.all_day_start)) return task.all_day_start
+		if (column === 'endDate') return lastAllDayDate(task.all_day_end)
 	}
 	function open(task: Card) {
 		if (!board.mask) {
@@ -95,7 +79,9 @@
 			rel="noopener"
 			data-open={focus ? task.id : undefined}
 			onclick={(event) => followLink(event, () => open(task))}
-		>{@render label()}</a>
+		>
+			{@render label()}
+		</a>
 	{:else}
 		<button class={field} data-open={focus ? task.id : undefined} onclick={() => open(task)}>
 			{@render label()}
@@ -115,7 +101,10 @@
 		bind:clientWidth={outer}
 		onscroll={monitor}
 	>
-		<table bind:offsetWidth={inner} aria-label={localize('project.table.title', zh ? '任务表格' : 'Task table')}>
+		<table
+			bind:offsetWidth={inner}
+			aria-label={localize('project.table.title', zh ? '任务表格' : 'Task table')}
+		>
 			<thead>
 				<tr>
 					{#each active as column (column)}
@@ -194,7 +183,9 @@
 											class="source"
 											href={'/projects/' + source.id}
 											onclick={(event) => followLink(event, () => board.props.onproject?.(source.id!))}
-										>{source.title}</a>
+										>
+											{source.title}
+										</a>
 									{:else}{source?.title || '—'}{/if}
 								{:else if column === 'assignees'}{task.assignees
 										?.map((u) => u.name || u.username)
@@ -210,14 +201,23 @@
 									{const progress = $derived(Math.round(100 * (task.percent_done ?? 0)))}
 									<progress value={progress} max="100" aria-label={board.t('progress')}></progress>
 									{progress}%
-								{:else if column === 'startDate' && task.all_day}{task.all_day_start || '—'}
-								{:else if column === 'endDate' && task.all_day}{lastAllDayDate(task.all_day_end) || '—'}
-								{:else}{formatted(
+								{:else if task.all_day && (column === 'startDate' || column === 'endDate')}
+									{const civil = $derived(civilDate(task, column))}
+									{#if civil}<time datetime={civil}>{civil}</time>{:else}—{/if}
+								{:else}
+									{const value = $derived(
 										task[
 											fieldFor(column)! as
-												'start_date' | 'end_date' | 'due_date' | 'created' | 'updated' | 'done_at'
+												'due_date' | 'start_date' | 'end_date' | 'created' | 'updated' | 'done_at'
 										],
-									)}{/if}
+									)}
+									{const stamp = $derived(epoch(value))}
+									{#if stamp !== undefined}
+										<time datetime={value} title={board.date.exact(stamp)}>
+											{board.date.timestamp(stamp, board.now)}
+										</time>
+									{:else}—{/if}
+								{/if}
 							</td>
 						{/each}
 					</tr>

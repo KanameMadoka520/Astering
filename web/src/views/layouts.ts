@@ -38,7 +38,11 @@ export function initialize(view: ProjectView, last = 0) {
 		doneId: view.done_bucket_id ?? 0,
 		columns: (view.bucket_configuration ?? []).map((c) => ({
 			title: c.title ?? '',
-			filter: { ...c.filter, filter: c.filter?.filter ?? '' },
+			filter: {
+				...c.filter,
+				filter: c.filter?.filter ?? '',
+				filter_include_nulls: c.filter?.filter_include_nulls ?? false,
+			},
 		})),
 	}
 }
@@ -93,9 +97,9 @@ export async function persist(session: Session, pid: number, before: ProjectView
 	const old = serialize(initialize(before), before)
 	for (const [key, value] of Object.entries(fields)) {
 		if (JSON.stringify(Reflect.get(old, key)) !== JSON.stringify(value)) {
-			// A second person can edit the filter within the same timestamp tick.
-			if (key === 'filter' && before.filter !== undefined)
-				body.push({ op: 'test', path: '/filter', value: before.filter })
+			// Protect rule edits when two updates share a timestamp tick.
+			if ((key === 'filter' || key === 'bucket_configuration') && before[key] !== undefined)
+				body.push({ op: 'test', path: '/' + key, value: before[key] })
 			// Older timestamps can have one-second precision. Guard an explicit
 			// role by ID as well when the service returned one.
 			if (key === 'default_bucket_id' || key === 'done_bucket_id') {
