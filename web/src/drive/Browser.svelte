@@ -536,11 +536,18 @@
 						#{filter.file}
 						<X size={15} />
 					</button>{/if}
-				{#if trash}<span>
-						{zh
+				{#if trash}
+					{const instructions = $derived(
+						zh
 							? '回收站仍占空间。永久删除前须核对引用并输入完整文件名。'
-							: 'Trash uses storage. Check references and type the file name to permanently delete.'}
-					</span>{/if}
+							: 'Trash uses storage. Check references and type the file name to permanently delete.',
+					)}
+					<span class="trash-instructions">{instructions}</span>
+					<details class="trash-rules">
+						<summary>{zh ? '回收站仍占空间 · 删除规则' : 'Trash uses storage · Deletion rules'}</summary>
+						<p>{instructions}</p>
+					</details>
+				{/if}
 			</div>
 		{/if}
 	</header>
@@ -910,6 +917,9 @@
 	.strip button {
 		background: var(--paper);
 	}
+	.trash-rules {
+		display: none;
+	}
 	.results {
 		overflow: auto;
 		overscroll-behavior: contain;
@@ -1228,6 +1238,27 @@
 		.mast .meter {
 			display: none;
 		}
+		.strip {
+			padding-block: 0;
+		}
+		.trash-instructions {
+			display: none;
+		}
+		.trash-rules {
+			display: block;
+			min-width: 0;
+		}
+		.trash-rules summary {
+			cursor: pointer;
+			min-height: 44px;
+			padding-block: 7px;
+		}
+		.trash-rules p {
+			margin: 0 0 8px;
+		}
+		.browser:not(.picker) .library {
+			padding-block-start: 8px;
+		}
 	}
 	@media (pointer: coarse) {
 		.hold-msg {
@@ -1485,6 +1516,21 @@
 		}
 		.commands:not(.restore):lang(en) {
 			grid-template-columns: 0.8fr 1fr 1.35fr 1fr;
+		}
+	}
+	@container (max-width:460px) and (width < 17rem) {
+		.tools {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) auto;
+		}
+		.tools .search {
+			grid-column: 1 / -1;
+		}
+		.tools select,
+		.tools .choose-category {
+			grid-column: 1;
+			width: 100%;
+			min-width: 0;
 		}
 	}
 </style>

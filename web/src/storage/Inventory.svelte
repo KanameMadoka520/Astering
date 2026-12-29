@@ -56,9 +56,10 @@
 		request = $state.raw<Selection[]>()
 	const snapshot = createQuery(() => summary(session))
 	const listing = createQuery(() => rows(session, filter))
-	let count = $derived(listing.data?.total || 0)
-	let list = $derived(listing.data?.items ?? [])
-	let pages = $derived(listing.data?.pages || 1)
+	// A failed refresh can retain data from before a cleanup request reached the server.
+	let currentList = $derived(listing.isError ? undefined : listing.data)
+	let list = $derived(currentList?.items ?? [])
+	let pages = $derived(currentList?.pages || 1)
 	let action = $derived(tabAction(filter))
 	let files = $derived(filter.tab === 'files')
 	let scoped = $derived(
@@ -118,11 +119,19 @@
 		if (reviewButton?.isConnected && !reviewButton.disabled) reviewButton.focus()
 		else focusTab()
 	}
-	function reload() {
+	async function reload() {
 		if (request || refresh) return
+		const trigger = document.activeElement
 		reset()
 		void snapshot.refetch()
-		void listing.refetch()
+		await listing.refetch()
+		await tick()
+		if (
+			trigger instanceof HTMLButtonElement &&
+			!trigger.isConnected &&
+			document.activeElement === document.body
+		)
+			focusTab()
 	}
 	function search(value: string) {
 		query = value
@@ -133,7 +142,7 @@
 	}
 	onMount(() => () => clearTimeout(searchTimer))
 	$effect(() => {
-		if (!listing.data || request) return
+		if (!currentList || request) return
 		if (filter.page > pages) goToPage(pages, false)
 	})
 	async function one(item: Item, checkbox: HTMLInputElement) {
@@ -392,7 +401,7 @@
 						</div>
 					{/if}
 					{#if listing.isError}<Issue {lang} error={listing.error} retry={reload} />{/if}
-					{#if listing.data && !listing.data.complete}
+					{#if currentList && !currentList.complete}
 						<p role="status" class="warning">
 							{#if files}
 								{zh
@@ -402,8 +411,8 @@
 								{zh
 									? '未能清点全部会话，无法读取的会话未列出。'
 									: 'Scan incomplete. Unreadable chats are excluded.'}
-								{#if listing.data.unreadable}
-									{zh ? `无法读取 ${listing.data.unreadable} 条。` : `${listing.data.unreadable} unreadable.`}
+								{#if currentList.unreadable}
+									{zh ? `无法读取 ${currentList.unreadable} 条。` : `${currentList.unreadable} unreadable.`}
 								{/if}
 							{/if}
 						</p>
@@ -418,9 +427,9 @@
 								{zh ? '正在读取…' : 'Loading…'}
 							{:else if listing.isError}
 								{zh ? '清单不可用' : 'List unavailable'}
-							{:else if listing.data}
-								{listing.data.complete ? '' : '≥ '}{count.toLocaleString(lang)}
-								{zh ? '项' : count === 1 ? 'item' : 'items'}
+							{:else if currentList}
+								{currentList.complete ? '' : '≥ '}{currentList.total.toLocaleString(lang)}
+								{zh ? '项' : currentList.total === 1 ? 'item' : 'items'}
 								{#if pages > 1}<span class="digits">{filter.page} / {pages}</span>{/if}
 							{/if}
 						</span>
