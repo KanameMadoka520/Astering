@@ -4,12 +4,14 @@
 	import type { Session } from '../core/session'
 	import type { Lang, Project, Task } from '../board/types'
 	import Modal from '../drive/Modal.svelte'
+	import { showSeparateTabLink } from '../shell/separateTab'
 	import ConfirmClose from './ConfirmClose.svelte'
 	import { zoned } from '../views/schedule'
 	import { literal, type Plan } from './parse'
 	import { Ineligible, type Issue, type Options } from './plan'
 	import { created, missing, planBatch, recovery, saveBatch, type Batch, type RelationTarget } from './batch'
 	import { service } from './service'
+	const separateTab = showSeparateTabLink()
 	let {
 		session,
 		lang,
@@ -314,12 +316,19 @@
 					: 'Unconfirmed creation. Check the project before retrying to avoid duplicate tasks. Original input retained.'}
 			</p>
 			{#if !blocked && ready}
+				{#if !separateTab}<p>
+						{zh ? '保留当前输入，在浏览器中核对以下项目。' : 'Keep this screen open and check these projects in a browser.'}
+					</p>{/if}
 				<ul>
 					{#each ready.groups as group (group.ready.target.id)}
 						{#if result.unknown.has(group.ready.target.id)}<li>
-							<a href={'/projects/' + group.ready.target.id} target="_blank" rel="noopener noreferrer">
-								{zh ? '在新标签页核对项目' : 'Check project in a new tab'} · <bdi>{group.ready.target.title}</bdi>
-							</a>
+							{#if separateTab}
+								<a href={'/projects/' + group.ready.target.id} target="_blank" rel="noopener noreferrer">
+									{zh ? '在新标签页核对项目' : 'Check project in a new tab'} · <bdi>{group.ready.target.title}</bdi>
+								</a>
+							{:else}
+								<bdi>{group.ready.target.title}</bdi>
+							{/if}
 						</li>{/if}
 					{/each}
 				</ul>

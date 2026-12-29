@@ -24,6 +24,18 @@
 
 Chromium HTTPS 合成桥验证模型设置和笔记模块实际 404。原版两处都提供新标签链接。候选两处均无该链接，键盘触发刷新继续受阻；关闭导航错误或返回聊天后草稿逐字保留。普通浏览器在模型设置失败时保留新标签，目标文档的 opener 和 Referrer 为空，原页草稿仍在。每组停留原文档，业务写入为零。原生路由语义来自 Java 源码，页面验收在浏览器加合成桥中完成。
 
+## 旧 WebView 无桥时的原页保护
+
+在 `9499c42a1` 上增加纯显示判断。Android UA 中有 `; wv)` 时，与已有有效桥检测共用一项界面判断，省去会话、导航及待核对写入里的假新标签入口。此判断只影响入口展示。会话、原生能力、权限、请求和网站导航仍走现有机制。普通 Android Chrome 不带这个标记，沿用新标签。无桥路径复现于真实 Chromium 的 Android UA 合成环境。窗口接管行为依据 `.78` 的 `onCreateWindow` 源码。
+
+| 原页 | 旧 WebView `wv` 且无桥 | 普通 Android Chrome |
+| --- | --- | --- |
+| 模型设置启动失败、笔记入口失败 | 保留错误和恢复操作。返回聊天后原草稿逐字保留 | 仍显示新标签，模型设置能打开独立页 |
+| 快速创建未确认 | 展示授权项目名和使用其他浏览器核对的提示。确认结束前可取回原来的两行输入 | 仍能在独立页核对项目 |
+| 网盘上传未确认 | 展示候选编号和回收站标记，保留原上传窗口和用户主动处理入口 | 仍能在独立页核对候选文件 |
+
+快速创建与上传在 390 宽验证。中继分别让 Rust 实际写入并返回 201 与 200，浏览器丢弃成功响应。创建留下两条不同任务 ID 并保留原输入，上传核对显示真实候选编号且仍告知匹配无法确认这次上传。每项分别接收到且仅接收到一次业务 POST，原浏览器文档始终只有一次加载。另一处版本恢复审核的完整差异链接只在审核已经核对且当前参数没有编辑时出现，保留了原有核对入口。
+
 ## 复跑和证据
 
 在私有目录从 `336cb35d3` 提取 `web`、`frontend/public`、`frontend/src/client/generated`。两个快照只使用本机已安装依赖。分别为基线和候选运行 `flock "$L/debug-build.lock" nice -n15 ./node_modules/.bin/vite build --outDir "$OUT"`。若要核对模块归属，构建时给每份构建设置各自绝对的 `ASTERING_CREDITS_MODULES` 文件。每项浏览器验收只占一条 interactive 锁。下面假定 `BASELINE` 和 `CANDIDATE` 指向私有构建，`RUNNER` 指向当前快照对应的测试驱动。
@@ -45,3 +57,18 @@ flock "$L/interactive.lock" nice -n15 tools/rewrite/lab run python3 -B "$RUNNER"
 `RUNNER` 对应 `tools/rewrite/view_dependency_recovery.py`。正常浏览器草稿使用 `--scenario web-draft`。本机 WPE 没有 TLS 支持，先保留两次 HTTPS 启动失败，再用 `--engine webkit --plain-loopback` 完成两份相同 HTTP 故障对照。Android 合成桥仍使用 HTTPS。原先已有的间接脚本和 Service Worker 对照按 `ARONA-VIEW-RECOVERY.md` 复跑，`ARONA_VIEW_CASE` 分别取 `dependency`、`worker`。
 
 记录放在私有证据目录下 `$L/view-dependency-sol327.d/proof/`，命名包含前端、浏览器、场景及 `.log` 和 `.exit`。`mechanics2-*` 和 `link-*` 保存了预加载尝试的正反例，`*-webkit-receipts-v2` 为 WPE 的通过记录。静态检查涵盖 Worker、Svelte 和 14 项相关单测。WebView 实体设备未进入本轮。
+
+旧 WebView 增量以 `9499c42a1` 的构建作为 `WV_BASELINE`，以应用增量后的构建作为 `WV_CANDIDATE`。`BASELINE` 仍指向 `336cb35d3` 产物，用于定位原始收据分块。
+
+```bash
+for config in "$WV_BASELINE baseline webview" "$WV_CANDIDATE candidate webview" "$WV_CANDIDATE candidate chrome"; do
+  read -r bundle expected browser <<<"$config"
+  for scenario in native-draft local-recovery; do
+    flock "$L/interactive.lock" nice -n15 tools/rewrite/lab run python3 -B "$RUNNER" \
+      --original "$BASELINE" --bundle "$bundle" --expected "$expected" \
+      --scenario "$scenario" --android-browser "$browser"
+  done
+done
+```
+
+`native-draft` 可加 `--language zh-CN` 验证中文提示。私有验收记录为 `proof/wv-{baseline-webview,candidate-webview,candidate-chrome}.{log,exit}` 和对应 `wv-local-*` 文件。三份 `local-recovery` 都走真实业务写入。设备和厂商 WebView 未进入测试。

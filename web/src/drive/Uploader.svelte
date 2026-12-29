@@ -60,6 +60,8 @@
 	} from './model'
 	import { guard, invalidateDrive, list } from './service'
 	import Modal from './Modal.svelte'
+	import { showSeparateTabLink } from '../shell/separateTab'
+	const separateTab = showSeparateTabLink()
 	let {
 		lang,
 		session,
@@ -525,22 +527,29 @@
 							{#if matches.files.length}
 								{zh ? '名称与大小相符的网盘文件' : 'Drive files with this name and size'}
 								{#each matches.files.slice(0, 5) as match (match.id)}
-									<a
-										href={match.trash ? '/drive?show=trash' : '/drive?file=' + match.id}
-										target="_blank"
-										rel="noopener"
-										aria-label={match.trash
-											? zh
-												? `在新标签打开回收站核对文件 #${match.id}`
-												: `Open Trash in a new tab to check file #${match.id}`
-											: zh
-												? `在新标签打开文件 #${match.id}`
-												: `Open file #${match.id} in a new tab`}
-									>
-										#{match.id}
-									</a>
+									{#if separateTab}
+										<a
+											href={match.trash ? '/drive?show=trash' : '/drive?file=' + match.id}
+											target="_blank"
+											rel="noopener"
+											aria-label={match.trash
+												? zh
+													? `在新标签打开回收站核对文件 #${match.id}`
+													: `Open Trash in a new tab to check file #${match.id}`
+												: zh
+													? `在新标签打开文件 #${match.id}`
+													: `Open file #${match.id} in a new tab`}
+										>
+											#{match.id}
+										</a>
+									{:else}
+										<span>#{match.id}{match.trash ? (zh ? '（回收站）' : ' (Trash)') : ''}</span>
+									{/if}
 								{/each}
 								{matches.files.length > 5 ? '…' : ''}{zh ? '。' : '.'}
+								{#if !separateTab}
+									{zh ? '保留当前上传窗口，在浏览器的网盘中按编号核对。' : 'Keep this upload open and check these file IDs in Drive in a browser.'}
+								{/if}
 								{zh
 									? '这些结果无法确认本次上传，再次上传可能产生重复文件。'
 									: 'These matches do not confirm this upload. Uploading again may create another copy.'}

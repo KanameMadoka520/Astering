@@ -4,9 +4,9 @@
 	import { viewPageReachable } from '../core/viewAssets'
 	import { hasViewFailures, recoverViewAssets } from '../core/viewLoader'
 	import type { Navigation } from '../core/navigation.svelte'
-	import { isNativeAndroid } from '../native/bridge'
+	import { showSeparateTabLink } from './separateTab'
 	let { zh, nav }: { zh: boolean; nav: Navigation } = $props()
-	const singleWindow = isNativeAndroid()
+	const singleWindow = !showSeparateTabLink()
 	let online = $state(navigator.onLine)
 	let unsaved = $state(false)
 	let checking = $state(false)

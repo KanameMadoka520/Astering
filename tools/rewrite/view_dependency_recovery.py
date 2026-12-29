@@ -72,16 +72,25 @@ def main(args):
             tls = dict(cert=str(certificate), key=str(key))
         cli(db, store, "migrate", "init")
         cli(db, store, "migrate", "up")
-        user = dict(signup(), language="en")
+        user = dict(signup(), language=args.language)
         with candidate(db, store, WEB_ROOT=str(web), SERVICE_ENABLEREGISTRATION="true",
                        MAILER_ENABLED="false", WEBHOOKS_ENABLED="false",
                        JOBS_AUTOMATIONS="0", JOBS_MAIL="0") as origin:
             call(origin + "/api", "/register", 201, data=user)
             proof = dict(expected=args.expected, engine=args.engine, scenario=args.scenario,
-                         binary=binary.parent.name, bundle=web.name, roots=roots, https=tls is not None,
+                         binary=binary.parent.name, bundle=web.name, roots=roots, https=tls is not None, language=args.language,
+                         android_browser=args.android_browser,
                          manifest=sha256((web / ".vite/manifest.json").read_bytes()).hexdigest())
             print(json.dumps(proof), flush=True)
             data = dict(proof, upstream=origin, user=user, tls=tls)
+            if args.scenario == "local-recovery":
+                signed_in = call(origin + "/api", "/login", data={
+                    "username": user["username"], "password": user["password"],
+                })
+                project = call(origin + "/api", "/projects", 201, token=signed_in["token"],
+                               data={"title": "Recovery test project"})
+                board, = [view["id"] for view in project["views"] if view["view_kind"] == "kanban"]
+                data["project"] = dict(id=project["id"], board=board)
             return browser_test(origin, "tests/view-dependency-recovery.mjs",
                                 cwd=Path(__file__).resolve().parents[2] / "web", env=env,
                                 isolated=True, timeout=100, payload=json.dumps(data))
@@ -93,6 +102,8 @@ if __name__ == "__main__":
     parser.add_argument("--bundle", required=True, type=Path)
     parser.add_argument("--expected", choices=("baseline", "candidate"), required=True)
     parser.add_argument("--engine", choices=("chromium", "firefox", "webkit"), default="chromium")
-    parser.add_argument("--scenario", choices=("receipts", "native-draft", "web-draft"), required=True)
+    parser.add_argument("--scenario", choices=("receipts", "native-draft", "web-draft", "local-recovery"), required=True)
+    parser.add_argument("--language", choices=("en", "zh-CN"), default="en")
+    parser.add_argument("--android-browser", choices=("webview", "chrome"))
     parser.add_argument("--plain-loopback", action="store_true", help="Exercise WPE without a TLS backend")
     raise SystemExit(main(parser.parse_args()))

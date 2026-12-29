@@ -6,13 +6,13 @@
 	import { viewPageReachable } from '../core/viewAssets'
 	import { hasViewFailures, recoverViewAssets } from '../core/viewLoader'
 	import { chatTransfer } from '../core/chatGuard'
-	import { isNativeAndroid } from '../native/bridge'
+	import { showSeparateTabLink } from './separateTab'
 	import { pages, type PagePath } from './pages'
 
 	let { nav, zh, session }: { nav: Navigation; zh: boolean; session: Session } = $props()
 	const signal = $derived(session.signal)
 	// Android opens same-site target=_blank links in this WebView.
-	const singleWindow = isNativeAndroid()
+	const singleWindow = !showSeparateTabLink()
 	type Attempt = { path: PagePath; label: string; from: URL; tries: number; arrived?: () => void }
 	let current = $state.raw<Attempt>()
 	let status = $state<'quiet' | 'slow' | 'failed'>('quiet')
