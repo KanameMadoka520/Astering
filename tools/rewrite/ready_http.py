@@ -69,7 +69,7 @@ def check():
             with ThreadPoolExecutor(max_workers=8) as pool:
                 codes = list(pool.map(lambda _: request(base, "/ready").status_code, range(16)))
                 assert codes == [200] * 16
-            for table in ("sessions", "aster_notes", "astering_note_creations", "astering_compass_creations"):
+            for table in ("sessions", "aster_notes", "astering_note_creations", "astering_compass_creations", "astering_task_creations"):
                 try:
                     sql(db, f"ALTER TABLE public.{table} RENAME TO inactive_test_table")
                     eventually(base, 503)

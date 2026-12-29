@@ -44,7 +44,12 @@ pub(super) fn catalog(source: &str) -> Result<Value, StatusCode> {
             "type":"integer", "format":"int64", "minimum":1,
             "description":"Use the revision shown when Run was first pressed. Keep the same request_id and plan_revision across retries. A prior receipt still wins. A new run against a changed plan returns 409 without starting."
         });
-        for path in ["/notes", "/compass/spaces/{space}/entries"] {
+        for path in [
+            "/notes",
+            "/compass/spaces/{space}/entries",
+            "/projects/{project}/tasks",
+            "/projects/{project}/tasks/bulk",
+        ] {
             let operation = &mut doc["paths"][path]["post"];
             if !operation["operationId"].is_string() {
                 return Err(ERROR);
@@ -121,6 +126,10 @@ pub(super) fn catalog(source: &str) -> Result<Value, StatusCode> {
             "description":"Optional subsequent pages, in order, using the same metadata. Advance by one plus the number actually returned. The server may supply fewer pages to bound memory.",
             "type":"array","maxItems":15,
             "items":{"type":"array","items":{"$ref":"#/components/schemas/CalendarTask"}}
+        });
+        doc["components"]["schemas"]["VikunjaInfos"]["properties"]["task_creation_receipts"] = json!({
+            "type":"boolean",
+            "description":"Single and bulk task creation accept Idempotency-Key UUID v4 for an explicit retry of the same ordered payload and project within 10 minutes."
         });
         doc["components"]["schemas"]["VikunjaInfos"]["properties"]["routine_check_in_guards"] = json!({
             "type":"boolean","readOnly":true,

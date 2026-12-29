@@ -20,7 +20,7 @@ from restore import (ROOT, candidate_binary, compose, created, database, drive, 
 from stop_live_work import interrupted
 from rollback import upgrade
 
-REVISION = 11
+REVISION = 12
 MEMBER = "visitor"
 OWNER = "mapper"
 TAG = "rollback-ownership"
@@ -236,7 +236,7 @@ def exercise(work, proof):
                           "objects": None, "task_refs": 0, "file_refs": 0, "file": 0, "drive": 0,
                           "disk_sha256": None, "clock": initial[1]["clock"]}
         assert after[1] == retired_expect, "legacy deletion did not implement project/history and time retention"
-        # Audit records and files again while stopped, then verify the 11-extension CLI.
+        # Audit records and files again while stopped, then verify the current CLI.
         upgrade(c, fc)
         proof["second_upgrade"] = versioned(c, fc)
         assert [snapshot(c, fc, row) for row in records] == after

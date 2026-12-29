@@ -53,6 +53,8 @@ INSERT INTO astering_note_creations(owner_id,request_id)
  SELECT min(id),'2c5e33ab-1a2e-40f3-bbbc-6fd8ff379832'::uuid FROM users;
 INSERT INTO astering_compass_creations(owner_id,request_id)
  SELECT min(id),'5564c2b9-082a-4ab7-9be5-08425c2a259e'::uuid FROM users;
+INSERT INTO astering_task_creations(actor_id,request_id,project_id,submission)
+ SELECT min(id),'926c4fe3-7808-4213-a5a2-fd60bd2a3d92',1,decode(repeat('4e',32),'hex') FROM users;
 """
 
 HOLDS = set(
@@ -60,7 +62,7 @@ HOLDS = set(
 reminders account_cleanups webhooks_waiting webhooks_leased webhooks_expired
 mail_waiting mail_in_flight_or_unknown overdue_pending overdue_processed
 warnings_waiting warnings_in_flight_or_unknown warnings_finished
-sign_in_replay_windows cleanup_confirmations note_creations compass_creations
+sign_in_replay_windows cleanup_confirmations note_creations compass_creations task_creations
 """.split()
 )
 
@@ -121,7 +123,7 @@ def check(db, folder):
     )
     cli("up")
     current = cli()
-    assert current["schema_revision"] >= 11
+    assert current["schema_revision"] >= 12
     assert set(current["rollback_holds"]) == HOLDS
     sql(db, ADDITIONS)
     before = manifest(db, folder)
@@ -153,6 +155,7 @@ def check(db, folder):
         UPDATE astering_cleanup_receipts SET expires_at=1;
         UPDATE astering_note_creations SET expires_at=now()-interval '1 day';
         UPDATE astering_compass_creations SET expires_at=now()-interval '1 day';
+        UPDATE astering_task_creations SET expires_at=now()-interval '1 day';
         UPDATE astering_account_warnings SET finished_at=now();
     """,
     )
@@ -162,6 +165,7 @@ def check(db, folder):
         "cleanup_confirmations",
         "note_creations",
         "compass_creations",
+        "task_creations",
         "warnings_in_flight_or_unknown",
         "warnings_waiting",
     ):

@@ -48,18 +48,29 @@ pub(crate) async fn create_batch(
     State(app): State<Application>,
     actor: SharedActor,
     Path(p): Path<ProjectId>,
+    headers: axum::http::HeaderMap,
     crate::markup::Payload(input): crate::markup::Payload<Batch>,
 ) -> std::result::Result<(StatusCode, Json<Value>), Issue> {
     if !(1..=100).contains(&input.tasks.len()) {
         return Err(Problem::invalid().into());
     }
     let mut tx = app.write(&actor, p).await?;
+    let ticket = match creation::admit(&mut tx, &actor, p, &headers, &input.tasks, true).await? {
+        creation::Admission::Create(ticket) => ticket,
+        creation::Admission::Replay(tasks) => {
+            tx.commit().await?;
+            return Ok((StatusCode::CREATED, Json(json!({"tasks":tasks}))));
+        }
+    };
     let drafts = input
         .tasks
         .into_iter()
         .map(|raw| task_input::draft(raw, p))
         .collect::<Result<Vec<_>>>()?;
     let tasks = insert(&mut tx, &actor, p, drafts, None).await?;
+    if let Some(ticket) = ticket {
+        ticket.confirm(&mut tx, &tasks).await?;
+    }
     tx.commit().await?;
     for item in &tasks {
         task_input::audit(&app, &actor, item);
@@ -247,19 +258,28 @@ pub(super) async fn insert(
     let mut expanded = tasks::hydrate(tx, &access, actor, &ids, None, &page).await?;
     let mut result = Vec::with_capacity(ids.len());
     for ((id, t), positions) in ids.into_iter().zip(items).zip(positions) {
-        let mut row = expanded.remove(&id).ok_or_else(Problem::no_task)?;
-        row["bucket_id"] = t.bucket_id.into();
-        row["positions"] = positions.into();
-        if row["assignees"].is_null() {
-            row["assignees"] = json!([]);
-        }
-        row["related_tasks"] = Value::Null;
-        if uid.is_none() {
-            row.as_object_mut()
-                .ok_or_else(Problem::invalid)?
-                .remove("buckets");
-        }
-        result.push(row);
+        let row = expanded.remove(&id).ok_or_else(Problem::no_task)?;
+        result.push(response(row, t.bucket_id, positions, uid.is_none())?);
     }
     Ok(result)
+}
+
+pub(super) fn response(
+    mut row: Value,
+    bucket: i64,
+    positions: Vec<Value>,
+    bulk: bool,
+) -> Result<Value> {
+    row["bucket_id"] = bucket.into();
+    row["positions"] = positions.into();
+    if row["assignees"].is_null() {
+        row["assignees"] = json!([]);
+    }
+    row["related_tasks"] = Value::Null;
+    if bulk {
+        row.as_object_mut()
+            .ok_or_else(Problem::invalid)?
+            .remove("buckets");
+    }
+    Ok(row)
 }

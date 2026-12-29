@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use sqlx::PgConnection;
 mod rich_text;
 pub(crate) use rich_text::checklists;
+mod creation;
 mod insertion;
 mod task_input;
 pub(crate) use insertion::create_batch;
@@ -279,11 +280,32 @@ pub async fn create(
     State(app): State<Application>,
     actor: SharedActor,
     Path(p): Path<ProjectId>,
+    headers: axum::http::HeaderMap,
     crate::markup::Payload(data): crate::markup::Payload<Value>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let mut tx = app.write(&actor, p).await?;
+    let ticket = match creation::admit(
+        &mut tx,
+        &actor,
+        p,
+        &headers,
+        std::slice::from_ref(&data),
+        false,
+    )
+    .await?
+    {
+        creation::Admission::Create(ticket) => ticket,
+        creation::Admission::Replay(mut tasks) => {
+            let item = tasks.pop().ok_or_else(Problem::conflict)?;
+            tx.commit().await?;
+            return Ok((StatusCode::CREATED, app.envelope("Task", item)));
+        }
+    };
     let task = task_input::draft(data, p)?;
     let item = create_in(&mut tx, &actor, p, task, uuid::Uuid::new_v4()).await?;
+    if let Some(ticket) = ticket {
+        ticket.confirm(&mut tx, std::slice::from_ref(&item)).await?;
+    }
     tx.commit().await?;
     task_input::audit(&app, &actor, &item);
     Ok((StatusCode::CREATED, app.envelope("Task", item)))

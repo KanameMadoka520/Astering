@@ -58,6 +58,8 @@ def receipts(db):
         SELECT min(id), '643a36c7-ec91-4ea6-81a2-42f96549bde0', to_timestamp(20) FROM users;
         INSERT INTO astering_compass_creations(owner_id, request_id, expires_at)
         SELECT min(id), 'cadb85ad-aa9c-45ab-8c26-d0259abf2e43', to_timestamp(20) FROM users;
+        INSERT INTO astering_task_creations(actor_id,request_id,project_id,submission,expires_at)
+        SELECT min(id),'13addc76-6035-4333-a45c-9a7f9535844e',1,decode(repeat('bd',32),'hex'),to_timestamp(20) FROM users;
     """)
 
 
@@ -65,13 +67,13 @@ def previous_revision(source, root, revision):
     # 7 predates receipt tables, 10 and 11 have identical data inventories
     # but different triggers. Keep all shared entries byte-for-byte identical.
     current = json.loads(source.read('MANIFEST.json'))
-    assert current['revision'] == 11
-    assert revision in (7, 10)
-    receipts = ('cleanup_receipts', 'note_creations', 'compass_creations')
+    assert current['revision'] == 12
+    assert revision in (7, 10, 11)
+    receipts = {'cleanup_receipts': 8, 'note_creations': 9, 'compass_creations': 10, 'task_creations': 12}
     for relation in receipts:
         part = f'records/astering_{relation}.copy'
         assert source.read(part)
-        if revision == 7:
+        if revision < receipts[relation]:
             del current['entries'][part]
     current['revision'] = revision
     path = root/f'v{revision}.zip'
@@ -85,16 +87,15 @@ def previous_revision(source, root, revision):
         count = "SELECT count(*) FROM astering_schema_versions"
         watch = "SELECT to_regprocedure('public.astering_project_access_signal()') IS NOT NULL"
         assert out(*psql, older_db, '-c', count) == str(revision)
-        assert out(*psql, older_db, '-c', watch) == 'f'
+        assert out(*psql, older_db, '-c', watch) == ('t' if revision >= 11 else 'f')
         cli(older_db, files, 'dump', '-p', str(root), '-f', 'partial', fail=True)
         assert not (root/'partial.zip').exists()
         cli(older_db, files, 'migrate', 'up')
-        assert out(*psql, older_db, '-c', count) == '11'
+        assert out(*psql, older_db, '-c', count) == '12'
         assert out(*psql, older_db, '-c', watch) == 't'
-        if revision == 10:
-            for relation in receipts:
-                exists = f'SELECT EXISTS(SELECT FROM public.astering_{relation})'
-                assert out(*psql, older_db, '-c', exists) == 't'
+        for relation, since in receipts.items():
+            exists = f'SELECT EXISTS(SELECT FROM public.astering_{relation})'
+            assert out(*psql, older_db, '-c', exists) == ('t' if revision >= since else 'f')
     print(f'Revision {revision} fixture restored and upgraded; incomplete dump refused', flush=True)
 
 
@@ -146,6 +147,7 @@ def exercise():
             assert '.env' not in source.namelist()
             previous_revision(source, root, 7)
             previous_revision(source, root, 10)
+            previous_revision(source, root, 11)
             for attack in ['../out','files/../../out','records/tasks.copy','files/.records/archive/sample']:
                 bad=root/'bad.zip'
                 with zipfile.ZipFile(bad,'w',compression=zipfile.ZIP_DEFLATED) as z:

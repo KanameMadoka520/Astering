@@ -4,7 +4,6 @@
 use crate::{Problem, Result};
 use axum::http::{HeaderMap, StatusCode};
 use sqlx::PgConnection;
-use uuid::{Uuid, Variant, Version};
 
 // Neither SQL identifier can come from the request.
 pub(crate) struct Target {
@@ -42,19 +41,9 @@ impl Target {
         owner: i64,
         headers: &HeaderMap,
     ) -> Result<Option<Receipt>> {
-        let invalid = || Problem::Request(StatusCode::BAD_REQUEST, 0, self.invalid);
-        let mut keys = headers.get_all("idempotency-key").iter();
-        let Some(value) = keys.next() else {
-            return Ok(None);
-        };
-        if keys.next().is_some() || value.len() != 36 {
-            return Err(invalid());
-        }
-        let id = Uuid::try_parse_ascii(value.as_bytes()).map_err(|_| invalid())?;
-        if id.get_variant() != Variant::RFC4122 || id.get_version() != Some(Version::Random) {
-            return Err(invalid());
-        }
-        Ok(Some(Receipt {
+        let id = astering_identity::creation_key(headers)
+            .map_err(|_| Problem::Request(StatusCode::BAD_REQUEST, 0, self.invalid))?;
+        Ok(id.map(|id| Receipt {
             target: self,
             owner,
             key: id.to_string(),
@@ -135,6 +124,7 @@ impl Receipt {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use uuid::Uuid;
     #[test]
     fn only_a_single_uuid_v4_can_claim_a_retry() {
         for target in [&NOTE, &COMPASS] {

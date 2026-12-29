@@ -53,6 +53,7 @@ const CHANGES: &[Change] = &[
     change!("0009_note_creations", "astering_note_creations"),
     change!("0010_compass_creations", "astering_compass_creations"),
     change!("0011_project_access", "astering_project_access_signal()"),
+    change!("0012_task_creations", "astering_task_creations"),
 ];
 
 pub(super) const LATEST: usize = CHANGES.len();
@@ -152,6 +153,10 @@ pub(super) async fn serving(db: &sqlx::PgPool) -> bool {
            AND has_table_privilege('public.astering_compass_creations', 'INSERT')
            AND has_table_privilege('public.astering_compass_creations', 'UPDATE')
            AND has_table_privilege('public.astering_compass_creations', 'DELETE')
+           AND has_table_privilege('public.astering_task_creations', 'SELECT')
+           AND has_table_privilege('public.astering_task_creations', 'INSERT')
+           AND has_table_privilege('public.astering_task_creations', 'UPDATE')
+           AND has_table_privilege('public.astering_task_creations', 'DELETE')
            AND (",
         include_str!("schema/access.sql"),
         ")
@@ -294,6 +299,7 @@ async fn revert(db: &mut PgConnection, from: usize) -> Check<()> {
                     | "0008_cleanup_receipts"
                     | "0009_note_creations"
                     | "0010_compass_creations"
+                    | "0012_task_creations"
             )
         {
             execute(db, &down).await?;
