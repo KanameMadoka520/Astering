@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { chromium, expect, firefox, webkit } from '@playwright/test'
 
-const { base, password, output, engine, width, language } = JSON.parse(readFileSync(0, 'utf-8'))
+const { base, password, output, engine, width, language, withSiteSource, voiceClip } = JSON.parse(readFileSync(0, 'utf-8'))
 assert.match(base, /^http:\/\/127\.0\.0\.1:[0-9]+$/)
 const browser = await { chromium, firefox, webkit }[engine].launch({
 	executablePath: process.env.BROWSER_PATH,
@@ -40,18 +40,90 @@ async function login(username) {
 	)
 	const page = await context.newPage()
 	page.setDefaultTimeout(13_000)
+	let delayedAuth
+	function delaySubscription() {
+		const { promise, resolve } = Promise.withResolvers()
+		const pending = { promise, arrived: false }
+		delayedAuth = pending
+		return { pending, release: resolve }
+	}
+	if (withSiteSource && username === 'reader')
+		await page.routeWebSocket('**/api/v2/ws', (client) => {
+			const server = client.connectToServer()
+			const pending = delayedAuth
+			delayedAuth = undefined
+			if (!pending) return
+			client.onClose((code, reason) => {
+				pending.closed = true
+				server.close({ code, reason })
+			})
+			// Delay only delivery of the authentic handshake. The grant is committed
+			// before the browser can subscribe, and server events are never simulated.
+			server.onMessage((frame) => {
+				if (JSON.parse(frame.toString()).action !== 'auth.success' || pending.arrived) {
+					client.send(frame)
+					return
+				}
+				pending.arrived = true
+				void pending.promise.then(() => {
+					if (!pending.closed) client.send(frame)
+				})
+			})
+		})
+	if (withSiteSource)
+		await page.addInitScript((wav) => {
+			window.microphoneProbes = 0
+			if (wav) {
+				window.testAudioSent = 0
+				const send = WebSocket.prototype.send
+				WebSocket.prototype.send = function (data) {
+					if (new URL(this.url).pathname === '/api/v2/ai/speech/live' && data instanceof ArrayBuffer)
+						window.testAudioSent += data.byteLength
+					return send.call(this, data)
+				}
+			}
+			navigator.mediaDevices.getUserMedia = async () => {
+				window.microphoneProbes++
+				if (!wav) throw new Error('The configuration test does not use a microphone')
+				const audio = new AudioContext()
+				await audio.resume()
+				const destination = audio.createMediaStreamDestination()
+				window.testTrack = destination.stream.getAudioTracks()[0]
+				window.playPhrase = async () => {
+					const source = audio.createBufferSource()
+					const bytes = Uint8Array.from(atob(wav), (byte) => byte.charCodeAt(0))
+					source.buffer = await audio.decodeAudioData(bytes.buffer)
+					source.connect(destination)
+					source.start()
+				}
+				return destination.stream
+			}
+		}, username === 'reader' ? voiceClip?.wav : undefined)
 	page.on('pageerror', (err) => mistakes.push(err.name))
 	let connected = false
 	let listening = false
+	let changes = 0
+	let reads = 0
+	let sockets = 0
+	page.on('response', (res) => {
+		if (res.request().method() === 'GET' && new URL(res.url()).pathname === '/api/v2/ai/settings') reads++
+	})
 	page.on('websocket', (socket) => {
 		if (new URL(socket.url()).pathname !== '/api/v2/ws') return
+		const current = ++sockets
+		connected = false
+		listening = false
 		socket.on('framereceived', ({ payload }) => {
-			if (typeof payload === 'string' && payload.includes('auth.success')) connected = true
+			if (sockets === current && typeof payload === 'string' && payload.includes('auth.success')) connected = true
+			if (typeof payload === 'string' && JSON.parse(payload).event === 'ai.connections.changed') changes++
 		})
 		socket.on('framesent', ({ payload }) => {
 			if (typeof payload !== 'string') return
 			const event = JSON.parse(payload)
-			if (event.action === 'subscribe' && event.event === 'ai.connections.changed') listening = true
+			if (sockets === current && event.action === 'subscribe' && event.event === 'ai.connections.changed') listening = true
+		})
+		socket.on('close', () => {
+			if (sockets === current) connected = listening = false
 		})
 	})
 	await page.goto(base + path, { waitUntil: 'domcontentloaded' })
@@ -63,8 +135,9 @@ async function login(username) {
 	assert.equal(response.status(), 200)
 	const bearer = await response.request().headerValue('authorization')
 	assert.ok(bearer?.startsWith('Bearer '))
-	await expect.poll(() => connected && listening, { timeout: 12_000 }).toBe(true)
-	return { page, context, bearer }
+	const subscribed = () => expect.poll(() => connected && listening, { timeout: 12_000 }).toBe(true)
+	await subscribed()
+	return { page, context, bearer, subscribed, delaySubscription, counters: () => ({ changes, reads, sockets }) }
 }
 
 async function fits(page) {
@@ -162,6 +235,23 @@ try {
 		assert.ok(days > 6.99 && days <= 7.01)
 		assert.ok(!record.assistant && !record.cleanup && !grant.allow_automations)
 	}
+	let early
+	if (withSiteSource) {
+		await reader.page.goto(base + '/ai')
+		const choose = reader.page.getByRole('button', { name: text('选择模型', 'Choose a model'), exact: true })
+		await expect(reader.page.getByText(text('选一个可用的文字模型，再发送你的消息。', 'Choose an available chat model before sending.'))).toBeVisible()
+		await expect(reader.page.getByRole('button', { name: text('发送', 'Send'), exact: true })).toBeDisabled()
+		await choose.click()
+		const profile = dialog(reader.page).getByRole('combobox', { name: text('模型连接', 'Model'), exact: true })
+		await expect(profile).toHaveValue('')
+		await expect(profile.locator('option:checked')).toHaveJSProperty('disabled', true)
+		await expect(profile.locator('option[value^="shared-"]')).toContainText('mapper')
+		await fits(reader.page)
+		await reader.page.screenshot({ path: `${output}/shared-model-unselected-${width}.png`, animations: 'disabled' })
+		early = reader.delaySubscription()
+		await reader.page.goto(base + path)
+		console.log('PASS a shared text model must be explicitly selected before the first send')
+	}
 	for (const role of [text('阿罗娜对话', 'Arona chat'), text('转录整理', 'Transcript cleanup')]) {
 		const use = reader.page.locator('.ar-shared').getByRole('button', { name: new RegExp(role) })
 		await use.click()
@@ -169,12 +259,114 @@ try {
 	}
 
 	await page.locator('[data-tab=transcription]').click()
+	const voiceTab = reader.page.locator('[data-tab=transcription]')
+	if (withSiteSource) {
+		await voiceTab.click()
+		await expect(voiceTab).toHaveAttribute('aria-pressed', 'true')
+		await reader.page.bringToFront()
+		await expect.poll(() => reader.page.evaluate(() => document.visibilityState)).toBe('visible')
+		await expect.poll(() => early.pending.arrived).toBe(true)
+	}
+	const beforeSpeech = reader.counters()
 	const voice = await share(page, 'file', ['reader'])
 	await expect(voice.getByLabel(text('允许自动化调用', 'Allow automations'))).toHaveCount(0)
 	await sendShare(page, voice, 0)
 	await page.keyboard.press('Escape')
 	await expect(voice).toHaveCount(0)
 	await expect(entry(page, 'file').locator('[data-share]')).toContainText('1')
+	if (withSiteSource) {
+		const speech = await readRecipient(reader)
+		const shared = speech.shared_connections.find((entry) => entry.kind === 'transcription')
+		assert.ok(shared, 'The speech grant is missing from the real settings response')
+		assert.equal(reader.counters().changes, beforeSpeech.changes)
+		early.release()
+		await reader.page.bringToFront()
+		await expect.poll(() => reader.page.evaluate(() => document.visibilityState)).toBe('visible')
+		await reader.subscribed()
+		const card = reader.page.locator('.ar-shared').filter({ hasText: 'Ridge Voice' })
+		try {
+			await expect(card).toBeVisible({ timeout: 12_000 })
+		} finally {
+			const delta = reader.counters().reads - beforeSpeech.reads
+			console.log('Settings responses after the delayed subscription', delta)
+		}
+		assert.equal(reader.counters().reads - beforeSpeech.reads, 1)
+		assert.equal(reader.counters().sockets, beforeSpeech.sockets)
+		const assigned = card.getByRole('button', { name: new RegExp(text('语音识别', 'Speech recognition')) })
+		await assigned.click()
+		await expect(assigned).toHaveAttribute('aria-pressed', 'true')
+		const voiceId = shared.id
+		assert.equal((await readRecipient(reader)).transcription, voiceId)
+		const controlName = text('语音控制', 'Voice control')
+		const control = reader.page.getByRole('button', { name: controlName, exact: true })
+		const panel = reader.page.getByRole('dialog', { name: controlName, exact: true })
+		const options = panel.getByRole('button', { name: text('语音设置', 'Voice settings'), exact: true })
+		const chooser = panel.getByRole('combobox', { name: text('语音识别', 'Speech recognition'), exact: true })
+		const close = panel.getByRole('button', { name: text('关闭语音面板', 'Close voice panel'), exact: true })
+		async function openVoice() {
+			await control.click()
+			await expect(panel).toBeVisible()
+			if (!(await chooser.isVisible())) await options.click()
+			await expect(chooser).toBeEnabled()
+		}
+		await openVoice()
+		await expect(chooser).toHaveValue('site/balanced')
+		const personal = chooser.locator('option').filter({ hasText: 'Ridge Voice' })
+		await expect(personal).toContainText('mapper')
+		const selected = await personal.getAttribute('value')
+		assert.equal(JSON.parse(selected)[0], voiceId)
+		await chooser.selectOption(selected)
+		await close.click()
+		await openVoice()
+		await expect(chooser).toHaveValue(selected)
+		assert.equal(await reader.page.evaluate(() => window.microphoneProbes), 0)
+		await fits(reader.page)
+		await reader.page.screenshot({ path: `${output}/site-and-shared-voice-${width}.png`, animations: 'disabled' })
+		console.log('PASS site voice remains the default until this user explicitly selects the shared source')
+		await close.click()
+		if (voiceClip) {
+			const pending = reader.delaySubscription()
+			await reader.page.reload()
+			await expect(voiceTab).toBeVisible()
+			const received = []
+			reader.page.on('websocket', (socket) => {
+				if (new URL(socket.url()).pathname !== '/api/v2/ai/speech/live') return
+				socket.on('framereceived', ({ payload }) => {
+					if (typeof payload !== 'string') return
+					const { type, final } = JSON.parse(payload)
+					if (type === 'transcript' && final) received.push('final')
+				})
+			})
+			await openVoice()
+			await chooser.selectOption('site/balanced')
+			await panel.locator('[data-review-first]').check()
+			const profile = panel.locator('[data-command-profile]')
+			const sharedModel = profile.locator('option').filter({ hasText: 'mapper' })
+			await expect(sharedModel).toHaveCount(1)
+			await profile.selectOption(await sharedModel.getAttribute('value'))
+			await expect.poll(() => pending.pending.arrived).toBe(true)
+			const before = reader.counters()
+			await panel.getByRole('button', { name: text('开始录音', 'Start recording'), exact: true }).click()
+			const trackState = () => reader.page.evaluate(() => window.testTrack?.readyState)
+			await expect.poll(trackState).toBe('live')
+			await expect(panel.getByRole('status')).toContainText(text('准备就绪', 'Ready'))
+			await reader.page.evaluate(() => window.playPhrase())
+			await expect.poll(() => reader.page.evaluate(() => window.testAudioSent)).toBeGreaterThan(0)
+			pending.release()
+			await reader.subscribed()
+			await expect.poll(() => reader.counters().reads - before.reads).toBe(1)
+			assert.equal(await trackState(), 'live')
+			const transcript = panel.locator('textarea.v-review')
+			const words = (value) => value.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '').replace(/吧$/u, '')
+			await expect.poll(async () => words(await transcript.inputValue()), { timeout: 15_000 }).toBe(words(voiceClip.phrase))
+			await expect.poll(trackState).toBe('ended')
+			assert.ok(received.includes('final'))
+			assert.equal(reader.page.url(), base + path + '?tab=transcription')
+			await close.click()
+			console.log('PASS initial settings reconciliation preserved a live synthetic phrase through review')
+		}
+		await reader.page.locator('[data-tab=chat]').click()
+	}
 
 	await page.locator('[data-tab=chat]').click()
 	await entry(page, 'text').locator('[data-edit]').click()
@@ -217,6 +409,11 @@ try {
 	await page.keyboard.press('Escape')
 	await expect(revoke).toBeVisible()
 	await revoke.click()
+	const missed = reader.counters()
+	if (voiceClip) {
+		await reader.context.setOffline(true)
+		await expect.poll(() => reader.page.evaluate(() => navigator.onLine)).toBe(false)
+	}
 	const deleted = page.waitForResponse(
 		(res) => res.url().includes('/api/v2/ai/connection-shares/') && res.request().method() === 'DELETE',
 	)
@@ -227,6 +424,13 @@ try {
 	await page.keyboard.press('Escape')
 	await expect(manager).toHaveCount(0)
 	await expect(outgoing.locator('[data-grant-total]')).toContainText('2')
+	if (voiceClip) {
+		assert.equal(reader.counters().changes, missed.changes)
+		await expect(reader.page.locator('.ar-shared')).toHaveCount(1)
+		await reader.context.setOffline(false)
+		await reader.subscribed()
+		console.log('PASS reconnect reconciles a revocation made while the recipient was offline')
+	}
 	await expect(draft).toHaveValue('Private unfinished draft')
 	await expect(reader.page.locator('.ar-shared')).toHaveCount(0)
 	const expired = text('共享的默认连接已不可用', 'A shared default is no longer available')
@@ -275,6 +479,31 @@ try {
 	await expect(editor.page.locator('[data-default-role=assistant]')).toBeVisible()
 	await expect(editor.page.locator('[data-sharing-tab]')).toHaveCount(0)
 	await expect(shareSettings(editor.page)).toHaveCount(0)
+	if (voiceClip) {
+		const former = reader.delaySubscription()
+		await reader.page.reload()
+		await expect(reader.page.locator('[data-arona-connection]').filter({ hasText: 'Private unfinished draft saved' })).toBeVisible()
+		await expect.poll(() => former.pending.arrived).toBe(true)
+		const accountName = text('账户与显示', 'Account and display')
+		const previousReads = reader.counters().reads
+		await reader.page.getByRole('button', { name: accountName, exact: true }).click()
+		await reader.page.getByRole('dialog', { name: accountName, exact: true })
+			.getByRole('button', { name: text('退出登录', 'Sign out'), exact: true }).click()
+		const username = reader.page.locator('input[autocomplete=username]')
+		await expect(username).toBeVisible()
+		await expect.poll(() => former.pending.closed).toBe(true)
+		former.release()
+		assert.equal(reader.counters().reads, previousReads)
+		await username.fill('editor')
+		await reader.page.locator('#password').fill(password)
+		await reader.page.locator('button[type=submit]').click()
+		await expect(username).toBeHidden()
+		if (new URL(reader.page.url()).pathname !== path) await reader.page.goto(base + path)
+		await expect(reader.page.locator('.ar-shared')).toContainText('Spectrum private rename')
+		await expect(reader.page.getByText('Private unfinished draft saved')).toHaveCount(0)
+		await reader.subscribed()
+		console.log('PASS pending subscription closed at sign-out and the other account only sees its own model access')
+	}
 	await fits(page)
 	await page.screenshot({ path: `${output}/outgoing-${width}.png`, animations: 'disabled' })
 	assert.deepEqual(mistakes, [])

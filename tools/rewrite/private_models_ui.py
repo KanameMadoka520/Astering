@@ -1,6 +1,7 @@
 """Ordinary Rust CLI + Svelte, restricted TLS model routing and grant lifecycle."""
 
 import argparse
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
@@ -199,8 +200,7 @@ def same_origin():
     return dict(SERVICE_INTERFACE=address, SERVICE_PUBLICURL=f"http://{address}/")
 
 
-def outgoing_shares(web, out, engine, width):
-    language = "zh-CN" if width == 320 else "en"
+def outgoing_shares(web, out, engine, width, language, with_site_source, check_voice_capture):
     with database("a") as db, TemporaryDirectory() as work:
         root = Path(work)
         pg, files = root / "seed", root / "files"
@@ -217,14 +217,24 @@ def outgoing_shares(web, out, engine, width):
             dict(id="file", name="Ridge Voice", model="lab-file", kind="transcription",
                  protocol="openai-transcription", base_url=BASE, api_key=key),
         ]
-        with private_peer(root, DOMAIN, MOCK.read_text(), {"token": key.encode()}) as (addr, events, _):
+        recognizer = nullcontext()
+        voice_clip = None
+        if with_site_source:
+            from voice_corpus import corpus, worker
+            recognizer = worker(root / "site")
+            if check_voice_capture:
+                from base64 import b64encode
+                phrase, wav = corpus()[0][25]
+                voice_clip = {"phrase": phrase, "wav": b64encode(wav).decode("ascii")}
+        with private_peer(root, DOMAIN, MOCK.read_text(), {"token": key.encode()}) as (addr, events, _), recognizer as site:
             rules = [
                 dict(user_id=owner, connection_id=c["id"], protocol=c["protocol"], base_url=BASE,
                      address=addr, ca_pem=(root / "ca.crt").read_text(), allow_shared=True)
                 for c in records
             ]
+            speech = {"NAVIGATION_SOCKET": str(site)} if site else {}
             with candidate(db, files, WEB_ROOT=str(web), SUPERADMIN_IDS=str(owner),
-                           MODEL_PRIVATE_UPSTREAMS=json.dumps(rules), **same_origin()) as base:
+                           MODEL_PRIVATE_UPSTREAMS=json.dumps(rules), **same_origin(), **speech) as base:
                 call, person = clients(base + "/api", ("mapper",))
                 try:
                     call(SETTINGS, {"connections": records, "assistant": "text", "transcription": "file"})
@@ -232,7 +242,8 @@ def outgoing_shares(web, out, engine, width):
                         ["node", "tests/private-models-outgoing.mjs"], cwd=ROOT / "web",
                         env=browser_env(Path(os.environ["ASTERING_LAB_DIR"]), engine),
                         input=json.dumps(dict(base=base, password=os.environ["LAB_LOGIN"], output=str(out),
-                                              width=width, engine=engine, language=language)),
+                                              width=width, engine=engine, language=language,
+                                              withSiteSource=with_site_source, voiceClip=voice_clip)),
                         text=True, check=True, timeout=120,
                     )
                     assert events() == ["ready"], "Settings unexpectedly contacted the provider"
@@ -382,10 +393,21 @@ def main():
     parser.add_argument("web", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument("engine", choices=("chromium", "webkit", "firefox"))
-    parser.add_argument("width", type=int, choices=(320, 390, 1366))
+    parser.add_argument("width", type=int, choices=(320, 390, 1366, 1440))
     parser.add_argument("--suite", choices=("grants", "live-grant", "editing", "reproduce", "outgoing", "outgoing-legacy"),
                         default="grants")
+    parser.add_argument("--language", choices=("en", "zh-CN"))
+    parser.add_argument("--with-site-source", action="store_true", help="compare site and shared voice in outgoing")
+    parser.add_argument("--check-voice-capture", action="store_true", help="keep a synthetic phrase through the first subscription")
     args = parser.parse_args()
+    if args.check_voice_capture and (not args.with_site_source or args.engine != "chromium"):
+        parser.error("--check-voice-capture requires Chromium and --with-site-source")
+    if args.width == 1440 and args.suite in ("grants", "live-grant"):
+        parser.error("The original grant suites use 320, 390, or 1366 pixels")
+    if args.with_site_source and args.suite != "outgoing":
+        parser.error("--with-site-source requires --suite outgoing")
+    if args.language and args.suite != "outgoing":
+        parser.error("--language requires --suite outgoing")
     os.umask(0o077)
     lab = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True)
     assert args.out.resolve().is_relative_to(lab) and args.web.resolve().is_relative_to(lab)
@@ -399,7 +421,9 @@ def main():
         assert args.web.is_dir() and (args.web / "index.html").is_file()
         assert not any(entry.is_symlink() for entry in args.web.rglob("*"))
         if args.suite == "outgoing":
-            outgoing_shares(args.web, args.out, args.engine, args.width)
+            language = args.language or ("zh-CN" if args.width == 320 else "en")
+            outgoing_shares(args.web, args.out, args.engine, args.width, language, args.with_site_source,
+                            args.check_voice_capture)
         else:
             model_editing(args.web, args.out, args.engine, args.width, args.suite)
 
