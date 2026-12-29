@@ -137,8 +137,8 @@
 					? '已从任务移除附件。'
 					: 'Attachment removed.'
 				: zh
-					? '已解除任务附件关系。个人网盘原件保留。'
-					: 'Detached from this task. Personal Drive originals are kept.'
+					? '已从任务移除附件。网盘中已有的文件不受影响。'
+					: 'Attachment removed. Existing Drive files are unchanged.'
 		} catch {
 			failed()
 		} finally {
@@ -242,7 +242,9 @@
 {#if writable || attachments.length}
 	<section class="files">
 		<div class="bar">
-			<h4><Paperclip size={16} />{localize('task.attachment.title', zh ? '附件' : 'Files')} · {attachments.length}</h4>
+			<h4>
+				<Paperclip size={16} />{localize('task.attachment.title', zh ? '附件' : 'Files')} · {attachments.length}
+			</h4>
 			{#if writable}
 				<input
 					type="file"
@@ -343,11 +345,11 @@
 		<p>
 			{session.guest
 				? zh
-					? '同时移除正文、封面和评论中的对应图片。'
-					: 'Also remove matching images from the description, cover and comments.'
+					? '这也会移除正文、封面和评论中的对应图片。访客上传的附件不会自动存入网盘，如需保留请先下载。'
+					: 'Matching images will also be removed from the description, cover and comments. Guest uploads have no automatic Drive copy. Download first to keep a copy.'
 				: zh
-					? '这张任务卡的正文、封面和评论中相应的图片也会移除。个人网盘原件仍保留。'
-					: 'Matching images in the task description, cover and comments will be removed. Personal Drive originals are kept.'}
+					? '这也会移除正文、封面和评论中的对应图片。网盘中已有的文件不受影响。如果只有这一份，请先下载。'
+					: 'Matching images will also be removed from the description, cover and comments. Existing Drive files are unchanged. If this is your only copy, download it first.'}
 		</p>
 		{#snippet footer()}<button class="action" disabled={busy} onclick={() => (removing = undefined)}>
 				{localize('misc.cancel', zh ? '取消' : 'Cancel')}
@@ -392,7 +394,13 @@
 			{files}
 			taskId={task.id}
 			onattached={() => {
-				note = zh ? '附件已保存至任务和个人网盘。' : 'Saved to the task and your Drive.'
+				note = session.guest
+					? zh
+						? '附件已保存至任务。访客上传的文件不会存入个人网盘。'
+						: 'Attached to the task. Guest uploads are not saved to a personal Drive.'
+					: zh
+						? '附件已保存至任务和个人网盘。'
+						: 'Saved to the task and your Drive.'
 			}}
 			onclose={() => closeUpload()}
 		/>

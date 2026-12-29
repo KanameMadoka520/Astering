@@ -347,7 +347,9 @@
 									: 'No linked copies were found.'}
 						</p>
 						{#if copies.length && !session.guest && !separateTab}<p>
-								{zh ? '保留当前任务，在浏览器中按编号核对副本。' : 'Keep this task open and check these copies by ID in a browser.'}
+								{zh
+									? '保留当前任务，在浏览器中按编号核对副本。'
+									: 'Keep this task open and check these copies by ID in a browser.'}
 							</p>{/if}
 						{#if copies.length}<ul>
 								{#each copies.slice(0, 10) as item (item.id)}<li>
@@ -448,8 +450,8 @@
 				{:else}
 					<p>
 						{zh
-							? '所有成员都将看不到这项任务。关联的其他任务和网盘原件会保留。'
-							: 'This task will disappear for all members. Linked tasks and original Drive files will remain.'}
+							? '删除后，所有成员都将看不到这项任务。关联的其他任务和网盘中已有的文件会保留。仅存在于此任务的附件，请先下载。'
+							: 'This deletes the task for everyone. Linked tasks and existing Drive files will remain. Download any attachments that only exist on this task first.'}
 					</p>
 				{/if}
 				{#if message}<p role="alert">{message}</p>{/if}
@@ -470,11 +472,15 @@
 					>
 						{#if duplicating}
 							{busy
-								? zh ? '正在复制…' : 'Copying…'
+								? zh
+									? '正在复制…'
+									: 'Copying…'
 								: localize('task.detail.actions.duplicate', zh ? '确认复制' : 'Duplicate')}
 						{:else if moving}
 							{busy
-								? zh ? '正在移动…' : 'Moving…'
+								? zh
+									? '正在移动…'
+									: 'Moving…'
 								: localize('task.detail.actions.moveProject', zh ? '确认移动' : 'Move task')}
 						{:else}
 							{busy

@@ -14,6 +14,67 @@ const password = protect(randomUUID())
 const button = (scope, name) => scope.getByRole('button', { name, exact: true })
 const linkRow = (page, name) => page.locator('.sharing-record').filter({ hasText: name })
 
+async function guestAttachment(mobile, owner, taskId) {
+	const page = mobile.page
+	const detail = page.locator('dialog.detail')
+	const personal = await mobile.client.newPage()
+	await personal.goto('/drive')
+	await expect(personal.locator('button.action.identity')).toBeVisible()
+	const count = async (actor) => (await call(actor.client, '/drive/files', { headers: actor.headers })).total
+	const before = await Promise.all([count(mobile), count(owner)])
+	assert.deepEqual(before, [0, 0])
+	await expect(button(detail, 'Use Drive')).toHaveCount(0)
+	const image = await page.evaluate(() => {
+		const canvas = document.createElement('canvas')
+		canvas.width = 32
+		canvas.height = 18
+		const ctx = canvas.getContext('2d')
+		ctx.fillStyle = '#d5b70a'
+		ctx.fillRect(0, 0, canvas.width, canvas.height)
+		return canvas.toDataURL('image/png').split(',')[1]
+	})
+	const file = { name: 'visitor-photo.png', mimeType: 'image/png', buffer: Buffer.from(image, 'base64') }
+	const picker = page.waitForEvent('filechooser')
+	await button(detail, 'Upload').click()
+	await (await picker).setFiles(file)
+	const modal = page.getByRole('dialog', { name: 'Upload task attachments' })
+	await modal.getByRole('radio', { name: 'Original', exact: true }).check()
+	const endpoint = api + '/tasks/' + taskId + '/attachments'
+	const receipt = response(page, 'POST', endpoint)
+	await button(modal, 'Start upload').click()
+	const accepted = await receipt
+	assert.equal(accepted.status(), 201)
+	assert.equal((await accepted.request().headerValue('cookie')) === null, true)
+	await expect(modal.getByRole('status')).toContainText('Uploaded 1 / 1')
+	await button(modal, 'Done').click()
+	await expect(detail.locator('.files')).toContainText(file.name)
+	const { items } = await call(owner.client, '/tasks/' + taskId + '/attachments', { headers: owner.headers })
+	assert.equal(items.length, 1)
+	const [attachment] = items
+	assert.ok(attachment.created_by.id < 0)
+	const bytes = await owner.client.request.get(endpoint + '/' + attachment.id, { headers: owner.headers })
+	assert.equal(bytes.status(), 200)
+	assert.ok((await bytes.body()).equals(file.buffer))
+	assert.deepEqual(await Promise.all([count(mobile), count(owner)]), before)
+	await personal.reload()
+	await expect(personal.locator('button.action.identity')).toBeVisible()
+	await expect(personal.getByText(file.name)).toHaveCount(0)
+	await personal.close()
+	await expect(detail.locator('.files [role="status"]')).toHaveText(
+		'Attached to the task. Guest uploads are not saved to a personal Drive.',
+	)
+	await button(detail, 'Download ' + file.name).scrollIntoViewIfNeeded()
+	await mobile.screenshot('guest-task-file-320')
+	await button(detail, 'Detach ' + file.name).click()
+	const confirm = page.getByRole('dialog', { name: 'Detach from task', exact: true })
+	await expect(confirm).toContainText('Download first to keep a copy.')
+	await mobile.screenshot('guest-detach-320')
+	await button(confirm, 'Cancel').click()
+	await expect(detail.locator('.files')).toContainText(file.name)
+	assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1))
+	console.log('PASS guest PNG attached to task, byte-for-byte readback, both personal Drives unchanged')
+}
+
 async function copiedLink(page, dialog, view) {
 	if (view) await dialog.getByLabel('Opening view').selectOption(String(view))
 	await button(dialog, 'Copy link').click()
@@ -184,7 +245,8 @@ await flow('guest password, write boundary and revocation', async (context) => {
 	const submitTask = async (field, status = 201, lane = false, retry = false) => {
 		const saved = response(mobilePage, 'POST', createEndpoint)
 		if (retry) await button(mobilePage, 'Retry this draft').click()
-		else if (lane) await mobilePage.locator('.composer').getByRole('button', { name: 'Add', exact: true }).click()
+		else if (lane)
+			await mobilePage.locator('.composer').getByRole('button', { name: 'Add', exact: true }).click()
 		else await field.press('Enter')
 		const reply = await saved
 		if (createEndpoint !== taskEndpoint) {
@@ -266,6 +328,7 @@ await flow('guest password, write boundary and revocation', async (context) => {
 		[known.id],
 	)
 	await mobile.screenshot('guest-scoped-label-320')
+	await guestAttachment(mobile, owner, quick.id)
 	await button(writingDetail, 'Close').first().click()
 	const literal = await submitTask(await addTask(literalTitle))
 	assert.equal(literal.title, literalTitle)
@@ -292,6 +355,7 @@ await flow('guest password, write boundary and revocation', async (context) => {
 	const detail = readPage.locator('dialog.detail')
 	await expect(detail).toContainText(originalTask)
 	await expect(button(detail, 'Delete task')).toHaveCount(0)
+	await expect(button(detail, 'Upload')).toHaveCount(0)
 	await expect(detail.getByText(labelTitle, { exact: true })).toBeVisible()
 	await expect(button(detail, 'Add label')).toHaveCount(0)
 	await call(reader.client, '/tasks/' + existing.id + '/labels', {
