@@ -95,6 +95,17 @@ pub(crate) async fn diagnose(
     Ok("S3 HEAD completed. No write performed")
 }
 
+pub(crate) async fn diagnose_storage_write(
+    root: PathBuf,
+) -> std::result::Result<&'static str, String> {
+    let (_, remote) = object::Bucket::configure(root)?;
+    let Some(remote) = remote else {
+        return Ok("local");
+    };
+    remote.probe_write().await?;
+    Ok("S3 exclusive write, readback and cleanup completed")
+}
+
 pub(crate) struct Store {
     remote: Option<Arc<object::Bucket>>,
     private_root: PathBuf,

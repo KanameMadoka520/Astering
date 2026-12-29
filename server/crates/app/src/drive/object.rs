@@ -1,5 +1,6 @@
 //! The compatibility S3 store owns numeric originals and .81 previews. Private
 //! account state, job logs and encryption keys never go to an object service.
+mod doctor;
 mod legacy_previews;
 pub(crate) mod maintenance;
 mod stream;

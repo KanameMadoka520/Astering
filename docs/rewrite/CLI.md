@@ -11,7 +11,7 @@
 | `help`、`--help` | 支持全局帮助 | 无需数据库、服务密钥或文件目录。命令提示统一显示常用入口。 |
 | 全局 `--config PATH` | 兼容白名单内的 YAML 配置 | 只读显式指定文件，不自动扫描目录。服务密钥必须固定，支持文件间接取值。 |
 | `healthcheck` | 保留 | 复用 API 的 PostgreSQL 可用性探针，两秒内查询一次。依赖异常退出非零，不启动 HTTP、迁移或任何后台作业。不能据此推断反向代理、证书、文件或外部服务健康。 |
-| `doctor` | 保留，增加 `--probe-services` | 见[诊断模块](../../server/crates/app/src/cli/diagnostics.rs)。检查版本、系统架构、工作目录、配置、时区、密钥、文件目录、数据库结构与摘要、二步验证、邮件、LDAP、OpenID。检查监听方式、跨域、代理来源、限流、Redis 与文件后端配置。失败返回非零。 |
+| `doctor` | 保留，增加 `--probe-services`、`--probe-storage-write` | 检查版本、系统架构、工作目录、配置、时区、密钥、文件目录、数据库结构与摘要、二步验证、邮件、LDAP、OpenID、监听方式、跨域、代理来源、限流、Redis 和文件后端。失败返回非零。见[诊断模块](../../server/crates/app/src/cli/diagnostics.rs)。 |
 | `testmail ADDRESS` | 保留 | 一个收件人，一次显式投递，失败返回非零。不启动其他邮件作业。 |
 | `user list [-e EMAIL]` | 保留 | 每行一个 JSON 对象，按 ID 每页 256 条。按邮箱精确查询无匹配时返回非零退出码。包含账号邮箱，输出须作为私人资料管理。 |
 | `user create -u NAME -e EMAIL [-a AVATAR]` | 保留，另有 `--language TAG` | 创建普通本地用户与默认项目，遵守容量和名称校验。无需打开公开注册。省略语言时沿用站点默认值。已启用邮件时，事务提交后发送确认邮件，用户确认邮箱才能登录。请先用 `testmail` 核对投递。 |
@@ -40,7 +40,11 @@
 
 用户维护命令与在线服务复用用户锁、事务、配置和授权检查。维护期间不开启会话回收、LDAP 登录探测、OpenID 发现、实时订阅或在线请求监听。显式启用账户邮件时保留必要投递队列并在退出前等待处理。日志与诊断写到标准错误，列表结果写到标准输出。
 
-诊断默认只连接配置的 PostgreSQL。文件目录检查用私有、排他打开的新文件，先解除目录项，再验证写入和读回，不写入已有文件。默认不访问外部身份服务或邮件中继。明确选择 `doctor --probe-services` 才会尝试 SMTP TCP、LDAP 服务连接、OpenID 发现和已配置的 Redis 限流与远端存储探针。SMTP TCP 成功不代表凭据可用。须通过 `testmail` 确认中继是否接受具体邮件。超时后应先核对中继记录，以免重复发送。
+诊断默认只连接配置的 PostgreSQL。文件目录检查用私有、排他打开的新文件，先解除目录项，再验证写入和读回，不写入已有文件。默认不访问外部身份服务或邮件中继。选择 `doctor --probe-services` 才会尝试 SMTP TCP、LDAP 服务连接、OpenID 发现、已配置的 Redis 限流探针和 S3 只读探针。SMTP TCP 成功只确认能建立连接。须通过 `testmail` 确认中继是否接受具体邮件。超时后应先核对中继记录，以免重复发送。
+
+`astering doctor --probe-storage-write` 对配置的 S3 前缀执行一次独占写入、读回和条件删除。可以与 `--probe-services` 同时使用。只选择存储写入时仍会执行默认本机检查。S3 探针仅使用随机的 `.astering-doctor-<UUID>` 对象名和随机测试内容。开启版本管理的桶需要读取并删除该对象的确切版本。`--probe-services` 单独使用时仍只进行 S3 读取探针，本地目录沿用上述检查。
+
+S3 写入、读回和删除各有 8 秒上限，失败返回非零。`cleanup=not_created` 表示服务明确拒绝创建，`cleanup=removed` 表示已确认删除本次对象，`cleanup=unconfirmed` 表示仍需核查。根据输出中的 `key_suffix`，在配置桶的原件前缀下查看这一个确切的对象。若同时提供了 `version_id_urlencoded`，先对该值做 URL 解码，再核对对应版本。网络超时后的请求可能迟到，应确认对象和版本归属后再手工清理该单项。诊断不输出凭据、请求头、测试内容或私有文件名。
 
 [身份接入预检](../../server/crates/app/src/cli/diagnostics/sources.rs)与数据库结构检查共用一个只读事务。它只输出活跃真人数、缺少或未配置的发行方、空白外部主体、重复外部绑定影响的账号数和团队标识冲突数。OpenID 地址按完整字符串核对，单个尾斜杠也会影响匹配。被停用的账号同样会占用外部主体，重名时只计受影响的活跃真人。这些统计可能重叠。管理员有时会停用本地登录或特定发行方，因此这些项目作为警告，原有错误仍会使检查失败。诊断不验证个人口令、不预先绑定账号，也不替用户尝试登录。
 
@@ -82,10 +86,13 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/private_mcp.py
 tools/rewrite/lab run python3 -Bu tools/rewrite/mail_queue.py
 tools/rewrite/lab run python3 -Bu tools/rewrite/gravatar_http.py
 tools/rewrite/lab run python3 -Bu tools/rewrite/cli_http.py
+tools/rewrite/lab run python3 -Bu tools/rewrite/doctor_storage.py
 tools/rewrite/lab run python3 -Bu tools/rewrite/schema_http.py
 ```
 
 [命令检查](../../tools/rewrite/cli_http.py)使用内部 Compose 网络、独立临时库、伪终端、回环 SMTP 和随机用户。覆盖旧命令目录、健康检查、权限失败、损坏配置、真实中继拒收与接收、密码不回显、数字与文本选择器、关闭模块拒绝、会话与账号邮件。前后核对数据库和文件清单，结束回收临时库。这里的中继仅为合成回环服务。
+
+[存储预检检查](../../tools/rewrite/doctor_storage.py)用回环服务验证请求、权限拒绝以及写入、读回和清理超时。为该脚本加上 `--minio` 并用 `LAB_MINIO_IMAGE` 指定本机已有的镜像，可继续验证签名、普通桶、版本化桶和原件留存。实验只使用内部网络上的一次性桶，前后对比对象及版本清单。
 
 [初始化与迁移检查](../../tools/rewrite/schema_http.py)另外覆盖空库、双端读写、修改后旧会话失效、末位管理员保护、回滚一致性和回退后项目权限。尚未核对生产部署配置、真实外部邮件、真实目录服务器、长时间负载。
 

@@ -16,7 +16,7 @@ const HELP: &str = "Usage: astering [--config FILE] COMMAND
   web | serve                              Start HTTP (default)
   version                                  Show version
   healthcheck                              Probe PostgreSQL for up to two seconds
-  doctor [--probe-services]                Check config, storage and dependencies
+  doctor [--probe-services] [--probe-storage-write]
   testmail EMAIL                           Send one test message
   migrate [status|list|activity|audit|audit-objects|init|up|rollback-additions]
   dump | restore                           Database and file archives
@@ -58,9 +58,16 @@ async fn serve() -> Result<(), &'static str> {
             return Ok(());
         }
         [cmd] if cmd == "healthcheck" => return Config::load()?.healthcheck().await,
-        [cmd] if cmd == "doctor" => return Config::load()?.doctor(false).await,
-        [cmd, flag] if cmd == "doctor" && flag == "--probe-services" => {
-            return Config::load()?.doctor(true).await;
+        [cmd, flags @ ..] if cmd == "doctor" => {
+            let (mut services, mut storage_write) = (false, false);
+            for flag in flags {
+                match flag.as_str() {
+                    "--probe-services" if !services => services = true,
+                    "--probe-storage-write" if !storage_write => storage_write = true,
+                    _ => return Err(HELP),
+                }
+            }
+            return Config::load()?.doctor(services, storage_write).await;
         }
         [cmd, recipient] if cmd == "testmail" => return Config::load()?.testmail(recipient).await,
         [cmd, action] if cmd == "migrate" => return Config::load()?.migrate(action).await,

@@ -40,7 +40,7 @@ impl Config {
         Ok(())
     }
 
-    pub async fn doctor(mut self, probe: bool) -> Outcome<()> {
+    pub async fn doctor(mut self, probe: bool, storage_write: bool) -> Outcome<()> {
         println!(
             "Astering {} · {} {}",
             env!("CARGO_PKG_VERSION"),
@@ -92,7 +92,12 @@ impl Config {
                 _ => Err("Check file root permissions and free space"),
             },
         );
-        if setting("FILES_TYPE", "local") != "local" {
+        if storage_write && setting("FILES_TYPE", "local") != "local" {
+            report.check(
+                "File provider",
+                crate::drive::diagnose_storage_write(self.files.clone()).await,
+            );
+        } else if setting("FILES_TYPE", "local") != "local" {
             report.check(
                 "File provider",
                 crate::drive::diagnose(self.files.clone(), probe).await,
@@ -197,7 +202,11 @@ struct Report {
     failed: usize,
 }
 impl Report {
-    fn check(&mut self, label: &str, result: Outcome<impl std::fmt::Display>) {
+    fn check(
+        &mut self,
+        label: &str,
+        result: std::result::Result<impl std::fmt::Display, impl std::fmt::Display>,
+    ) {
         match result {
             Ok(detail) => println!("[OK] {label} · {detail}"),
             Err(problem) => {
