@@ -9,7 +9,7 @@
 		PaginatedAiShareTarget,
 	} from '@sdk/types.gen'
 	import type { Session } from '../core/session'
-	import { explain, grant, modal, recipients, revoke, revokeOnly } from './model-settings'
+	import { closeModal, explain, grant, modal, recipients, revoke, revokeOnly } from './model-settings'
 	let {
 		session,
 		zh,
@@ -106,24 +106,17 @@
 			busy = false
 		}
 	}
-	function back() {
+	function back(event: Event) {
+		event.preventDefault()
 		if (busy) return
 		if (confirm) {
 			confirm = undefined
 			failure = ''
-		} else onclose()
+		} else closeModal(event, onclose)
 	}
 </script>
 
-<dialog
-	class="ar-ui-dialog"
-	{@attach modal}
-	aria-labelledby="share-connection"
-	oncancel={(e) => {
-		e.preventDefault()
-		back()
-	}}
->
+<dialog class="ar-ui-dialog" {@attach modal} aria-labelledby="share-connection" oncancel={back}>
 	<header>
 		<h2 id="share-connection">{zh ? '共享连接' : 'Share connection'} · {entry.name}</h2>
 		<button class="icon-key" disabled={busy} aria-label={zh ? '关闭' : 'Close'} onclick={back}>

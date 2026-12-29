@@ -235,6 +235,12 @@ export function modal(dialog: HTMLDialogElement) {
 	return () => dialog.close()
 }
 
+export function closeModal({ currentTarget }: Event, done: () => void) {
+	// Native focus restoration requires that the dialog still be connected.
+	if (currentTarget instanceof HTMLElement) currentTarget.closest('dialog')?.close()
+	done()
+}
+
 export function diagnose(e: unknown, zh: boolean) {
 	if (e instanceof Failure) {
 		const messages: Record<string, [string, string]> = {

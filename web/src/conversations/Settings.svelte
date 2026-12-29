@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { untrack } from 'svelte'
+	import { tick, untrack } from 'svelte'
 	import { SvelteMap } from 'svelte/reactivity'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { liveSpeechQuery, liveSpeechKey } from '../core/liveSpeech'
@@ -25,6 +25,7 @@
 	import {
 		asBody,
 		changeDefault,
+		closeModal,
 		chosen,
 		connectionDraft,
 		explain,
@@ -92,6 +93,7 @@
 	let testing = $state.raw<Connection>()
 	let removing = $state.raw<Connection>()
 	let sharing = $state.raw<{ entry: Connection; control: ShareControl; startWithGrants: boolean }>()
+	let shareOpener: HTMLButtonElement | undefined
 	let info = $derived(snapshot && (incoming ? { ...snapshot.data, shared_connections: incoming } : snapshot.data))
 	let unavailableShare = $derived.by(() => {
 		const current = info
@@ -129,8 +131,14 @@
 	function control(id?: string) {
 		return shareControls?.find((c) => c.connection_id === id)
 	}
-	function openSharing(entry: Connection, control: ShareControl, startWithGrants = false) {
+	function openSharing(
+		entry: Connection,
+		control: ShareControl,
+		startWithGrants = false,
+		opener = document.activeElement,
+	) {
 		reset()
+		if (opener instanceof HTMLButtonElement) shareOpener = opener
 		sharing = { entry, control, startWithGrants }
 	}
 	function closePage() {
@@ -145,6 +153,11 @@
 		removing = undefined
 		testing = undefined
 		sharing = undefined
+		shareOpener = undefined
+	}
+	function cancelRemoval(event: Event) {
+		event.preventDefault()
+		if (!busy) closeModal(event, reset)
 	}
 	async function run(op: () => Promise<Revision>, notice = '') {
 		if (busy) return
@@ -172,6 +185,22 @@
 	}
 	function reload() {
 		void run(() => fetchSettings(session))
+	}
+	async function closeSharing() {
+		const trigger = shareOpener
+		const owner = session
+		const source = nav.url.href
+		reset()
+		await run(() => fetchSettings(owner))
+		await tick()
+		// Refresh temporarily disables the button that received native focus on close.
+		if (
+			trigger?.isConnected &&
+			owner === session &&
+			source === nav.url.href &&
+			document.activeElement === document.body
+		)
+			trigger.focus()
 	}
 	$effect(() => {
 		const s = session
@@ -564,7 +593,7 @@
 									class="action"
 									data-share
 									disabled={busy || (revokeOnly(sharingInfo) && !sharingInfo.count)}
-									onclick={() => openSharing(item, sharingInfo)}
+									onclick={(event) => openSharing(item, sharingInfo, false, event.currentTarget)}
 								>
 									<Share2 size={15} />{#if revokeOnly(sharingInfo)}
 										{sharingInfo.count
@@ -613,29 +642,17 @@
 			onsave={apply}
 		/>{/if}
 	{#if testing}<Diagnostic {session} {zh} connection={testing} onclose={reset} />{/if}
-	{#if sharing}<ShareDialog
-			{session}
-			{zh}
-			{lang}
-			{...sharing}
-			onclose={() => {
-				reset()
-				reload()
-			}}
-		/>{/if}
+	{#if sharing}<ShareDialog {session} {zh} {lang} {...sharing} onclose={closeSharing} />{/if}
 	{#if removing}
 		<dialog
 			{@attach modal}
 			class="ar-ui-dialog ar-small"
 			aria-labelledby="remove-model"
-			oncancel={(e) => {
-				e.preventDefault()
-				if (!busy) reset()
-			}}
+			oncancel={cancelRemoval}
 		>
 			<header>
 				<h2 id="remove-model">{zh ? '删除连接' : 'Delete connection'}</h2>
-				<button class="icon-key" aria-label={zh ? '关闭' : 'Close'} disabled={busy} onclick={reset}>
+				<button class="icon-key" aria-label={zh ? '关闭' : 'Close'} disabled={busy} onclick={cancelRemoval}>
 					<X size={20} />
 				</button>
 			</header>
@@ -649,7 +666,9 @@
 				{#if error}<p class="issue" role="alert">{error}</p>{/if}
 			</div>
 			<footer>
-				<button class="action" disabled={busy} onclick={reset}>{zh ? '取消' : 'Cancel'}</button><button
+				<button class="action" disabled={busy} onclick={cancelRemoval}>
+					{zh ? '取消' : 'Cancel'}
+				</button><button
 					class="action solid"
 					disabled={busy}
 					data-remove-confirm

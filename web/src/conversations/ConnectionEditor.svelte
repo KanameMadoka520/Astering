@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { KeyRound, X } from '@lucide/svelte'
-	import { untrack, onMount } from 'svelte'
+	import { untrack, onMount, tick } from 'svelte'
 	import SearchProbe from './SearchProbe.svelte'
 	import ModelList from './ModelList.svelte'
 	import { connectionEndpoint, workspaceEndpoint, type Region } from './connection-endpoint'
@@ -10,6 +10,7 @@
 	import {
 		canDiscardConnection,
 		channel,
+		closeModal,
 		connectionDraft,
 		modal,
 		presets,
@@ -119,9 +120,10 @@
 	])
 	let keyURL = $derived.by(() => {
 		if (!voice || !endpoint) return
-		const active = models.find(({ model, provider }) =>
-			model.protocol === form.protocol &&
-			(endpoint === endpointOf(model.base_url) || (provider.id === 'aliyun' && region !== 'custom')),
+		const active = models.find(
+			({ model, provider }) =>
+				model.protocol === form.protocol &&
+				(endpoint === endpointOf(model.base_url) || (provider.id === 'aliyun' && region !== 'custom')),
 		)
 		const provider = active?.provider
 		const host = keyHosts.get(provider?.id ?? '')
@@ -167,6 +169,8 @@
 	const snapshot = () => connectionDraft(form, speech, words, input)
 	const initial = untrack(snapshot)
 	let keeping = $state(false)
+	let keepToggle = $state<HTMLButtonElement>()
+	let keepCancel = $state<HTMLButtonElement>()
 	let dirty = $derived(!!fields || snapshot() !== initial)
 	function forgetKey() {
 		form.api_key = ''
@@ -193,9 +197,14 @@
 	function leave(physical: boolean) {
 		return !busy && canDiscardConnection(dirty, zh, physical)
 	}
-	function dismiss() {
-		if (keeping) keeping = false
-		else if (leave(false)) onclose()
+	async function toggleKeep(next: boolean) {
+		keeping = next
+		await tick()
+		if (keeping === next) (next ? keepCancel : keepToggle)?.focus()
+	}
+	function dismiss(event: Event) {
+		if (keeping) void toggleKeep(false)
+		else if (leave(false)) closeModal(event, onclose)
 	}
 	function keep() {
 		if (busy || !onkeep || !dirty) return
@@ -283,7 +292,7 @@
 	aria-labelledby="ar-editor-title"
 	oncancel={(e) => {
 		e.preventDefault()
-		dismiss()
+		dismiss(e)
 	}}
 >
 	<form onsubmit={submit} autocomplete="off">
@@ -659,7 +668,7 @@
 			</p>{/if}
 		<footer>
 			{#if keeping}
-				<button class="action" type="button" onclick={() => (keeping = false)}>
+				<button class="action" type="button" bind:this={keepCancel} onclick={() => toggleKeep(false)}>
 					{zh ? '继续当前编辑' : 'Keep editing'}
 				</button>
 				<button class="action primary" type="button" data-confirm-keep onclick={keep}>
@@ -676,8 +685,9 @@
 						type="button"
 						class="action"
 						data-keep-connection
+						bind:this={keepToggle}
 						disabled={busy}
-						onclick={() => (keeping = true)}
+						onclick={() => toggleKeep(true)}
 					>
 						{zh ? '暂存草稿' : 'Keep as draft'}
 					</button>

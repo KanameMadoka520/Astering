@@ -6,7 +6,7 @@
 	import type { Session } from '../core/session'
 	import { AudioIssue, convertAudio } from '../speech/file'
 	import { asBase64 } from '../speech/language/utterance'
-	import { diagnose, modal } from './model-settings'
+	import { closeModal, diagnose, modal } from './model-settings'
 
 	let {
 		session,
@@ -42,6 +42,11 @@
 		}
 	})
 	onDestroy(() => request?.abort())
+	function dismiss(event: Event) {
+		event.preventDefault()
+		closeModal(event, onclose)
+	}
+
 	async function run() {
 		if (busy || invalid || (voice && !file && !probe)) return
 		request = new AbortController()
@@ -85,10 +90,10 @@
 	}
 </script>
 
-<dialog {@attach modal} class="ar-ui-dialog ar-small" aria-labelledby="test-heading" oncancel={onclose}>
+<dialog {@attach modal} class="ar-ui-dialog ar-small" aria-labelledby="test-heading" oncancel={dismiss}>
 	<header>
 		<h2 id="test-heading"><Activity size={18} />{zh ? '测试连接' : 'Test connection'}</h2>
-		<button class="icon-key" aria-label={zh ? '关闭' : 'Close'} onclick={onclose}><X size={17} /></button>
+		<button class="icon-key" aria-label={zh ? '关闭' : 'Close'} onclick={dismiss}><X size={17} /></button>
 	</header>
 	<div class="ar-dialog-body">
 		<div>
@@ -178,7 +183,7 @@
 		{/if}
 	</div>
 	<footer>
-		<button class="action" onclick={onclose}>{zh ? '关闭' : 'Close'}</button>
+		<button class="action" onclick={dismiss}>{zh ? '关闭' : 'Close'}</button>
 		<button
 			class="action primary"
 			data-test-now
