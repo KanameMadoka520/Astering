@@ -11,6 +11,7 @@ use sqlx::PgConnection;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 mod rows;
 mod validate;
+mod views;
 type TaskKey = (i64, i64);
 type LabelKey = (String, String);
 
@@ -38,6 +39,7 @@ pub(super) async fn write(
     let mut tasks = HashMap::new();
     let mut links = Vec::new();
     let mut labels = HashMap::new();
+    let mut layouts = Vec::new();
     for mut project in projects {
         let parent = project
             .parent
@@ -51,8 +53,21 @@ pub(super) async fn write(
         let p = crate::projects::edit::imported(&mut tx, actor, &mut project, parent).await?;
         keys.projects.insert(project.id, p);
         batch.background(&mut tx, actor.id(), project.id, p).await?;
-        let lanes = rows::lanes(&mut tx, actor.id(), p, &project.buckets).await?;
-        let ids = rows::create(&mut tx, actor.id(), p, &project.tasks, &lanes).await?;
+        let lanes = if project.has_views() {
+            None
+        } else {
+            Some(rows::lanes(&mut tx, actor.id(), p, &project.buckets).await?)
+        };
+        let ids = rows::create(&mut tx, actor.id(), p, &project.tasks, lanes.as_ref()).await?;
+        if let Some(layout) = project.layout.take() {
+            let cards = project
+                .tasks
+                .iter()
+                .zip(&ids)
+                .map(|(t, &key)| (t.id, key, t.done))
+                .collect();
+            layouts.push((p, layout, cards));
+        }
         let mut pairs = Vec::new();
         for (t, id) in project.tasks.iter_mut().zip(ids) {
             let key = (project.id, t.id);
@@ -89,6 +104,10 @@ pub(super) async fn write(
             sqlx::query("INSERT INTO label_tasks(task_id,label_id,created) SELECT DISTINCT tid,lid,now() FROM unnest($1::bigint[],$2::bigint[]) AS t(tid,lid)")
                 .bind(task).bind(tag).execute(&mut *tx).await?;
         }
+    }
+    // Filters may refer to a task, project or label created later in the ZIP.
+    for (p, layout, cards) in layouts {
+        views::restore(&mut tx, actor.id(), p, layout, cards, &keys).await?;
     }
     // Both endpoints are private, new and still invisible to other sessions.
     // The complete graph was checked for cycles before writing any rows.

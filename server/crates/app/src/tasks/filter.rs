@@ -190,7 +190,10 @@ impl Parser<'_> {
             return self.time_condition(name, op, &value);
         }
         if let Some(keys) = self.references.as_mut()
-            && matches!(name, "id" | "project" | "project_id" | "labels")
+            && matches!(
+                name,
+                "id" | "project" | "project_id" | "labels" | "bucket_id"
+            )
             && matches!(op, "=" | "!=" | "in " | "not in ")
         {
             keys.push(ImportedId {

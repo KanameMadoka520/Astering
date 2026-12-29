@@ -10,6 +10,7 @@ use std::{
     io::{Cursor, Read},
 };
 use zip::ZipArchive;
+pub(super) mod views;
 
 const INVALID: Problem = Problem::Request(StatusCode::BAD_REQUEST, 14010, "Invalid backup.");
 const MISSING_DATA: Problem =
@@ -105,6 +106,9 @@ impl Backup<'_> {
             id: pid,
             parent: root.or_else(|| id(p, "parent_project_id").ok()),
             title: string(p, "title"),
+            identifier: string(p, "identifier"),
+            position: p["position"].as_f64().unwrap_or_default(),
+            layout: self.layout(p)?,
             description: string(p, "description"),
             hex_color: string(p, "hex_color"),
             archived: p["is_archived"].as_bool().unwrap_or_default(),
@@ -123,26 +127,29 @@ impl Backup<'_> {
             })
         }
         let mut buckets = HashMap::new();
-        for b in items(p, "buckets")? {
-            self.charge(1)?;
-            if buckets
-                .insert(id(b, "id")?, project.buckets.len())
-                .is_some()
-            {
-                return Err(INVALID);
-            }
-            project.buckets.push(string(b, "title"));
-        }
         let mut lanes = HashMap::new();
-        for b in items(p, "task_buckets")? {
-            if let Some(idx) = buckets.get(&id(b, "bucket_id")?) {
-                lanes.entry(id(b, "task_id")?).or_insert(*idx);
-            }
-        }
         let mut positions = HashMap::new();
-        for b in items(p, "positions")? {
-            if let Some(n) = b["position"].as_f64() {
-                positions.entry(id(b, "task_id")?).or_insert(n);
+        // Only pre-view exports still store one flat set of buckets.
+        if project.layout.is_none() {
+            for b in items(p, "buckets")? {
+                self.charge(1)?;
+                if buckets
+                    .insert(id(b, "id")?, project.buckets.len())
+                    .is_some()
+                {
+                    return Err(INVALID);
+                }
+                project.buckets.push(string(b, "title"));
+            }
+            for b in items(p, "task_buckets")? {
+                if let Some(idx) = buckets.get(&id(b, "bucket_id")?) {
+                    lanes.entry(id(b, "task_id")?).or_insert(*idx);
+                }
+            }
+            for b in items(p, "positions")? {
+                if let Some(n) = b["position"].as_f64() {
+                    positions.entry(id(b, "task_id")?).or_insert(n);
+                }
             }
         }
         for t in items(p, "tasks")? {
@@ -182,6 +189,7 @@ impl Backup<'_> {
 
             let mut task = Task {
                 id: tid,
+                index: id(t, "index").ok().filter(|n| *n <= 9_007_199_254_740_991),
                 title: string(t, "title"),
                 description: string(t, "description"),
                 relations,
@@ -189,6 +197,7 @@ impl Backup<'_> {
                 favorite: t["is_favorite"].as_bool().unwrap_or(false),
                 done_at: date(&t["done_at"]),
                 created: date(&t["created"]),
+                updated: date(&t["updated"]),
                 due: date(&t["due_date"]),
                 start: date(&t["start_date"]),
                 end: date(&t["end_date"]),
@@ -445,6 +454,64 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(targets, vec![(6, 8), (11, 12)]);
     }
+    #[test]
+    fn archived_views_discard_deleted_cards_and_only_use_local_targets() {
+        let mut data = serde_json::json!([{
+            "id":7,"title":"Project","identifier":"EV",
+            "views":[
+                {"id":41,"title":"Review","view_kind":"kanban","default_bucket_id":43,"done_bucket_id":44},
+                {"id":42,"title":"Other","view_kind":"kanban","default_bucket_id":43},
+                {"id":43,"title":"Empty","view_kind":"kanban"}
+            ],
+            "buckets":[
+                {"id":43,"title":"A","project_view_id":41},
+                {"id":44,"title":"B","project_view_id":41},
+                {"id":45,"title":"C","project_view_id":42}
+            ],
+            "tasks":[{"id":5,"title":"Task"}],
+            "positions":[
+                {"project_view_id":41,"task_id":5,"position":1.5},
+                {"project_view_id":42,"task_id":5,"position":10.25},
+                {"project_view_id":42,"task_id":71,"position":1}
+            ],
+            "task_buckets":[{
+                "task_id":5,"project_view_id":41,"bucket_id":43,
+                "repeat_return_mode":"bucket","repeat_return_bucket_id":45
+            }]
+        }]);
+        let read = |rows: &Value| projects(&archive(&rows.to_string(), "extra.txt"));
+        let (p, _) = read(&data).unwrap();
+        let views = &p[0].layout.as_ref().unwrap().views;
+        assert_eq!(views[0].positions[&5], 1.5);
+        assert_eq!(views[1].positions.len(), 1);
+        assert_eq!(views[1].positions[&5], 10.25);
+        assert_eq!(views[0].placements[&5].mode, "default");
+        assert_eq!(views[0].placements[&5].target, 0);
+        assert_eq!(views[1].spec.initial, 0);
+        assert_eq!(views[2].buckets.len(), 3);
+        data[0]["task_buckets"][0]["bucket_id"] = 45.into();
+        assert!(read(&data).is_err());
+        data[0]["task_buckets"] = Value::Null;
+        data[0]["views"][0]["project_id"] = 8.into();
+        assert!(read(&data).is_err());
+        data[0]["views"][0]["project_id"] = 7.into();
+        data[0]["views"][0]["id"] = 42.into();
+        assert!(read(&data).is_err());
+    }
+
+    #[test]
+    fn old_archives_without_views_keep_the_single_board_path() {
+        let data = archive(
+            r#"[{"id":7,"title":"Classic",
+          "buckets":[{"id":12,"title":"Queue"},{"id":13,"title":"Selected"}],
+          "tasks":[{"id":2,"title":"Card","bucket_id":13}]}]"#,
+            "extra.txt",
+        );
+        let (p, _) = projects(&data).unwrap();
+        assert!(p[0].layout.is_none());
+        assert_eq!(p[0].tasks[0].bucket, Some(1));
+    }
+
     #[test]
     fn graph_and_attachments() {
         let data = archive(

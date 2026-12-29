@@ -49,7 +49,7 @@ pub(super) async fn create(
     user: i64,
     project: ProjectId,
     tasks: &[Task],
-    lanes: &Lanes,
+    lanes: Option<&Lanes>,
 ) -> Result<Vec<i64>> {
     let mut ids = Vec::with_capacity(tasks.len());
     for block in tasks.chunks(256) {
@@ -72,10 +72,14 @@ pub(super) async fn create(
                 .push_bind(t.end.map(|d| d.naive_utc()))
                 .push_bind(&t.hex_color)
                 .push_bind(t.percent_done)
-                .push_bind(first + i as i64)
+                .push_bind(t.index.unwrap_or(first + i as i64))
                 .push_bind(uuid::Uuid::new_v4().to_string())
                 .push_bind(created.naive_utc())
-                .push("now()")
+                .push_bind(
+                    t.updated
+                        .map(|d| d.naive_utc())
+                        .unwrap_or_else(|| chrono::Utc::now().naive_utc()),
+                )
                 .push_bind(user);
         });
         let mut rows = sql
@@ -92,24 +96,30 @@ pub(super) async fn create(
     if ids.is_empty() {
         return Ok(ids);
     }
-    let buckets = tasks
-        .iter()
-        .map(|t| {
-            t.bucket
-                .map(|idx| lanes.ids[idx])
-                .unwrap_or(if t.done && lanes.done > 0 {
-                    lanes.done
-                } else {
-                    lanes.default
-                })
-        })
-        .collect::<Vec<_>>();
+    let buckets = lanes.map(|lanes| {
+        tasks
+            .iter()
+            .map(|t| {
+                t.bucket
+                    .map(|idx| lanes.ids[idx])
+                    .unwrap_or(if t.done && lanes.done > 0 {
+                        lanes.done
+                    } else {
+                        lanes.default
+                    })
+            })
+            .collect::<Vec<_>>()
+    });
     let favorites = tasks.iter().map(|t| t.favorite).collect::<Vec<_>>();
+    let last_index = tasks
+        .last()
+        .and_then(|task| task.index)
+        .unwrap_or(ids.len() as i64);
     sqlx::query("WITH staged AS (
         SELECT id,bucket,favorite,ord FROM unnest($1::bigint[],$2::bigint[],$6::boolean[])
         WITH ORDINALITY AS t(id,bucket,favorite,ord)
         ), counter AS (
-        UPDATE project_task_counters SET last_index=cardinality($1) WHERE project_id=$3
+        UPDATE project_task_counters SET last_index=$7 WHERE project_id=$3
         ), slots AS (
         INSERT INTO task_positions(task_id,project_view_id,position)
         SELECT s.id,v.id,s.ord*65536.0 FROM staged s CROSS JOIN project_views v WHERE v.project_id=$3
@@ -119,8 +129,9 @@ pub(super) async fn create(
         ), stars AS (
         INSERT INTO favorites(entity_id,user_id,kind)
         SELECT id,$5,1 FROM staged WHERE favorite ON CONFLICT DO NOTHING
-        ) INSERT INTO task_buckets(task_id,bucket_id,project_view_id) SELECT id,bucket,$4 FROM staged")
-        .bind(&ids).bind(buckets).bind(project).bind(lanes.board).bind(user).bind(favorites)
+        ) INSERT INTO task_buckets(task_id,bucket_id,project_view_id)
+        SELECT id,bucket,$4::bigint FROM staged WHERE $4::bigint IS NOT NULL")
+        .bind(&ids).bind(buckets).bind(project).bind(lanes.map(|lane|lane.board)).bind(user).bind(favorites).bind(last_index)
         .execute(&mut *db).await?;
     for (&id, task) in ids.iter().zip(tasks) {
         if !task.all_day

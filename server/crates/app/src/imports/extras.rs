@@ -64,7 +64,7 @@ pub(super) struct Keys {
     pub(super) tasks: HashMap<i64, i64>,
 }
 impl Keys {
-    fn number(&self, field: &str, id: i64) -> i64 {
+    pub(super) fn number(&self, field: &str, id: i64) -> i64 {
         if id <= 0 {
             return id;
         }

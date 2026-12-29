@@ -20,6 +20,7 @@ mod eraser;
 pub(crate) mod favorites;
 mod history;
 mod layouts;
+pub(crate) use layouts::{ArchiveView, archive_view};
 pub(crate) mod order;
 mod timeline;
 mod tree;

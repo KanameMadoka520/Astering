@@ -37,6 +37,13 @@ pub(super) fn prepare(mut projects: Vec<Project>, limit: usize) -> Result<Vec<Pr
     let mut count = projects.len();
     for mut p in projects.drain(..) {
         count += p.tasks.len() + p.buckets.len();
+        if let Some(layout) = &p.layout {
+            // A sparse archive must not manufacture unbounded view × task
+            // rows. Charge the actual expansion, including missing ranks.
+            for view in &layout.views {
+                count = count.saturating_add(1 + view.buckets.len() + p.tasks.len());
+            }
+        }
         if !valid_title(&p.title, 250) || p.buckets.iter().any(|name| !valid_title(name, 250)) {
             return Err(Problem::invalid());
         }
@@ -46,7 +53,20 @@ pub(super) fn prepare(mut projects: Vec<Project>, limit: usize) -> Result<Vec<Pr
         } else {
             queue.push_back((p.id, 0u16));
         }
-        p.tasks.sort_by(|a, b| a.position.total_cmp(&b.position));
+        // A portable archive may have gaps from deleted or moved tasks.
+        // Keep the readable numbers intact only for an unambiguous series.
+        let mut indices = HashSet::new();
+        if p.tasks
+            .iter()
+            .all(|t| t.index.is_some_and(|n| indices.insert(n)))
+        {
+            p.tasks.sort_unstable_by_key(|t| t.index);
+        } else {
+            p.tasks.sort_by(|a, b| a.position.total_cmp(&b.position));
+            for task in &mut p.tasks {
+                task.index = None;
+            }
+        }
         for t in &mut p.tasks {
             count += t.attachments.len()
                 + t.comments.len()

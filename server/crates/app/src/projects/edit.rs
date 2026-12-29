@@ -170,6 +170,8 @@ pub(crate) async fn imported(
 ) -> Result<ProjectId> {
     let mut fields = Fields {
         title: std::mem::take(&mut project.title),
+        identifier: std::mem::take(&mut project.identifier),
+        position: project.position,
         description: std::mem::take(&mut project.description),
         hex_color: std::mem::take(&mut project.hex_color),
         is_archived: project.archived,
@@ -177,7 +179,13 @@ pub(crate) async fn imported(
         ..Fields::default()
     };
     fields.validate().await?;
-    let id = insert(db, actor, fields, parent).await?;
+    // The target may be the instance that issued the backup. Only the
+    // imported copy drops a conflicting abbreviation, never its owner.
+    match identifier(db, &fields.identifier, 0).await {
+        Err(Problem::Request(StatusCode::BAD_REQUEST, 3007, _)) => fields.identifier.clear(),
+        other => other?,
+    }
+    let id = insert_checked(db, actor, fields, parent, !project.has_views()).await?;
     if project.created.is_some() || project.updated.is_some() || project.completed {
         // Never invent a historical completion date for a flag-only export.
         sqlx::query(
@@ -258,6 +266,16 @@ pub(super) async fn insert(
     parent: Option<i64>,
 ) -> Result<ProjectId> {
     identifier(db, &f.identifier, 0).await?;
+    insert_checked(db, actor, f, parent, true).await
+}
+
+async fn insert_checked(
+    db: &mut PgConnection,
+    actor: &dyn Subject,
+    f: Fields,
+    parent: Option<i64>,
+    seed_views: bool,
+) -> Result<ProjectId> {
     let creator = Creator::from_actor(actor);
     let (id,at)=sqlx::query_as::<_,(ProjectId,chrono::NaiveDateTime)>("INSERT INTO projects(title,owner_id,description,identifier,hex_color,
          background_file_id,background_blur_hash,position,parent_project_id,is_archived,created,updated)
@@ -276,8 +294,10 @@ pub(super) async fn insert(
         sqlx::query("INSERT INTO project_lifecycle_events(project_id,kind,occurred_at) VALUES($1,'archived',now())")
             .bind(id).execute(&mut *db).await?;
     }
-    let list = json!({"s":"","sort_by":null,"order_by":null,"filter":"done = false","filter_include_nulls":false});
-    astering_project_core::initial_views(db, id.0, actor.id(), Some(list), at).await?;
+    if seed_views {
+        let list = json!({"s":"","sort_by":null,"order_by":null,"filter":"done = false","filter_include_nulls":false});
+        astering_project_core::initial_views(db, id.0, actor.id(), Some(list), at).await?;
+    }
     Ok(id)
 }
 

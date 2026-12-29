@@ -11,7 +11,7 @@ use crate::{
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(super) struct Collection {
     s: String,
@@ -32,7 +32,7 @@ impl Collection {
         )
     }
 }
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Column {
     #[serde(default)]
@@ -105,6 +105,61 @@ impl Fields {
         Ok((kind, mode))
     }
 }
+// Reuse normal view validation for a private archive. Identifiers here are
+// source-local only. They are never used as target table keys.
+#[derive(Debug, Serialize)]
+pub(crate) struct ArchiveView {
+    pub(crate) source: i64,
+    title: String,
+    kind: i32,
+    pub(crate) mode: i32,
+    position: f64,
+    filter: Option<Collection>,
+    columns: Option<Vec<Column>>,
+    pub(crate) initial: i64,
+    pub(crate) done: i64,
+    created: Option<chrono::NaiveDateTime>,
+    updated: Option<chrono::NaiveDateTime>,
+}
+impl ArchiveView {
+    pub(crate) fn remap_filters(&mut self, resolve: impl Fn(&str, i64) -> i64) -> Result<()> {
+        let columns = self
+            .columns
+            .iter_mut()
+            .flatten()
+            .filter_map(|c| c.filter.as_mut());
+        for collection in self.filter.iter_mut().chain(columns) {
+            collection.filter = filter::import_ids(&collection.filter, &resolve)?;
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn archive_view(source: i64, raw: &Value) -> Result<ArchiveView> {
+    let mut f = input::fields(raw.clone())?;
+    let (kind, mode) = f.normalize(&Value::Null)?;
+    let time = |key: &str| {
+        raw[key]
+            .as_str()
+            .filter(|s| !s.starts_with("0001-"))
+            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+            .map(|t| t.naive_utc())
+    };
+    Ok(ArchiveView {
+        source,
+        title: f.title,
+        kind,
+        mode,
+        position: f.position,
+        filter: f.filter,
+        columns: f.bucket_configuration,
+        initial: f.default_bucket_id,
+        done: f.done_bucket_id,
+        created: time("created"),
+        updated: time("updated"),
+    })
+}
+
 async fn admin(app: &Application, actor: &SharedActor, p: ProjectId) -> Result<Tx> {
     if p.0 < -1 {
         return board::saved::write(app, actor, p).await;

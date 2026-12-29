@@ -1,5 +1,6 @@
 //! Input-only records. IDs live within a single import and must never be
-//! used as database keys. Each Project owns its ordered bucket names.
+//! used as database keys. Flat providers have one ordered list of buckets.
+//! A personal archive may instead carry independent views and placements.
 pub(crate) use crate::mutations::schedule::Reminder;
 use chrono::{DateTime, Utc};
 
@@ -8,6 +9,9 @@ pub(crate) struct Project {
     pub(crate) id: i64,
     pub(crate) parent: Option<i64>,
     pub(crate) title: String,
+    pub(crate) identifier: String,
+    pub(crate) position: f64,
+    pub(in crate::imports) layout: Option<super::backup::views::Layout>,
     pub(crate) description: String,
     pub(crate) hex_color: String,
     pub(crate) archived: bool,
@@ -20,9 +24,16 @@ pub(crate) struct Project {
     pub(crate) background: Option<Attachment>,
     pub(crate) tasks: Vec<Task>,
 }
+impl Project {
+    pub(crate) fn has_views(&self) -> bool {
+        self.layout.is_some()
+    }
+}
 #[derive(Default, Debug)]
 pub(crate) struct Task {
     pub(crate) id: i64,
+    /// Stable, project-local display number. It is not a task ID.
+    pub(crate) index: Option<i64>,
     pub(crate) parent: Option<i64>,
     /// None means the same project as this task.
     pub(crate) parent_project: Option<i64>,
@@ -38,6 +49,7 @@ pub(crate) struct Task {
     pub(crate) priority: i64,
     pub(crate) position: f64,
     pub(crate) created: Option<DateTime<Utc>>,
+    pub(crate) updated: Option<DateTime<Utc>>,
     pub(crate) start: Option<DateTime<Utc>>,
     pub(crate) end: Option<DateTime<Utc>>,
     pub(crate) due: Option<DateTime<Utc>>,
