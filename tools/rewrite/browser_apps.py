@@ -105,7 +105,7 @@ def speech_site(version, db, files, web):
 
 
 @contextmanager
-def app_copy(version: str, web: Path, speech=False):
+def app_copy(version: str, web: Path, speech=False, *, project_access=False):
     with database("b") as db, TemporaryDirectory() as work:
         path = Path(work)
         archive = path / "seed"
@@ -115,6 +115,11 @@ def app_copy(version: str, web: Path, speech=False):
         archive.unlink()
         sql(db, "UPDATE users SET language='en' WHERE username='reader'")
         sql(db, "UPDATE users SET language='zh-CN' WHERE username='mapper'")
+        if project_access:
+            from project_access import upgrade
+
+            assert version == "candidate"
+            upgrade(db, files)
         service = speech_site(version, db, files, web) if speech else (
             legacy_backend(db, files) if version == "legacy" else browser_backend(db, files, web)
         )

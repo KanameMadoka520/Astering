@@ -112,6 +112,22 @@
 	}))
 	let route = $derived(nav.current)
 	let records = $derived((projects.data ?? []).filter((p) => (p.id ?? 0) > 0))
+	let shared = $derived(!session.guest && records.some((p) => p.owner?.id !== session.user.id))
+	// No realtime support is required for a foreground access check. The
+	// normal reconnect path already verifies the board before resuming edits.
+	$effect(() => {
+		if (!shared) return
+		const active = new AbortController()
+		const options = { signal: active.signal }
+		function reconcile() {
+			if (document.hidden || !session.site.online || session.signal.aborted) return
+			void projects.refetch({ cancelRefetch: false })
+		}
+		window.addEventListener('focus', reconcile, options)
+		window.addEventListener('online', reconcile, options)
+		document.addEventListener('visibilitychange', reconcile, options)
+		return () => active.abort()
+	})
 	let active = $derived(records.filter((p) => !p.is_archived))
 	let favorites = $derived(route.name === 'project' && route.project === -1 && !session.guest)
 	let catalogFavorite = $derived(projects.data?.find((p) => p.id === -1))

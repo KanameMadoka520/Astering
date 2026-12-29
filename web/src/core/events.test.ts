@@ -134,10 +134,57 @@ it('忽略畸形、过大、跨用户和未支持的帧', () => {
 
 const initial = ['notification.created', 'ai.connections.changed']
 
+it.each([42, 43])('首帧确认时只复查有共享项目的已读目录（所有人 %i）', async (owner) => {
+	const f = fixture()
+	const directory = watch(f, ['projects'])
+	const board = watch(f, ['board', 5])
+	f.cache.setQueryData(['projects'], [{ id: 5, owner: { id: owner } }, { id: -1 }])
+	const ws = first()
+	ws.notify({ ...ok, subscribed: [...initial, 'project.access.changed'] })
+	await vi.advanceTimersByTimeAsync(200)
+	expect(directory.queryFn).toHaveBeenCalledTimes(owner === 42 ? 0 : 1)
+	expect(board.queryFn).not.toHaveBeenCalled()
+	f.stop.abort()
+	board.release()
+	directory.release()
+})
+
+it('撤销分享只触发接收账号的项目与任务重读，合并突发信号并延迟未打开页面', async () => {
+	const f = fixture()
+	const open = [['projects'], ['board', 5], ['task', 8], ['calendar-tasks'], ['backdrop', 5]].map((key) =>
+		watch(f, key),
+	)
+	const idle = watch(f, ['comments', 11])
+	idle.release()
+	const unrelated = watch(f, ['arona', 'chats'])
+	const ws = first()
+	const event = 'project.access.changed'
+	ws.notify({ ...ok, subscribed: [...initial, event] })
+	ws.notify({ event, data: { user_id: 3 } })
+	ws.notify({ event, data: { user_id: 42, title: 'ignore' } })
+	await vi.advanceTimersByTimeAsync(200)
+	for (const item of open) expect(item.queryFn).not.toHaveBeenCalled()
+	for (let i = 0; i < 10; ++i) ws.notify({ event, data: { user_id: 42 } })
+	await vi.advanceTimersByTimeAsync(70)
+	for (const item of open) expect(item.queryFn).toHaveBeenCalledOnce()
+	ws.notify(notify)
+	ws.notify({ event, data: { user_id: 42 } })
+	await vi.advanceTimersByTimeAsync(260)
+	for (const item of open) expect(item.queryFn).toHaveBeenCalledTimes(2)
+	expect(idle.queryFn).not.toHaveBeenCalled()
+	expect(f.cache.getQueryState(['comments', 11])?.isInvalidated).toBe(true)
+	expect(unrelated.queryFn).not.toHaveBeenCalled()
+	expect(f.changed).not.toHaveBeenCalled()
+	f.stop.abort()
+	for (const item of [...open, unrelated]) item.release()
+})
+
 it('一次认证确认两个初始订阅，立即接收变更并保留续期行为', () => {
 	const f = fixture()
 	const ws = first()
-	expect(ws.messages).toEqual([{ action: 'auth', token: 'v1', initial_events: initial }])
+	expect(ws.messages).toEqual([
+		{ action: 'auth', token: 'v1', initial_events: initial, watch_project_access: true },
+	])
 	ws.notify({ ...ok, subscribed: [...initial].reverse() })
 	expect(ws.messages).toHaveLength(1)
 	ws.notify(changed)
@@ -164,7 +211,9 @@ it('订阅前不收数据，丢弃重复编号，合并刷新且不写入事件�
 	const f = fixture()
 	const ws = first()
 	expect(ws.url).toBe('wss://events.example.test/api/v2/ws')
-	expect(ws.messages).toEqual([{ action: 'auth', token: 'v1', initial_events: initial }])
+	expect(ws.messages).toEqual([
+		{ action: 'auth', token: 'v1', initial_events: initial, watch_project_access: true },
+	])
 	ws.notify(changed)
 	vi.advanceTimersByTime(2000)
 	expect(f.labels()).toEqual([])
@@ -409,7 +458,12 @@ it('鉴权失败停止重连，只有新令牌触发重试', () => {
 	expect(Device.sockets).toHaveLength(1)
 	f.rotate?.()
 	const again = first(350)
-	expect(again.messages[0]).toEqual({ action: 'auth', token: 'v2', initial_events: initial })
+	expect(again.messages[0]).toEqual({
+		action: 'auth',
+		token: 'v2',
+		initial_events: initial,
+		watch_project_access: true,
+	})
 	again.notify(ok)
 	again.close(1008)
 	vi.advanceTimersByTime(900000)

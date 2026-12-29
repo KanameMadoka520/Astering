@@ -330,6 +330,9 @@ async function identity(width) {
 			} else await page.evaluate((name) => window.dispatchEvent(new Event(name)), event)
 			await expect(boardImage(page)).toHaveCount(0, { timeout: 15000 })
 			await revokedURL(page, previous)
+			await expect(page.getByText(project.title, { exact: true })).toHaveCount(0)
+			await expect(page.locator(`[data-open="${card.id}"]`)).toHaveCount(0)
+			await expect.poll(() => page.title()).not.toContain(project.title)
 			const stillVisible = await page.getByText(project.title, { exact: true }).first().isVisible()
 			releases.push({ event, denied: denied.status(), oldURLReleased: true, catalogStillVisible: stillVisible })
 			await shot('revoked-' + event.replaceAll(' ', '-'))
@@ -356,8 +359,109 @@ async function identity(width) {
 	}
 }
 
+async function live(width) {
+	const { page, context, shot, close } = await actor(width, 'editor')
+	const headers = { Authorization: 'Bearer ' + ownerToken }
+	const share = `${base}/api/v2${path}/users`
+	const item = page.locator(`[data-open="${card.id}"]`)
+	const counts = { ready: 0, access: 0, gap: 0 }
+	page.on('websocket', (socket) => {
+		socket.on('framereceived', ({ payload }) => {
+			const body = JSON.parse(String(payload))
+			if (body.action === 'auth.success' && body.subscribed?.includes('project.access.changed')) counts.ready++
+			if (body.event === 'project.access.changed') {
+				assert.deepEqual(Object.keys(body.data), ['user_id'])
+				counts.access++
+			}
+		})
+		socket.on('close', () => counts.gap++)
+	})
+	const revoke = async () => {
+		const begin = Date.now()
+		assert.equal((await context.request.delete(share + '/editor', { headers })).status(), 204)
+		await expect(item).toHaveCount(0)
+		await expect(boardImage(page)).toHaveCount(0)
+		await expect(page.getByText(project.title, { exact: true })).toHaveCount(0)
+		await expect.poll(() => page.title()).not.toContain(project.title)
+		return Date.now() - begin
+	}
+	try {
+		await page.goto(boardURL)
+		const src = await ready(page)
+		await expect(item).toBeVisible()
+		await expect.poll(() => counts.ready).toBe(1)
+		await page.evaluate(() => (window.sameWorkspace = true))
+		const withPhoto = await revoke()
+		await revokedURL(page, src)
+		await shot('live-removed')
+		assert.equal((await context.request.delete(endpoint, { headers })).status(), 200)
+		assert.equal((await context.request.post(share, { headers, data: { username: 'editor', permission: 0 } })).status(), 201)
+		await expect(item).toBeVisible()
+		await expect(boardImage(page)).toHaveCount(0)
+		const withoutPhoto = await revoke()
+		await shot('live-removed-plain')
+		assert(await page.evaluate(() => window.sameWorkspace))
+		assert.deepEqual(counts, { ready: 1, access: 3, gap: 0 })
+		const report = { width, withPhoto, withoutPhoto, ...counts }
+		writeFileSync(join(output, `live-${width}.json`), JSON.stringify(report, null, 2))
+		console.log(JSON.stringify(report))
+	} finally {
+		await close()
+	}
+}
+
+// Hold the first real authentication frame in the browser so that the server
+// has no subscriber when the revocation commits. No frame leaves this page.
+async function initialGap(width) {
+	const { page, context, shot, close } = await actor(width, 'editor')
+	const headers = { Authorization: 'Bearer ' + ownerToken }
+	const item = page.locator(`[data-open="${card.id}"]`)
+	let readyCount = 0, events = 0
+	page.on('websocket', (socket) => {
+		socket.on('framereceived', ({ payload }) => {
+			const body = JSON.parse(String(payload))
+			if (body.action === 'auth.success' && body.subscribed?.includes('project.access.changed')) readyCount++
+			if (body.event === 'project.access.changed') events++
+		})
+	})
+	await page.addInitScript(() => {
+		const send = WebSocket.prototype.send
+		WebSocket.prototype.send = function (data) {
+			if (new URL(this.url).pathname !== '/api/v2/ws') return send.call(this, data)
+			WebSocket.prototype.send = send
+			window.waitingForTest = true
+			window.addEventListener('continue-auth', () => send.call(this, data), { once: true })
+		}
+	})
+	try {
+		await page.goto(boardURL)
+		const src = await ready(page)
+		await expect(item).toBeVisible()
+		await page.waitForFunction(() => window.waitingForTest)
+		assert.equal(readyCount, 0)
+		const cut = await context.request.delete(`${base}/api/v2${path}/users/editor`, { headers })
+		assert.equal(cut.status(), 204)
+		const begin = Date.now()
+		await page.evaluate(() => window.dispatchEvent(new Event('continue-auth')))
+		await expect.poll(() => readyCount).toBe(1)
+		await expect(item).toHaveCount(0, { timeout: 3500 })
+		await expect(page.getByText(project.title, { exact: true })).toHaveCount(0)
+		await expect.poll(() => page.title()).not.toContain(project.title)
+		await revokedURL(page, src)
+		assert.equal(events, 0)
+		console.log(JSON.stringify({ width, readyCount, events, removedAfter: Date.now() - begin }))
+	} catch (error) {
+		await shot('initial-gap')
+		throw error
+	} finally {
+		await close()
+	}
+}
+
 try {
-	if (mode === 'cache' || mode === 'cache-before') await cache(widths[0])
+	if (mode === 'gap') await initialGap(widths[0])
+	else if (mode === 'live') await live(widths[0])
+	else if (mode === 'cache' || mode === 'cache-before') await cache(widths[0])
 	else if (mode === 'identity') await identity(widths[0])
 	else if (mode === 'module') await mediaModule(widths[0])
 	else for (const width of widths) {

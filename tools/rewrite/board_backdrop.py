@@ -49,7 +49,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('bundle')
     parser.add_argument('evidence')
-    parser.add_argument('--mode', choices=('legacy', 'before', 'after', 'cache', 'cache-before', 'identity', 'module'),
+    parser.add_argument('--mode', choices=('legacy', 'before', 'after', 'cache', 'cache-before', 'identity', 'live', 'gap', 'module'),
                         default='after')
     parser.add_argument('--width', type=int, choices=(320, 390, 1366))
     args = parser.parse_args()
@@ -63,7 +63,7 @@ def main():
     manifest = json.loads((web / '.vite/manifest.json').read_bytes())
     picture_asset = '/' + manifest['src/backdrops/Picture.svelte']['file']
     version = 'legacy' if args.mode == 'legacy' else 'candidate'
-    with app_copy(version, web) as (origin, db):
+    with app_copy(version, web, project_access=args.mode in ('live', 'gap')) as (origin, db):
         payload = dict(base=origin, password=os.environ['LAB_LOGIN'], mode=args.mode, output=str(output), pictureAsset=picture_asset,
                        widths=[args.width] if args.width else [320, 390, 1366], **fixture(origin, db))
         return browser_test(origin, 'tests/board-backdrop.mjs', cwd=ROOT / 'web', env=browser_env(lab, 'chromium'),

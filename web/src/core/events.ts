@@ -1,11 +1,14 @@
 import type { Query, QueryClient, QueryFilters } from '@tanstack/svelte-query'
+import type { Project } from '@sdk/types.gen'
 import { modules } from './modules'
+import { projectAccessAffected } from './workspaceChanges'
 import type { SiteConnection } from './siteConnection'
 
 // The socket signals changes. Only authenticated HTTP reads feed the UI.
 // Don't put event payloads, notification text or connection names in caches.
 const notifications = 'notification.created'
 const connections = 'ai.connections.changed'
+const projectAccess = 'project.access.changed'
 const initialEvents = [notifications, connections]
 const connectionQueries = [
 	['arona', 'settings'],
@@ -25,10 +28,10 @@ type Listen = {
 	checkDirectory: () => void
 }
 type Packet =
-	| { kind: 'ready'; subscribed: boolean }
+	| { kind: 'ready'; subscribed: boolean; watchesProjects: boolean }
 	| { kind: 'rejected' }
 	| { kind: 'notifications'; id: number; task?: number; comments?: true; projects?: true }
-	| { kind: 'connections' | 'timers' }
+	| { kind: 'connections' | 'timers' | 'project-access' }
 const id = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0
 export function packet(raw: unknown, user: number): Packet | undefined {
 	if (typeof raw !== 'string' || raw.length > 262144 || !id(user)) return
@@ -44,6 +47,7 @@ export function packet(raw: unknown, user: number): Packet | undefined {
 	if (body.action === 'auth.success' && body.success === true)
 		return {
 			kind: 'ready',
+			watchesProjects: Array.isArray(body.subscribed) && body.subscribed.includes(projectAccess),
 			subscribed:
 				Array.isArray(body.subscribed) && initialEvents.every((name) => body.subscribed.includes(name)),
 		}
@@ -60,6 +64,8 @@ export function packet(raw: unknown, user: number): Packet | undefined {
 		return notice
 	}
 	if (body.event === connections && data.user_id === user) return { kind: 'connections' }
+	if (body.event === projectAccess && data.user_id === user && Object.keys(data).length === 1)
+		return { kind: 'project-access' }
 	if (timers.includes(body.event) && data.user_id === user && id(data.id)) return { kind: 'timers' }
 }
 
@@ -93,6 +99,7 @@ export function observeChanges({
 		seen = new Set<number>()
 	let socket: WebSocket | undefined
 	let reconnect: number | undefined, timeout: number | undefined, debounce: number | undefined
+	let accessPending = false
 	let authorized = false,
 		tracking = false,
 		waiting = false,
@@ -106,22 +113,28 @@ export function observeChanges({
 		nextProbe = 0
 	function scheduleReads() {
 		if (debounce !== undefined || !visible() || (!reads.size && !connectionUpdate)) return
+		const interval = accessPending ? 240 : 1500
 		debounce = window.setTimeout(
 			() => {
 				debounce = undefined
 				if (!visible()) return
 				lastFlush = Date.now()
+				let pending = false
 				for (const query of reads) {
-					if (query.state.fetchStatus !== 'idle') continue
+					if (query.state.fetchStatus !== 'idle') {
+						pending ||= accessPending && projectAccessAffected(query.queryKey[0])
+						continue
+					}
 					reads.delete(query)
 					void cache.invalidateQueries({ queryKey: query.queryKey, exact: true }, { cancelRefetch: false })
 				}
+				accessPending = pending
 				const update = connectionUpdate
 				connectionUpdate = undefined
 				if (update === 'check') checkDirectory()
 				if (update === 'changed') changed()
 			},
-			Math.max(100, Math.min(1500, 1500 + lastFlush - Date.now())),
+			Math.max(accessPending ? 45 : 100, Math.min(interval, interval + lastFlush - Date.now())),
 		)
 	}
 	function refresh(filter: QueryFilters) {
@@ -135,6 +148,17 @@ export function observeChanges({
 	function refreshConnections(reason: 'check' | 'changed') {
 		if (connectionUpdate !== 'changed') connectionUpdate = reason
 		for (const queryKey of connectionQueries) refresh({ queryKey })
+	}
+	function refreshAccess() {
+		// Interrupt the normal inbox debounce only once per access burst.
+		// A GET in flight keeps the fast trailing read until it settles.
+		if (!accessPending) {
+			accessPending = true
+			clearTimeout(debounce)
+			debounce = undefined
+		}
+		refresh({ predicate: (query) => projectAccessAffected(query.queryKey[0]) })
+		if (!reads.size) accessPending = false
 	}
 	function schedule(delay: number) {
 		if (reconnect !== undefined || !visible() || socket || denied) return
@@ -167,7 +191,7 @@ export function observeChanges({
 		if (!linked && attempts >= 2) return
 		schedule(retryDelay(attempts++))
 	}
-	function send(value: Record<string, string | string[]>) {
+	function send(value: Record<string, string | string[] | boolean>) {
 		if (!socket || socket.readyState !== WebSocket.OPEN || !visible()) return false
 		try {
 			socket.send(JSON.stringify(value))
@@ -183,7 +207,10 @@ export function observeChanges({
 			return
 		}
 		const auth = { action: 'auth', token: token() }
-		if (!send(authorized ? auth : { ...auth, initial_events: initialEvents })) return
+		// .81 ignores optional fields. Earlier 3.0 servers reject unknown
+		// names inside initial_events, so negotiate access hints separately.
+		if (!send(authorized ? auth : { ...auth, initial_events: initialEvents, watch_project_access: true }))
+			return
 		waiting = true
 		clearTimeout(timeout)
 		timeout = window.setTimeout(() => fail(), 12000)
@@ -232,7 +259,18 @@ export function observeChanges({
 					refreshConnections('check')
 				if (gap) {
 					if (track()) refresh({ queryKey: ['time-entries'] })
-					for (const kind of ['projects', 'task', 'comments']) refresh({ queryKey: [kind], type: 'active' })
+					refreshAccess()
+				} else if (value.watchesProjects) {
+					// Revocation can commit after the initial catalog read but
+					// before LISTEN has this subscriber. Do not fetch a personal
+					// board twice or issue a request for a still unused directory.
+					const catalog = cache.getQueryState<Project[]>(['projects'])
+					if (
+						catalog?.fetchStatus === 'fetching' ||
+						(Array.isArray(catalog?.data) &&
+							catalog.data.some((p) => (p.id ?? 0) > 0 && p.owner?.id !== user))
+					)
+						refresh({ queryKey: ['projects'], exact: true })
 				}
 				gap = false
 			}
@@ -254,6 +292,7 @@ export function observeChanges({
 				if (value.comments) refresh({ queryKey: ['comments', value.task], type: 'active' })
 			}
 		} else if (value.kind === 'connections') refreshConnections('changed')
+		else if (value.kind === 'project-access') refreshAccess()
 		else if (value.kind === 'timers' && tracking) refresh({ queryKey: ['time-entries'] })
 	}
 	function open() {
@@ -282,6 +321,7 @@ export function observeChanges({
 		close()
 		clearTimeout(debounce)
 		debounce = undefined
+		accessPending = false
 		reads.clear()
 		connectionUpdate = undefined
 	}
