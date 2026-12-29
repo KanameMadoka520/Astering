@@ -94,6 +94,11 @@ CHECKPOINTS = {
         "reviewed fixture card completion", "verified fixture card completion",
         "reviewed fixture card deletion", "verified fixture card deletion",
     ],
+    "task-dialog": [
+        "ready", "received the open task id only through scoped page context",
+        "verified the approved rename of the open task",
+        "verified that the reopened panel sent no stale task id",
+    ],
     "file-access": ["ready", "one owner-authorized history image reached the model"],
     "write-retry": [
         "ready", "discovered real task creation", "proposed a reviewable task creation",
@@ -331,7 +336,7 @@ def main(suite):
         if model_suite in (
             "files", "pdf", "landscape", "scope", "sources", "dock", "aloud", "shared-chat",
             "compass-edit", "note-create", "note-delete", "parallel", "web-background",
-            "parallel-compact", "board-background", "automation-clock", "steer-recover", "runtime-timeline", "configuration",
+            "parallel-compact", "board-background", "task-dialog", "automation-clock", "steer-recover", "runtime-timeline", "configuration",
             "project-grant", "segment-profile", "unread-race", "list-order", "column-delete", "chat-navigation",
             "output-speed", "voice-file", "write-retry", "long-unread", "visible-timeline",
         ):
