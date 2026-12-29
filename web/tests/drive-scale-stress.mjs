@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { chromium, expect as baseExpect } from '@playwright/test'
 
-const { site, auth, output, counts, monitor, references, widths, smoke } = JSON.parse(readFileSync(0, 'utf8'))
+const { site, auth, output, counts, monitor, references, widths, smoke, previewSets } = JSON.parse(readFileSync(0, 'utf8'))
 assert.match(site, /^http:\/\/127\.0\.0\.1:\d+$/)
 assert.ok(Number.isInteger(monitor.port) && monitor.token && auth)
 const expect = baseExpect.configure({ timeout: 11_000 })
@@ -29,6 +29,7 @@ const distribution = (values) => ({
 })
 const resources = (name) => {
 	if (name === '/api/v2/drive/files') return 'directory'
+	if (name === '/api/v2/drive/previews') return 'preview-group'
 	if (/^\/api\/v2\/drive\/files\/\d+\/preview$/.test(name)) return 'preview'
 	if (/^\/api\/v2\/drive\/files\/\d+\/usages$/.test(name)) return 'references'
 	if (/\/download$|\/attachments\/\d+$/.test(name)) return 'original'
@@ -88,6 +89,7 @@ async function scenario(width) {
 			const record = {
 				scheme,
 				type,
+				group: type === 'preview-group' ? url.searchParams.get('ids')?.split(',').length : undefined,
 				path: url.pathname,
 				search: url.searchParams.has('search'),
 				index: Object.keys(request.headers).some((name) => name.toLowerCase() === 'x-astering-drive-index'),
@@ -511,6 +513,12 @@ async function scenario(width) {
 			return {}
 		})
 		await memory('after-leave')
+		if (previewSets) {
+			const groups = network.filter((row) => row.type === 'preview-group')
+			assert.ok(groups.some((row) => row.status === 200 && row.etag), 'no successful viewport group')
+			assert.ok(groups.every((row) => row.group >= 2 && row.group <= 4))
+			console.log('preview groups', groups.length, 'items', groups.reduce((s, row) => s + row.group, 0))
+		}
 		assert.deepEqual(jsErrors, [])
 		assert.deepEqual(external, [])
 		report.completed = completed

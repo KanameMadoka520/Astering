@@ -228,6 +228,7 @@ impl Store {
                 axum::routing::put(avatar::upload).layer(single),
             )
             .route("/drive/files/{file}/download", get(download))
+            .route("/drive/previews", get(images::batch::get_many))
             .route("/drive/files/{file}/preview", get(preview));
         if self.backgrounds {
             routes = routes.route(
@@ -509,6 +510,10 @@ async fn list(
     if let Some(version) = index {
         result.headers_mut().insert(CATEGORY_INDEX, version);
     }
+    result.headers_mut().insert(
+        images::batch::ADVERTISEMENT,
+        HeaderValue::from(images::batch::BATCH),
+    );
     Ok(result)
 }
 

@@ -1,4 +1,5 @@
 //! Bounded CPU and decoded image memory. Previews never serve original bytes.
+pub(super) mod batch;
 use super::*;
 use axum::{body::Bytes, response::IntoResponse};
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
@@ -199,6 +200,21 @@ async fn render(
     headers: HeaderMap,
     avatar: bool,
 ) -> Result<Response> {
+    let (tag, image) = thumbnail(store, item, width, avatar).await?;
+    Ok(blob::image_response(
+        &headers,
+        &tag,
+        image.mime,
+        image.data.into_response(),
+    ))
+}
+
+async fn thumbnail(
+    store: &Store,
+    item: File,
+    width: u32,
+    avatar: bool,
+) -> Result<(String, Thumbnail)> {
     if item.size > MAX_SOURCE {
         return Err(NO_PREVIEW);
     }
@@ -247,12 +263,7 @@ async fn render(
             thumb
         }
     };
-    Ok(blob::image_response(
-        &headers,
-        &tag,
-        image.mime,
-        image.data.into_response(),
-    ))
+    Ok((tag, image))
 }
 
 #[derive(Clone, Copy)]

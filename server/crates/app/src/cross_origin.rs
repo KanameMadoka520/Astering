@@ -19,7 +19,7 @@ pub(crate) struct Origins {
 
 const INVALID: &str = "Use explicit HTTP(S) origins in cors.origins, optional :* for port, no paths or global wildcard";
 const METHODS: &str = "GET, HEAD, PUT, POST, PATCH, DELETE, OPTIONS";
-const EXPOSE: &str = "Retry-After, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, ETag, Content-Disposition, Content-Range, X-Max-Permission, X-Pagination-Total-Pages, X-Pagination-Result-Count, X-Astering-Background-ETag, X-Astering-Filter-Updated, X-Astering-Project-Updated, X-Astering-Task-Updated, X-Astering-Settings-Version, X-Astering-Gravatar, X-Astering-Unread, X-Astering-Drive-Index, X-Astering-Has-Next";
+const EXPOSE: &str = "Retry-After, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, ETag, Content-Disposition, Content-Range, X-Max-Permission, X-Pagination-Total-Pages, X-Pagination-Result-Count, X-Astering-Background-ETag, X-Astering-Filter-Updated, X-Astering-Project-Updated, X-Astering-Task-Updated, X-Astering-Settings-Version, X-Astering-Gravatar, X-Astering-Unread, X-Astering-Drive-Index, X-Astering-Drive-Previews, X-Astering-Has-Next";
 fn origin(input: &str) -> Option<Url> {
     if input.len() > 2048
         || input.contains(['@', '\\', '?', '#'])

@@ -103,3 +103,86 @@ describe('Drive thumbnails', () => {
 		leave()
 	})
 })
+
+describe('Viewport preview sets', () => {
+	it('combines same-size misses, joins by file ID and retries only unavailable parts', async () => {
+		const { queue, leave } = library()
+		vi.spyOn(service, 'groupedPreviews').mockReturnValue(true)
+		const single = vi.spyOn(service, 'preview').mockResolvedValue(picture)
+		const grouped = vi.spyOn(service, 'previewSet').mockImplementation(async (_session, ids) => {
+			const data = new FormData()
+			for (const id of [...ids].reverse()) if (id !== 12) data.append(String(id), picture, 'preview.jpg')
+			return data
+		})
+		const seen = [vi.fn(), vi.fn(), vi.fn(), vi.fn(), vi.fn(), vi.fn()]
+		const off = seen.map((fn, i) => queue.subscribe(i + 10, i === 5 ? 'md' : 'sm', fn))
+		await vi.waitFor(() => {
+			for (const fn of seen) expect(fn).toHaveBeenCalledOnce()
+		})
+		expect(grouped).toHaveBeenCalledTimes(1)
+		expect(grouped.mock.calls[0][1]).toEqual([10, 11, 12, 13])
+		expect(single.mock.calls.map((call) => call[1])).toEqual([14, 15])
+		for (const [i, fn] of seen.entries()) {
+			if (i === 2) expect(fn).toHaveBeenCalledWith('')
+			else expect(fn).toHaveBeenCalledWith(expect.stringMatching(/^blob:/))
+		}
+		queue.retryFailed()
+		await vi.waitFor(() => expect(seen[2]).toHaveBeenCalledTimes(2))
+		expect(single.mock.calls.at(-1)?.[1]).toBe(12)
+		for (const close of off) close()
+		leave()
+	})
+
+	it('discards individual late parts without cancelling siblings and aborts a fully unused group', async () => {
+		const { queue, leave } = library()
+		vi.spyOn(service, 'groupedPreviews').mockReturnValue(true)
+		let complete!: (data: FormData) => void
+		const batch = vi
+			.spyOn(service, 'previewSet')
+			.mockImplementation(() => new Promise<FormData>((resolve) => (complete = resolve)))
+		const callbacks = [vi.fn(), vi.fn(), vi.fn(), vi.fn()]
+		const close = callbacks.map((fn, i) => queue.subscribe(i + 1, 'lg', fn))
+		await Promise.resolve()
+		const signal = batch.mock.calls[0][2]
+		close[0]()
+		queue.evict(2)
+		expect(signal.aborted).toBe(false)
+		const data = new FormData()
+		for (const id of ['1', '2', '3', '4']) data.append(id, picture, 'preview.jpg')
+		complete(data)
+		await vi.waitFor(() => expect(callbacks[3]).toHaveBeenCalledOnce())
+		expect(callbacks[0]).not.toHaveBeenCalled()
+		expect(callbacks[1].mock.calls).toEqual([['']])
+		expect(callbacks[2]).toHaveBeenCalledWith(expect.stringMatching(/^blob:/))
+		for (const off of close) off()
+		const one = queue.subscribe(1, 'lg', vi.fn())
+		const two = queue.subscribe(2, 'lg', vi.fn())
+		await Promise.resolve()
+		const nextSignal = batch.mock.calls[1][2]
+		one()
+		expect(nextSignal.aborted).toBe(false)
+		two()
+		expect(nextSignal.aborted).toBe(true)
+		complete(data)
+		leave()
+	})
+
+	it('drops every returned byte when the account changes', async () => {
+		const { queue, life, leave } = library()
+		vi.spyOn(service, 'groupedPreviews').mockReturnValue(true)
+		const data = new FormData()
+		for (const id of ['1', '2']) data.append(id, picture, 'preview.jpg')
+		const batch = vi.spyOn(service, 'previewSet').mockResolvedValue(data)
+		const create = vi.spyOn(URL, 'createObjectURL')
+		const receive = vi.fn()
+		queue.subscribe(1, 'lg', receive)
+		queue.subscribe(2, 'lg', receive)
+		await Promise.resolve()
+		life.abort()
+		await Promise.resolve()
+		expect(batch.mock.calls[0][2].aborted).toBe(true)
+		expect(create).not.toHaveBeenCalled()
+		expect(receive.mock.calls).toEqual([[''], ['']])
+		leave()
+	})
+})

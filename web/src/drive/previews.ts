@@ -1,4 +1,4 @@
-import { guard, preview, type PreviewSize } from './service'
+import { groupedPreviews, guard, preview, previewSet, type PreviewSize } from './service'
 import type { Session } from '../core/session'
 
 type Subscriber = (src: string) => void
@@ -17,6 +17,7 @@ const limit = 8 * 1024 * 1024
 // Each mounted item owns its object URL only while close to the viewport.
 class Previews {
 	private inFlight = 0
+	private scheduled = false
 	private work = new Map<string, Work>()
 	private pending = new Set<Work>()
 	private bytes = 0
@@ -66,7 +67,7 @@ class Previews {
 		else if (!this.work.has(key)) {
 			this.work.set(key, job)
 			this.pending.add(job)
-			this.start()
+			this.schedule()
 		}
 		return () => {
 			job.subscribers.delete(fn)
@@ -79,7 +80,17 @@ class Previews {
 		}
 	}
 	evict(id: number) {
-		for (const size of sizes) this.remove(id + ':' + size)
+		for (const size of sizes) {
+			const key = id + ':' + size
+			this.remove(key)
+			const job = this.work.get(key)
+			if (!job) continue
+			job.controller.abort()
+			this.work.delete(key)
+			this.pending.delete(job)
+			if (job.source) URL.revokeObjectURL(job.source)
+			for (const fn of job.subscribers) fn('')
+		}
 	}
 	decodeFailed(url: string) {
 		if (!url) return
@@ -107,16 +118,58 @@ class Previews {
 			this.bytes -= blob.size
 		}
 	}
+	private schedule() {
+		if (!groupedPreviews(this.session)) return this.start()
+		if (this.scheduled) return
+		this.scheduled = true
+		// All cells revealed by a single IntersectionObserver callback can
+		// join the same request. Never wait for a timer or another viewport.
+		queueMicrotask(() => {
+			this.scheduled = false
+			this.start()
+		})
+	}
 	private start() {
 		while (this.pending.size && this.inFlight < 2 && !this.session.signal.aborted) {
 			const job = this.pending.values().next().value!
 			this.pending.delete(job)
+			const group = [job]
+			if (groupedPreviews(this.session) && !this.cache.has(job.key)) {
+				for (const item of this.pending) {
+					if (item.size !== job.size || this.cache.has(item.key)) continue
+					this.pending.delete(item)
+					group.push(item)
+					if (group.length === 4) break
+				}
+			}
 			this.inFlight++
-			this.load(job).finally(() => {
+			const request = group.length === 1 ? this.load(job) : this.loadGroup(group)
+			request.finally(() => {
 				this.inFlight--
 				this.start()
 			})
 		}
+	}
+	private async loadGroup(group: Work[]) {
+		const batch = new AbortController()
+		const cancel = () => {
+			if (group.every((job) => job.controller.signal.aborted)) batch.abort()
+		}
+		for (const job of group) job.controller.signal.addEventListener('abort', cancel)
+		let data: FormData | undefined
+		try {
+			data = await previewSet(
+				this.session,
+				group.map(({ id }) => id),
+				batch.signal,
+				group[0].size,
+			)
+		} catch {
+			// A failed group uses the same explicit retry as a failed single.
+		} finally {
+			for (const job of group) job.controller.signal.removeEventListener('abort', cancel)
+		}
+		for (const job of group) this.publish(job, data?.get(String(job.id)))
 	}
 	private async load(job: Work) {
 		const {
@@ -125,8 +178,21 @@ class Previews {
 			key,
 			controller: { signal },
 		} = job
+		let blob: unknown
 		try {
-			const blob = this.cache.get(key) ?? (await preview(this.session, id, signal, size))
+			blob = this.cache.get(key) ?? (await preview(this.session, id, signal, size))
+		} catch {
+			// Keep the failed cell mounted for retryFailed().
+		}
+		this.publish(job, blob)
+	}
+	private publish(job: Work, blob: unknown) {
+		const {
+			key,
+			controller: { signal },
+		} = job
+		if (this.work.get(key) !== job || !job.subscribers.size || signal.aborted) return
+		try {
 			guard(this.session, signal)
 			if (!(blob instanceof Blob) || !/^image\/(png|jpeg)$/i.test(blob.type))
 				throw new Error('Unsupported preview')

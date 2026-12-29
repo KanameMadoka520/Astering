@@ -10,6 +10,13 @@ import type { Session } from '../core/session'
 import { categoryIndex } from './categoryIndex'
 import { entry, safeName, trashed, type Entry } from './model'
 
+// Only a successfully read private directory can advertise this extension.
+// Sessions on .81 and those that never opened Drive retain single previews.
+const grouped = new WeakSet<Session>()
+export function groupedPreviews(session: Session) {
+	return grouped.has(session)
+}
+
 export function guard(session: Session, signal: AbortSignal) {
 	session.check()
 	signal.throwIfAborted()
@@ -23,6 +30,8 @@ export async function list(session: Session, query: DriveListData['query'], sign
 		signal,
 	})
 	guard(session, signal)
+	if (response.headers.get('x-astering-drive-previews') === '4') grouped.add(session)
+	else grouped.delete(session)
 	return {
 		...data,
 		categories: index.complete(response.headers, data.categories ?? []),
@@ -137,4 +146,18 @@ export async function preview(
 		throwOnError: true,
 	})
 	return result.data
+}
+
+export async function previewSet(session: Session, ids: number[], signal: AbortSignal, size: PreviewSize) {
+	guard(session, signal)
+	const { data } = await session.client.get<{ 200: FormData }, DrivePreviewErrors, true>({
+		url: '/drive/previews',
+		query: { size, ids: [...ids].sort((a, b) => a - b).join(',') },
+		signal,
+		parseAs: 'formData',
+		cache: 'no-cache',
+		throwOnError: true,
+	})
+	guard(session, signal)
+	return data
 }

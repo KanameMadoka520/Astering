@@ -221,11 +221,14 @@ def client(site, name):
         assert login.status_code == 200
         token = login.json()["token"]
 
-    def request(path, *, body=None, code=200):
+    def request(path, *, body=None, code=200, validator=None):
         with requests.Session() as session:
             session.trust_env = False
+            headers = {"Authorization": "Bearer " + token, "Origin": site}
+            if validator is not None:
+                headers["If-None-Match"] = validator
             reply = session.request("GET" if body is None else "POST", site + "/api/v2" + path,
-                                    headers={"Authorization": "Bearer " + token, "Origin": site},
+                                    headers=headers,
                                     json=body, timeout=10)
             assert code is None or reply.status_code == code, (path, code, reply.status_code)
             return reply
@@ -262,7 +265,7 @@ def advise_cold_originals(files, count, trash):
 def run(args, output, binary):
     count, trash, foreign = (137, 65, 17) if args.smoke else (6001, 601, 117)
     options = {"output": str(output), "widths": args.width or ([390] if args.smoke else [1366, 390, 320]),
-               "smoke": args.smoke}
+               "smoke": args.smoke, "previewSets": args.preview_sets}
     with database("18", statistics=True) as (ip, sql), TemporaryDirectory(dir=output.parent) as temp:
         work = Path(temp)
         files = work / "files"
@@ -284,6 +287,9 @@ def run(args, output, binary):
                 subprocess.run(["node", ROOT / "web/tests/drive-scale-stress.mjs"], cwd=ROOT / "web",
                                env=browser_env(), input=json.dumps(options), text=True, check=True, timeout=330)
             latest = fixtures_after(site, count, references)
+            if args.preview_sets:
+                from drive_preview_sets import verify
+                verify(client(site, "mapper"), client(site, "visitor"), count, trash, sql)
             (output / "after.json").write_text(json.dumps(latest, indent=2) + "\n")
 
 
@@ -301,6 +307,7 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--web", type=Path, required=True)
     parser.add_argument("--smoke", action="store_true")
+    parser.add_argument("--preview-sets", action="store_true", help="Require private preview groups and validate every part.")
     parser.add_argument("--width", type=int, action="append", choices=(320, 390, 1366))
     args = parser.parse_args()
     os.umask(0o077)
@@ -315,8 +322,10 @@ def main():
     assert output.is_relative_to(lab_dir) and re.fullmatch(r"drive-stress-[a-zA-Z0-9-]+", output.name)
     output.mkdir()
     binary = candidate_binary().resolve(strict=True)
-    assert binary.is_relative_to(ROOT / "server/target") and binary.parent.name.startswith("opt")
-    versions = {}
+    assert binary.is_relative_to(ROOT / "server/target")
+    release = binary.parent.name.startswith("opt")
+    assert release or (args.smoke and args.preview_sets and re.fullmatch(r"gate[0-9]+", binary.parent.name))
+    versions = {"profile": binary.parent.name, "release": release, "smoke": args.smoke}
     for key, path in (("backend", binary), ("manifest", manifest)):
         with path.open("rb") as source:
             versions[key] = file_digest(source, "sha256").hexdigest()
@@ -328,7 +337,7 @@ def main():
         status = 0
     finally:
         (output / "checks.exit").write_text(f"{status}\n")
-    print("PASS release Drive stress", json.dumps(versions), flush=True)
+    print("PASS", "release Drive stress" if release else "debug preview smoke only", json.dumps(versions), flush=True)
     return status
 
 
