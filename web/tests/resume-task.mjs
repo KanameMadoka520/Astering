@@ -136,7 +136,7 @@ async function start(width, worker, shared = false) {
 		assert.ok(res.ok(), action + ' status ' + res.status())
 		if (action === 'revoke') assert.equal((await context.request.get(url, { headers })).status(), 403)
 	}
-	return { context, page, id, stored, shot, finish, writes, modify }
+	return { context, page, id, shelf, stored, shot, finish, writes, modify }
 }
 async function tunnel(width) {
 	const { context, page, id, stored, shot, finish, writes } = await start(width, false)
@@ -197,7 +197,7 @@ async function tunnel(width) {
 }
 async function changed(action) {
 	const width = action === 'revoke' ? 390 : 1366
-	const { context, page, id, stored, shot, finish, writes, modify } = await start(width, false, true)
+	const { context, page, id, shelf, stored, shot, finish, writes, modify } = await start(width, false, true)
 	const identity = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/v2/user')
 	await page.goto(base + '/tasks/' + id, { waitUntil: 'domcontentloaded' })
 	assert.equal((await (await identity).json()).username, 'navigator')
@@ -220,14 +220,76 @@ async function changed(action) {
 		)
 	assert.equal(await local(), true)
 	await modify(action)
-	await context.setOffline(false)
-	await expect(page.locator('.mast .offline')).toHaveCount(0)
 	if (action === 'revoke') {
-		await expect(page.locator('dialog.detail[open]')).toHaveCount(0)
-		await expect.poll(local).toBe(false)
-		await expect(page.getByText('First entry', { exact: true })).toHaveCount(0)
-		await expect(page.getByText(draft, { exact: false })).toHaveCount(0)
+		const started = Promise.withResolvers()
+		const release = Promise.withResolvers()
+		let taskHeld = false
+		let taskRead
+		const views = new RegExp(`^/api/v2/projects/${shelf}/views/\\d+/(?:buckets/)?tasks$`)
+		const task = (url) =>
+			url.origin === base && url.pathname === `/api/v2/tasks/${id}` && url.searchParams.has('expand')
+		const catalog = (url) =>
+			url.pathname === '/api/v2/projects' && url.searchParams.get('expand') === 'permissions'
+		const projectReads = (url) => url.origin === base && (catalog(url) || views.test(url.pathname))
+		const keepTaskPending = async (route) => {
+			if (route.request().method() !== 'GET') return route.fallback()
+			const first = !taskHeld
+			taskHeld = true
+			started.resolve()
+			await release.promise
+			if (!first) return route.fallback()
+			try {
+				// Unmounting the detail can cancel its fetch. Check the real server reply even then.
+				const response = await route.fetch({ timeout: 5000, maxRedirects: 0 })
+				await route.fulfill({ response }).catch(() => {})
+				taskRead = { status: response.status() }
+			} catch (error) {
+				taskRead = { error }
+			}
+		}
+		const letProjectFinishFirst = async (route) => {
+			if (route.request().method() === 'GET') await started.promise
+			await route.fallback()
+		}
+		await page.route(task, keepTaskPending)
+		await page.route(projectReads, letProjectFinishFirst)
+		try {
+			const [projectRead] = await Promise.all([
+				page.waitForResponse(async (response) => {
+					const url = new URL(response.url())
+					if (!taskHeld || response.request().method() !== 'GET' || !projectReads(url)) return false
+					if (views.test(url.pathname)) return [403, 404].includes(response.status())
+					if (!response.ok()) return false
+					const data = await response.json()
+					return (
+						[0, 1].includes(data.total_pages) &&
+						Array.isArray(data.items) &&
+						!data.items.some(({ id }) => id === shelf)
+					)
+				}),
+				context.setOffline(false),
+				expect(page.locator('.mast .offline')).toHaveCount(0),
+			])
+			await expect(page.locator('dialog.detail[open]')).toHaveCount(0)
+			await expect(page.getByText(title + ' ' + width, { exact: true })).toHaveCount(0)
+			await expect(page.getByText('First entry', { exact: true })).toHaveCount(0)
+			await expect(page.getByText(draft, { exact: false })).toHaveCount(0)
+			release.resolve()
+			await expect.poll(() => taskRead, { message: 'Released task read should complete' }).toBeDefined()
+			if (taskRead.error) throw taskRead.error
+			assert.ok([403, 404].includes(taskRead.status), 'Task detail read returned ' + taskRead.status)
+			await expect.poll(local).toBe(false)
+			await expect(page.locator('dialog.detail[open]')).toHaveCount(0)
+			console.log('project read before task denial', projectRead.status(), taskRead.status)
+		} finally {
+			started.resolve()
+			release.resolve()
+			await page.unroute(projectReads, letProjectFinishFirst)
+			await page.unroute(task, keepTaskPending)
+		}
 	} else {
+		await context.setOffline(false)
+		await expect(page.locator('.mast .offline')).toHaveCount(0)
 		await expect(page.locator('.description .compare')).toContainText('Updated by owner')
 		await expect(editor).toContainText(draft + ' during outage')
 		await expect(page.getByRole('button', { name: 'Use reviewed draft' })).toBeEnabled()
@@ -238,7 +300,7 @@ async function changed(action) {
 	await finish('tunnel + owner ' + action + ' + no replay')
 }
 async function calendar(width, kind, worker) {
-	const { page, id, shot, finish, writes } = await start(width, worker)
+	const { context, page, id, shot, finish, writes } = await start(width, worker)
 	const route = '/calendar?view=agenda&date=2040-06-01&project=' + project
 	await page.goto(base + route, { waitUntil: 'domcontentloaded' })
 	const event = page
@@ -247,8 +309,41 @@ async function calendar(width, kind, worker) {
 	await expect(event).toBeVisible()
 	const backdrop = page.url()
 	if (worker) {
-		await page.waitForFunction(() => navigator.serviceWorker.controller?.state === 'activated')
-		assert.ok(await page.evaluate(workerVersion))
+		const marker = await context.request.get(base + '/web-version.json', { timeout: 5000 })
+		assert.equal(marker.status(), 200, 'calendar worker build marker')
+		const { version: expected } = await marker.json()
+		assert.ok(typeof expected === 'string' && expected, 'calendar worker build version')
+		let observed
+		try {
+			// Firefox can report `activating` for a controller that already answers messages.
+			await page.waitForFunction(
+				() => navigator.serviceWorker?.controller?.scriptURL === new URL('/sw.js', location.origin).href,
+				undefined,
+				{ polling: 100 },
+			)
+			observed = await page.evaluate(workerVersion)
+			assert.equal(observed, expected, 'calendar page is controlled by the served build')
+		} finally {
+			const state = await page
+				.evaluate(async () => {
+					const sw = navigator.serviceWorker
+					if (!sw) return { registration: 'unavailable' }
+					const reg = await Promise.race([
+						sw.getRegistration('/'),
+						new Promise((resolve) => setTimeout(() => resolve(null), 800)),
+					])
+					return {
+						document: document.readyState,
+						controller: sw.controller?.state ?? null,
+						registration: reg === null ? 'timed out' : reg ? 'found' : 'missing',
+						active: reg?.active?.state ?? null,
+						waiting: reg?.waiting?.state ?? null,
+						installing: reg?.installing?.state ?? null,
+					}
+				})
+				.catch((error) => ({ error: error.name }))
+			console.log('calendar worker', width, { expected, observed, ...state })
+		}
 	}
 	const pattern = legacy
 		? /^\/assets\/TaskDetailView-[\w-]+\.js$/

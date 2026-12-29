@@ -4,11 +4,11 @@
 	import { openView } from '../core/viewLoader'
 	import { onNextPeriod } from '../tasks/periods'
 	import { untrack, onDestroy } from 'svelte'
-	import { createQuery } from '@tanstack/svelte-query'
+	import { createQuery, hashKey } from '@tanstack/svelte-query'
 	import type { Project, ProjectView, Lang } from '../board/types'
 	import { retryableBoardRead } from '../board/recovery'
 	import type { Navigation } from '../core/navigation.svelte'
-	import { boardSource, taskQuery } from '../core/projects'
+	import { boardSource, confirmedRead, recheckOpenTask, taskQuery } from '../core/projects'
 	import { taskDeletionKey, type TaskDeletion } from '../conversations/taskDeletion'
 	import type { Session } from '../core/session'
 	import { Failure } from '../core/session'
@@ -129,13 +129,25 @@
 			// A task may have moved out of this project or been edited during
 			// the outage. Wait for its own access check before resuming writes.
 			const task = nav.current.task
+			const taskRead = task && recheckOpenTask(session, task)
+			const queryKey = source.getBoard.queryKey
 			const read = { throwOnError: true, cancelRefetch: false }
+			const catalog = () => session.cache.invalidateQueries({ queryKey: ['projects'], exact: true }, read)
 			const [result] = await Promise.all([
-				board.refetch({ cancelRefetch: false }),
-				session.cache.invalidateQueries({ queryKey: ['projects'], exact: true }, read),
-				task && session.cache.invalidateQueries({ queryKey: ['task', task], exact: true }, read),
+				confirmedRead(session, queryKey, () => board.refetch(read)),
+				session.guest ? catalog() : confirmedRead(session, ['projects'], catalog),
+				taskRead,
 			])
-			if (!result.isError && online && connection === attempt && !session.signal.aborted) needsVerification = false
+			if (
+				!result.isError &&
+				online &&
+				connection === attempt &&
+				!session.signal.aborted &&
+				!destroyed &&
+				task === nav.current.task &&
+				hashKey(queryKey) === hashKey(source.getBoard.queryKey)
+			)
+				needsVerification = false
 		} catch {
 			// A successful board read alone cannot establish editing permission.
 		} finally {
@@ -148,8 +160,7 @@
 		if (!reachable) {
 			connection++
 			needsVerification = true
-		}
-		else if (needsVerification) void verify()
+		} else if (needsVerification) void verify()
 	}
 	$effect(() => session.site.listen(connectivity))
 	// No polling and no write retry. A fresh response only initiates the
@@ -179,8 +190,10 @@
 		enabled: false,
 	}))
 	const deleted = $derived(
-		deletion.data?.project === project.id && deletion.data?.task === nav.current.task &&
-		detail.error instanceof Failure && detail.error.status === 404,
+		deletion.data?.project === project.id &&
+			deletion.data?.task === nav.current.task &&
+			detail.error instanceof Failure &&
+			detail.error.status === 404,
 	)
 	function retry() {
 		if (!waiting && !session.signal.aborted) void detail.refetch({ cancelRefetch: false })
@@ -215,8 +228,12 @@
 		<span>
 			{!online
 				? unreachable
-					? zh ? '暂时连不上本站，看板编辑已暂停。' : 'Cannot reach this site. Board editing is paused.'
-					: zh ? '设备提示离线。若仍能访问本站，可检查连接并重新核对权限。' : 'Your device reports it is offline. Check this site to verify access again.'
+					? zh
+						? '暂时连不上本站，看板编辑已暂停。'
+						: 'Cannot reach this site. Board editing is paused.'
+					: zh
+						? '设备提示离线。若仍能访问本站，可检查连接并重新核对权限。'
+						: 'Your device reports it is offline. Check this site to verify access again.'
 				: zh
 					? '暂时无法核对看板权限。编辑已暂停，重新读取后可继续。'
 					: 'Board access could not be verified. Editing is paused. Refresh to continue.'}
@@ -242,7 +259,9 @@
 	{:else if board.isError && (!board.data || !recoverable)}
 		{#if active}
 			<div class="problem">
-				<button class="action" onclick={() => apply()}>{localize('filters.clear', zh ? '清除筛选' : 'Clear filters')}</button>
+				<button class="action" onclick={() => apply()}>
+					{localize('filters.clear', zh ? '清除筛选' : 'Clear filters')}
+				</button>
 			</div>
 		{/if}
 		{#if !masked && rule.expression && board.error instanceof Failure && [400, 422].includes(board.error.status)}
@@ -253,7 +272,7 @@
 				<RuleForm {zh} {rule} {apply} search />
 			</div>
 		{:else}
-			<Issue error={board.error} {lang} retry={() => needsVerification ? verify() : board.refetch()} />
+			<Issue error={board.error} {lang} retry={() => (needsVerification ? verify() : board.refetch())} />
 		{/if}
 	{:else if !board.data}
 		<PendingRead
@@ -266,11 +285,15 @@
 	{:else}
 		{#if paused}
 			{#if recoveringDialog}
-				<dialog bind:this={recovery} aria-label={zh ? '看板恢复' : 'Board recovery'} oncancel={(event) => event.preventDefault()}>
+				<dialog
+					bind:this={recovery}
+					aria-label={zh ? '看板恢复' : 'Board recovery'}
+					oncancel={(event) => event.preventDefault()}
+				>
 					{@render recoveryNotice()}
 					{#if !session.guest}<button class="action" onclick={() => nav.go('/projects')}>
-						{zh ? '返回项目目录' : 'Back to projects'}
-					</button>{/if}
+							{zh ? '返回项目目录' : 'Back to projects'}
+						</button>{/if}
 				</dialog>
 			{:else}
 				{@render recoveryNotice()}

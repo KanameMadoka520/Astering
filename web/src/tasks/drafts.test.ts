@@ -4,11 +4,19 @@ import { patchConflict } from '../core/patchFailure'
 import { validTaskId, itemId } from './checklist'
 const scope = (id = 7) => ({ signal: new AbortController().signal, user: { id }, guest: undefined })
 const keys = new Map<string, string>()
+const storageSize = () => [...keys].reduce((size, [key, value]) => size + key.length + value.length, 0)
+let storageLimit: number
 beforeEach(() => {
 	keys.clear()
+	storageLimit = Infinity
 	vi.stubGlobal('localStorage', {
 		getItem: (key: string) => keys.get(key) ?? null,
-		setItem: (key: string, value: string) => keys.set(key, value),
+		setItem: (key: string, value: string) => {
+			const previous = keys.get(key)
+			const added = previous === undefined ? key.length + value.length : value.length - previous.length
+			if (storageSize() + added > storageLimit) throw new DOMException('Storage full', 'QuotaExceededError')
+			keys.set(key, value)
+		},
 		removeItem: (key: string) => keys.delete(key),
 		key: (n: number) => [...keys.keys()][n],
 		get length() {
@@ -77,6 +85,49 @@ describe('task drafts', () => {
 		clearTaskDrafts(7)
 		expect([...keys.keys()].some((name) => name.endsWith(':task:12'))).toBe(false)
 		expect(newDraft.write('late')).toBe(false)
+	})
+	it('uses a revoked draft in either API scope to fence both scopes when storage is full', () => {
+		const fresh = taskDraft(scope(), 12, 0)!
+		const sibling = taskDraft(scope(), 120)!
+		sibling.write('keep task')
+		taskDraft(scope(77), 12)?.write('keep account')
+		const oldKey = 'editorDraft-v2:https%3A%2F%2Fsynthetic.example.test%2Fapi%2Fv2:1:7:task-comment-12-edit-9'
+		keys.set(oldKey, 'older draft '.repeat(30))
+		storageLimit = storageSize()
+
+		revokeTaskDrafts(7, 12)
+
+		expect(keys.has(oldKey)).toBe(false)
+		expect([...keys.keys()].filter((name) => name.endsWith(':task:12'))).toHaveLength(2)
+		expect(fresh.write('late')).toBe(false)
+		expect(sibling.write('still writable')).toBe(true)
+		expect(taskDraft(scope(77), 12)?.text).toBe('keep account')
+	})
+	it('clears only that account and fences both API scopes when storage is full', () => {
+		const fresh = taskDraft(scope(), 12, 0)!
+		taskDraft(scope(), 12)?.write('old body '.repeat(30))
+		taskDraft(scope(77), 12)?.write('keep account')
+		revokeTaskDrafts(7, 97)
+		storageLimit = storageSize()
+
+		expect(clearTaskDrafts(7)).toBe(true)
+
+		expect(localTaskDrafts(7)).toBe(0)
+		expect([...keys.keys()].some((name) => name.endsWith(':task:97'))).toBe(false)
+		expect(fresh.write('late')).toBe(false)
+		expect(taskDraft(scope(77), 12)?.text).toBe('keep account')
+	})
+	it('keeps task fences and other accounts when the cleared drafts cannot fund an account fence', () => {
+		revokeTaskDrafts(7, 97)
+		taskDraft(scope(), 12)?.write('x')
+		taskDraft(scope(77), 12)?.write('keep account')
+		storageLimit = storageSize()
+
+		expect(clearTaskDrafts(7)).toBe(false)
+
+		expect(localTaskDrafts(7)).toBe(0)
+		expect([...keys.keys()].filter((name) => name.endsWith(':task:97'))).toHaveLength(2)
+		expect(taskDraft(scope(77), 12)?.text).toBe('keep account')
 	})
 	it('rejects late callbacks even after saving identical text again', () => {
 		const a = taskDraft(scope(), 99)!

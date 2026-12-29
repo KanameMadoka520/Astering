@@ -1,17 +1,20 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import { QueryClient, QueryObserver } from '@tanstack/svelte-query'
 import type { Bucket } from '@sdk/types.gen'
-import type { Session } from './session'
-import { boardSource } from './projects'
+import { Failure, type Session } from './session'
+import { boardSource, confirmedRead, recheckOpenTask, taskQuery } from './projects'
+import { revokeTaskDrafts } from '../tasks/drafts'
 
 const handlers = vi.hoisted(() => ({
 	bucketsUpdate: vi.fn(),
 	taskRoutineCheckIn: vi.fn(),
 	taskBucketUpdate: vi.fn(),
 	projectViewBucketsTasksList: vi.fn(),
+	tasksRead: vi.fn(),
 }))
 vi.mock('@sdk/sdk.gen', () => handlers)
 vi.mock('./session', () => ({ Failure: class Failure extends Error {} }))
+vi.mock('../tasks/drafts', () => ({ revokeTaskDrafts: vi.fn() }))
 
 beforeEach(() => {
 	vi.resetAllMocks()
@@ -21,6 +24,113 @@ beforeEach(() => {
 
 const moving = { id: 14, project_id: 7, bucket_id: 8 }
 const target = { id: 9, tasks: [{ id: 14 }, { id: 15 }], count: 2 }
+
+it.each([true, false])(
+	'waits for the replacement network verdict after another tab cancels an open task (mounted %s)',
+	async (mounted) => {
+		const cache = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+		const session = {
+			cache,
+			signal: new AbortController().signal,
+			check: vi.fn(),
+			client: {},
+			user: { id: 77 },
+			workspaceChanged: vi.fn(),
+		} as unknown as Session
+		const query = taskQuery(session, moving.id)
+		cache.setQueryData(query.queryKey, moving)
+		const verdicts: ((cause: Error) => void)[] = []
+		handlers.tasksRead.mockImplementation(() => new Promise<never>((_, reject) => verdicts.push(reject)))
+		const stop = new QueryObserver(cache, query).subscribe(() => {})
+		const check = recheckOpenTask(session, moving.id)
+		if (!mounted) stop()
+		const settled = vi.fn()
+		void check.then(settled, settled)
+		const filters = { queryKey: query.queryKey, exact: true }
+		await cache.cancelQueries(filters)
+		const refreshed = cache.invalidateQueries({ ...filters, refetchType: 'active' })
+		await vi.waitFor(() => {
+			expect(verdicts.length).toBeGreaterThan(1)
+			expect(handlers.tasksRead.mock.calls.at(-1)![0].signal.aborted).toBe(false)
+		})
+		expect(handlers.tasksRead.mock.calls[0][0].signal.aborted).toBe(true)
+		expect(settled).not.toHaveBeenCalled()
+		expect(cache.getQueryData(query.queryKey)).toEqual(moving)
+		const error = Object.assign(new Failure(403), { status: 403 })
+		verdicts.at(-1)!(error)
+		await expect(check).rejects.toBe(error)
+		await refreshed
+		expect(revokeTaskDrafts).toHaveBeenCalledTimes(1)
+		expect(cache.getQueryData(query.queryKey)).toBeNull()
+		if (mounted) stop()
+		expect(cache.getQueryCache().find(filters)?.getObserversCount()).toBe(0)
+		cache.clear()
+	},
+)
+
+it('does not confirm a stale catalog when repeated cancellation prevents every read', async () => {
+	const cache = new QueryClient()
+	const session = { cache, check: vi.fn() } as unknown as Session
+	const key = ['projects']
+	cache.setQueryData(key, [{ id: 7 }])
+	const start = vi.fn(() => {
+		const result = cache.fetchQuery({
+			queryKey: key,
+			staleTime: 0,
+			queryFn: async () => new Promise<never>(() => {}),
+		})
+		void cache.cancelQueries({ queryKey: key })
+		return result
+	})
+	await expect(confirmedRead(session, key, start)).rejects.toBeDefined()
+	expect(start).toHaveBeenCalledTimes(3)
+	cache.clear()
+})
+
+it.each([
+	{ status: 403, stopped: false, revoke: true },
+	{ status: 404, stopped: false, revoke: true },
+	{ status: 503, stopped: false, revoke: false },
+	{ status: 403, stopped: true, revoke: false },
+])(
+	'finishes one shared read across drawer teardown and respects session scope %#',
+	async ({ status, stopped, revoke }) => {
+		const cache = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+		const controller = new AbortController()
+		const session = {
+			cache,
+			signal: controller.signal,
+			check: () => controller.signal.throwIfAborted(),
+			client: {},
+			user: { id: 77 },
+			workspaceChanged: vi.fn(),
+		} as unknown as Session
+		const query = taskQuery(session, moving.id)
+		cache.setQueryData(query.queryKey, moving)
+		let rejectRequest!: (error: Error) => void
+		handlers.tasksRead.mockReturnValue(
+			new Promise<never>((_, reject) => {
+				rejectRequest = reject
+			}),
+		)
+		const stop = new QueryObserver(cache, query).subscribe(() => {})
+		const first = recheckOpenTask(session, moving.id)
+		const second = recheckOpenTask(session, moving.id)
+		stop()
+		expect(handlers.tasksRead).toHaveBeenCalledTimes(1)
+		expect(handlers.tasksRead.mock.calls[0][0].signal.aborted).toBe(false)
+		if (stopped) controller.abort()
+		const error = Object.assign(new Failure(status), { status })
+		rejectRequest(error)
+		await expect(first).rejects.toBe(error)
+		await expect(second).rejects.toBe(error)
+		expect(cache.getQueryCache().find({ queryKey: query.queryKey })?.getObserversCount()).toBe(0)
+		expect(cache.getQueryData(query.queryKey)).toEqual(revoke ? null : moving)
+		expect(revokeTaskDrafts).toHaveBeenCalledTimes(revoke ? 1 : 0)
+		if (revoke) expect(revokeTaskDrafts).toHaveBeenCalledWith(77, moving.id)
+		cache.clear()
+	},
+)
 
 function moveScenario(active = true) {
 	const cache = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })

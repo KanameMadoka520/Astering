@@ -29,45 +29,75 @@ export function localTaskDrafts(id?: number) {
 const ticket = () => Array.from(crypto.getRandomValues(new Uint32Array(4))).join('.')
 const taskStamp = (scope: string, id: number) => generation(scope) + ':task:' + id
 
+type DraftCleanup = {
+	stamp: string
+	drafts: string[]
+	taskStamps?: string[]
+}
+
+function discardDrafts(scopes: DraftCleanup[]) {
+	let complete = true
+	function remove(key: string) {
+		try {
+			localStorage.removeItem(key)
+		} catch {
+			complete = false
+		}
+	}
+	function advance({ stamp, taskStamps }: DraftCleanup) {
+		try {
+			localStorage.setItem(stamp, ticket())
+		} catch {
+			return false
+		}
+		// Removing a task fence before its account fence advances can revive an old writer.
+		taskStamps?.forEach(remove)
+		return true
+	}
+	const retry = scopes.filter((scope) => !advance(scope))
+	for (const { drafts } of scopes) drafts.forEach(remove)
+	// Space freed in one API scope can pay for a fence in the other.
+	for (const scope of retry) if (!advance(scope)) complete = false
+	return complete
+}
+
 // Rich drafts contain the whole old description or edited comment. Preserve
 // them when write access alone is lost, but forget the whole draft after
 // losing read access. Invalidate outstanding writers in both .81 API scopes.
 export function revokeTaskDrafts(user: number | undefined, id: number) {
 	if (typeof location === 'undefined' || !Number.isSafeInteger(id) || id < 1) return
-	for (const owner of accounts(user)) {
-		try {
-			const base = start(owner)
-			const description = base + 'task-description-' + id
-			const comment = base + 'task-comment-' + id
-			const entries = keys(owner).filter(
-				(k) => k === description || k === comment || k.startsWith(comment + '-edit-'),
-			)
-			try {
-				localStorage.setItem(taskStamp(owner, id), ticket())
-			} finally {
-				// Removal can still succeed if storage is over quota.
-				for (const name of entries) localStorage.removeItem(name)
-			}
-		} catch {
-			/* Storage may be disabled. Never keep displaying content. */
-		}
+	try {
+		discardDrafts(
+			accounts(user).map((owner) => {
+				const base = start(owner)
+				const description = base + 'task-description-' + id
+				const comment = base + 'task-comment-' + id
+				return {
+					stamp: taskStamp(owner, id),
+					drafts: keys(owner).filter(
+						(key) => key === description || key === comment || key.startsWith(comment + '-edit-'),
+					),
+				}
+			}),
+		)
+	} catch {
+		/* Storage may be disabled. Never keep displaying content. */
 	}
 }
 
 export function clearTaskDrafts(id?: number) {
 	try {
-		for (const account of accounts(id)) {
-			const names = keys(account)
-			// The fence survives sign-out so a late save/ack in another tab cannot
-			// re-create a discarded draft or erase a new draft with the same body.
-			localStorage.setItem(generation(account), ticket())
-			for (let i = localStorage.length - 1; i >= 0; i--) {
-				const entry = localStorage.key(i)
-				if (entry?.startsWith(generation(account) + ':task:')) localStorage.removeItem(entry)
-			}
-			for (const name of names) localStorage.removeItem(name)
-		}
-		return true
+		return discardDrafts(
+			accounts(id).map((account) => {
+				const stamp = generation(account)
+				const taskStamps: string[] = []
+				for (let i = 0; i < localStorage.length; i++) {
+					const entry = localStorage.key(i)
+					if (entry?.startsWith(stamp + ':task:')) taskStamps.push(entry)
+				}
+				return { stamp, drafts: keys(account), taskStamps }
+			}),
+		)
 	} catch {
 		return false
 	}

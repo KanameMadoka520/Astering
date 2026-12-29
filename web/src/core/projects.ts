@@ -1,4 +1,5 @@
 import { checkTaskScope, revokeTaskRead } from './taskAccess'
+import { QueryObserver, isCancelledError, type QueryKey } from '@tanstack/svelte-query'
 import { receiptRoute } from './creation'
 import { instanceQuery, supportsCreationReceipt } from './instanceInfo'
 import { ownsFilter, sourceWritable } from '../filters/access'
@@ -91,6 +92,53 @@ export function taskQuery(session: Session, id: number | null) {
 				throw error
 			}
 		},
+	}
+}
+
+// A query cancelled with revert can resolve refetch() with the old cache.
+// The in-flight promise still reports cancellation. Follow a replacement
+// read (e.g. another tab changed a task) but never turn an old value into a
+// new grant. Stop on real errors and let the user retry a busy connection.
+export async function confirmedRead<T>(session: Session, queryKey: QueryKey, start: () => Promise<T>) {
+	const queries = session.cache.getQueryCache()
+	for (let attempt = 0; ; attempt++) {
+		session.check()
+		const read = start()
+		const query = queries.find({ queryKey, exact: true })
+		const network = query?.promise
+		try {
+			const [value] = await Promise.all([read, network])
+			session.check()
+			if (
+				network &&
+				query &&
+				query === queries.find({ queryKey, exact: true }) &&
+				query.state.status === 'success' &&
+				!query.state.isInvalidated &&
+				query.state.fetchStatus === 'idle'
+			)
+				return value
+		} catch (error) {
+			if (!isCancelledError(error) || attempt >= 2) throw error
+		}
+		if (attempt >= 2) throw new Error('Unconfirmed read')
+	}
+}
+
+// On reconnect a faster catalog response may unmount the drawer before
+// the task GET settles. Keep that one read observed until its own verdict
+// so only a confirmed 403/404 can retire this user's local drafts.
+export async function recheckOpenTask(session: Session, id: number) {
+	session.check()
+	const query = taskQuery(session, id)
+	const observer = new QueryObserver(session.cache, { ...query, enabled: false })
+	const release = observer.subscribe(() => {})
+	try {
+		await confirmedRead(session, query.queryKey, () =>
+			observer.refetch({ cancelRefetch: false, throwOnError: true }),
+		)
+	} finally {
+		release()
 	}
 }
 
@@ -549,7 +597,8 @@ export function boardSource(
 			}
 			return [...ids]
 		},
-		onrefreshbuckets: () => cache.invalidateQueries({ queryKey: ['board', path.project] }, { throwOnError: true }),
+		onrefreshbuckets: () =>
+			cache.invalidateQueries({ queryKey: ['board', path.project] }, { throwOnError: true }),
 		async ondeletebucket(bucket: number) {
 			await mutation(() => api.bucketsDelete({ client, path: { ...path, bucket } }))
 			await Promise.all([invalidate(['projects']), changed()])
