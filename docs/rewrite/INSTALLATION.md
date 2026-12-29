@@ -122,6 +122,12 @@ CacheStorage 不自动处理 HTTP 到期。命中时重新检查唯一有效的 
 
 用 [隔离启动器](../../tools/rewrite/browser_apps.py) 的 `home-install <已登记构建> <新证据目录> <chromium|firefox|webkit>` 及[安装脚本](../../web/tests/install-flows.mjs)复跑。全部使用回环站点、真实浏览器注册和隔离数据库。系统安装对话框及实体 Android WebView 不在本组范围。
 
+## E167 窄屏更新提示
+
+`dual-e167-update-360-b.exit` 为 0。按[旧版第 120 行](../../frontend/tests/e2e/user/settings/tcy-mobile.spec.ts#L120)以触屏 Chromium 运行 .81 和 gate245，360×800，两个独立账户各完成一次真实登录。两版显示更新版本和完整可点击按钮，无横向溢出。模拟触屏点按一次后，横幅移除。旧版沿用原用例的等待对象，收到一次 `skipWaiting`。候选从同源安装仅改变版本号的真实工作线程，按下前仍由原版本控制，随后仅重载当前页一次并由新版本接管。
+
+通过 `tools/rewrite/lab run python3 -B tools/rewrite/mobile_update.py board-task-read-earlier-a2 <实验室内新证据目录>` 复跑。证据目录下每版各有 `mobile-update-prompt.png`、`mobile-update-dismissed.png`。首轮将用例追加在多次登录之后，旧站命中登录限流。最终用例只进行自身的一次登录。实体触屏和系统安装对话框未参与本组。
+
 ## 登录续期与静态缓存的边界
 
 2026-12-29。工作线程另有一条独立的网络处理路径。仅页面明确标记的同源、无正文、无 Authorization 的 `POST /api/v2/user/token/refresh` 进入续期队列。此路径要求同源凭据模式，使用 no-store 并拒绝跳转。工作线程通过 [waitUntil](https://developer.mozilla.org/en-US/docs/Web/API/ExtendableEvent/waitUntil) 等待响应头，不解析、保存或跨客户端转发响应正文。下一个页面使用自己的请求。账户变更只向同源活动的 `/sw.js` 查询已有的版本消息和是否正在续期，等待完成再发起写入。已知工作线程没有应答则本次变更失败，旧版的有效版本回复仍可用。浏览器不提供工作线程时使用原有直接请求。页面恢复不会抢先激活等待中的新版本。

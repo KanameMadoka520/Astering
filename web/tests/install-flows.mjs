@@ -10,7 +10,7 @@ const {
 	LAB_DATABASE: db,
 	APP_EVIDENCE: folder,
 	APP_VERSION: variant,
-	SYNTHETIC_LAB_LOGIN: password,
+	SYNTHETIC_LAB_LOGIN: password, APP_INSTALL_CASE: suite,
 	ENGINE: engine,
 } = process.env
 assert.ok(!process.env.DATABASE_URL && password && folder)
@@ -64,11 +64,18 @@ async function start(width, allow = false) {
 	}
 	async function enter() {
 		await page.locator(legacy ? '#username' : 'input[autocomplete=username]').fill('navigator')
-		await page.locator('input[type=password]').first().fill(password)
-		await page
-			.locator(legacy ? '.login-submit' : 'button[type=submit].primary')
-			.first()
-			.click()
+		const secret = page.locator('input[type=password]').first()
+		await secret.fill(password)
+		const [response] = await Promise.all([
+			page.waitForResponse((response) =>
+				new URL(response.url()).pathname === '/api/v2/login' && response.request().method() === 'POST',
+			),
+			page.locator(legacy ? '.login-submit' : 'button[type=submit].primary').first().click(),
+		])
+		if (!response.ok()) {
+			await secret.fill('')
+			throw Error('Synthetic login returned HTTP ' + response.status())
+		}
 		await expect(page).toHaveURL(base + '/')
 		await expect(
 			page.locator(legacy ? 'button.menu-show-button:visible' : '.identity:visible').first(),
@@ -251,12 +258,61 @@ async function applications() {
 	await finish('real waiting worker, two same-version reloads, silent/late replies, guarded activation and peer document', 4)
 	build.worker = undefined
 }
+async function mobileUpdate() {
+	const { page, login, enter, shot, finish } = await start(360, !legacy)
+	await page.setViewportSize({ width: 360, height: 800 })
+	await login()
+	await enter()
+	await expect(page.locator(update)).toHaveCount(0)
+	if (legacy) {
+		await page.evaluate((version) => {
+			window.updateRequests = 0
+			const registration = { waiting: { postMessage(message, ports) {
+				if (message === 'getVersion') ports?.[0].postMessage({ version })
+				if (message === 'skipWaiting') window.updateRequests++
+			} } }
+			document.dispatchEvent(new CustomEvent('swUpdated', { detail: registration }))
+		}, next)
+	} else {
+		await page.waitForFunction(() => navigator.serviceWorker.controller?.state === 'activated')
+		const version = await page.evaluate(workerVersion)
+		const response = await fetch(target + '/sw.js')
+		assert.equal(response.status, 200)
+		const script = await response.text()
+		assert.ok(script.includes(JSON.stringify(version)))
+		await installWaiting(page, script.replace(JSON.stringify(version), JSON.stringify(next)), next)
+		assert.equal(await page.evaluate(workerVersion), version)
+	}
+	const banner = page.locator(update)
+	await expect(banner).toContainText(next)
+	const action = banner.locator('button').first()
+	await expect(action).toBeVisible()
+	const { x, y, width, height } = await action.boundingBox()
+	assert.ok(x >= 0 && x + width <= 361 && y >= 0 && y + height <= 801)
+	assert.ok(await page.evaluate(() => innerWidth === 360 && document.documentElement.scrollWidth <= 361))
+	await shot('mobile-update-prompt')
+	if (legacy) {
+		await action.tap()
+		await expect.poll(() => page.evaluate(() => window.updateRequests)).toBe(1)
+	} else {
+		await Promise.all([page.waitForEvent('load'), action.tap()])
+		await expect.poll(() => page.evaluate(workerVersion).catch(() => undefined)).toBe(next)
+	}
+	await expect(banner).toHaveCount(0)
+	assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1))
+	await shot('mobile-update-dismissed')
+	await finish('360px update prompt fits, a single explicit touch requests activation', legacy ? 1 : 2)
+	build.worker = undefined
+}
 try {
-	await account()
-	if (legacy) await oldColdSameVersion()
+	if (suite === 'mobile-update') await mobileUpdate()
 	else {
-		await silent()
-		await applications()
+		await account()
+		if (legacy) await oldColdSameVersion()
+		else {
+			await silent()
+			await applications()
+		}
 	}
 } finally {
 	await browser.close()
