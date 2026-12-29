@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { untrack, tick } from 'svelte'
+	import { onDestroy, untrack, tick } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import {
 		ChevronLeft,
@@ -64,8 +64,11 @@
 	let manual = $derived(selected.view_kind === 'kanban' && selected.bucket_configuration_mode === 'manual')
 	const lanes = createQuery(() => columns(session, pid, manual ? selected.id : undefined))
 	let contents = $state<HTMLFormElement>()
+	let retryButton = $state<HTMLButtonElement>()
 	let moving = $state.raw<{ view: ProjectView; index: number; order: ProjectView[] }>()
 	let insertion = $state<{ row: number; side: 'before' | 'after' }>()
+	const lifetime = new AbortController()
+	onDestroy(() => lifetime.abort())
 	function leave(unload = false) {
 		return (
 			!saving &&
@@ -100,12 +103,64 @@
 		session.check()
 		await tick()
 	}
+	function current(owner: Session, projectId: number) {
+		return owner === session && !owner.signal.aborted && !lifetime.signal.aborted && pid === projectId
+	}
+	async function readProject(owner: Session, projectId: number) {
+		const key = ['projects']
+		const before = owner.cache.getQueryData<Project[]>(key)
+		let fresh: Project | undefined
+		try {
+			const { data } = await api.projectsRead({
+				client: owner.client,
+				path: { id: projectId },
+				signal: AbortSignal.any([owner.signal, lifetime.signal]),
+				cache: 'no-store',
+			})
+			if (data.id !== projectId || ![0, 1, 2].includes(data.max_permission ?? -1))
+				throw new Error('Invalid project read')
+			fresh = data
+		} catch (error) {
+			if (!(error instanceof Failure) || (error.status !== 403 && error.status !== 404)) throw error
+		}
+		if (!current(owner, projectId)) return
+		if (!fresh || fresh.max_permission !== 2 || fresh.is_archived) {
+			accessUnconfirmed = true
+			load({})
+		}
+		await owner.cache.cancelQueries({ queryKey: key, exact: true })
+		if (!current(owner, projectId)) return
+		// A catalogue update received during this read can contain newer permissions or views.
+		if (fresh && owner.cache.getQueryData<Project[]>(key) !== before)
+			throw new Error('Project catalogue changed during read')
+		owner.cache.setQueryData<Project[]>(key, (items) => {
+			if (!fresh) return items?.filter((item) => item.id !== projectId)
+			const { views, max_permission, is_archived } = fresh
+			return items?.map((item) =>
+				item.id === projectId ? { ...item, views, max_permission, is_archived } : item,
+			)
+		})
+		for (const scope of ['views', 'board', 'columns']) {
+			const queryKey = [scope, projectId]
+			if (fresh) void owner.cache.invalidateQueries({ queryKey, refetchType: 'none' }).catch(() => undefined)
+			else owner.cache.removeQueries({ queryKey })
+		}
+		return fresh
+	}
+	async function revealRecovery(owner: Session, projectId: number) {
+		await tick()
+		if (!current(owner, projectId) || !needsReload || !error) return
+		retryButton?.focus({ preventScroll: true })
+		retryButton?.closest('p')?.scrollIntoView({ block: 'nearest' })
+	}
 	async function save(removing = false, ordering?: { view: ProjectView; position: number }) {
 		if (
 			!ready ||
 			(!ordering && (stale || (!removing && !canSave) || (removing && (!selected.id || !confirm))))
 		)
 			return
+		const owner = session
+		const projectId = pid
 		saving = true
 		message = error = ''
 		let known = false
@@ -141,7 +196,7 @@
 				message = zh ? '已保存视图' : 'View saved'
 			}
 		} catch (e) {
-			if (session.signal.aborted) return
+			if (!current(owner, projectId)) return
 			const status = e instanceof Failure ? e.status : undefined
 			if (!known && (status === 403 || status === 404)) {
 				accessUnconfirmed = true
@@ -149,8 +204,8 @@
 				needsReload = true
 				error = zh ? '无法访问此视图。' : 'This view is no longer accessible.'
 				try {
-					await refresh()
-					if (project.max_permission === 0 || project.max_permission === 1 || project.is_archived) {
+					const fresh = await readProject(owner, projectId)
+					if (current(owner, projectId) && fresh && (fresh.max_permission !== 2 || fresh.is_archived)) {
 						accessUnconfirmed = false
 						needsReload = false
 					}
@@ -179,6 +234,7 @@
 			confirm = false
 		} finally {
 			saving = false
+			if (needsReload && error) void revealRecovery(owner, projectId)
 		}
 	}
 	function move(view: ProjectView, index: number, offset: -1 | 1) {
@@ -243,10 +299,18 @@
 	}
 	async function reload() {
 		if (saving || (!recoveringEdit && !leave())) return
+		const owner = session
+		const projectId = pid
 		saving = true
 		try {
-			await refresh()
-			const fresh = views.find((v) => v.id === selected.id)
+			const latest = await readProject(owner, projectId)
+			if (!current(owner, projectId) || !latest) return
+			const verifiedViews = latest.views ?? []
+			if (latest.max_permission !== 2 || latest.is_archived) {
+				accessUnconfirmed = needsReload = false
+				return
+			}
+			const fresh = verifiedViews.find((v) => v.id === selected.id)
 			if (recoveringEdit && fresh) {
 				const actual = layoutValues(initialize(fresh), fresh)
 				const attempted = layoutValues(form, selected)
@@ -265,23 +329,33 @@
 					return
 				}
 			} else if (recoveringEdit) {
-				load(views[0] ?? {})
+				load(verifiedViews[0] ?? {})
 				message = zh ? '该视图已被移除。' : 'The view was removed.'
-			} else load(fresh ?? views[0] ?? {})
+			} else load(fresh ?? verifiedViews[0] ?? {})
 			recoveringEdit = false
 			accessUnconfirmed = false
 			needsReload = false
 		} catch {
-			if (session.signal.aborted) return
+			if (!current(owner, projectId)) return
 			needsReload = true
 			error = zh
 				? '未能重新读取视图。请检查连接并重试。'
 				: 'Could not reload the views. Check the connection and try again.'
 		} finally {
 			saving = false
+			if (needsReload && error) void revealRecovery(owner, projectId)
 		}
 	}
 </script>
+
+{#snippet recovery(notice: string)}
+	<p role="alert" class="issue">
+		<span>{notice}</span>
+		<button type="button" class="action" bind:this={retryButton} disabled={saving} onclick={reload}>
+			{zh ? '重新读取' : 'Reload'}
+		</button>
+	</p>
+{/snippet}
 
 <section class="settings">
 	<div class="page">
@@ -296,12 +370,7 @@
 			{#if !accessUnconfirmed}<small>{String(views.length).padStart(2, '0')}</small>{/if}
 		</h1>
 		{#if accessUnconfirmed}
-			<p role="alert" class="issue">
-				{error}
-				<button type="button" class="action" disabled={saving} onclick={reload}>
-					{zh ? '重新读取' : 'Reload'}
-				</button>
-			</p>
+			{@render recovery(error)}
 		{:else if !can}
 			<p>
 				{zh
@@ -543,14 +612,9 @@
 							</label>
 						</div>
 					</fieldset>
-					{#if stale || error}<p role="alert" class="issue">
-							{error || (zh ? '视图已发生变化。' : 'View changed.')}
-							<button type="button" class="action" disabled={saving} onclick={reload}>
-								{zh ? '重新读取' : 'Reload'}
-							</button>
-						</p>{/if}
+					{#if stale || error}{@render recovery(error || (zh ? '视图已发生变化。' : 'View changed.'))}{/if}
 					{#if message}<p role="status">{message}</p>{/if}
-					<footer>
+					<footer class={{ stationary: stale || !!error }}>
 						{#if selected.id}<button
 								class="action remove"
 								type="button"
@@ -799,6 +863,19 @@
 	.remove {
 		color: var(--error);
 	}
+	.issue {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 8px;
+	}
+	.issue span {
+		flex: 1 1 12rem;
+		min-width: 0;
+	}
+	.issue button {
+		min-height: 44px;
+	}
 	p[role='status'] {
 		color: var(--success);
 	}
@@ -812,6 +889,14 @@
 	footer button:last-child {
 		margin-left: auto;
 	}
+	footer.stationary {
+		position: static;
+	}
+	@media (max-height: 500px) {
+		footer {
+			position: static;
+		}
+	}
 	@container (max-width:720px) {
 		.spread,
 		.pair {
@@ -824,6 +909,9 @@
 		form,
 		aside {
 			padding: 10px;
+		}
+		footer {
+			position: static;
 		}
 		.entry {
 			min-height: 44px;

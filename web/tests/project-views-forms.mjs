@@ -20,10 +20,10 @@ const origin = base + '/api/v2'
 const button = (root, name) => root.getByRole('button', { name, exact: true })
 let current
 
-async function actor(username, width) {
+async function actor(username, width, height = 900) {
 	const mobile = width < 500
 	const context = await browser.newContext({
-		viewport: { width, height: 900 },
+		viewport: { width, height },
 		hasTouch: mobile,
 		isMobile: mobile,
 		locale: 'en-US',
@@ -282,12 +282,21 @@ async function recoveryForms() {
 	await colleague.shot('view-after-confirmed-read')
 	await edit.name.fill('Private draft must disappear')
 	await owner.request(shared + '/mapper', 'DELETE', undefined, [200, 204])
+	const access =
+		!legacy &&
+		colleague.page.waitForResponse(
+			(response) =>
+				response.request().method() === 'GET' && new URL(response.url()).pathname === '/api/v2' + space,
+		)
 	const response = await edit.persist(false)
 	assert.ok([403, 404].includes(response.status()))
 	if (legacy) {
 		await expect(edit.name).toHaveValue('Private draft must disappear')
 		await colleague.page.reload()
-	} else await expect(edit.name).toHaveCount(0)
+	} else {
+		assert.ok([403, 404].includes((await access).status()))
+		await expect(edit.name).toHaveCount(0)
+	}
 	await expect(colleague.page.getByText('Operations log committed', { exact: true })).toHaveCount(0)
 	assert.equal((await owner.api(path)).title, 'Operations log committed')
 	assert.equal(colleague.watch.writes.length, 5)
@@ -302,6 +311,127 @@ async function recoveryForms() {
 		response.status(),
 		'five write attempts',
 	)
+}
+
+async function uncovered(control) {
+	await expect(control).toBeInViewport({ ratio: 0.9 })
+	assert.equal(
+		await control.evaluate((element) => {
+			const bounds = element.getBoundingClientRect()
+			return element.contains(
+				document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2),
+			)
+		}),
+		true,
+	)
+}
+
+async function creationReceipt(width, height, enlarged) {
+	const owner = await actor('reader', 1440)
+	const editor = await actor('mapper', width, height)
+	const { id } = await owner.api('/projects', 'POST', { title: 'Field survey project views' }, [201])
+	const space = '/projects/' + id
+	await owner.request(space + '/users', 'POST', { username: 'mapper', permission: 2 }, [201])
+	const view = form(editor, space)
+	const title = 'Weather station observations'
+	const query = 'priority >= 3'
+	const matches = async () => (await owner.api(space)).views.filter((item) => item.title === title)
+	let committed
+	await view.open()
+	if (enlarged) {
+		const size = () =>
+			editor.page.locator('html').evaluate((root) => parseFloat(getComputedStyle(root).fontSize))
+		const before = await size()
+		await editor.page.addStyleTag({ content: 'html { font-size: 200% !important; }' })
+		assert.ok((await size()) >= before * 1.99)
+	}
+	await editor.press(view.add)
+	await view.name.fill(title)
+	await view.select('list')
+	await view.rule.fill(query)
+	await editor.page.route('**/api/v2' + space + '/views', async (route) => {
+		if (route.request().method() !== 'POST') return route.continue()
+		const result = await route.fetch({ maxRedirects: 0, maxRetries: 0 })
+		if (result.status() !== 201) {
+			const failure = await result.json().catch(() => undefined)
+			console.log(version, 'view creation upstream response', result.status(), Number(failure?.code) || 0)
+			return route.fulfill({ response: result })
+		}
+		committed = (await result.json()).id
+		await route.fulfill({
+			status: 503,
+			contentType: 'text/html',
+			body: 'Lab gateway lost the creation reply',
+		})
+	})
+	await view.persist(true, 503)
+	assert.ok(committed > 0)
+	await expect(view.name).toHaveValue(title)
+	assert.deepEqual(
+		(await matches()).map((item) => item.id),
+		[committed],
+	)
+	if (legacy) await editor.page.reload()
+	else {
+		const reload = button(editor.page, 'Reload')
+		const alert = editor.page.getByRole('alert').filter({ has: reload })
+		await expect(alert).toContainText('Reload before retrying')
+		await expect(view.submit(true)).toBeDisabled()
+		await expect(reload).toBeFocused()
+		await uncovered(reload)
+		await expect(alert).toBeInViewport({ ratio: 0.9 })
+		await editor.shot('view-first-create-missing-receipt')
+		editor.page.once('dialog', (dialog) => dialog.dismiss())
+		await editor.press(reload)
+		await expect(view.name).toHaveValue(title)
+		await expect(view.submit(true)).toBeDisabled()
+		if (width === 320) {
+			let failedReads = 0
+			const details = (url) => url.pathname === '/api/v2' + space
+			const once = (route) => {
+				if (route.request().method() !== 'GET' || failedReads++) return route.continue()
+				return route.fulfill({ status: 503, contentType: 'text/html', body: 'Lab view read unavailable' })
+			}
+			await editor.page.route(details, once)
+			editor.page.once('dialog', (dialog) => dialog.accept())
+			await editor.press(reload)
+			await expect(alert).toContainText('Could not reload the views')
+			await expect(reload).toBeFocused()
+			await uncovered(reload)
+			await expect(view.name).toHaveValue(title)
+			await expect(view.submit(true)).toBeDisabled()
+			assert.equal(failedReads, 1)
+			await editor.shot('view-first-create-reload-failure')
+			await editor.page.unroute(details, once)
+		}
+		editor.page.once('dialog', (dialog) => dialog.accept())
+		await editor.press(reload)
+	}
+	await expect(view.row(title)).toHaveCount(1)
+	await view.edit(title)
+	if (legacy) await expect(view.rule).toHaveText(query)
+	else {
+		await expect(view.rule).toHaveValue(query)
+		const position = editor.page.getByRole('spinbutton', { name: 'Position', exact: true })
+		await position.evaluate((node) => node.scrollIntoView({ block: 'end' }))
+		await uncovered(position)
+		const footer = editor.page.locator('form footer')
+		assert.equal(await footer.evaluate((node) => getComputedStyle(node).position), 'static')
+		assert.equal(await editor.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
+	}
+	const [readback] = await matches()
+	assert.equal(readback.id, committed)
+	assert.equal(readback.filter.filter, query)
+	assert.deepEqual(editor.watch.writes, [{ method: 'POST', pathname: '/api/v2' + space + '/views' }])
+	await editor.shot('view-first-create-confirmed-after-read')
+	console.log(
+		version,
+		width + '×' + height,
+		enlarged ? '200% text' : '100% text',
+		'view creation wrote once despite a lost 201, and both accounts read the same view',
+	)
+	await editor.context.close()
+	await owner.context.close()
 }
 
 async function concurrentFilters() {
@@ -382,7 +512,13 @@ async function concurrentFilters() {
 try {
 	if (suite === 'search') await filterForms()
 	else if (suite === 'recovery') await recoveryForms()
-	else await concurrentFilters()
+	else if (suite === 'creation-receipt') {
+		await creationReceipt(390, 900, false)
+		if (!legacy) {
+			await creationReceipt(320, 740, true)
+			await creationReceipt(768, 360, true)
+		}
+	} else await concurrentFilters()
 } catch (error) {
 	console.error(version, 'FAIL', error.message)
 	await current?.screenshot({ path: join(folder, 'failure.png'), timeout: 2000 }).catch(() => undefined)
