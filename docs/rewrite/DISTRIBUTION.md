@@ -75,3 +75,9 @@ python3 -B tools/rewrite/distribution/rehearse.py "$output"/*.tar.gz --commit "$
 | [Scalar API Reference 1.44.20](https://registry.npmjs.org/@scalar/api-reference/1.44.20) | `f349c815d31be09d11e386726da989e3af50c2f1885910764b51f5b0fae9e28e` | 独立脚本引用的[上游许可](https://github.com/scalar/scalar/blob/main/LICENSE)保存在 `scalar-LICENSE.txt`，原文 SHA-256 为 `380cd0a6ad700e1f821f2a509f0dd9ff835041cee2d43daf5dedc1adb2bcc620`。 |
 
 独立脚本原包匹配可以确认版本。缺少原始打包输入的内嵌依赖在清单中继续标记，不能从站点前端的锁文件推断。
+
+## 打包程序与提交对应
+
+`assemble.py` 在启动时记录正在使用的打包、组件、上游归属和归档四份脚本摘要。用 Git 导出所选提交后，逐个核对这些文件的内容，再安装离线依赖和编译。若文件缺失或不一致，从该提交配套的干净工作区运行。运行包只在 `RECORD.json` 的 `inputs` 中附带脚本相对路径与摘要，未附源脚本。此核对用于避免工作区混搭，发布时仍需单独审阅源码与交付文件。
+
+`pkg304unit` 运行 `cd tools/rewrite/distribution && python3 -B -m unittest discover`，32 项通过。新增测试逐份改变或移除脚本，在组装前拒绝不一致的版本。历史包仍按原有记录校验。

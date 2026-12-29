@@ -17,9 +17,22 @@ import tempfile
 import tomllib
 
 import credits
+import package
+import upstream_credits
 from package import WEB_FILES, EXTENSIONS, archive, check, sha, verify_site
 
 REPO = Path(__file__).resolve().parents[3]
+# Pin the sources of the running packager too. A release must never silently
+# combine a historical application with a newer inventory or archive recipe.
+RECIPE = {
+    str(path.relative_to(REPO)): sha(path)
+    for path in (
+        Path(__file__).resolve(),
+        Path(credits.__file__).resolve(),
+        Path(upstream_credits.__file__).resolve(),
+        Path(package.__file__).resolve(),
+    )
+}
 INPUTS = [
     "server",
     "web",
@@ -34,6 +47,7 @@ INPUTS = [
     "pkg/routes/api/v1/redoc/redoc.standalone.js",
     "pkg/routes/api/v2/scalar/scalar.standalone.js",
     "tools/rewrite/preview/Dockerfile",
+    *RECIPE,
     "LICENSE",
 ]
 
@@ -55,6 +69,15 @@ def git(*args):
     return run(REPO, "git", *args, capture=True)
 
 
+def check_recipe(src):
+    for name, digest in RECIPE.items():
+        path = src / name
+        check(
+            path.is_file() and sha(path) == digest,
+            f"Build recipe differs from selected commit: {name}. Run its matching checkout.",
+        )
+
+
 def freeze(work, revision):
     """Use only the supplied commit, even if an agent saves edits during a build."""
     snapshot = work / "inputs.tar"
@@ -66,6 +89,7 @@ def freeze(work, revision):
             check(record.isfile() or record.isdir(), "Linked or special file in source snapshot")
             tar.extract(record, path=src, filter="data")
     snapshot.unlink()
+    check_recipe(src)
     for path in ["server/target", "web/dist", "web/node_modules"]:
         check(not (src / path).exists(), "Prebuilt files in source snapshot")
     return src
@@ -165,12 +189,10 @@ def build(revision, dest, jobs):
             platform="linux-" + target,
             tools=tools(src, env),
             inputs={
-                str(path.relative_to(src)): sha(path)
-                for path in [
-                    web / "pnpm-lock.yaml",
-                    server / "Cargo.lock",
-                    src / "tools/rewrite/preview/Dockerfile",
-                ]
+                **RECIPE,
+                "web/pnpm-lock.yaml": sha(web / "pnpm-lock.yaml"),
+                "server/Cargo.lock": sha(server / "Cargo.lock"),
+                "tools/rewrite/preview/Dockerfile": sha(src / "tools/rewrite/preview/Dockerfile"),
             },
         )
         print("Toolchain", metadata["tools"], flush=True)

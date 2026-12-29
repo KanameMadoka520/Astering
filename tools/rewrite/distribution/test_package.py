@@ -3,6 +3,7 @@ import shutil
 import tempfile
 import unittest
 
+from assemble import INPUTS, RECIPE, REPO, check_recipe
 from package import WEB_FILES, allowed, archive, describe, sha, verify
 
 REV = "1" * 40
@@ -13,6 +14,25 @@ class Archives(unittest.TestCase):
         clean = tempfile.TemporaryDirectory()
         self.addCleanup(clean.cleanup)
         self.work = Path(clean.name)
+
+    def test_only_the_committed_build_recipe_can_pack_a_revision(self):
+        names = {"assemble.py", "credits.py", "upstream_credits.py", "package.py"}
+        self.assertEqual({Path(p).name for p in RECIPE}, names)
+        for name in RECIPE:
+            self.assertIn(name, INPUTS)
+            path = self.work / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(REPO / name, path)
+        check_recipe(self.work)
+        for name in RECIPE:
+            path = self.work / name
+            path.write_bytes(path.read_bytes() + b"\n")
+            with self.assertRaisesRegex(ValueError, "Build recipe differs"):
+                check_recipe(self.work)
+            path.unlink()
+            with self.assertRaisesRegex(ValueError, "Build recipe differs"):
+                check_recipe(self.work)
+            shutil.copyfile(REPO / name, path)
 
     def runtime(self, name):
         root = self.work / name
