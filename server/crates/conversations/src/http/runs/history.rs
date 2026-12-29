@@ -7,6 +7,9 @@ use crate::{
     detail::wire::{Action, Operation},
 };
 
+mod receipts;
+use receipts::{Checkpoint, Reply, Write};
+
 const MAX_REFERENCES: usize = 12;
 const MAX_BATCH_BYTES: usize = 512 * 1024;
 
@@ -65,11 +68,15 @@ pub(super) fn category(code: &str) -> Option<&'static str> {
 }
 
 pub(super) fn outcome(op: &Operation) -> &'static str {
-    if matches!(op.error_code.as_str(), "WRITE_UNCERTAIN" | "UNKNOWN_RESULT") {
+    classify(&op.status, &op.error_code)
+}
+
+fn classify(status: &str, error_code: &str) -> &'static str {
+    if matches!(error_code, "WRITE_UNCERTAIN" | "UNKNOWN_RESULT") {
         return "uncertain";
     }
-    match op.status.as_str() {
-        "succeeded" if op.error_code.is_empty() => "succeeded",
+    match status {
+        "succeeded" if error_code.is_empty() => "succeeded",
         "failed" => "failed",
         "rejected" => "rejected",
         _ => "uncertain",
@@ -165,25 +172,7 @@ pub(super) fn evidence<'a>(
     action: &'a Action,
     operation: Option<&'a Operation>,
 ) -> Option<HistoricalResult<'a>> {
-    if !action.success
-        || operation.is_some_and(|op| {
-            op.external.is_some()
-                || op.tool != action.tool
-                || op.arguments != action.arguments
-                || op.id != action.result_ref
-                || op.status != "succeeded"
-        })
-    {
-        return None;
-    }
-    Some(HistoricalResult {
-        request_content: false,
-        tool: &action.tool,
-        arguments: &action.arguments,
-        result: &action.result,
-        project_ids: operation.map_or(&[], |op| &op.project_ids),
-        has_operation: operation.is_some(),
-    })
+    Reply::from(action).evidence(operation.map(Write::from).as_ref())
 }
 
 /// A duplicate reference (even across child turns) is ambiguous. Never
@@ -225,6 +214,7 @@ struct Reference<'a> {
     row: HistoricalResult<'a>,
 }
 
+#[derive(Default)]
 struct Summary<'a> {
     succeeded: usize,
     failed: usize,
@@ -232,66 +222,82 @@ struct Summary<'a> {
     unknown: usize,
     interrupted: usize,
     references: Vec<Reference<'a>>,
+    bytes: usize,
 }
+
 impl<'a> Summary<'a> {
-    fn collect(turns: &'a [ChatTurn], through: usize, active: bool) -> Option<Self> {
-        let mut info = Self {
-            succeeded: 0,
-            failed: 0,
-            rejected: 0,
-            unknown: 0,
-            interrupted: 0,
-            references: vec![],
+    fn record(
+        &mut self,
+        turn: usize,
+        active: bool,
+        op: Write<'a, &'a [i64]>,
+        actions: impl Iterator<Item = Reply<'a>>,
+    ) {
+        match classify(op.status, op.error_code) {
+            "succeeded" => self.succeeded += 1,
+            "failed" => {
+                self.failed += 1;
+                return;
+            }
+            "rejected" => {
+                self.rejected += 1;
+                return;
+            }
+            _ => {
+                self.unknown += 1;
+                return;
+            }
+        }
+        if active && !op.verified
+            || self.references.len() >= MAX_REFERENCES
+            || tool_code(op.tool).is_none()
+            || !canonical_id(op.id)
+        {
+            return;
+        }
+        let mut found = actions.filter(|a| a.result_ref == op.id);
+        let Some(row) = found.next().and_then(|a| a.evidence(Some(&op))) else {
+            return;
         };
-        let mut bytes = 0;
+        let bytes = row.arguments.len() + row.result.len();
+        if self.bytes + bytes > MAX_BATCH_BYTES || found.next().is_some() {
+            return;
+        }
+        self.bytes += bytes;
+        self.references.push(Reference {
+            turn,
+            id: op.id,
+            verified: op.verified,
+            row,
+        });
+    }
+
+    fn collect(turns: &'a [ChatTurn], through: usize, active: bool) -> Option<Self> {
+        let mut info = Self::default();
         for (index, t) in turns.iter().enumerate().skip(through).rev() {
             if !active && t.status != "completed" {
                 info.interrupted += 1;
             }
             for op in t.result.operations.iter().rev() {
-                match outcome(op) {
-                    "succeeded" => info.succeeded += 1,
-                    "failed" => {
-                        info.failed += 1;
-                        continue;
-                    }
-                    "rejected" => {
-                        info.rejected += 1;
-                        continue;
-                    }
-                    _ => {
-                        info.unknown += 1;
-                        continue;
-                    }
-                }
-                if op.external.is_some()
-                    || active && !op.verified
-                    || tool_code(&op.tool).is_none()
-                    || info.references.len() >= MAX_REFERENCES
-                    || !canonical_id(&op.id)
-                {
-                    continue;
-                }
-                let mut found = t.result.actions.iter().filter(|a| a.result_ref == op.id);
-                let Some(row) = found.next().and_then(|a| evidence(a, Some(op))) else {
-                    continue;
-                };
-                if found.next().is_some()
-                    || bytes + row.arguments.len() + row.result.len() > MAX_BATCH_BYTES
-                {
-                    continue;
-                }
-                bytes += row.arguments.len() + row.result.len();
-                info.references.push(Reference {
-                    turn: index + 1,
-                    id: &op.id,
-                    verified: op.verified,
-                    row,
-                });
+                info.record(
+                    index + 1,
+                    active,
+                    op.into(),
+                    t.result.actions.iter().map(Reply::from),
+                );
             }
         }
         (info.interrupted + info.succeeded + info.failed + info.rejected + info.unknown > 0)
             .then_some(info)
+    }
+
+    fn live(log: &'a Checkpoint<'a>) -> Self {
+        let mut info = Self::default();
+        let actions = log.actions.as_deref().unwrap_or_default();
+        for op in log.operations.iter().rev() {
+            info.record(1, true, op.view(), actions.iter().copied());
+        }
+        info
     }
 
     async fn checked(&self, lease: &worker::Lease, options: &Options, active: bool) -> Message {
@@ -363,9 +369,8 @@ pub(super) async fn after_checkpoint(
     {
         return None;
     }
-    let turn = ChatTurn::deserialize(turn).ok()?;
-    let turns = [turn];
-    let ledger = Summary::collect(&turns, 0, true)?;
+    let log = Checkpoint::deserialize(&turn["result"]).ok()?;
+    let ledger = Summary::live(&log);
     Some(ledger.checked(lease, options, true).await)
 }
 
@@ -625,6 +630,67 @@ mod tests {
         let rendered = summary.render(&[true], true).content;
         assert!(rendered.contains(&allowed_id) && rendered.contains("\"verified\":true"));
         assert!(!rendered.contains("private") && !rendered.contains("secret text"));
+    }
+
+    #[test]
+    fn live_projection_borrows_action_bytes_and_has_identical_authorization_input() {
+        let mut t = turn("create_task", "succeeded");
+        t.result.operations[0].verified = true;
+        t.result.operations[0].project_ids = vec![19, 53];
+        let value = serde_json::to_value(&t.result).unwrap();
+        let log = Checkpoint::deserialize(&value).unwrap();
+        let projected = Summary::live(&log);
+        let full = Summary::collect(std::slice::from_ref(&t), 0, true).unwrap();
+        for allow in [true, false] {
+            assert_eq!(
+                projected.render(&[allow], true).content,
+                full.render(&[allow], true).content
+            );
+        }
+        let row = projected.references.first().unwrap().row;
+        assert_eq!(row.project_ids, &[19, 53]);
+        assert!(row.has_operation && !row.request_content);
+        let action = &value["actions"][0];
+        assert!(std::ptr::eq(
+            action["arguments"].as_str().unwrap(),
+            row.arguments
+        ));
+        assert!(std::ptr::eq(action["result"].as_str().unwrap(), row.result));
+    }
+
+    #[test]
+    fn live_projection_keeps_counts_but_rejects_ambiguous_external_and_oversize_rows() {
+        let mut value = serde_json::to_value(turn("update_task", "succeeded").result).unwrap();
+        value["operations"][0]["verified"] = true.into();
+        let mut duplicate = value.clone();
+        let reply = duplicate["actions"][0].clone();
+        duplicate["actions"].as_array_mut().unwrap().push(reply);
+        let mut external = value.clone();
+        external["operations"][0]["external"] = json!({"tool":"server_only"});
+        let mut large = value.clone();
+        large["actions"][0]["result"] = Value::String("x".repeat(MAX_BATCH_BYTES + 1));
+        value["actions"] = Value::Null;
+        for result in [&value, &external, &duplicate, &large] {
+            let log = Checkpoint::deserialize(result).unwrap();
+            let projected = Summary::live(&log);
+            assert_eq!(projected.succeeded, 1);
+            assert!(projected.references.is_empty());
+            assert_eq!(projected.bytes, 0);
+        }
+    }
+
+    #[test]
+    fn live_projection_respects_uncertain_writes_and_blocks_invalid_scope() {
+        let mut value = serde_json::to_value(turn("create_task", "succeeded").result).unwrap();
+        value["operations"][0]["verified"] = true.into();
+        value["operations"][0]["error_code"] = "WRITE_UNCERTAIN".into();
+        value["operations"][0]["project_ids"] = Value::Null;
+        let log = Checkpoint::deserialize(&value).unwrap();
+        let projected = Summary::live(&log);
+        assert!(projected.references.is_empty());
+        assert_eq!(projected.unknown, 1);
+        value["operations"][0]["project_ids"] = json!(["not an integer"]);
+        assert!(Checkpoint::deserialize(&value).is_err());
     }
 
     #[test]
