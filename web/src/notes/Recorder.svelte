@@ -12,6 +12,7 @@
 	import Modal from '../drive/Modal.svelte'
 	import Instrument from './Instrument.svelte'
 	import CaptionRecovery from './CaptionRecovery.svelte'
+	import { CAPTION_DRAFT_LIMIT, confirmCaption, rememberCaption } from './captions'
 	import { size } from '../drive/model'
 	import { readPreference, writePreference } from '../shell/prefs'
 	import { qualityLevel } from '../terrain/schedule'
@@ -44,6 +45,12 @@
 	const life = new AbortController()
 	onDestroy(() => life.abort())
 	let captions = $state.raw<UnconfirmedCaption[]>([])
+	let discardedCaptions = $state(0)
+	let unconfirmedCount = $derived(captions.filter((draft) => draft.text).length)
+	function setCaptions(next: UnconfirmedCaption[]) {
+		captions = next
+		if (!next.some((draft) => draft.text)) discardedCaptions = 0
+	}
 	const connections = createQuery(() => ({
 		...liveSpeechQuery(session),
 		refetchInterval: ({ state }) => (state.data?.some((item) => item.shared_by) ? 30000 : false),
@@ -89,9 +96,11 @@
 		lastSegmentID: () => lastSegmentID(),
 		onUnconfirmed: (draft) => {
 			// Keep only recent captions in the open note, never in the query cache or browser storage.
-			captions = [...captions.filter((item) => item.key !== draft.key).slice(-4), draft]
+			const next = rememberCaption(captions, draft)
+			setCaptions(next.captions)
+			if (next.discarded) discardedCaptions++
 		},
-		onClearUnconfirmed: () => (captions = []),
+		onClearUnconfirmed: () => setCaptions([]),
 	}
 	const device = account.deviceSid
 		? untrack(() => deviceCapture(account, requested, () => current.live_notes_engine))
@@ -236,10 +245,10 @@
 		const list = connections.data
 		if (!list || connections.isFetching || connections.isError || !captions.length) return
 		const allowed = captions.filter((draft) => list.some((item) => item.id === draft.connectionID))
-		if (allowed.length !== captions.length) captions = allowed
+		if (allowed.length !== captions.length) setCaptions(allowed)
 	})
 	async function dismissCaption(key: string) {
-		captions = captions.filter((draft) => draft.key !== key)
+		setCaptions(captions.filter((draft) => draft.key !== key))
 		await tick()
 		if (!life.signal.aborted && document.activeElement === document.body)
 			settingsButton?.focus({ preventScroll: true })
@@ -531,6 +540,25 @@
 			{meter.partial}
 		</p>{/if}
 </section>
+{#if unconfirmedCount > 1 || discardedCaptions}
+	<p class="caption-limit" role="status">
+		{#if discardedCaptions}
+			{zh
+				? `已舍弃较早的 ${discardedCaptions} 条未确认字幕。可逐条复制或舍弃余下草稿。`
+				: discardedCaptions === 1
+					? 'One earlier unconfirmed caption was discarded. You can copy or discard each remaining draft.'
+					: `${discardedCaptions} earlier unconfirmed captions were discarded. You can copy or discard each remaining draft.`}
+		{:else if unconfirmedCount === CAPTION_DRAFT_LIMIT}
+			{zh
+				? `已保留 ${CAPTION_DRAFT_LIMIT} 条未确认字幕。下一条会替换最早一条，可先复制或舍弃。`
+				: `${CAPTION_DRAFT_LIMIT} unconfirmed captions kept. The next one will replace the oldest. Copy or discard a draft first.`}
+		{:else}
+			{zh
+				? `最多保留最近 ${CAPTION_DRAFT_LIMIT} 条未确认字幕，可逐条复制或舍弃。`
+				: `This tab keeps the latest ${CAPTION_DRAFT_LIMIT} unconfirmed captions. You can copy or discard each draft.`}
+		{/if}
+	</p>
+{/if}
 {#each captions as draft (draft.key)}
 	<CaptionRecovery
 		{session}
@@ -540,7 +568,7 @@
 		dismiss={() => dismissCaption(draft.key)}
 		revoke={() => rec.revoke()}
 		confirmed={() => {
-			captions = captions.map((item) => (item.key === draft.key ? { ...item, text: '' } : item))
+			setCaptions(confirmCaption(captions, draft.key))
 			recover()
 		}}
 	/>
@@ -688,6 +716,13 @@
 {/if}
 
 <style>
+	.caption-limit {
+		margin: 0;
+		padding: 0.25rem 0.5rem;
+		color: var(--muted);
+		font-size: 0.8rem;
+		overflow-wrap: anywhere;
+	}
 	.recorder {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);

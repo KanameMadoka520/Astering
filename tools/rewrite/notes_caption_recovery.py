@@ -52,8 +52,13 @@ def run(db, work, web, lab, out):
                         cycle(browser, 'receipt')
                         mode.write_text('hold')
                         cycle(browser, 'unknown')
-                        call(SHARES + '/' + choice['id'].removeprefix('shared-'), method='DELETE', status=204)
-                        cycle(browser, 'revoked')
+                        share = SHARES + '/' + choice['id'].removeprefix('shared-')
+                        if width == 320:
+                            call(share, method='DELETE', status=204)
+                            cycle(browser, 'revoked')
+                        else:
+                            cycle(browser, 'changed-account')
+                            call(share, method='DELETE', status=204)
                         assert browser.wait(timeout=12) == 0
                     finally:
                         if browser.poll() is None:

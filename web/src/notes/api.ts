@@ -4,6 +4,7 @@ import type { Session } from '../core/session'
 import { directorySize } from './link'
 import { article, segment, isId, type Page, type Text, type Article } from './model'
 import { notifyNotebook } from './sync'
+import { CAPTION_RECOVERY_PAGE_LIMIT } from './captions'
 export const record = (id: number) => ['notes', 'record', id] as const
 const lists = ['notes', 'list'] as const
 export const pages = (id: number) => ['notes', 'segments', id] as const
@@ -97,7 +98,7 @@ export async function savedCaption(
 	let cursor = draft.after ?? -1
 	// Only an exact match is conclusive. Bound the work when concurrent
 	// edits move the original segment beyond the pages we can check here.
-	for (let i = 0; i < 3; i++) {
+	for (let i = 0; i < CAPTION_RECOVERY_PAGE_LIMIT; i++) {
 		const page = await readSegments(session, id, cursor, signal)
 		const match = page.items.find(
 			(row) => row.client_id === draft.clientID && row.recording_id === draft.recordingID,

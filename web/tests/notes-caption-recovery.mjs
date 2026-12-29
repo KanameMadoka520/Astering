@@ -33,7 +33,7 @@ const episode = 'Existing article before recognition'
 const finalized = '星图 meeting'
 const interim = '星图'
 const faults = []
-let token, note, scenario, interrupted, lastSegment
+let token, note, scenario, interrupted, lastSegment, browserSID
 
 async function call(path, method = 'GET', data, status = 200) {
 	const response = await api.fetch(path, {
@@ -131,7 +131,15 @@ async function opening() {
 	await page.goto(home + '/notes/' + note + '?section=transcript')
 	await page.locator('input[autocomplete=username]').fill('reader')
 	await page.locator('#password').fill(LAB_LOGIN)
+	const login = page.waitForResponse(
+		(response) =>
+			new URL(response.url()).pathname === '/api/v2/login' && response.request().method() === 'POST',
+	)
 	await page.locator('button[type=submit]').tap()
+	const response = await login
+	assert.equal(response.status(), 200)
+	browserSID = JSON.parse(Buffer.from((await response.json()).token.split('.')[1], 'base64url')).sid
+	assert.ok(browserSID)
 	const settingsName = zh ? '录音选项与连接详情' : 'Recording settings and diagnostics'
 	await panel.getByRole('button', { name: settingsName, exact: true }).tap()
 	const settings = page.getByRole('dialog', { name: settingsName })
@@ -139,7 +147,7 @@ async function opening() {
 	await settings.getByRole('button', { name: zh ? '完成' : 'Done', exact: true }).tap()
 }
 
-async function captureAndDisconnect() {
+async function captureAndDisconnect(count = 1) {
 	const pending = (interrupted = Promise.withResolvers())
 	pending.promise.catch(() => {})
 	await start.tap()
@@ -154,12 +162,14 @@ async function captureAndDisconnect() {
 				}, 900)
 			}),
 	)
-	await expect(review).toBeVisible()
+	await expect(review).toHaveCount(count)
 	await expect.poll(() => interrupted === undefined).toBe(true)
 	await pending.promise
-	await expect(field).toHaveValue(interim)
-	await expect(field).toHaveAttribute('readonly', '')
-	await expect(review.getByRole('heading')).toHaveText(zh ? '未确认的字幕草稿' : 'Unconfirmed caption draft')
+	const caption = review.last()
+	const draft = caption.getByRole('textbox')
+	await expect(draft).toHaveValue(interim)
+	await expect(draft).toHaveAttribute('readonly', '')
+	await expect(caption.getByRole('heading')).toHaveText(zh ? '未确认的字幕草稿' : 'Unconfirmed caption draft')
 	await expect(panel.locator('[data-phase=recording]')).toBeVisible()
 	await stop.tap()
 	await expect(start).toBeVisible()
@@ -235,6 +245,17 @@ async function unknown() {
 	).toHaveCount(0)
 	await other.close()
 	await expect(field).toHaveValue(interim)
+	const limit = page.locator('.caption-limit')
+	await expect(limit).toHaveCount(0)
+	if (width === 320) {
+		await captureAndDisconnect(2)
+		await expect(limit).toContainText('最多保留最近 5 条未确认字幕')
+		await screenshot('two-drafts-with-limit')
+		await review.first().getByRole('button', { name: '舍弃字幕草稿' }).tap()
+		await expect(field).toHaveValue(interim)
+		await expect(limit).toHaveCount(0)
+	}
+	await verifyArticle()
 }
 
 async function revoked() {
@@ -245,6 +266,32 @@ async function revoked() {
 	await screenshot('revocation-cleared-caption')
 }
 
+async function changedAccount() {
+	await expect(field).toHaveValue(interim)
+	const originalNote = page.url()
+	const revoked = await api.delete('user/sessions/' + encodeURIComponent(browserSID), {
+		headers: { Authorization: 'Bearer ' + token },
+	})
+	assert.equal(revoked.status(), 204)
+	const username = page.locator('input[autocomplete=username]')
+	await expect(username).toBeVisible({ timeout: 35_000 })
+	await expect(review).toHaveCount(0)
+	await username.fill('visitor')
+	await page.locator('#password').fill(LAB_LOGIN)
+	await page.locator('button[type=submit]').tap()
+	await expect(username).toBeHidden()
+	const denied = page.waitForResponse(
+		(response) =>
+			new URL(response.url()).pathname === '/api/v2/notes/' + note && [403, 404].includes(response.status()),
+	)
+	await page.goto(originalNote)
+	await denied
+	await expect(review).toHaveCount(0)
+	await expect(page.getByRole('heading', { name: 'Private caption fixture ' + width })).toHaveCount(0)
+	await verifyArticle()
+	await screenshot('old-session-and-note-unavailable')
+}
+
 const lines = createInterface({ input: process.stdin, terminal: false })
 try {
 	for await (const step of lines) {
@@ -252,13 +299,14 @@ try {
 		console.error('Recovery stage', width, step)
 		if (step === 'receipt') await known()
 		else if (step === 'unknown') await unknown()
+		else if (step === 'changed-account') await changedAccount()
 		else {
 			assert.equal(step, 'revoked')
 			await revoked()
 		}
 		assert.deepEqual(faults, [])
 		console.log('ok')
-		if (step === 'revoked') break
+		if (step === 'revoked' || step === 'changed-account') break
 	}
 } catch (error) {
 	console.error('Failed recovery phase', width, scenario, faults)
