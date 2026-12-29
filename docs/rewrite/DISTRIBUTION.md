@@ -58,3 +58,7 @@ python3 -B tools/rewrite/distribution/rehearse.py "$output"/*.tar.gz --commit "$
 
 - `encoded274b` 和 `encoded274e` 运行 `ASTERING_TEST_PROFILE=gate274 tools/rewrite/lab run python3 -B tools/rewrite/asset_transport.py pw274e` 对应版本，逐件核对两套压缩表示，另取脚本与样式验证 Rust 实际传输的字节、权重选择、HEAD、缓存、304、206 和直接访问副本的 404。离线重装演练对替换前后容器采用同样的请求校验。
 - `install274b` 在旧版 PWA 更新后复核已打开页签草稿及限定范围的缓存回收。Rust gate274 编译、单测、Clippy 与分发模块 6 项测试通过。以上仅为隔离结果，未更改站点代理和生产服务。
+
+## 第十一版迁移的压缩资源交付检查
+
+以 `43268384d6ef` 冻结源码离线构建 `$L/dist275a`。运行包 47,575,852 B，SHA-256 `c35677c5024c76482e0e13a2cf1291d5a592c5f0be823410923f040302bba821`，私有演练镜像 `sha256:43feef307ae9c3d7e700267e86b5fa79033a6045cb31b25c1fc20c855b9fbafd`。构建和 `package275a` 演练均为 0。非 root 容器替换前后分别核对原文件与两种编码、权重、条件请求、字节范围、入口和 PWA。临时网络、卷及容器清理完毕。该包早于后续停机和会话修复，仅证明本次封包流程。
