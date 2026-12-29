@@ -16,6 +16,7 @@
 		Paperclip,
 		UserRound,
 		Flag,
+		Star,
 	} from '@lucide/svelte'
 	import { projectViewTasksList, tasksPositionUpdate } from '@sdk/sdk.gen'
 	import { visibleRange } from './window.svelte'
@@ -340,6 +341,7 @@
 			{const progress = $derived(board.index.progress.get(task.id))}
 			{const path = $derived(trail(board.index, task.id))}
 			{const locked = $derived(board.mask || row.context || !board.editable(task))}
+			{const favorite = $derived(!locked && !session.guest)}
 			<li
 				class={{ done: completed(task), context: row.context, lifted: grip?.index === i }}
 				data-row={task.id}
@@ -453,23 +455,42 @@
 						{board.date.format(due)}
 					</time>
 				{/if}
-				{#if orderable && !locked}
-					<button
-						class="handle ba-control ba-icon"
-						aria-label={zh ? '调整顺序' : 'Reorder'}
-						title={zh ? '拖动或点击调整顺序' : 'Drag or select to reorder'}
-						disabled={busy}
-						onpointerdown={(e) => begin(e, i)}
-						onpointermove={drag}
-						onlostpointercapture={cancel}
-						onpointercancel={cancel}
-						onpointerup={finish}
-						onclick={(e) => {
-							if (!suppress || !e.detail) moving = task
-						}}
-					>
-						<GripVertical size={17} />
-					</button>
+				{#if favorite || (orderable && !locked)}
+					<div class="row-actions">
+						{#if favorite}
+							<button
+								class="favorite ba-control ba-icon"
+								aria-label={zh ? '收藏任务' : 'Favorite task'}
+								title={zh ? '收藏任务' : 'Favorite task'}
+								aria-pressed={!!task.is_favorite}
+								disabled={board.pending.has(key) || board.props.paused}
+								onclick={() => {
+									if (board.editable(task) && !session.guest)
+										void board.run(key, () => board.props.onupdate(task, { is_favorite: !task.is_favorite }), 'saved')
+								}}
+							>
+								<Star size={16} fill={task.is_favorite ? 'currentColor' : 'none'} />
+							</button>
+						{/if}
+						{#if orderable && !locked}
+							<button
+								class="handle ba-control ba-icon"
+								aria-label={zh ? '调整顺序' : 'Reorder'}
+								title={zh ? '拖动或点击调整顺序' : 'Drag or select to reorder'}
+								disabled={busy}
+								onpointerdown={(e) => begin(e, i)}
+								onpointermove={drag}
+								onlostpointercapture={cancel}
+								onpointercancel={cancel}
+								onpointerup={finish}
+								onclick={(e) => {
+									if (!suppress || !e.detail) moving = task
+								}}
+							>
+								<GripVertical size={17} />
+							</button>
+						{/if}
+					</div>
 				{/if}
 			</li>
 		{/each}
@@ -645,11 +666,20 @@
 		height: 5px;
 		accent-color: var(--blue);
 	}
-	.handle {
+	.row-actions {
 		grid-column: 4;
+		display: flex;
+		align-items: center;
+	}
+	.handle {
 		touch-action: none;
 		cursor: grab;
+	}
+	.handle, .favorite {
 		color: var(--muted);
+	}
+	.favorite[aria-pressed='true'] {
+		color: var(--ink);
 	}
 	.space {
 		width: 36px;
@@ -690,7 +720,7 @@
 			grid-column: 2;
 			margin: 0;
 		}
-		.handle {
+		.row-actions {
 			grid-column: 3;
 			grid-row: 1;
 		}
@@ -699,7 +729,7 @@
 		}
 	}
 	@media (pointer: coarse) {
-		.handle {
+		.handle, .favorite {
 			min-width: 44px;
 			min-height: 44px;
 		}

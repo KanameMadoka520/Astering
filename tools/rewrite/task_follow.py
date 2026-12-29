@@ -23,7 +23,8 @@ def main():
                                            'schedule-dates', 'description-transitions', 'scroll-details',
                                            'assignee-persistence', 'legacy-checklist', 'leave-deleted-draft',
                                            'reminders', 'task-label-receipts', 'task-priority-progress',
-                                           'task-link-geometry'))
+                                           'task-link-geometry', 'list-actions', 'list-favorite-access',
+                                           'task-view-cache'))
     options.add_argument('output', type=Path)
     options.add_argument('web', type=Path)
     options.add_argument('--version', choices=('both', 'legacy', 'candidate'), default='both')
@@ -52,6 +53,12 @@ def main():
         name = 'geometry' if args.suite == 'task-link-geometry' else 'fields'
         helper = script.with_name(f'task-follow-{name}.mjs')
         print('Task detail steps', sha256(helper.read_bytes()).hexdigest(), flush=True)
+    if args.suite in ('list-actions', 'list-favorite-access'):
+        helper = script.with_name('task-follow-list-actions.mjs')
+        print('Task list steps', sha256(helper.read_bytes()).hexdigest(), flush=True)
+    if args.suite == 'task-view-cache':
+        helper = script.with_name('task-follow-view-cache.mjs')
+        print('Task view steps', sha256(helper.read_bytes()).hexdigest(), flush=True)
     output.mkdir(mode=0o700, exist_ok=False)
     versions = ('legacy', 'candidate') if args.version == 'both' else (args.version,)
     widths = (1440, 390) if args.suite == 'description-transitions' else (None,)

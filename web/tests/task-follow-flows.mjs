@@ -1968,6 +1968,18 @@ try {
 			const { taskLinkGeometry } = await import('./task-follow-geometry.mjs')
 			await taskLinkGeometry({ actor, project, openPage, taskPath, legacy, version, base, expect })
 		},
+		'list-actions': async () => {
+			const { listActions } = await import('./task-follow-list-actions.mjs')
+			await listActions({ actor, project, openPage, taskPath, legacy, version, base, expect })
+		},
+		'list-favorite-access': async () => {
+			const { listFavoriteAccess } = await import('./task-follow-list-actions.mjs')
+			await listFavoriteAccess({ actor, project, openPage, taskPath, legacy, version, base, expect })
+		},
+		'task-view-cache': async () => {
+			const { taskViewCache } = await import('./task-follow-view-cache.mjs')
+			await taskViewCache({ actor, project, openPage, taskPath, legacy, version, base, expect })
+		},
 		reminders: async () => {
 			const { taskReminders } = await import('./task-follow-reminders.mjs')
 			await taskReminders({ actor, project, openPage, taskPath, taskChange, legacy, version, base, expect })
