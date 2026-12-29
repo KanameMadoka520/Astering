@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { base, call, expect, flow, protect, response, users } from './sharing-flow-lab.mjs'
+import {
+	api,
+	base,
+	call,
+	expect,
+	flow,
+	protect,
+	response,
+	signIn as signInClient,
+	users,
+} from './sharing-flow-lab.mjs'
 
 const localeCodes =
 	'en de-DE de-swiss ru-RU fr-FR vi-VN it-IT cs-CZ pl-PL nl-NL pt-PT zh-CN zh-TW no-NO es-ES da-DK ja-JP hu-HU ar-SA fa-IR sl-SI pt-BR hr-HR uk-UA lt-LT bg-BG ko-KR tr-TR fi-FI he-IL sv-SE el-GR'.split(
@@ -23,7 +34,51 @@ for (const user of users) protect(user.username)
 const button = (parent, name) => parent.getByRole('button', { name, exact: true })
 const identity = (page) => page.locator('button.action.identity')
 
-await flow('authenticated locale persistence and remembered account isolation', async (context) => {
+await flow('localized public registration stores the selected language', async (context) => {
+	const { page, screenshot } = await context(320, undefined, deviceLocale)
+	const locale = 'fr-FR'
+	const words = catalog(locale).user.auth
+	const username = protect('locale-signup-' + randomUUID())
+	const email = protect(username + '@example.test')
+	const password = protect(randomUUID())
+	const html = page.locator('html')
+	const language = page.locator('.language-choice select')
+
+	await page.goto('/login')
+	await expect(html).toHaveAttribute('lang', deviceLocale)
+	await language.selectOption(locale)
+	await expect(html).toHaveAttribute('lang', locale)
+	await button(page, words.createAccount).click()
+	const submit = button(page.locator('main form'), words.createAccount)
+	await expect(submit).toBeVisible()
+	await screenshot(locale + '-register-320')
+	await page.getByLabel(words.username, { exact: true }).fill(username)
+	await page.getByLabel(words.email, { exact: true }).fill(email)
+	const newPasswords = page.locator('input[autocomplete=new-password]')
+	await expect(newPasswords).toHaveCount(2)
+	await newPasswords.first().fill(password)
+	await newPasswords.last().fill(password)
+
+	const registered = response(page, 'POST', api + '/register')
+	const loggedIn = response(page, 'POST', api + '/login')
+	const profile = response(page, 'GET', api + '/user')
+	await submit.click()
+	const [created, login, current] = await Promise.all([registered, loggedIn, profile])
+	assert.equal(created.status(), 201)
+	assert.equal(created.request().postDataJSON().language, locale)
+	assert.equal(login.status(), 200)
+	assert.equal(current.status(), 200)
+	const { id } = await created.json()
+	const account = await current.json()
+	assert.ok(id)
+	assert.equal(account.id, id)
+	assert.equal(account.username, username)
+	assert.equal(account.settings.language, locale)
+	await expect(identity(page)).toBeVisible()
+	await expect(html).toHaveAttribute('lang', locale)
+})
+
+async function checkAccountLocales(context) {
 	const actor = await context(390, undefined, deviceLocale)
 	const { page, client } = actor
 	const html = page.locator('html')
@@ -111,6 +166,70 @@ await flow('authenticated locale persistence and remembered account isolation', 
 	await projectIsolation(french, french.language)
 	await projectAndLink(french, french.language)
 
+	const visitor = await context(390)
+	const guestPage = visitor.page
+	await signInClient(visitor.client, arabic)
+	await guestPage.goto('/')
+	await expect(guestPage.locator('html')).toHaveAttribute('lang', arabic.language)
+	const projectPath = '/projects/' + french.project
+	const project = await call(client, projectPath, { headers: frenchHeaders })
+	const list = project.views.find(({ view_kind }) => view_kind === 'list')
+	assert.ok(list)
+	const taskTitle = 'Synthetic task visible through the password-protected link'
+	await call(client, projectPath + '/tasks', {
+		method: 'POST',
+		status: 201,
+		headers: frenchHeaders,
+		data: { title: taskTitle },
+	})
+	const guestPassword = protect(randomUUID())
+	const share = await call(client, projectPath + '/shares', {
+		method: 'POST',
+		status: 201,
+		headers: frenchHeaders,
+		data: { name: 'Localized guest access', permission: 0, password: guestPassword },
+	})
+	const hash = protect(share.hash)
+	assert.ok(hash)
+	const guestRoute = `${api}/shares/${hash}/auth`
+	const initial = response(guestPage, 'POST', guestRoute)
+	await guestPage.goto(`/share/${hash}/auth?view=${list.id}`)
+	assert.equal((await initial).status(), 412)
+	await guestPage.locator('.language-choice select').selectOption(french.language)
+	await expect(guestPage.locator('html')).toHaveAttribute('lang', french.language)
+	await expect(guestPage.locator('html')).toHaveAttribute('dir', 'ltr')
+	const words = catalog(french.language)
+	const passwordField = guestPage.getByLabel(words.user.auth.password, { exact: true })
+	const submit = button(guestPage.locator('main form'), words.misc.confirm)
+	await expect(passwordField).toBeVisible()
+	await expect(guestPage.locator('#share-password-help')).toContainText(words.sharing.passwordRequired)
+	await expect(guestPage.locator('#share-password-help')).toContainText('le mot de passe de votre compte')
+	await expect(guestPage.locator('header.guest')).toContainText('Projet partagé')
+	assert.equal(await guestPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
+	await passwordField.fill('incorrect test password')
+	const rejection = response(guestPage, 'POST', guestRoute)
+	await submit.click()
+	assert.equal((await rejection).status(), 403)
+	await expect(guestPage.getByRole('alert')).toHaveText(words.sharing.invalidPassword)
+	await expect(passwordField).toHaveAttribute('aria-invalid', 'true')
+	await expect(passwordField).toHaveValue('')
+	await expect(guestPage.getByText(taskTitle, { exact: true })).toHaveCount(0)
+	await passwordField.fill(guestPassword)
+	const success = response(guestPage, 'POST', guestRoute)
+	await submit.click()
+	assert.equal((await success).status(), 200)
+	await expect(guestPage.getByText(taskTitle, { exact: true })).toBeVisible()
+	await button(guestPage.locator('header.guest'), words.misc.close).click()
+	await expect(identity(guestPage)).toBeVisible()
+	await expect(guestPage.locator('html')).toHaveAttribute('lang', arabic.language)
+	await expect(guestPage.locator('html')).toHaveAttribute('dir', 'rtl')
+	await guestPage.goto('/projects')
+	await expect(guestPage.getByText(arabic.private_title, { exact: true }).first()).toBeVisible()
+	await expect(guestPage.getByText(french.private_title, { exact: true })).toHaveCount(0)
+	console.log(
+		'PASS 390px French guest password rejects and then accepts; leaving restores the Arabic account',
+	)
+
 	await page.goto('/user/settings/general')
 	await checkDocument(french.language)
 	const localeSelect = page
@@ -165,4 +284,8 @@ await flow('authenticated locale persistence and remembered account isolation', 
 	console.log(
 		'PASS three saved account languages override German device; 32 choices and actual PATCH; remembered account switches preserve language, direction, and project isolation',
 	)
-})
+}
+
+if (!process.argv.includes('--registration-only')) {
+	await flow('authenticated locale persistence and remembered account isolation', checkAccountLocales)
+}

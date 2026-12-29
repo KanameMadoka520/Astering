@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { localize } from '../i18n/messages.svelte'
+	import { localize, messages } from '../i18n/messages.svelte'
+	import { invitations } from './invitationText'
 	import { onMount } from 'svelte'
 	import { KeyRound, Link2, LogOut } from '@lucide/svelte'
 	import LanguageChoice from '../i18n/LanguageChoice.svelte'
@@ -74,9 +75,11 @@
 
 <header class="guest">
 	<Brand />
-	<div><Link2 size={16} />{zh ? '共享项目' : 'Shared project'}</div>
+	<div><Link2 size={16} />{invitations[messages.choice][0]}</div>
 	<LanguageChoice {language} compact />
-	<button class="action" onclick={exit}><LogOut size={15} />{zh ? '离开' : 'Leave'}</button>
+	<button class="action" onclick={exit}>
+		<LogOut size={15} />{localize('misc.close', zh ? '离开' : 'Leave')}
+	</button>
 </header>
 {#if guest}
 	{#key guest}
@@ -97,17 +100,23 @@
 				</p>
 			{:else if mode === 'offline'}
 				<p role="alert">
-					{zh ? '暂时无法访问项目。请稍后重试。' : 'Could not access the project. Please try again later.'}
+					{localize(
+						'sharing.projectLoadError',
+						zh ? '暂时无法访问项目。请稍后重试。' : 'Could not access the project. Please try again later.',
+					)}
 				</p>
-				<button class="action" disabled={busy} onclick={enter}>{localize('sharing.retry', zh ? '重试' : 'Retry')}</button>
+				<button class="action" disabled={busy} onclick={enter}>
+					{localize('sharing.retry', zh ? '重试' : 'Retry')}
+				</button>
 			{:else if mode === 'open'}
-				<p role="status">{zh ? '正在核对访问权限…' : 'Checking access…'}</p>
+				<p role="status">
+					{localize('sharing.authenticating', zh ? '正在核对访问权限…' : 'Checking access…')}
+				</p>
 			{:else}
-				<h1>{zh ? '输入分享密码' : 'Enter the share password'}</h1>
-				<p>
-					{zh
-						? '请使用分享者提供的密码。请勿输入你的账户密码。'
-						: 'Use the password from the sender. Never type your account password here.'}
+				<h1>{localize('user.auth.password', zh ? '输入分享密码' : 'Enter the share password')}</h1>
+				<p id="share-password-help">
+					{localize('sharing.passwordRequired', '')}
+					{invitations[messages.choice][1]}
 				</p>
 				<form
 					onsubmit={(e) => {
@@ -118,16 +127,20 @@
 					<input
 						type="password"
 						bind:value={password}
-						aria-label={zh ? '分享密码' : 'Share password'}
+						aria-label={localize('user.auth.password', zh ? '分享密码' : 'Share password')}
+						aria-describedby={mode === 'wrong'
+							? 'share-password-help share-password-error'
+							: 'share-password-help'}
+						aria-invalid={mode === 'wrong'}
 						autocomplete="off"
 						disabled={busy}
 						required
 					/>
-					{#if mode === 'wrong'}<p role="alert">
-							{zh ? '分享密码不正确。' : 'Incorrect share password.'}
+					{#if mode === 'wrong'}<p role="alert" id="share-password-error">
+							{localize('sharing.invalidPassword', zh ? '分享密码不正确。' : 'Incorrect share password.')}
 						</p>{/if}
 					<button class="action solid" disabled={busy || !password}>
-						<KeyRound size={16} />{zh ? '打开项目' : 'Open project'}
+						<KeyRound size={16} />{localize('misc.confirm', zh ? '打开项目' : 'Open project')}
 					</button>
 				</form>
 			{/if}
@@ -144,11 +157,14 @@
 	}
 	header {
 		border-bottom: 1px solid var(--line);
+		flex-wrap: wrap;
 		padding: 4px 12px;
 		background: var(--surface);
 	}
 	header div {
-		margin-right: auto;
+		margin-inline-end: auto;
+		min-width: 0;
+		overflow-wrap: anywhere;
 		font-size: 0.8rem;
 		color: var(--muted);
 	}
