@@ -385,7 +385,7 @@
 			onclick={fold}
 		>
 			<b>{String(order + 1).padStart(2, '0')}</b>
-			<ChevronRight size={18} />
+			<ChevronRight class="flow-icon" size={18} />
 			<span>{name}</span>
 			{#if board.account.counts || lane.limit}<small>{column.total}</small>{/if}
 		</button>
@@ -411,7 +411,7 @@
 						<span>{name}</span>
 						{#if isMain}<Inbox size={13} aria-hidden="true" />{/if}
 						{#if isDone}<Check size={14} aria-hidden="true" />{/if}
-						{#if !caption}<ChevronLeft size={14} />{/if}
+						{#if !caption}<ChevronLeft class="flow-icon" size={14} />{/if}
 					</button>
 				{:else}{name}{/if}
 			</h2>

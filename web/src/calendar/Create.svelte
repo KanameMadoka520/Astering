@@ -370,7 +370,7 @@
 				: 'You need a writable project. Create one or request edit access.'}
 		</p>
 		<button class="action frame" onclick={() => nav.go('/projects')}>
-			{zh ? '查看项目' : 'Open projects'}<ArrowRight size={17} />
+			{zh ? '查看项目' : 'Open projects'}<ArrowRight class="flow-icon" size={17} />
 		</button>
 	{/if}
 	{#snippet footer()}

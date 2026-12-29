@@ -340,7 +340,7 @@
 					/>
 				</label>
 				<button type="submit" class="primary action" disabled={locked}>
-					{zh ? '完成登录' : 'Finish sign-in'}<ArrowRight size={18} />
+					{zh ? '完成登录' : 'Finish sign-in'}<ArrowRight class="flow-icon" size={18} />
 				</button>
 				<button type="button" class="action" disabled={busy} onclick={() => choose()}>
 					{localize('misc.cancel', zh ? '取消' : 'Cancel')}
@@ -414,7 +414,7 @@
 							class="action"
 							onclick={() => run(() => login({ kind: 'switch', session_id: entry.session_id! }))}
 						>
-							{entry.name || entry.username}<ArrowRight size={16} />
+							{entry.name || entry.username}<ArrowRight class="flow-icon" size={16} />
 						</button>
 						<button
 							type="button"
@@ -480,7 +480,7 @@
 					</label>
 					<button class="action primary" type="submit" disabled={locked}>
 						{busy ? (localize('user.auth.authenticating', zh ? '正在验证…' : 'Verifying…')) : localize('user.auth.login', zh ? '登录' : 'Sign in')}
-						<ArrowRight size={20} />
+						<ArrowRight class="flow-icon" size={20} />
 					</button>
 					{#if local}
 						<div class="more">
@@ -523,7 +523,7 @@
 					</p>{/if}
 				{#each providers as provider (provider.key)}
 					<button class="action provider" type="button" disabled={locked} onclick={() => external(provider)}>
-						{zh ? '使用 ' + provider.name + ' 登录' : 'Sign in with ' + provider.name}<ArrowRight size={18} />
+						{zh ? '使用 ' + provider.name + ' 登录' : 'Sign in with ' + provider.name}<ArrowRight class="flow-icon" size={18} />
 					</button>
 				{/each}
 			</form>

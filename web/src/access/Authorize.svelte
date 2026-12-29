@@ -78,7 +78,7 @@
 					: localize('misc.cancel', zh ? '取消' : 'Cancel')}
 			</button>
 			{#if !sent && !error}<button class="primary action" onclick={accept} disabled={running}>
-					{zh ? '允许登录' : 'Allow sign-in'}<ArrowRight size={18} />
+					{zh ? '允许登录' : 'Allow sign-in'}<ArrowRight class="flow-icon" size={18} />
 				</button>{/if}
 		</div>
 	</section>

@@ -198,7 +198,7 @@
 	>
 		<div class="summary">
 			<span class="sign">
-				{#if problem}<CloudOff size={19} />{:else}<ArrowRight size={19} />{/if}
+				{#if problem}<CloudOff size={19} />{:else}<ArrowRight class="flow-icon" size={19} />{/if}
 			</span>
 			<div role="status" aria-atomic="true">
 				<strong>

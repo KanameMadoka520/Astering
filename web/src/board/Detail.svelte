@@ -392,7 +392,7 @@
 					aria-label={t('previousTask')}
 					onclick={() => selectAdjacent(previous)}
 				>
-					<ChevronLeft size={18} />
+					<ChevronLeft class="flow-icon" size={18} />
 				</button>
 				<button
 					class="ba-control"
@@ -402,7 +402,7 @@
 					aria-label={t('nextTask')}
 					onclick={() => selectAdjacent(next)}
 				>
-					<ChevronRight size={18} />
+					<ChevronRight class="flow-icon" size={18} />
 				</button>
 			{/if}
 			{#if board.index.loaded.has(current.id)}

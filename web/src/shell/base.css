@@ -132,6 +132,11 @@ button:disabled {
 	flex: none;
 	vertical-align: middle;
 }
+/* Flip only the icons that follow reading order. Media controls,
+   charts and physical left/right commands keep their own direction. */
+:root[dir='rtl'] .flow-icon {
+	transform: scaleX(-1);
+}
 .action,
 .icon-key {
 	display: inline-flex;

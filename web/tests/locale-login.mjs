@@ -52,6 +52,11 @@ async function verify(page, code, snapshot = false) {
 	const submit = page.locator('form button[type=submit]')
 	await expect(submit).toHaveText(text)
 	await expect(submit).toBeEnabled()
+	const arrow = await submit.locator('svg').evaluate((node) => {
+		const transform = getComputedStyle(node).transform
+		return transform === 'none' ? 1 : new DOMMatrixReadOnly(transform).a
+	})
+	assert.equal(arrow, direction === 'rtl' ? -1 : 1, code + ' sign-in direction')
 	await page.evaluate(() => document.fonts.ready)
 	const width = await page.evaluate(() => {
 		const box = document.querySelector('main.entry')

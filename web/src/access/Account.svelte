@@ -283,11 +283,11 @@
 					: 'Submitting…'
 				: entry.kind === 'recover'
 					? localize('user.auth.resetPasswordAction', zh ? '发送重置链接' : 'Send reset link')
-					: title}<ArrowRight size={18} />
+					: title}<ArrowRight class="flow-icon" size={18} />
 		</button>
 	{/if}
 	<button class="action back" type="button" disabled={busy} onclick={back}>
-		<ArrowLeft size={16} />{localize('user.auth.login', zh ? '返回登录' : 'Back to sign in')}
+		<ArrowLeft class="flow-icon" size={16} />{localize('user.auth.login', zh ? '返回登录' : 'Back to sign in')}
 	</button>
 </form>
 

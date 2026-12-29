@@ -14,7 +14,7 @@
 			aria-label={localize('misc.previous', zh ? '上一页' : 'Previous page')}
 			onclick={() => change(Math.min(page - 1, Math.max(1, pages)))}
 		>
-			<ChevronLeft size={17} />
+			<ChevronLeft class="flow-icon" size={17} />
 		</button>
 		<span class="digits">{page} / {Math.max(1, pages)}</span>
 		<button
@@ -24,7 +24,7 @@
 			aria-label={localize('misc.next', zh ? '下一页' : 'Next page')}
 			onclick={() => change(page + 1)}
 		>
-			<ChevronRight size={17} />
+			<ChevronRight class="flow-icon" size={17} />
 		</button>
 	</nav>
 {/if}

@@ -227,7 +227,7 @@
 					aria-expanded={!folded}
 					onclick={() => board.toggleGroups([group], !folded)}
 				>
-					{#if folded}<ChevronRight size={17} />{:else}<ChevronDown size={17} />{/if}
+					{#if folded}<ChevronRight class="flow-icon" size={17} />{:else}<ChevronDown size={17} />{/if}
 				</button>
 			{/if}
 			{#if row.context}

@@ -31,7 +31,7 @@
 				onclick={() => !busy && page > 1 && go(page - 1)}
 				aria-label={localize('misc.previous', zh ? '上一页' : 'Previous page')}
 			>
-				<ChevronLeft size={17} />
+				<ChevronLeft class="flow-icon" size={17} />
 			</button>
 			<form
 				onsubmit={(e) => {
@@ -59,7 +59,7 @@
 				onclick={() => !busy && page < count && go(page + 1)}
 				aria-label={localize('misc.next', zh ? '下一页' : 'Next page')}
 			>
-				<ChevronRight size={17} />
+				<ChevronRight class="flow-icon" size={17} />
 			</button>
 		</div>
 	{/if}

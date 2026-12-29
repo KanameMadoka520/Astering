@@ -308,7 +308,7 @@
 				aria-label={zh ? '上一页' : 'Previous page'}
 				onclick={() => change({ page: options.page - 1 })}
 			>
-				<ChevronLeft size={17} />
+				<ChevronLeft class="flow-icon" size={17} />
 			</button>
 			<span class="digits">{options.page} / {pages}</span>
 			<button
@@ -317,7 +317,7 @@
 				aria-label={zh ? '下一页' : 'Next page'}
 				onclick={() => change({ page: options.page + 1 })}
 			>
-				<ChevronRight size={17} />
+				<ChevronRight class="flow-icon" size={17} />
 			</button>
 		</footer>{/if}
 </section>

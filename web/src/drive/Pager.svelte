@@ -37,7 +37,7 @@
 		disabled={disabled || page <= 1}
 		onclick={() => go(page - 1)}
 	>
-		<ChevronLeft size={17} />
+		<ChevronLeft class="flow-icon" size={17} />
 	</button>
 	<input
 		data-drive-page="number"
@@ -76,7 +76,7 @@
 			disabled={disabled || !target}
 			onclick={jump}
 		>
-			<ArrowRight size={17} />
+			<ArrowRight class="flow-icon" size={17} />
 		</button>
 	{:else}
 		<button
@@ -87,7 +87,7 @@
 			disabled={disabled || page >= pages}
 			onclick={() => go(page + 1)}
 		>
-			<ChevronRight size={17} />
+			<ChevronRight class="flow-icon" size={17} />
 		</button>
 	{/if}
 	<span id={help} class="bad" hidden={!invalid} role="status">{hint}</span>
