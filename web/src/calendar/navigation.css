@@ -249,6 +249,35 @@
 		font-size: min(0.72rem, 5.25cqw);
 	}
 }
+@container (max-width: 19rem) {
+	.calendar-screen:not(.landscape) .cal-controls :is(.top, .second) {
+		flex-wrap: wrap;
+	}
+	.calendar-screen:not(.landscape) .cal-controls .period {
+		flex: 1 1 min(100%, 8rem);
+	}
+	.calendar-screen:not(.landscape) .cal-controls .period h1 {
+		text-wrap: balance;
+	}
+	.calendar-screen:not(.landscape) .cal-controls .top select {
+		flex: 1 0 max-content;
+		width: max-content;
+		max-width: 100%;
+	}
+	.calendar-screen:not(.landscape) .cal-controls .steps {
+		display: contents;
+	}
+	.calendar-screen:not(.landscape) .cal-controls .steps input {
+		flex: 1 0 max-content;
+		width: max-content;
+		min-width: max-content;
+		max-width: 100%;
+		margin: 0;
+	}
+	.calendar-screen:not(.landscape) .cal-controls .filter {
+		margin-inline-start: auto;
+	}
+}
 .calendar-screen.landscape .cal-controls {
 	display: flex;
 	gap: 8px;
@@ -279,6 +308,7 @@
 }
 .calendar-screen.landscape .top select {
 	width: 6.25rem;
+	min-width: max-content;
 	padding-inline: 4px;
 	font-size: max(16px, 1rem);
 }
@@ -287,6 +317,7 @@
 }
 .calendar-screen.landscape .steps input {
 	width: clamp(8.5rem, 19cqw, 10rem);
+	min-width: max-content;
 	margin-inline: 0;
 	padding: 2px;
 	font-size: max(16px, 1rem);
@@ -295,4 +326,48 @@
 .calendar-screen.landscape .steps input,
 .calendar-screen.landscape .top select {
 	min-height: 44px;
+}
+@container (max-width: 39rem) {
+	.calendar-screen.landscape .cal-controls {
+		flex-wrap: wrap;
+		gap: 4px 8px;
+		padding-block: 3px;
+	}
+	.calendar-screen.landscape :is(.top, .second) {
+		flex: 1 1 max-content;
+	}
+	.calendar-screen.landscape .period :is(h1, p) {
+		overflow: visible;
+		white-space: normal;
+	}
+	.calendar-screen.landscape .top select,
+	.calendar-screen.landscape .steps input {
+		width: max-content;
+	}
+	.calendar-screen.landscape .cal-controls .filter:has(b) svg {
+		position: absolute;
+		inset-block-start: 5px;
+		inset-inline-start: 5px;
+	}
+	.calendar-screen.landscape .cal-controls .filter b {
+		inset-block: auto 3px;
+		inset-inline: auto 3px;
+		font-size: clamp(12px, 0.55rem, 19px);
+		line-height: 1;
+		min-inline-size: 1em;
+	}
+}
+@container (max-width: 19rem) {
+	.calendar-screen:not(.landscape) .cal-controls .filter:has(b) svg {
+		position: absolute;
+		inset-block-start: 5px;
+		inset-inline-start: 5px;
+	}
+	.calendar-screen:not(.landscape) .cal-controls .filter b {
+		inset-block: auto 3px;
+		inset-inline: auto 3px;
+		font-size: clamp(12px, 0.55rem, 19px);
+		line-height: 1;
+		min-inline-size: 1em;
+	}
 }
