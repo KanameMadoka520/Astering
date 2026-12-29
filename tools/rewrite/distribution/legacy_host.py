@@ -20,6 +20,33 @@ MODEL = "sha256:1b00e7291b7c1a9f5c77ef5a9e0e4c52d1a6bbabb5782e0dfbbf6f5b29c51549
 SAMPLE = "5b523e6d97c68fba6f9281d94051edd6b40485c56fcd31821a71ed23ff824b4a"
 
 
+def check_activity(report, revision, *, rollback):
+    """Additional fixture invariants. A snapshot never replaces the writer fence."""
+    check(
+        report["format"] == 1
+        and report["observation_only"] is True
+        and report["standby"] is False
+        and report["schema_revision"] == revision
+        and "legacy_exports_and_process_queues" in report["not_observed"],
+        "Unexpected database activity report",
+    )
+    work = report["work"]
+    check(
+        {"import_claims", "import_upload_refs", "file_purges", "notes_queued", "notes_running"}
+        <= work.keys()
+        and not any(work.values()),
+        "Unsettled background work in the host sample",
+    )
+    check(
+        report["connections"]["prepared_transactions"] == 0,
+        "An in-doubt database transaction remains",
+    )
+    holds = report["rollback_holds"]
+    check(bool(holds) == (revision > 0), "Queue inventory does not match the host revision")
+    if rollback:
+        check(not any(holds.values()), "Resolve jobs and receipts before testing rollback")
+
+
 def fixture(work, postgres):
     # This file never references a production path or exports a host port.
     for name in ("files", "navigation-run"):
@@ -339,11 +366,18 @@ def exercise(work: Path, docker, clean, image, postgres, sample):
         probe = Probe(audio)
         epoch("seed")
         epoch("before")
+        revision = 0
         for operation, phase in (
             ("up", "after"),
             ("rollback-additions", "returned"),
             ("up", "verify"),
         ):
+            inactive()
+            check_activity(
+                json.loads(maintenance("migrate", "activity")),
+                revision,
+                rollback=operation == "rollback-additions",
+            )
             inactive()
             maintenance("migrate", operation)
             summary = maintenance("migrate", "status")
@@ -354,6 +388,9 @@ def exercise(work: Path, docker, clean, image, postgres, sample):
                 and int(match[1]) == (0 if phase == "returned" else int(match[2])),
                 "Migration state mismatch",
             )
+            revision = int(match[1])
+            check_activity(json.loads(maintenance("migrate", "activity")), revision, rollback=False)
+            print("PASS activity sampled on both sides of", operation)
             if phase != "returned":
                 maintenance("doctor")
             inactive()

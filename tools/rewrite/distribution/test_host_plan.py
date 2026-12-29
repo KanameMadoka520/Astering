@@ -4,6 +4,53 @@ from copy import deepcopy
 import unittest
 
 from host_plan import FILES, PLACEHOLDER, SOCKET, validate
+from legacy_host import check_activity
+
+
+class Observation(unittest.TestCase):
+    def setUp(self):
+        self.report = {
+            "format": 1,
+            "observation_only": True,
+            "standby": False,
+            "schema_revision": 0,
+            "not_observed": ["legacy_exports_and_process_queues"],
+            "work": dict.fromkeys(
+                [
+                    "import_claims",
+                    "import_upload_refs",
+                    "file_purges",
+                    "notes_queued",
+                    "notes_running",
+                ],
+                0,
+            ),
+            "connections": {"prepared_transactions": 0},
+            "rollback_holds": {},
+        }
+
+    def test_receipts_distinct_from_in_flight_work(self):
+        check_activity(self.report, 0, rollback=False)
+        self.report.update(schema_revision=11, rollback_holds={"warnings_finished": 1})
+        check_activity(self.report, 11, rollback=False)
+        with self.assertRaises(ValueError):
+            check_activity(self.report, 11, rollback=True)
+        self.report["rollback_holds"]["warnings_finished"] = 0
+        check_activity(self.report, 11, rollback=True)
+
+    def test_declines_partial_or_unsettled_inventory(self):
+        for replacement in [
+            {"standby": True},
+            {"observation_only": False},
+            {"schema_revision": 1},
+            {"work": {}},
+            {"work": {**self.report["work"], "notes_running": 1}},
+            {"not_observed": []},
+            {"connections": {"prepared_transactions": 1}},
+            {"rollback_holds": {"reminders": 0}},
+        ]:
+            with self.subTest(replacement=replacement), self.assertRaises(ValueError):
+                check_activity(self.report | replacement, 0, rollback=False)
 
 
 class Plan(unittest.TestCase):
