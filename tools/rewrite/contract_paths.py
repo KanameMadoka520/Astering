@@ -5,6 +5,7 @@ import re
 # never a reason to ignore a missing field or a changed capability value.
 NATIVE_GUARDS = frozenset({
     'routine_check_in_guards', 'routine_progress_guards',
+    'conversation_history_window',
     'task_creation_receipts', 'automation_creation_receipts', 'creation_receipt_paths',
 })
 NATIVE_FIELDS = NATIVE_GUARDS | {'astering_modules'}

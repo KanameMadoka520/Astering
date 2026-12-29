@@ -140,6 +140,27 @@ pub(super) fn catalog(source: &str) -> Result<Value, StatusCode> {
             "type":"array","maxItems":15,
             "items":{"type":"array","items":{"$ref":"#/components/schemas/CalendarTask"}}
         });
+        doc["components"]["schemas"]["VikunjaInfos"]["properties"]["conversation_history_window"] = json!({
+            "type":"boolean","readOnly":true,
+            "description":"An optional history window is available on settled conversations. Full detail is unchanged."
+        });
+        doc["paths"]["/ai/conversations/{id}"]["get"]["x-astering-history-window"] = json!({
+            "path":"/ai/conversations/{id}/history-window",
+            "method":"GET",
+            "description":"Omit start and revision for the most recent page. For earlier pages send a zero-based start and the same revision. Discard old pages and reopen on HTTP 409. Never treat a partial page as full detail.",
+            "response":{"$ref":"#/components/schemas/ConversationHistoryWindow"},
+            "limit":{"minimum":1,"maximum":40,"default":16}
+        });
+        doc["components"]["schemas"]["ConversationHistoryWindow"] = json!({
+            "type":"object","required":["mode","total_turns","start","revision","conversation"],
+            "properties":{
+                "mode":{"type":"string","enum":["window","full"]},
+                "total_turns":{"type":"integer","minimum":0},
+                "start":{"type":"integer","minimum":0},
+                "revision":{"type":"string","pattern":"^(?:[0-9a-f]{64})?$"},
+                "conversation":{"$ref":"#/components/schemas/Conversation"}
+            }
+        });
         doc["components"]["schemas"]["VikunjaInfos"]["properties"]["creation_receipt_paths"] = json!({
             "type":"boolean","readOnly":true,
             "description":"An operation with x-astering-receipt-path accepts the same payload and authorization at that path. The alias requires Idempotency-Key. Do not retry at the original path after a downgrade."

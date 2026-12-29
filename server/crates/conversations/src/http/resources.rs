@@ -1,4 +1,5 @@
 pub(super) mod attachments;
+mod history;
 mod personal_storage;
 use super::{Api, Body, NamedJson};
 use crate::{
@@ -28,6 +29,7 @@ pub(super) fn routes() -> Router<Api> {
         .route("/user/storage/conversations", get(personal_storage::list))
         .route("/ai/conversations", post(create))
         .route("/ai/conversations/{id}", get(detail).delete(delete))
+        .route("/ai/conversations/{id}/history-window", get(history::read))
         .route("/ai/conversations/{id}/organization", post(organize))
         .route("/ai/conversations/{id}/title", post(rename))
         .route("/ai/conversations/{id}/fork", post(fork))
@@ -154,10 +156,15 @@ impl Api {
     }
 }
 
-pub(super) async fn detail(
-    State(api): State<Api>,
+pub(super) async fn detail(State(api): State<Api>, actor: Actor, path: ChatPath) -> Response {
+    read_detail(api, actor, path, None).await
+}
+
+async fn read_detail(
+    api: Api,
     Extension((owner, principal)): Actor,
     path: ChatPath,
+    window: Option<history::Request>,
 ) -> Response {
     let Some(id) = id_of(path) else {
         return api.invalid();
@@ -174,7 +181,8 @@ pub(super) async fn detail(
                 let files = inner.files(owner)?;
                 let (stamp, bytes) = files.load_record(id)?;
                 let live = inner.live.get(owner, id);
-                let record = Record::parse(&bytes, id, live.is_some())?;
+                let active = live.is_some();
+                let record = Record::parse(&bytes, id, active)?;
                 let mut detail = Conversation::from_record(&record, &bytes)?;
                 if let Some(live) = live {
                     live.overlay(&mut detail)
@@ -190,7 +198,10 @@ pub(super) async fn detail(
                     return Err(Error::Changed);
                 }
                 cancel.check()?;
-                Ok(response.success("Conversation", detail))
+                match &window {
+                    Some(request) => request.render(&response, detail, active),
+                    None => Ok(response.success("Conversation", detail)),
+                }
             };
             match snapshot() {
                 Err(Error::Changed) => {

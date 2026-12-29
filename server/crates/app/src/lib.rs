@@ -474,6 +474,7 @@ async fn info(State(app): State<Application>) -> Json<Value> {
         "concurrent_writes":true,"routine_check_in_guards":true,"routine_progress_guards":true,
         "task_creation_receipts":true,"automation_creation_receipts":true,
         "creation_receipt_paths":true,
+        "conversation_history_window":true,
         "available_migrators":app.0.migrations.available(),"enabled_pro_features":[],"astering_modules":app.0.auth.modules(),"motd":features.motd
     }))
 }
