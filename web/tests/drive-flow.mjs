@@ -273,7 +273,10 @@ async function cache(owner) {
 	await visit(page, '/drive')
 	await decoded(thumbnail)
 	await expect(row(page, removed.file.name)).toHaveCount(0)
-	console.log(version, 'same-owner preview revalidated after purge, denied with 404, still absent after reload')
+	console.log(
+		version,
+		'same-owner preview revalidated after purge, denied with 404, still absent after reload',
+	)
 	const unauthorized = await read(path, member.token, first.etag)
 	assert.ok([403, 404].includes(unauthorized.status))
 	assert.doesNotMatch(unauthorized.type, /image/)
@@ -555,6 +558,19 @@ async function batchfields(owner) {
 		await selectPage(page)
 		await expect(drive(page).getByText(legacy ? '2 selected' : /Selected\s+2 \/ 2/)).toBeVisible()
 		await shot(page, `batch-selection-${width}`)
+		if (!legacy) {
+			const start = button(drive(page), 'Move to trash')
+			for (const how of ['Escape', 'Cancel']) {
+				await start.press('Enter')
+				await expect(review).toBeVisible()
+				await expect(confirm('Move to trash', 2)).toBeDisabled()
+				if (how === 'Escape') await page.keyboard.press('Escape')
+				else await command(page, 'Cancel').click()
+				await expect(review).toHaveCount(0)
+				await expect(start).toBeFocused()
+				await expect(drive(page).getByText(/Selected\s+2 \/ 2/)).toBeVisible()
+			}
+		}
 		await button(page, legacy ? 'Pin selected' : 'Pin').click()
 		await confirm('Pin', 2).click()
 		await finish(2)
@@ -1842,7 +1858,8 @@ const scenarios = {
 	ownership: (owner) => driveOwnership({ owner, actor, button, row, shot, visit, expect, legacy }),
 	ownershipretry: (owner) =>
 		driveOwnership({ owner, actor, button, row, shot, visit, expect, legacy, retryCatalog: true }),
-	uploadbatch: (owner) => uploadBatch({ owner, actor, button, row, shot, visit, expect, legacy, fixture, picture }),
+	uploadbatch: (owner) =>
+		uploadBatch({ owner, actor, button, row, shot, visit, expect, legacy, fixture, picture }),
 }
 try {
 	const owner = await actor('mapper')

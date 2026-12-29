@@ -119,7 +119,7 @@
 	let busy = $state(false)
 	let error = $state<Reason>()
 	let pageFocus = $state<{ path: string; control: string }>()
-	let trashFocus = $state<{ scope: string; file?: number }>()
+	let fileFocus = $state<{ scope: string; file?: number; action?: Action }>()
 	let prior = $state('')
 	let active = $derived(filter.search || filter.category || filter.file || (filter.images && !images))
 	const request = createQuery(() => directoryQuery(session, filter))
@@ -175,7 +175,7 @@
 			selected = []
 			error = undefined
 			if (pageFocus?.path !== pathFor(filter)) pageFocus = undefined
-			trashFocus = undefined
+			fileFocus = undefined
 			manage = false
 			batch = undefined
 			detail = undefined
@@ -186,15 +186,15 @@
 	})
 	$effect(() => {
 		if (!idle || total === undefined || filter.page <= pages) return
-		const removedFromTrash = trashFocus?.scope === scope
+		const returnToRecords = fileFocus?.scope === scope
 		const path = change({ page: pages })
-		if (removedFromTrash) pageFocus = { path, control: 'record' }
+		if (returnToRecords) pageFocus = { path, control: 'record' }
 	})
 	$effect(() => {
-		const pending = trashFocus
+		const pending = fileFocus
 		if (!pending || request.isFetching || (total !== undefined && filter.page > pages)) return
-		trashFocus = undefined
-		if (pending.scope === scope) void restoreFileFocus(pending.file)
+		fileFocus = undefined
+		if (pending.scope === scope) void restoreFileFocus(pending.file, pending.action)
 	})
 	onDestroy(() => clearTimeout(timer))
 	async function refresh() {
@@ -236,7 +236,9 @@
 				: (body.parentElement.querySelector<HTMLElement>(`[data-drive-page="${control}"]:enabled`) ??
 					body.parentElement.querySelector<HTMLElement>('footer [data-drive-page="number"]:enabled'))
 		const fallback =
-			next ?? body.querySelector<HTMLElement>('button:enabled') ?? (emptyTrash ? selectedTrashButton() : undefined)
+			next ??
+			body.querySelector<HTMLElement>('button:enabled') ??
+			(emptyTrash ? selectedTrashButton() : undefined)
 		fallback?.focus()
 	})
 	function clear(mode: Scope = 'all') {
@@ -305,26 +307,33 @@
 		else if (onpick) void choose([entry(item)])
 		else detail = entry(item)
 	}
-	async function restoreFileFocus(file?: number) {
+	async function restoreFileFocus(file?: number, action?: Action) {
 		const started = scope
+		const owner = session
 		await tick()
 		if (
 			started !== scope ||
-			session.signal.aborted ||
+			owner !== session ||
+			owner.signal.aborted ||
 			detail ||
 			batch ||
+			files ||
 			!body?.isConnected ||
 			document.activeElement !== document.body
 		)
 			return
-		// Batch completion can close before the refreshed records replace disabled rows.
-		if (trash && request.isFetching) {
-			trashFocus = { scope: started, file }
+		// A list refresh temporarily disables both the file buttons and the batch commands.
+		if (request.isFetching && (trash || action)) {
+			fileFocus = { scope: started, file, action }
 			return
 		}
 		const previous =
 			file === undefined ? null : body.querySelector<HTMLButtonElement>(`[data-file="${file}"]:enabled`)
+		const opener = action
+			? body.parentElement?.querySelector<HTMLButtonElement>(`[data-drive-action="${action}"]:enabled`)
+			: undefined
 		const next =
+			opener ??
 			previous ??
 			body.querySelector<HTMLButtonElement>('.record:enabled') ??
 			(emptyTrash ? (active ? clearEmptyFilters : selectedTrashButton()) : undefined)
@@ -333,17 +342,20 @@
 	function closeDetail() {
 		const file = detail?.file_id
 		detail = undefined
-		if (trash) trashFocus = { scope, file }
+		if (trash) fileFocus = { scope, file }
 		else void restoreFileFocus(file)
 	}
 	function closeBatch(reset: boolean, inspect?: Entry) {
+		const action = batch
 		batch = undefined
 		if (reset) {
 			manage = false
 			selected = []
 		}
 		detail = inspect
-		if (trash && reset && !inspect) trashFocus = { scope }
+		if (inspect) return
+		if (!reset) void restoreFileFocus(undefined, action)
+		else if (trash) fileFocus = { scope }
 	}
 	async function choose(items: Entry[]) {
 		if (!idle || !onpick || !items.length || stale || items.some((item) => item.purging || trashed(item)))
@@ -614,7 +626,9 @@
 		{#if request.isError}
 			<div class="stage" role="alert">
 				<p class="issue">{explain(failure(request.error, false), lang)}</p>
-				<button class="action frame" onclick={() => request.refetch()}>{localize('sharing.retry', zh ? '重试' : 'Retry')}</button>
+				<button class="action frame" onclick={() => request.refetch()}>
+					{localize('sharing.retry', zh ? '重试' : 'Retry')}
+				</button>
 			</div>
 		{:else if request.isPending}
 			<div class="stage">
@@ -739,6 +753,7 @@
 							class={['action', { critical: action === 'trash' }]}
 							disabled={!ready}
 							aria-label={actions[action][zh ? 0 : 1]}
+							data-drive-action={action}
 							onclick={() => (batch = action)}
 						>
 							<Icon size={17} />

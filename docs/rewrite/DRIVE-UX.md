@@ -75,3 +75,9 @@ done
 The mobile toolbar separates selection counts from four equal-width actions. A long touch selects one eligible item. Scrolling cancels it. The original viewer loads an authorized raster file on demand, toggles between fit and actual pixels, reuses the bytes for download and releases the temporary URL on close.
 
 The three browser engines covered Chinese layouts at 320, 390 and 1366 pixels plus English at 320 pixels. The single-page selection area gained 38 CSS pixels in Chromium. Tests also checked a failed request, manual retry, closing during a delayed response and downloaded bytes. Device testing and peak memory use for very large images remain open.
+
+## 批量审阅与取消
+
+用键盘打开批量移入回收站时，确认按钮初始不可用。取消和 Esc 都应恢复到发起审阅的原按钮，同时保留勾选。如果列表正在刷新，等按钮重新可用后再恢复。用户已转向搜索框、打开详情、切换账号或另开文件选择器时不接管焦点。
+
+WPE WebKit 320 像素原版可复现焦点掉到正文，下一次 Tab 跳到全站首项。相同操作修复后回到原按钮。Chromium 三标签换号验证了旧账号待确认操作关闭，切回后无勾选和永久删除确认值。隔离材料保存在 `sol-web344/RESULTS.md`。主线在 `drive_flow.py pw344b <目录> <浏览器> batchfields --version candidate` 补测了两种取消路径、操作后文件内容和并发版本冲突，Chromium 及 WebKit 1440、390 像素均通过，记录见 `drive-344b-{ch,wk}.log`。
