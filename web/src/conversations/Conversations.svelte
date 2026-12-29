@@ -996,7 +996,7 @@
 				bind:this={transfers}
 			/>
 		{:else if command === 'details' && chat}
-			{@const attachments = chat.storage?.attachment_count ?? 0}
+			{const attachments = $derived(chat.storage?.attachment_count ?? 0)}
 			<p>{stamp(chat.created)}</p>
 			<p>
 				{totalTurns} {turnLabel} · {attachments} {zh ? '个附件' : attachments === 1 ? 'file' : 'files'}
