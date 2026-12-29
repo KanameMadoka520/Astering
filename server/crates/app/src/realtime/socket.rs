@@ -39,6 +39,18 @@ struct Request {
     token: String,
     #[serde(default)]
     event: String,
+    #[serde(default)]
+    initial_events: Vec<String>,
+}
+
+// Authenticate before accessing any room. Install all subscriptions in the
+// same socket turn as joining it, so a change committed while auth.success
+// is in transit cannot arrive before the first subscribe.
+fn initial_subscriptions(events: Vec<String>) -> Outcome<BTreeSet<String>> {
+    if events.len() > EVENTS.len() || !events.iter().all(|name| EVENTS.contains(&name.as_str())) {
+        return Err((close_code::POLICY, "invalid initial subscriptions"));
+    }
+    Ok(events.into_iter().collect())
 }
 
 struct Authenticated {
@@ -228,9 +240,15 @@ async fn session(
                 return Err(RETRY);
             }
             let user = authenticate(app, &request.token, active.as_ref().map(|a| &a.user)).await;
+            let mut receipt = json!({"action":"auth.success","success":true});
             let result = match user {
                 Ok(user) if active.is_none() => {
-                    let auth = login(app, user).await?;
+                    let subscriptions = initial_subscriptions(request.initial_events)?;
+                    let mut auth = login(app, user).await?;
+                    if !subscriptions.is_empty() {
+                        receipt["subscribed"] = json!(subscriptions);
+                        auth.subscriptions = subscriptions;
+                    }
                     let (_permit, reservation) = pending.take().ok_or(RETRY)?;
                     reservation
                         .accept_socket(auth.user.user_id.get())
@@ -254,7 +272,7 @@ async fn session(
                 }
                 return Err(code);
             }
-            reply(ws, json!({"action":"auth.success","success":true})).await?;
+            reply(ws, receipt).await?;
         } else if matches!(request.action.as_str(), "subscribe" | "unsubscribe") {
             let Some(current) = active.as_mut() else {
                 reply(ws, json!({"error":"auth_required"})).await?;
@@ -286,5 +304,26 @@ pub(super) async fn run(
             }))),
         )
         .await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn initial_events_require_an_exact_bounded_allowlist() {
+        assert!(initial_subscriptions(vec![]).unwrap().is_empty());
+        let all: Vec<_> = EVENTS.iter().map(|name| name.to_string()).collect();
+        assert_eq!(initial_subscriptions(all).unwrap().len(), EVENTS.len());
+        let name = "ai.connections.changed".to_string();
+        assert_eq!(
+            initial_subscriptions(vec![name.clone(), name.clone()]).unwrap(),
+            BTreeSet::from([name.clone()])
+        );
+        assert!(initial_subscriptions(vec![name.clone(); EVENTS.len() + 1]).is_err());
+        for invalid in ["*", "", "notification.created ", "notification.created\n"] {
+            assert!(initial_subscriptions(vec![name.clone(), invalid.into()]).is_err());
+        }
     }
 }

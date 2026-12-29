@@ -111,11 +111,25 @@ def auth_checks(go,server,records):
             with Peer(f"{base}/v{version}/ws") as stream:
                 stream.send(action="subscribe",event="notification.created")
                 assert stream.receive()=={"error":"auth_required"}
-                stream.listen(token,"notification.created","timer.created","ai.connections.changed")
+                if version==1:
+                    stream.listen(token,"notification.created","timer.created","ai.connections.changed")
+                else:
+                    requested=["notification.created","ai.connections.changed"]
+                    stream.send(action="auth",token=token,initial_events=requested)
+                    receipt={"action":"auth.success","success":True}
+                    if base==server: receipt["subscribed"]=sorted(requested)
+                    assert stream.receive()==receipt
+                    if base==go:
+                        for event in requested: stream.send(action="subscribe",event=event)
+                        stream.barrier()
                 stream.auth(token)
                 stream.send(action="auth",token=different if version==1 else peer)
                 assert stream.receive()=={"error":"invalid_token"}
     print("ok • both .81 endpoints and both Rust endpoints authenticate, require auth, reject a different SID or user, and support renewal")
+    with Peer(server+"/v2/ws") as stream:
+        stream.send(action="auth",token=token,initial_events=["notification.created","*"])
+        assert stream.receive()=={"closed":1008}
+    print("ok • .81 ignores first-frame subscriptions, Rust acknowledges them and rejects an unknown mixed set")
     owner=client(server,token)
     p=owner("/projects",body={"title":"QA credential separation"},code=201).json()["id"]
     link=exchange(server,owner(f"/projects/{p}/shares",body={"permission":2},code=201).json())
@@ -137,9 +151,13 @@ def delivery(server,other,records):
     author(project+"/users",body={"permission":1,"username":login["username"]},code=201)
     reader(f"/subscriptions/project/{pid}",method="POST",code=201)
     with Peer(server+"/v2/ws") as first,Peer(other+"/v1/ws") as second,Peer(server+"/v2/ws") as unrelated:
-        for stream in (first,second):
-            stream.listen(peer,"notification.created","ai.connections.changed")
+        # No separate subscribe or client-to-server barrier on the first
+        # connection. The first write after the receipt must reach it.
+        second.listen(peer,"notification.created","ai.connections.changed")
         unrelated.listen(token,"notification.created","ai.connections.changed")
+        events=["notification.created","ai.connections.changed"]
+        first.send(action="auth",token=peer,initial_events=events)
+        assert first.receive()=={"action":"auth.success","success":True,"subscribed":sorted(events)}
         task=author(project+"/tasks",body={"title":"Only once"},code=201).json()["id"]
         payload=first.receive()
         assert second.receive()==payload
