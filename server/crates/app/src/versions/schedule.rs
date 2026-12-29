@@ -137,12 +137,13 @@ impl Application {
             .map_err(|_| "Project history schedules unavailable")?;
         let app = self.clone();
         Ok(Some(tokio::spawn(async move {
-            loop {
+            while !app.0.stopping.is_cancelled() {
                 if let Err(_err) = tick(&app, zone).await {
                     tracing::warn!("Failed to scan daily project history")
                 }
                 tokio::select! {
                     _=tokio::time::sleep(Sleep::from_secs(60))=>{},
+                    _=app.0.stopping.cancelled()=>break,
                     _=app.0.pool.close_event()=>break
                 }
             }
@@ -155,6 +156,9 @@ async fn due(app: &Application) -> Result<Vec<(i64, NaiveDateTime)>> {
 }
 async fn tick(app: &Application, zone: Tz) -> Result<()> {
     for (p, at) in due(app).await? {
+        if app.0.stopping.is_cancelled() {
+            break;
+        }
         if !matches!(
             tokio::time::timeout(Sleep::from_secs(45), save_due(app, p, at, zone)).await,
             Ok(Ok(()))

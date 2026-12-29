@@ -39,8 +39,9 @@ impl Application {
         {
             return Err(UNAVAILABLE);
         }
+        let stopping = self.0.stopping.clone();
         Ok(Some(tokio::spawn(async move {
-            loop {
+            while !stopping.is_cancelled() {
                 let delay = match tick(&pool).await {
                     Ok(true) => Sleep::from_millis(100),
                     Ok(false) => Sleep::from_secs(10),
@@ -52,6 +53,7 @@ impl Application {
                 tokio::select! {
                     _=tokio::time::sleep(delay)=>{},
                     _=pool.close_event()=>break,
+                    _=stopping.cancelled()=>break,
                 }
             }
         })))

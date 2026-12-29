@@ -33,12 +33,13 @@ impl Application {
         .map_err(|_| "Task retention schema unavailable")?;
         let app = self.clone();
         Ok(Some(tokio::spawn(async move {
-            loop {
+            while !app.0.stopping.is_cancelled() {
                 if sweep(&app).await.is_err() {
                     tracing::warn!("Expired task scan stopped; retrying next hour");
                 }
                 tokio::select! {
                     _=tokio::time::sleep(until_next_hour(Utc::now().naive_utc()))=>{},
+                    _=app.0.stopping.cancelled()=>break,
                     _=app.0.pool.close_event()=>break,
                 }
             }
@@ -87,6 +88,9 @@ async fn sweep(app: &Application) -> Result<()> {
             }
         }
         for (project, tasks) in groups {
+            if app.0.stopping.is_cancelled() {
+                return Ok(());
+            }
             if expire(app, project, &tasks, cutoff).await.is_err() {
                 tracing::warn!(project, "Could not commit task cleanup; retrying next hour");
             }

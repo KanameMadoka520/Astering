@@ -132,7 +132,7 @@ async fn request(
     // snapshot are both reserved now. Archive publication is a later action.
     app.0.auth.record_export_requested(&actor.0);
     let task = app.clone();
-    tokio::spawn(async move {
+    app.0.exports.spawn(async move {
         let _permit = permit;
         if let Err(problem) = generate(&task, &actor, db, scope, prior, file_id).await {
             let _ = problem;
@@ -218,7 +218,7 @@ impl Application {
         }
         let app = self.clone();
         Ok(Some(tokio::spawn(async move {
-            loop {
+            while !app.0.stopping.is_cancelled() {
                 let expired=sqlx::query_scalar::<_,i64>("UPDATE users u SET export_file_id=0 FROM files f
                     WHERE f.id=u.export_file_id AND f.created_by_id=u.id AND f.mime='application/zip'
                     AND f.created<=now()-interval '7 days' RETURNING f.id").fetch_all(&app.0.pool).await;
@@ -228,6 +228,7 @@ impl Application {
                 }
                 tokio::select! {
                     _=tokio::time::sleep(Duration::from_secs(3600))=>{},
+                    _=app.0.stopping.cancelled()=>break,
                     _=app.0.pool.close_event()=>break,
                 }
             }

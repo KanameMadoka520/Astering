@@ -131,7 +131,7 @@ async fn run(app: Application) {
         allow_http: false,
         receiver,
     };
-    let jobs = tokio::spawn(worker.clone().run());
+    let jobs = tokio::spawn(worker.clone().run(Default::default()));
     // Hold the first hook at the receiver until an independent hook arrives.
     let (mut delayed, mut peer) = (take(&mut rx).await, take(&mut rx).await);
     if delayed.path == "second" {
@@ -155,11 +155,28 @@ async fn run(app: Application) {
         .execute(db)
         .await
         .unwrap();
-    let jobs = tokio::spawn(worker.clone().run());
+    let stopping = tokio_util::sync::CancellationToken::new();
+    let jobs = tokio::spawn(worker.clone().run(stopping.clone()));
     let retry = take(&mut rx).await;
     retry.check(a, "first");
     assert_eq!(retry.bytes, delayed.bytes);
+    // The receiver accepted the request. Stopping must leave the reply
+    // channel alive, persist its receipt, and leave the next hook unclaimed.
+    stopping.cancel();
+    tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+    assert!(!jobs.is_finished());
     retry.reply.send(StatusCode::NO_CONTENT).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(3), jobs)
+        .await
+        .unwrap()
+        .unwrap();
+    wait_for(
+        db,
+        "SELECT count(*)=1 AND bool_and(lease IS NULL) FROM astering_webhook_outbox",
+    )
+    .await;
+    assert!(rx.try_recv().is_err());
+    let jobs = tokio::spawn(worker.clone().run(Default::default()));
     let last = take(&mut rx).await;
     last.check(b, "first");
     last.reply.send(StatusCode::BAD_REQUEST).unwrap();

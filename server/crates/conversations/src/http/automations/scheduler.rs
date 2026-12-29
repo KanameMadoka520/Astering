@@ -45,6 +45,7 @@ impl Directory {
         &self,
         identity: Identity,
         tools: Arc<dyn Tools>,
+        stopping: tokio_util::sync::CancellationToken,
     ) -> std::result::Result<JoinHandle<()>, &'static str> {
         self.own_scheduler()
             .await
@@ -57,7 +58,7 @@ impl Directory {
             commands: Default::default(),
             directory: self.clone(),
         };
-        Ok(tokio::spawn(schedule(api)))
+        Ok(tokio::spawn(schedule(api, stopping)))
     }
 }
 struct Ticket {
@@ -137,7 +138,8 @@ pub(super) async fn launch(
     };
     drop(admission);
     let row = receipt.clone();
-    tokio::spawn(async move {
+    let active = api.directory.0.active.clone();
+    active.spawn(async move {
         let _ticket = ticket;
         execute(api, owner, plan, row).await
     });
@@ -145,13 +147,17 @@ pub(super) async fn launch(
 }
 
 type Index = BTreeMap<i64, (Stamp, Option<DateTime<Utc>>)>;
-async fn schedule(api: Api) {
+async fn schedule(api: Api, stopping: tokio_util::sync::CancellationToken) {
     let mut timer = tokio::time::interval(Duration::from_secs(15));
     timer.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut index = Index::new();
     let mut cursor = 0;
     loop {
-        timer.tick().await;
+        tokio::select! {
+            biased;
+            _ = stopping.cancelled() => return,
+            _ = timer.tick() => {}
+        }
         let _ = api.identity.sweep_automations().await;
         let root = api.directory.0.base.clone();
         let Ok(Ok(mut rows)) = tokio::task::spawn_blocking(move || books(&root)).await else {
@@ -162,6 +168,9 @@ async fn schedule(api: Api) {
         let mut last = cursor;
         let mut current = Index::new();
         for (uid, stamp) in rows {
+            if stopping.is_cancelled() {
+                return;
+            }
             if let Some(&(old, next)) = index.get(&uid)
                 && old == stamp
                 && next.is_none_or(|t| t > Utc::now())
@@ -180,6 +189,9 @@ async fn schedule(api: Api) {
                 current.insert(uid, (stamp, next));
             }
             for id in due {
+                if stopping.is_cancelled() {
+                    return;
+                }
                 if launch(api.clone(), owner, id, None).await.is_ok() {
                     last = uid
                 }

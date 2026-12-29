@@ -83,7 +83,15 @@ async fn serve() -> Result<(), &'static str> {
     let bark = app.start_bark().await?;
     let router = app.routes();
     tracing::event!(name:"Astering API ready",tracing::Level::INFO,{});
-    listener.serve(router, shutdown()).await?;
+    let signal = app.clone();
+    let result = listener
+        .serve(router, async move {
+            shutdown().await;
+            signal.begin_shutdown();
+        })
+        .await;
+    app.begin_shutdown();
+    let mut failed = false;
     for worker in [
         hooks,
         notification_mail,
@@ -98,10 +106,17 @@ async fn serve() -> Result<(), &'static str> {
     .into_iter()
     .flatten()
     {
-        worker.abort();
-        let _ = worker.await;
+        // All workers notice shutdown between units of work. Keep the
+        // database open for final receipts, including confirmed SMTP DATA.
+        if worker.await.is_err() {
+            failed = true;
+        }
     }
     app.close().await;
+    result?;
+    if failed {
+        return Err("A background worker stopped unexpectedly; check pending work");
+    }
     Ok(())
 }
 

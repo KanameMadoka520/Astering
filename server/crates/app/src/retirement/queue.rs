@@ -6,6 +6,9 @@ use astering_conversations::Owner;
 /// lease. A raw user ID or a temporarily suspended user is never sufficient.
 pub(super) async fn drain(app: &Application) -> Result<()> {
     for _ in 0..32 {
+        if app.0.stopping.is_cancelled() {
+            break;
+        }
         let job:Option<(i64,i64)>=sqlx::query_as(
             "WITH next AS (SELECT c.owner_id FROM astering_account_cleanup c WHERE retry_at<=clock_timestamp()
               AND NOT EXISTS(SELECT FROM users WHERE id=c.owner_id) ORDER BY retry_at,owner_id LIMIT 1 FOR UPDATE SKIP LOCKED)

@@ -40,6 +40,8 @@ impl Application {
             let mut scan = tokio::time::Instant::now();
             loop {
                 tokio::select! {
+                    biased;
+                    _=app.0.stopping.cancelled()=>break,
                     _=app.0.pool.close_event()=>break,
                     _=tick.tick()=>(),
                 }
@@ -79,6 +81,9 @@ async fn sweep(app: &Application) -> Result<()> {
         };
         after = next;
         for id in ids {
+            if app.0.stopping.is_cancelled() {
+                return Ok(());
+            }
             let mut tx = app.0.pool.begin().await?;
             match retire(&mut tx, id, Some(cutoff)).await {
                 Ok(()) => tx.commit().await?,

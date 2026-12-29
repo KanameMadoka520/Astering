@@ -1,4 +1,4 @@
-"""Stop only two private Rust child processes at separate automation write boundaries."""
+"""Exercise abrupt and orderly exits at private automation write boundaries."""
 import fcntl
 import os
 from pathlib import Path
@@ -17,8 +17,9 @@ def interrupt(child):
     assert child.wait(timeout=8) == -signal.SIGKILL
 
 
-def crash(db, files, uid, table):
+def stop_during_write(db, files, uid, table, *, graceful=False):
     assert db in created and table in {"sessions", "notifications"}
+    assert not graceful or table == "notifications"
     where = "NEW.ip_address='internal'" if table == "sessions" else "NEW.name='ai.automation'"
     # The trigger is scoped to this disposable database and the specific write.
     # Require the database to report the stall before interrupting the child.
@@ -36,7 +37,13 @@ def crash(db, files, uid, table):
         receipt = run(api, path, KEY)["id"]
         eventually(lambda: sql(db, """SELECT 1 FROM pg_stat_activity
             WHERE datname=current_database() AND wait_event='PgSleep'"""))
-        if table == "sessions":
+        if graceful:
+            # The request has returned its durable receipt but the job owns
+            # the unfinished notification. A normal stop must let it commit.
+            child.terminate()
+            assert child.wait(timeout=10) == 0
+            assert notice_count(db) == 1
+        elif table == "sessions":
             interrupt(child)
         else:
             # The first receipt update records "unknown" before notification
@@ -82,15 +89,33 @@ def main():
         files = root / "files"
         files.mkdir()
         uid = int(sql(db, "SELECT id FROM users WHERE username='mapper'"))
-        agent = crash(db, files, uid, "sessions")
+        agent = stop_during_write(db, files, uid, "sessions")
         assert notice_count(db) == 0
         print("PASS stopped private child between durable claim and SID insertion")
-        reminder = crash(db, files, uid, "notifications")
+        reminder = stop_during_write(db, files, uid, "notifications")
         assert notice_count(db) == 1
         print("PASS stopped private child after notification commit and before final publication")
         for app in (new, old):
             with app(db, files) as url:
                 verify(login(url, app is old), db, uid, agent, reminder)
+    with TemporaryDirectory() as work, database("b") as db:
+        root = Path(work)
+        pg = root / "dump"
+        restore(db, pg, dump("reference", pg))
+        files = root / "files"
+        files.mkdir()
+        uid = int(sql(db, "SELECT id FROM users WHERE username='mapper'"))
+        path, receipt = stop_during_write(db, files, uid, "notifications", graceful=True)
+        for app in (new, old):
+            with app(db, files) as url:
+                api = login(url, app is old)
+                row = run(api, path, KEY)
+                assert row["id"] == receipt and row["status"] == "succeeded"
+                assert row["notification_status"] == "sent" and row["finished"]
+                assert api(path + "/runs").json()["total"] == 1
+                assert_notice(db, uid, path, row, SPEC)
+                assert notice_count(db) == 1
+        print("PASS SIGTERM drained the admitted run. Rust and .81 both retained the sent receipt once.")
 
 
 if __name__ == "__main__":

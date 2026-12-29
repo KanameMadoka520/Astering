@@ -58,7 +58,7 @@ pub(super) async fn start(
                 &access.drive(out.drive_ids())?,
             )?;
             account.replace(&files, stamp, &row, bytes, cancel, || access.guard())?;
-            tokio::runtime::Handle::current().spawn(job.run());
+            inner.active.spawn(job.run());
             Ok(out)
         })
         .await;

@@ -77,6 +77,8 @@ use tower_http::{compression::CompressionLayer, set_header::SetResponseHeaderLay
 pub struct Application(Arc<Shared>);
 
 struct Shared {
+    stopping: tokio_util::sync::CancellationToken,
+    exports: tokio_util::task::TaskTracker,
     readiness: health::Probe,
     features: &'static features::Features,
     capture_hooks: bool,
@@ -253,6 +255,8 @@ impl Application {
         let settings = traffic::Settings::load(&mut cfg.auth)?;
         let auth = settings.apply(Identity::new(pool.clone(), cfg.auth), &cfg.secret);
         let app = Self(Arc::new(Shared {
+            stopping: Default::default(),
+            exports: Default::default(),
             readiness: health::Probe::default(),
             features: features::load()?,
             pool,
@@ -404,13 +408,26 @@ impl Application {
             Ok(v) if v == "1" || v.eq_ignore_ascii_case("true") => self
                 .0
                 .conversations
-                .start_automations(self.0.auth.clone(), Arc::new(self.clone()))
+                .start_automations(
+                    self.0.auth.clone(),
+                    Arc::new(self.clone()),
+                    self.0.stopping.clone(),
+                )
                 .await
                 .map(Some),
             _ => Err("Expected ASTERING_JOBS_AUTOMATIONS=0 or 1"),
         }
     }
+    /// Ask pollers to stop claiming new work, without cancelling a delivery
+    /// or closing its database connection before it records the outcome.
+    pub fn begin_shutdown(&self) {
+        self.0.stopping.cancel();
+    }
+
     pub async fn close(&self) {
+        self.begin_shutdown();
+        self.0.exports.close();
+        tokio::join!(self.0.exports.wait(), self.0.conversations.drain());
         self.0.system.delivery.drain().await;
         self.0.pool.close().await;
         self.0.auth.drain_audit().await;

@@ -174,6 +174,8 @@ pub struct Directory(Arc<Inner>);
 
 struct Inner {
     #[cfg(feature = "http")]
+    active: tokio_util::task::TaskTracker,
+    #[cfg(feature = "http")]
     private_mcp: Option<astering_agent_runtime::mcp::PrivateRoute>,
     #[cfg(feature = "http")]
     private_models: astering_agent_runtime::trusted_models::ModelRoutes,
@@ -229,6 +231,14 @@ impl Drop for StopOnDrop {
 }
 
 impl Directory {
+    /// The caller has stopped admitting HTTP work and joined the scheduler.
+    /// A tracked automation can still start a nested turn before it finishes.
+    #[cfg(feature = "http")]
+    pub async fn drain(&self) {
+        self.0.active.close();
+        self.0.active.wait().await;
+    }
+
     /// Share a single instance across the process. The base is the same trusted
     /// directory as the legacy files.basepath, not its .tcymc-ai subdirectory.
     pub fn new(
@@ -241,6 +251,8 @@ impl Directory {
             return Err(Error::Config);
         }
         Ok(Self(Arc::new(Inner {
+            #[cfg(feature = "http")]
+            active: Default::default(),
             #[cfg(feature = "http")]
             private_mcp: None,
             #[cfg(feature = "http")]

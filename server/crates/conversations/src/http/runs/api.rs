@@ -239,7 +239,7 @@ async fn dispatch(
             // The task owns its lifecycle from durable admission onward. Dropping
             // an HTTP response or event subscriber must never cancel the run.
             let watch = lease.slot.clone();
-            let job = tokio::runtime::Handle::current().spawn(
+            let job = inner.active.spawn(
                 worker::Worker {
                     lease,
                     engine,

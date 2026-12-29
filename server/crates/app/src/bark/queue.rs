@@ -138,6 +138,9 @@ async fn process(app: &Application, uid: i64) -> Result<()> {
     // One account may use at most four requests per pass. Do not retain a
     // file handle, database connection, authorization guard or lock during HTTP.
     for _ in 0..4 {
+        if app.0.stopping.is_cancelled() {
+            break;
+        }
         let base = app.0.public_url.clone();
         let next = access(app, uid, None, true, move |r, db| {
             Handle::current().block_on(r.reserve(uid, db, &base))
@@ -174,7 +177,7 @@ impl Application {
         let app = self.clone();
         Ok(Some(tokio::spawn(async move {
             use futures_util::{StreamExt, stream};
-            loop {
+            while !app.0.stopping.is_cancelled() {
                 match app.0.conversations.push_owners().await {
                     Ok(users) => {
                         stream::iter(users)
@@ -192,6 +195,7 @@ impl Application {
                 }
                 tokio::select! {
                     _=tokio::time::sleep(Duration::from_secs(10))=>{},
+                    _=app.0.stopping.cancelled()=>break,
                     _=app.0.pool.close_event()=>break,
                 }
             }

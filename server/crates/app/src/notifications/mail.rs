@@ -118,14 +118,18 @@ impl Worker {
         &self.app.0.pool
     }
     async fn pause(&self, delay: Duration) -> bool {
-        tokio::select! { _=self.pool().close_event()=>true,_=tokio::time::sleep(delay)=>false }
+        tokio::select! {
+            _ = self.app.0.stopping.cancelled() => true,
+            _ = self.pool().close_event() => true,
+            _ = tokio::time::sleep(delay) => false,
+        }
     }
     async fn run_warnings(&self) {
         if !self.options.warnings {
             return;
         }
         let mut next = tokio::time::Instant::now();
-        loop {
+        while !self.app.0.stopping.is_cancelled() {
             if tokio::time::Instant::now() >= next {
                 let delay = if self.warning_scan().await.is_err() {
                     tracing::warn!("Account warning scan deferred");
@@ -134,6 +138,9 @@ impl Worker {
                     3600
                 };
                 next = tokio::time::Instant::now() + Duration::from_secs(delay);
+            }
+            if self.app.0.stopping.is_cancelled() {
+                break;
             }
             let delay = if !self.options.deliver {
                 next.saturating_duration_since(tokio::time::Instant::now())
@@ -156,7 +163,7 @@ impl Worker {
         if !self.options.deliver {
             return;
         }
-        loop {
+        while !self.app.0.stopping.is_cancelled() {
             let delay = match self.dispatch().await {
                 Ok(true) => Duration::from_millis(5),
                 Ok(false) => Duration::from_secs(2),
@@ -174,7 +181,7 @@ impl Worker {
     }
     async fn run_calendar(&self) {
         let mut next = tokio::time::Instant::now();
-        loop {
+        while !self.app.0.stopping.is_cancelled() {
             if tokio::time::Instant::now() >= next {
                 if self.schedule().await.is_err() {
                     tracing::warn!("Daily summary scan rolled back")

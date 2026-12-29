@@ -63,7 +63,7 @@ impl Application {
             #[cfg(test)]
             receiver: None,
         };
-        Ok(Some(tokio::spawn(worker.run())))
+        Ok(Some(tokio::spawn(worker.run(self.0.stopping.clone()))))
     }
 }
 
@@ -97,12 +97,13 @@ impl Worker {
     // A single poller avoids multiplying idle DB traffic. Only the head
     // of each subscription can be claimed, even across several processes.
     // Keep leases in the database, never reserve an in-memory backlog.
-    async fn run(self) {
+    async fn run(self, stopping: tokio_util::sync::CancellationToken) {
         let mut active = JoinSet::new();
         let mut delay = Duration::ZERO;
         loop {
             tokio::select! {
                 biased;
+                _ = stopping.cancelled() => break,
                 _ = self.pool.close_event() => break,
                 Some(result) = active.join_next(), if !active.is_empty() => {
                     if matches!(result, Ok(Ok(()))) {
@@ -128,7 +129,13 @@ impl Worker {
                 }
             }
         }
-        active.shutdown().await;
+        // A claimed hook may already be visible to its receiver. Record the
+        // reply before the pool closes so a restart cannot replay that lease.
+        while let Some(outcome) = active.join_next().await {
+            if !matches!(outcome, Ok(Ok(()))) {
+                tracing::warn!("Webhook delivery pending at shutdown");
+            }
+        }
     }
 
     async fn claim(&self) -> Result<Option<(Job, String)>> {

@@ -58,6 +58,7 @@ optional = true
 
 [dependencies.tokio-util]
 version = "0.7"
+features = ["rt"]
 optional = true
 
 [dependencies.url]
