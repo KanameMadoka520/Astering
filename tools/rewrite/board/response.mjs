@@ -25,6 +25,8 @@ const errors = []
 let state, target, series
 function measure() {
 	const native = globalThis.fetch
+	let timing
+	const seen = new Set()
 	globalThis.fetch = function (input, init) {
 		const url = new URL(input instanceof Request ? input.url : input, location.href)
 		const method = init?.method ?? (input instanceof Request ? input.method : 'GET')
@@ -36,10 +38,13 @@ function measure() {
 			globalThis.blocked = true
 			return Promise.reject(Error('Unexpected write'))
 		}
+		if (timing?.open && method === 'GET' && url.pathname === '/api/v2/tasks/' + timing.id) {
+			timing.requests = (timing.requests ?? 0) + 1
+			timing.requestAt ??= performance.now()
+		}
 		return native.call(this, input, init)
 	}
 	performance.setResourceTimingBufferSize(1000)
-	let timing
 	const events = []
 	const milestones = new Map()
 	let visit = 0
@@ -105,7 +110,14 @@ function measure() {
 		if (!timing.trusted || !timing.up) throw Error('Browser did not deliver the expected trusted pointer')
 		const input = events.filter((e) => e.start >= timing.up - 0.1 && e.start <= timing.received)
 		const text = milestones.get(timing.marker)
+		// Code can already be in memory while this specific card has never
+		// been opened. Keep both dimensions without exporting any task IDs.
+		const revisit = timing.open ? seen.has(timing.id) : undefined
+		if (timing.open) seen.add(timing.id)
 		return {
+			revisit,
+			requests: timing.open ? timing.requests ?? 0 : undefined,
+			requestAt: timing.requestAt !== undefined ? ms(timing.requestAt - timing.up) : undefined,
 			text: text ? ms(text - timing.up) : null,
 			queue: ms(timing.received - timing.up),
 			primary: ms(timing.primary - timing.up),

@@ -12,6 +12,14 @@ def p95(items):
 
 
 def gesture(sample, title):
+    if title and any(k in sample for k in ('revisit', 'requests', 'requestAt')):
+        n = sample.get('requests')
+        if type(sample.get('revisit')) is not bool or type(n) is not int or n < 0:
+            raise ValueError('Missing task visit or request count')
+        dispatch = sample.get('requestAt', 0)
+        if (('requestAt' in sample) != (n > 0) or type(dispatch) not in (int, float)
+                or not math.isfinite(dispatch)):
+            raise ValueError('Missing or inconsistent task dispatch timing')
     for key in ['queue', 'primary', 'full'] + (['text'] if title else []):
         value = sample[key]
         if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
@@ -137,6 +145,24 @@ def summary(paths):
                 if repeated:
                     print('   subsequent', len(repeated), 'median', round(median(repeated), 1),
                           'p95', p95(repeated) if len(repeated) >= 20 else 'n/a')
+                if action == 'open':
+                    samples = [e for r in series for e in r[action]]
+                    if not any('revisit' in e for e in samples):
+                        continue  # Historical runs did not record this distinction.
+                    if not all('revisit' in e for e in samples):
+                        raise ValueError('Mixed task visit instrumentation within one series')
+                    by_visit = defaultdict(list)
+                    for event in samples:
+                        key = ('revisit' if event['revisit'] else 'first visit',
+                               'task GET' if event['requests'] else 'no task GET')
+                        by_visit[key].append(event)
+                    for (visit_kind, network), batch in sorted(by_visit.items()):
+                        times = [e[metric] for e in batch]
+                        print('   ', visit_kind, network, 'n', len(times), 'median', round(median(times), 1),
+                              'p95', p95(times) if len(times) >= 20 else 'n/a')
+                        if metric == 'full' and batch[0]['requests']:
+                            print('      total requests', sum(e['requests'] for e in batch),
+                                  'median dispatch', round(median(e['requestAt'] for e in batch), 1))
 
 
 if __name__ == '__main__':

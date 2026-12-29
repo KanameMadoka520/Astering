@@ -34,6 +34,23 @@ class ResponseReport(unittest.TestCase):
         self.assertIn('subsequent 20 median 20.0 p95 20', report)
         self.assertNotIn('stations active', report)
 
+    def test_first_visit_and_actual_dispatch_are_independent(self):
+        samples = [dict(self.gesture, revisit=False, requests=1, requestAt=21, full=350),
+                   dict(self.gesture, revisit=False, requests=0),
+                   dict(self.gesture, revisit=True, requests=2, requestAt=9, full=492)]
+        samples += [dict(self.gesture, revisit=True, requests=0)] * 18
+        report = self.report(open=samples)
+        self.assertIn('first visit task GET n 1 median 350 p95 n/a', report)
+        self.assertIn('first visit no task GET n 1', report)
+        self.assertIn('revisit task GET n 1 median 492 p95 n/a', report)
+        self.assertIn('revisit no task GET n 18', report)
+        self.assertIn('total requests 2 median dispatch 9', report)
+        self.assertIn('open full first [350] n 21 median 31 p95 350', report)
+        for bad in (dict(revisit=True), dict(requests=1, revisit=True),
+                    dict(requests=0, revisit=False, requestAt=8), dict(requests=-1, revisit=True)):
+            with self.assertRaises(ValueError):
+                self.report(open=[dict(self.gesture, **bad)] + samples[1:])
+
     def test_trial_must_complete_the_same_gestures(self):
         self.trial.update(next=[self.gesture], previous=[self.gesture],
                           stations=[dict(active=12, settled=132)])
