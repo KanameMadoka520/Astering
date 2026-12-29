@@ -80,3 +80,16 @@ printf '%s\n' "$result" > "$L/$run.exit"
 1. 先实验按需加载转录本。空目录没有轮次，仍由 `Transcript` 静态引入 `@tanstack/virtual-core`。`esm-CiHqPFjH.js` 的实测体积 11,904 B 已大于桌面约 7,054 B 的空闲超额，实际减量还需重新打包测量。走有轮次的 `/ai?chat=…`、实时首轮及首条有效内容，核对已有长对话首次渲染、执行回执定位与延迟依赖失败恢复。`locate()` 的当前转录实例绑定和旧账户的卸载信号均需保留。[挂载条件与定位](../../web/src/conversations/Conversations.svelte#L737) · [虚拟滚动](../../web/src/conversations/Transcript.svelte#L4)
 2. 将外接工具选择器延迟到打开配置，已有手选连接的对话继续做原有核对。其专用块为 1,812 B JS、102 B CSS，另有 539 B 的 MCP 辅助模块仍被授权与委派功能使用。验证无选择时无需实例化，已选连接的版本冲突及撤权如期显示，Esc 先关闭内部列表并回焦，再关闭原生配置对话框。[外接工具选择器](../../web/src/conversations/Agent.svelte#L1301) · [读取条件和焦点](../../web/src/conversations/McpPicker.svelte#L25)
 3. 独立实验拆出上传与检查执行回执。`Transfers` 只在上传窗口持有文件时挂载，`CompactionEvidence` 只在对应详情显示已有压缩记录时挂载，两者此次合在路由块中，尚无独立实测大小。验证文件已选择时模块下载失败可保留原文件及草稿，取消或恢复不会重复上传，查看旧收据依然能跳转到对应轮次。[上传](../../web/src/conversations/Conversations.svelte#L952) · [收据](../../web/src/conversations/Conversations.svelte#L985)
+
+## 同一发行包的入口复核
+
+对 `dist325a` 中逐件校验的 `pw325arelease` 和 `opt324` 再跑 7 个入口 × 两个宽度 × 两轮，使用构建时留存的 manifest。日志 `foot-release325` 和 `route-footprint-325release/checks.exit` 均为 0。复跑时换用未占用的证据目录名。指定版本须同时提供三项冻结值，省略三项沿用原实验。
+
+```bash
+ASTERING_TEST_PROFILE=opt324 tools/rewrite/lab run python3 -Bu tools/rewrite/route_footprint.py \
+  route-footprint-325release --bundle pw325arelease \
+  --app-sha256 7a9eb4b76b694ad66adf002bf25b0774e3baf69c89a0e422a8447592a08f04e9 \
+  --manifest-sha256 7d0132fd7869b9e8d0086806ee6c7ffd259b0363a0843d94a2292f154a30f682
+```
+
+这次登录、工作台、看板、笔记、日历和星图的初始脚本均在 256,000 字节内。阿罗娜第一轮在 390、1366 的初始脚本分别为 261,363、264,428 字节，空闲累计为 263,867、266,932 字节。下面的转录视图分拆发生在打包之后，不能倒算进这份安装包。

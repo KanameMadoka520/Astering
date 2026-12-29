@@ -124,6 +124,9 @@ def journey(lab, web, evidence, rounds, routes, expand):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("evidence")
+    parser.add_argument("--bundle", help="Frozen release or synthetic bundle within the isolated lab")
+    parser.add_argument("--app-sha256")
+    parser.add_argument("--manifest-sha256")
     parser.add_argument("--smoke", action="store_true", help="one round")
     parser.add_argument("--expand", action="store_true", help="measure user-opened 3D after the default home and Compass samples")
     parser.add_argument("--routes", choices=("login", "home", "board", "notes", "ai", "calendar", "compass"), nargs="+")
@@ -134,11 +137,17 @@ def main():
         parser.error("Evidence directory must start with route-footprint-")
     lab = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True)
     binary = candidate_binary().resolve(strict=True)
-    web = preview_root("pw321i")
+    if not any((args.bundle, args.app_sha256, args.manifest_sha256)):
+        args.bundle, args.app_sha256, args.manifest_sha256 = "pw321i", BACKEND_SHA, MANIFEST_SHA
+        assert binary.parent.name == "opt304"
+    elif not (args.bundle and args.app_sha256 and args.manifest_sha256):
+        parser.error("--bundle, --app-sha256 and --manifest-sha256 must be specified together")
+    assert binary == candidate_binary() and re.fullmatch(r"opt[0-9]+", binary.parent.name)
+    web = preview_root(args.bundle)
     app_hash = sha256(binary)
     manifest_hash = sha256(web / ".vite/manifest.json")
-    assert binary.parent.name == "opt304" and app_hash == BACKEND_SHA and manifest_hash == MANIFEST_SHA
-    assert (lab / "pw321i-bundle.exit").read_text().strip() == "0"
+    assert app_hash == args.app_sha256 and manifest_hash == args.manifest_sha256
+    assert (lab / f"{args.bundle}-bundle.exit").read_text().strip() == "0"
     evidence = lab / args.evidence
     evidence.mkdir()
     status = 1
