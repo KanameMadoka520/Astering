@@ -76,14 +76,14 @@ fn extras() -> Extras {
 fn rejects_missing_parents_and_cycles() {
     let mut p = projects();
     p[1].parent = Some(172);
-    assert!(validate::prepare(p,100_000).is_err());
+    assert!(validate::prepare(p, 100_000).is_err());
     let mut p = projects();
     p[1].tasks[0].parent = Some(520);
     p[1].tasks[0].parent_project = Some(172);
-    assert!(validate::prepare(p,100_000).is_err());
+    assert!(validate::prepare(p, 100_000).is_err());
     let mut p = projects();
     p[0].tasks[0].parent = Some(1);
-    assert!(validate::prepare(p,100_000).is_err());
+    assert!(validate::prepare(p, 100_000).is_err());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
