@@ -50,7 +50,7 @@ document.getElementById('digest').textContent=sha
 document.getElementById('host-digest').textContent=host
 document.getElementById('basis').textContent=(reviewed?'复核后的验收表':'采集时的验收表')+' SHA-256'
 document.getElementById('notes').textContent=notes
-document.getElementById('intro').textContent='合成数据 · '+count+' 组测试 · v2.7.1-aster.81 与 Rust 开发构建。绿色记录标准程序的 HTTP 成功请求。蓝色记录相同应用库在独立进程中连接本地模拟上游的结果。没有使用真实服务商账号。'
+document.getElementById('intro').textContent='合成数据 · '+count+' 组测试 · v2.7.1-aster.81 与 Rust 程序 '+sha.slice(0,12)+'。绿色表示标准程序的 HTTP 请求成功。蓝色表示同一应用库在独立进程中连接本地模拟服务成功。没有使用真实服务商账号。'
 const metrics=document.getElementById('metrics'), grid=document.getElementById('grid'), results=document.getElementById('results')
 const query=document.querySelector('input'), method=document.querySelector('select'), statusLine=document.querySelector('output')
 let filter=''
