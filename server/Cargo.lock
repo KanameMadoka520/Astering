@@ -139,6 +139,7 @@ dependencies = [
  "astering-conversations",
  "astering-identity",
  "astering-partial",
+ "astering-postgres",
  "astering-project-core",
  "astering-records",
  "astering-richtext",
@@ -328,6 +329,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "astering-postgres"
+version = "3.0.0-dev"
+dependencies = [
+ "sqlx",
+]
+
+[[package]]
 name = "astering-project-core"
 version = "3.0.0-dev"
 dependencies = [
@@ -358,6 +366,7 @@ dependencies = [
 name = "astering-source-transfer"
 version = "3.0.0-dev"
 dependencies = [
+ "astering-postgres",
  "astering-records",
  "futures-util",
  "rustix",

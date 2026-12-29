@@ -12,6 +12,7 @@ astering-partial = { path = "../partial" }
 astering-certificates = { path = "../certificates" }
 tempfile = "3"
 astering-records = { path = "../records" }
+astering-postgres = { path = "../postgres" }
 csv = "1.4"
 zip = { version = "6", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 tower = { version = "0.5", features = ["util"] }

@@ -31,3 +31,9 @@
 运行 `tools/rewrite/lab run python3 -B tools/rewrite/source_http.py`。复测时需要预先在本地准备 .81、MySQL 8.0.44 和 MariaDB 10.2.44 镜像，工具脚本不拉取镜像。使用非默认构建目录时，把 CARGO_TARGET_DIR 指向独立迁移工具的输出根目录。候选 HTTP 服务取自 server/target/debug。
 
 2026-12-27，cross-sqlite-08、cross-mysql-08 和 cross-mariadb-08 分别在真实 .81 镜像写入后完成 235 行小样本转换，四项单元及静态检查通过。包括删除过最大编号、带零字节的二进制、换行制表、原样保留反斜线、同长度错误字节拒绝、文件断点重跑、重复复制禁写和回滚后的旧版 HTTP 验证。回滚读回使用的是 .81 配合 PostgreSQL。每次测试末尾也重新启动未改写的原数据库，验证原服务可用。尚未覆盖实际生产体量、所有旧版方言、所有表的非空边界数据和外部对象存储。
+
+## PostgreSQL 目标一致性
+
+服务与离线迁移器共用 `astering-postgres`。升级 SQLx 0.9.1 后，父进程设置的 `PGHOSTADDR` 可能改变实际 TCP 目标。配置了主机名或 IP 时，两条入口在连库前检查。如果继承地址与显式 IP 不一致，或主机名无法静态确认相同，启动和复制均停止，错误中不回显地址、URL 或口令。部署时先核对目标并清除多余环境变量。明确使用独立拨号地址的部署可在连接 URL 内指定 `hostaddr`，SSL 模式仍须与服务配置一致。Unix 套接字、等价的映射 IPv6 和未显式给出主机的 URL 继续沿用已有规则。
+
+12 月 29 日隔离复验。在 `gate324` 和同源码离线工具上，`config324b` 通过环境主机、完整 URL 冲突、同地址和显式 hostaddr，以及 YAML、密钥文件和旧配置加载。首次成功样例漏写与 YAML 相同的 sslmode，程序正确拒绝冲突，修正测试 URL 后重跑。分别运行 `transfer324-postgres`、`transfer324-clippy`、`transfer324-build` 和 `transfer324-all`，均返回 0。三份来源各 68 表、553 列、169 项迁移标识、235 行、两份合成文件，包括 SQLite、MySQL 8.0.44 与 MariaDB 10.2.44。仅验证这些小样本。配置覆盖和迁移验证分别见 [服务配置](../../tools/rewrite/config_http.py) 和 [来源迁移](../../tools/rewrite/source_http.py)。

@@ -66,7 +66,7 @@ DIFFERENCES={
     "files.type":"本地文件或显式 S3，账户数据与临时文件仍依赖私有本地目录。",
     "database.schema":"当前只接受 public。",
     "database.type":"生产服务仅 PostgreSQL，其他引擎另走离线转换。",
-    "database.host":"支持单个主机、IPv6 或 Unix 目录以及可选端口。DATABASE_URL 优先。",
+    "database.host":"支持单个主机、IPv6 或 Unix 目录以及可选端口。DATABASE_URL 优先。进程继承的 PGHOSTADDR 与明确的 TCP 目标冲突时拒绝连接。",
     "database.sslmode":"verify-full 验链和服务端名称。指定 sslrootcert 时 require 提升为 verify-ca。URL 模式与显式配置不能冲突。",
     "database.sslcert":"客户端 PEM，必须与 sslkey 成对。仅允许强制 TLS。",
     "database.sslkey":"客户端 PEM 私钥路径。不会在诊断输出中显示。仅允许强制 TLS。",

@@ -95,9 +95,7 @@ pub(super) fn connect_options() -> Check<PgConnectOptions> {
     let connection = if let Ok(url) = env::var("DATABASE_URL") {
         // Explicit URL is authoritative. Do not silently drop a configured
         // CA or client certificate on a URL accepting plaintext fallback.
-        let opts = url
-            .parse::<PgConnectOptions>()
-            .map_err(|_| "Invalid PostgreSQL connection string")?;
+        let opts = astering_postgres::from_url(&url)?;
         if let Some(mode) = read("DATABASE_SSLMODE") {
             let mode = mode
                 .parse::<PgSslMode>()
@@ -125,6 +123,7 @@ pub(super) fn connect_options() -> Check<PgConnectOptions> {
         } else {
             opts.host(host)
         };
+        astering_postgres::check_explicit_host(&opts)?;
         opts
     };
     configure_tls(connection, &cert, &key, &root)

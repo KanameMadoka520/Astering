@@ -44,6 +44,14 @@ def transfer(version,source,files,rows,sql):
         saved.unlink()
         run('stage-files')
         assert saved.read_bytes()==content
+        # A stale shell setting would otherwise send the rehearsal to the
+        # inherited IP. Keep the actual address inside the disposable lab.
+        conflict = {**env, 'PGHOSTADDR': os.environ['LAB_PG'],
+                    'TRANSFER_TARGET_URL': url.replace('@' + os.environ['LAB_PG'] + ':', '@transfer.fixture.invalid:')}
+        rejected = sp.run([exe,version,'rehearse'],env=conflict,capture_output=True,text=True,timeout=60)
+        assert rejected.returncode != 0 and 'PGHOSTADDR' in rejected.stderr
+        assert all(v not in rejected.stderr for v in ('transfer.fixture.invalid',os.environ['LAB_PASSWORD']))
+        assert target("SELECT count(*) FROM pg_tables WHERE schemaname='public'") == '0'
         run('rehearse')
         assert target("SELECT to_regclass('public.migration') IS NULL")=='t'
         run('copy-into-empty')

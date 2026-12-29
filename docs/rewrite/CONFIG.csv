@@ -60,7 +60,7 @@ auth.ldap.attribute.id,pkg/config/config.go:105,ASTERING_AUTH_LDAP_ATTRIBUTE_ID,
 legal.imprinturl,pkg/config/config.go:107,ASTERING_LEGAL_IMPRINTURL,VIKUNJA_LEGAL_IMPRINTURL,已读取,接入,server/crates/app/src/features.rs,仍需对照默认值、边界及组合。
 legal.privacyurl,pkg/config/config.go:108,ASTERING_LEGAL_PRIVACYURL,VIKUNJA_LEGAL_PRIVACYURL,已读取,接入,server/crates/app/src/features.rs,仍需对照默认值、边界及组合。
 database.type,pkg/config/config.go:110,ASTERING_DATABASE_TYPE,VIKUNJA_DATABASE_TYPE,条件映射,接入,server/crates/app/src/config/database.rs,生产服务仅 PostgreSQL，其他引擎另走离线转换。
-database.host,pkg/config/config.go:111,ASTERING_DATABASE_HOST,VIKUNJA_DATABASE_HOST,条件映射,接入,server/crates/app/src/config/database.rs,支持单个主机、IPv6 或 Unix 目录以及可选端口。DATABASE_URL 优先。
+database.host,pkg/config/config.go:111,ASTERING_DATABASE_HOST,VIKUNJA_DATABASE_HOST,条件映射,接入,server/crates/app/src/config/database.rs,支持单个主机、IPv6 或 Unix 目录以及可选端口。DATABASE_URL 优先。进程继承的 PGHOSTADDR 与明确的 TCP 目标冲突时拒绝连接。
 database.user,pkg/config/config.go:112,ASTERING_DATABASE_USER,VIKUNJA_DATABASE_USER,已读取,接入,server/crates/app/src/config/database.rs,仍需对照默认值、边界及组合。
 database.password,pkg/config/config.go:113,ASTERING_DATABASE_PASSWORD,VIKUNJA_DATABASE_PASSWORD,已读取,接入,server/crates/app/src/config/database.rs,仍需对照默认值、边界及组合。
 database.database,pkg/config/config.go:114,ASTERING_DATABASE_DATABASE,VIKUNJA_DATABASE_DATABASE,已读取,接入,server/crates/app/src/config/database.rs,仍需对照默认值、边界及组合。

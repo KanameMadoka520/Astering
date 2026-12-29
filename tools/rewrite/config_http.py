@@ -128,6 +128,17 @@ mailer:
     cli("--config","bad.yml","doctor",fail=True)
     cli("--config",str(file),"migrate","init")
     assert "All checks passed" in cli("doctor","--config=site.yml")
+    # Keep even a failed test confined to the assigned lab address.
+    address=os.environ["LAB_PG"]
+    explicit=f"postgres://lab:{os.environ['LAB_PASSWORD']}@config.fixture.invalid:5432/{db}?sslmode=disable"
+    for conflict in ({"ASTERING_DATABASE_HOST":"config.fixture.invalid:5432"},{"DATABASE_URL":explicit}):
+        probe=sp.run([BIN,"doctor","--config=site.yml"],cwd=stage,text=True,capture_output=True,
+                     env={**env,**conflict,"PGHOSTADDR":address},timeout=30)
+        assert probe.returncode!=0 and "PGHOSTADDR" in probe.stderr
+        assert all(value not in probe.stderr+probe.stdout for value in (secret,address,"config.fixture.invalid",os.environ["LAB_PASSWORD"]))
+    for extra in ({"PGHOSTADDR":address},{"DATABASE_URL":explicit+"&hostaddr="+address,"PGHOSTADDR":address}):
+        assert "All checks passed" in cli("doctor","--config=site.yml",extra=extra)
+    print("PASS explicit PostgreSQL target, matching inherited address and intentional URL hostaddr")
     cli("user","create","-u","researcher","-e","lab@example.test","--password-stdin",
         "--config",str(file),stdin=password+"\n")
     print("PASS explicit YAML only, relative root and .file, credentials omitted from output")

@@ -160,7 +160,8 @@ async fn run() -> Result<()> {
     }
     let staged = files::Trees::from_env()?.inspect(false)?;
     let url = env::var("TRANSFER_TARGET_URL").map_err(|_| Issue("TRANSFER_TARGET_URL required"))?;
-    let mut conn = PgConnection::connect(&url).await?;
+    let target = astering_postgres::from_url(&url).map_err(Issue)?;
+    let mut conn = PgConnection::connect_with(&target).await?;
     let mut db = conn.begin().await?;
     sqlx::raw_sql("SET LOCAL search_path=public,pg_temp; SET LOCAL lock_timeout='5s'; SET LOCAL statement_timeout='15min'; SET LOCAL TIME ZONE 'UTC'; SET LOCAL datestyle='ISO, YMD'; SET LOCAL extra_float_digits=3;").execute(&mut *db).await?;
     let safe:bool=sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(18311991,301) AND NOT EXISTS(SELECT FROM pg_class WHERE relnamespace='public'::regnamespace) AND NOT EXISTS(SELECT FROM pg_proc WHERE pronamespace='public'::regnamespace)").fetch_one(&mut *db).await?;

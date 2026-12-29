@@ -1,0 +1,9 @@
+[package]
+name = "astering-postgres"
+version = "3.0.0-dev"
+edition = "2024"
+publish = false
+license = "AGPL-3.0-or-later"
+
+[dependencies]
+sqlx.workspace = true
