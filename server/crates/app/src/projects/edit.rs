@@ -165,21 +165,38 @@ pub(super) async fn create(
 pub(crate) async fn imported(
     db: &mut PgConnection,
     actor: &dyn Subject,
-    title: String,
-    description: String,
-    hex_color: String,
-    is_archived: bool,
+    project: &mut crate::imports::sources::Project,
     parent: Option<i64>,
 ) -> Result<ProjectId> {
     let mut fields = Fields {
-        title,
-        description,
-        hex_color,
-        is_archived,
+        title: std::mem::take(&mut project.title),
+        description: std::mem::take(&mut project.description),
+        hex_color: std::mem::take(&mut project.hex_color),
+        is_archived: project.archived,
+        is_favorite: project.favorite,
         ..Fields::default()
     };
     fields.validate().await?;
-    insert(db, actor, fields, parent).await
+    let id = insert(db, actor, fields, parent).await?;
+    if project.created.is_some() || project.updated.is_some() || project.completed {
+        // Never invent a historical completion date for a flag-only export.
+        sqlx::query(
+            "WITH restored AS (
+            UPDATE projects SET created=coalesce($2,created),updated=coalesce($3,updated),
+                is_completed=$4,completed_at=CASE WHEN $4 THEN $5::timestamp END
+                WHERE id=$1 RETURNING id,completed_at)
+            INSERT INTO project_lifecycle_events(project_id,kind,occurred_at)
+            SELECT id,'completed',completed_at FROM restored WHERE completed_at IS NOT NULL",
+        )
+        .bind(id)
+        .bind(project.created.map(|d| d.naive_utc()))
+        .bind(project.updated.map(|d| d.naive_utc()))
+        .bind(project.completed)
+        .bind(project.completed_at.map(|d| d.naive_utc()))
+        .execute(db)
+        .await?;
+    }
+    Ok(id)
 }
 
 /// A bot may create projects for its human owner. It does not own the result,

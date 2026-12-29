@@ -8,7 +8,7 @@ use crate::{
     drive::import::Batch,
 };
 use sqlx::PgConnection;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 mod rows;
 mod validate;
 type TaskKey = (i64, i64);
@@ -48,16 +48,7 @@ pub(super) async fn write(
                     .ok_or_else(Problem::invalid)
             })
             .transpose()?;
-        let p = crate::projects::edit::imported(
-            &mut tx,
-            actor,
-            project.title,
-            project.description,
-            project.hex_color,
-            project.archived,
-            parent,
-        )
-        .await?;
+        let p = crate::projects::edit::imported(&mut tx, actor, &mut project, parent).await?;
         keys.projects.insert(project.id, p);
         batch.background(&mut tx, actor.id(), project.id, p).await?;
         let lanes = rows::lanes(&mut tx, actor.id(), p, &project.buckets).await?;
@@ -71,8 +62,13 @@ pub(super) async fn write(
                 .and_modify(|previous| *previous = 0)
                 .or_insert(id);
             if let Some(parent) = t.parent {
-                links.push((id, (t.parent_project.unwrap_or(project.id), parent)));
+                links.push((
+                    id,
+                    (t.parent_project.unwrap_or(project.id), parent),
+                    "parenttask",
+                ));
             }
+            links.extend(t.relations.iter().map(|edge| (id, edge.target, edge.kind)));
             for tag in std::mem::take(&mut t.labels) {
                 let label = label_id(&mut tx, actor, &mut labels, (tag.title, tag.color)).await?;
                 if let Some(old) = tag.id
@@ -97,20 +93,28 @@ pub(super) async fn write(
     // Both endpoints are private, new and still invisible to other sessions.
     // The complete graph was checked for cycles before writing any rows.
     if !links.is_empty() {
-        let mut children = Vec::new();
-        let mut parents = Vec::new();
-        for (child, key) in links {
-            children.push(child);
-            parents.push(*tasks.get(&key).ok_or_else(Problem::invalid)?);
+        let mut edges = BTreeSet::new();
+        for (start, key, kind) in links {
+            let end = *tasks.get(&key).ok_or_else(Problem::invalid)?;
+            edges.insert((start, end, kind));
+            edges.insert((end, start, crate::tasks::relations::inverse(kind)?));
+        }
+        let mut origins = Vec::with_capacity(edges.len());
+        let mut targets = Vec::with_capacity(edges.len());
+        let mut kinds = Vec::with_capacity(edges.len());
+        for (start, end, kind) in edges {
+            origins.push(start);
+            targets.push(end);
+            kinds.push(kind);
         }
         sqlx::query(
-            "WITH pairs AS (SELECT * FROM unnest($1::bigint[],$2::bigint[]) AS p(child,parent))
-            INSERT INTO task_relations(task_id,other_task_id,relation_kind,created_by_id,created)
-            SELECT child,parent,'parenttask',$3::bigint,now() FROM pairs UNION ALL
-            SELECT parent,child,'subtask',$3::bigint,now() FROM pairs",
+            "INSERT INTO task_relations(task_id,other_task_id,relation_kind,created_by_id,created)
+            SELECT lhs,rhs,kind,$4::bigint,now()
+            FROM unnest($1::bigint[],$2::bigint[],$3::text[]) AS edges(lhs,rhs,kind)",
         )
-        .bind(children)
-        .bind(parents)
+        .bind(origins)
+        .bind(targets)
+        .bind(kinds)
         .bind(actor.id())
         .execute(&mut *tx)
         .await?;

@@ -7,7 +7,7 @@ pub(super) struct Roots(Vec<Url>);
 
 // Keep the raw path. Url normalizes ../ and percent-encoded dot segments,
 // which must not turn a different URL in a stored document into a local file.
-fn image_source<'a>(source: &'a str, scheme: &str) -> Option<(&'a str, Option<Url>)> {
+pub(super) fn image_source<'a>(source: &'a str, scheme: &str) -> Option<(&'a str, Option<Url>)> {
     if source.is_empty()
         || source.contains('\\')
         || source.chars().any(|c| c.is_control() || c.is_whitespace())

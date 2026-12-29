@@ -8,6 +8,9 @@ use rustix::{
 };
 use std::collections::{BTreeMap, HashMap};
 
+mod editor;
+pub(crate) use editor::prepare_images;
+
 struct Item {
     file: File,
     source: Option<i64>,

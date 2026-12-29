@@ -16,7 +16,7 @@ pub(super) fn routes() -> Router<Application> {
         .route("/tasks/{task}/read", put(mark_read))
 }
 
-fn inverse(kind: &str) -> Result<&'static str> {
+pub(crate) fn inverse(kind: &str) -> Result<&'static str> {
     Ok(match kind {
         "subtask" => "parenttask",
         "parenttask" => "subtask",

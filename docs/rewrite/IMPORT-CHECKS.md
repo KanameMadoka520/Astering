@@ -22,3 +22,11 @@
 使用独立实验库运行 `tools/rewrite/lab run python3 -B tools/rewrite/import_contract.py`。2026-12-28，im107a 在测试脚本等待读取空结果时中止，后续用显式布尔查询判断不存在。im107b 在 gate107 上输出 18 组通过。另见 [模拟供应商](../../tools/rewrite/provider_http.py)。普通构建仅覆盖 115、117、122、125 的拒绝和状态边界，模拟协议的成功导入单列，不计真实服务成功。
 
 A disposable database verifies ownership, parsing, rollback, expiration during lock waits, and two-way restart compatibility. No request goes to an actual provider. Positive cloud-import tests run separately against isolated protocol fixtures.
+
+## 从 .81 恢复收藏、任务关联和正文中的图片
+
+`task_archive_media.py` 使用两个旧版合成账号，在界面协议下创建已收藏、已完成的项目及已收藏的任务，让旧版实际导出个人 ZIP。导入期间站点域名已改变。对没有任务和子项目的顶层收藏虚拟项目只读取真实项目，拒绝借这个特例丢弃子树。项目、任务、附件和原件全部按目标账号重新编号。完成时间和已有生命周期记录以归档实际值为准。只有输入明确给出时间时才补记完成事件。旧版样本的项目星标在读取时为真，ZIP 写出却为假。新服务保持归档实际值，不查询原账号猜测星标。新版再次给项目加星、导出再换一个账号导入，项目和任务两处收藏均保留。
+
+旧编辑器图片在清理 HTML 前要求占位符、编辑器标记、路径中的原任务与附件号、当前任务原件四者相符。导入不请求旧域或外站，标准清理和新附件映射照常执行。验证了正文、评论、封面和 PNG 原件，以及相同路径外站图片保持原样、导入账号无权读原任务。验证记录为 `zip-media-348`。
+
+`task_archive_relations.py` 验证同项目和跨项目父子、阻塞、相关、先后、重复和复制的七组关系。包含一个任务有两位父任务的情形。原导入仅保留一组，修复后 14 条有向记录均按新 ID 核对通过，无重复、无跨到原账号的记录。只在同一次导入的项目与任务配对中解析目标。校验所有父边，支持多父级并拒绝循环。测试见 `zip-relations-348`，普通文件、限制及异步任务回归见 `import-http-348`、`import-limits-348`、`import-contract-348`。这些是**个人内容迁移**用例。成员、权限、密钥和外部服务配置不可通过个人 ZIP 恢复。整站切换应采用独立的数据库与文件备份。

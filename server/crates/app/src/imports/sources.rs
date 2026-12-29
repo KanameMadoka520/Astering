@@ -11,6 +11,11 @@ pub(crate) struct Project {
     pub(crate) description: String,
     pub(crate) hex_color: String,
     pub(crate) archived: bool,
+    pub(crate) favorite: bool,
+    pub(crate) completed: bool,
+    pub(crate) completed_at: Option<DateTime<Utc>>,
+    pub(crate) created: Option<DateTime<Utc>>,
+    pub(crate) updated: Option<DateTime<Utc>>,
     pub(crate) buckets: Vec<String>,
     pub(crate) background: Option<Attachment>,
     pub(crate) tasks: Vec<Task>,
@@ -21,6 +26,7 @@ pub(crate) struct Task {
     pub(crate) parent: Option<i64>,
     /// None means the same project as this task.
     pub(crate) parent_project: Option<i64>,
+    pub(crate) relations: Vec<Relation>,
     pub(crate) title: String,
     pub(crate) description: String,
     pub(crate) hex_color: String,
@@ -28,6 +34,7 @@ pub(crate) struct Task {
     /// Zero-based index into Project.buckets. None uses the default bucket.
     pub(crate) bucket: Option<usize>,
     pub(crate) done: bool,
+    pub(crate) favorite: bool,
     pub(crate) priority: i64,
     pub(crate) position: f64,
     pub(crate) created: Option<DateTime<Utc>>,
@@ -47,6 +54,12 @@ pub(crate) struct Task {
     pub(crate) labels: Vec<Label>,
     pub(crate) attachments: Vec<Attachment>,
     pub(crate) comments: Vec<Comment>,
+}
+#[derive(Debug)]
+pub(crate) struct Relation {
+    /// Original project and task IDs, scoped to this archive.
+    pub(crate) target: (i64, i64),
+    pub(crate) kind: &'static str,
 }
 #[derive(Default, Debug)]
 pub(crate) struct Label {

@@ -104,8 +104,10 @@ pub(super) async fn create(
                 })
         })
         .collect::<Vec<_>>();
+    let favorites = tasks.iter().map(|t| t.favorite).collect::<Vec<_>>();
     sqlx::query("WITH staged AS (
-        SELECT id,bucket,ord FROM unnest($1::bigint[],$2::bigint[]) WITH ORDINALITY AS t(id,bucket,ord)
+        SELECT id,bucket,favorite,ord FROM unnest($1::bigint[],$2::bigint[],$6::boolean[])
+        WITH ORDINALITY AS t(id,bucket,favorite,ord)
         ), counter AS (
         UPDATE project_task_counters SET last_index=cardinality($1) WHERE project_id=$3
         ), slots AS (
@@ -114,8 +116,12 @@ pub(super) async fn create(
         ), follows AS (
         INSERT INTO subscriptions(entity_type,entity_id,user_id,created,muted)
         SELECT 3,id,$5,now(),false FROM staged ON CONFLICT DO NOTHING
+        ), stars AS (
+        INSERT INTO favorites(entity_id,user_id,kind)
+        SELECT id,$5,1 FROM staged WHERE favorite ON CONFLICT DO NOTHING
         ) INSERT INTO task_buckets(task_id,bucket_id,project_view_id) SELECT id,bucket,$4 FROM staged")
-        .bind(&ids).bind(buckets).bind(project).bind(lanes.board).bind(user).execute(&mut *db).await?;
+        .bind(&ids).bind(buckets).bind(project).bind(lanes.board).bind(user).bind(favorites)
+        .execute(&mut *db).await?;
     for (&id, task) in ids.iter().zip(tasks) {
         if !task.all_day
             && task.all_day_start.is_empty()

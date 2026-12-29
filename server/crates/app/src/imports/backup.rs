@@ -92,6 +92,14 @@ impl Backup<'_> {
     }
     fn project(&mut self, p: &Value, root: Option<i64>, all: &mut Vec<Project>) -> Result<()> {
         self.charge(1)?;
+        // .81 lists Favorites alongside real projects, but exports the
+        // actual tasks in their owning projects.
+        if root.is_none() && p["id"].as_i64() == Some(-1) {
+            if !items(p, "tasks")?.is_empty() || !items(p, "child_projects")?.is_empty() {
+                return Err(INVALID);
+            }
+            return Ok(());
+        }
         let pid = id(p, "id")?;
         let mut project = Project {
             id: pid,
@@ -100,6 +108,11 @@ impl Backup<'_> {
             description: string(p, "description"),
             hex_color: string(p, "hex_color"),
             archived: p["is_archived"].as_bool().unwrap_or_default(),
+            favorite: p["is_favorite"].as_bool().unwrap_or_default(),
+            completed: p["is_completed"].as_bool().unwrap_or_default(),
+            completed_at: date(&p["completed_at"]),
+            created: date(&p["created"]),
+            updated: date(&p["updated"]),
             ..Default::default()
         };
         if let Ok(bg) = id(p, "background_file_id") {
@@ -136,20 +149,44 @@ impl Backup<'_> {
             self.charge(1)?;
             let tid = id(t, "id")?;
             self.charge(items(t, "assignees")?.len())?;
-            if let Some(relations) = t["related_tasks"].as_object() {
-                for name in relations.keys() {
-                    self.charge(items(&t["related_tasks"], name)?.len())?
+            let mut relations = Vec::new();
+            if let Some(groups) = t["related_tasks"].as_object() {
+                use crate::tasks::relations::inverse;
+                for name in groups.keys() {
+                    let targets = items(&t["related_tasks"], name)?;
+                    self.charge(targets.len())?;
+                    let Ok(back) = inverse(name) else {
+                        continue;
+                    };
+                    let kind = inverse(back)?;
+                    for target in targets {
+                        let Ok(task) = id(target, "id") else {
+                            continue;
+                        };
+                        let project = match target.get("project_id") {
+                            None | Some(Value::Null) => pid,
+                            Some(_) => match id(target, "project_id") {
+                                Ok(project) => project,
+                                Err(_) => continue,
+                            },
+                        };
+                        if (project, task) != (pid, tid) {
+                            relations.push(Relation {
+                                target: (project, task),
+                                kind,
+                            });
+                        }
+                    }
                 }
             }
-            let parent = items(&t["related_tasks"], "parenttask")?.first();
 
             let mut task = Task {
                 id: tid,
                 title: string(t, "title"),
                 description: string(t, "description"),
-                parent: parent.and_then(|v| id(v, "id").ok()),
-                parent_project: parent.and_then(|v| id(v, "project_id").ok()),
+                relations,
                 done: t["done"].as_bool().unwrap_or(false),
+                favorite: t["is_favorite"].as_bool().unwrap_or(false),
                 done_at: date(&t["done_at"]),
                 created: date(&t["created"]),
                 due: date(&t["due_date"]),
@@ -224,6 +261,7 @@ impl Backup<'_> {
                     data,
                 });
             }
+            crate::drive::import::prepare_images(&mut task)?;
             project.tasks.push(task)
         }
         all.push(project);
@@ -316,12 +354,8 @@ pub(super) fn projects(
     for p in &mut all {
         p.parent = p.parent.filter(|id| pids.contains(id));
         for t in &mut p.tasks {
-            if t.parent
-                .is_some_and(|id| !tids.contains(&(t.parent_project.unwrap_or(p.id), id)))
-            {
-                t.parent = None;
-                t.parent_project = None;
-            }
+            t.relations
+                .retain(|relation| tids.contains(&relation.target));
         }
     }
     Ok((all, extras))
@@ -387,6 +421,31 @@ mod tests {
         assert!(projects(&notes("v2.7.1-aster.81", Some("files/4"))).is_err());
     }
     #[test]
+    fn legacy_virtual_favorites_are_not_projects() {
+        let data = archive(
+            r#"[{"id":-1,"title":"Favorites","is_favorite":true,"tasks":null},{"id":6,"title":"Real","tasks":[{"id":7,"title":"Starred","is_favorite":true},{"id":8,"title":"Ordinary"}]}]"#,
+            "extra.txt",
+        );
+        let (projects, _) = projects(&data).unwrap();
+        assert_eq!(projects.len(), 1);
+        assert!(projects[0].tasks[0].favorite);
+        assert!(!projects[0].tasks[1].favorite);
+    }
+    #[test]
+    fn archive_relations_require_targets_in_the_matching_project() {
+        let data = archive(
+            r#"[{"id":6,"title":"Root","tasks":[{"id":7,"title":"Origin","related_tasks":{"related":[{"id":8},{"id":8,"project_id":99},{"id":7,"project_id":6},{"id":12,"project_id":11},{"id":13,"project_id":11}]}},{"id":8,"title":"Same project"}]},{"id":11,"title":"Next","tasks":[{"id":12,"title":"Cross project"}]}]"#,
+            "extra.txt",
+        );
+        let (projects, _) = projects(&data).unwrap();
+        let targets = projects[0].tasks[0]
+            .relations
+            .iter()
+            .map(|edge| edge.target)
+            .collect::<Vec<_>>();
+        assert_eq!(targets, vec![(6, 8), (11, 12)]);
+    }
+    #[test]
     fn graph_and_attachments() {
         let data = archive(
             r#"[{"id":13,"title":"Parent","parent_project_id":99,"child_projects":[{"id":16,"title":"Child","tasks":[{"id":1,"title":"A","related_tasks":{"parenttask":[{"id":2}]},"cover_image_attachment_id":12,"attachments":[{"id":12,"file":{"id":23,"name":"a.png"}}]},{"id":2,"title":"B","related_tasks":{"parenttask":[{"id":83}]},"reminder_dates":["2026-01-01T10:00:00Z","2026-01-01T11:00:00Z"]}]}]}]"#,
@@ -397,10 +456,11 @@ mod tests {
         assert_eq!(list[0].parent, None);
         assert_eq!(list[1].parent, Some(13));
         let tasks = &list[1].tasks;
-        assert_eq!(tasks[0].parent, Some(2));
+        assert_eq!(tasks[0].relations[0].target, (16, 2));
+        assert_eq!(tasks[0].relations[0].kind, "parenttask");
         assert!(tasks[0].attachments[0].cover);
         assert_eq!(tasks[0].attachments[0].data, b"attached");
-        assert_eq!(tasks[1].parent, None);
+        assert!(tasks[1].relations.is_empty());
         assert_eq!(tasks[1].reminders.len(), 2);
     }
 }

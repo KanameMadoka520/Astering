@@ -29,7 +29,8 @@ pub(super) fn prepare(mut projects: Vec<Project>, limit: usize) -> Result<Vec<Pr
         *body = sanitizer.clean(body).to_string();
         Ok(())
     };
-    let mut tasks = HashMap::<TaskKey, Option<TaskKey>>::new();
+    let mut tasks = HashSet::new();
+    let mut parents = HashSet::new();
     let mut children = HashMap::<i64, Vec<i64>>::new();
     let mut queue = VecDeque::new();
     let mut pending = BTreeMap::new();
@@ -51,6 +52,7 @@ pub(super) fn prepare(mut projects: Vec<Project>, limit: usize) -> Result<Vec<Pr
                 + t.comments.len()
                 + t.labels.len()
                 + t.reminders.len()
+                + t.relations.len()
                 + usize::from(t.reminder_at.is_some())
                 + usize::from(t.reminder.is_some())
                 + usize::from(t.parent.is_some());
@@ -80,9 +82,22 @@ pub(super) fn prepare(mut projects: Vec<Project>, limit: usize) -> Result<Vec<Pr
                 clean(&mut comment.text)?;
             }
             let key = (p.id, t.id);
-            let parent = t.parent.map(|id| (t.parent_project.unwrap_or(p.id), id));
-            if tasks.insert(key, parent).is_some() {
+            if !tasks.insert(key) {
                 return Err(Problem::invalid());
+            }
+            if let Some(parent) = t.parent {
+                parents.insert((key, (t.parent_project.unwrap_or(p.id), parent)));
+            }
+            for edge in &t.relations {
+                match edge.kind {
+                    "parenttask" => {
+                        parents.insert((key, edge.target));
+                    }
+                    "subtask" => {
+                        parents.insert((edge.target, key));
+                    }
+                    _ => {}
+                }
             }
         }
         if count > limit {
@@ -92,26 +107,7 @@ pub(super) fn prepare(mut projects: Vec<Project>, limit: usize) -> Result<Vec<Pr
             return Err(Problem::invalid());
         }
     }
-    // Iterative traversal remains linear for deep task trees, without
-    // recursion or guessing whether a parent appears before the child.
-    let mut done = HashSet::new();
-    for &start in tasks.keys() {
-        if done.contains(&start) {
-            continue;
-        }
-        let mut seen = HashSet::new();
-        let mut next = Some(start);
-        while let Some(node) = next {
-            if done.contains(&node) {
-                break;
-            }
-            if !seen.insert(node) {
-                return Err(Problem::invalid());
-            }
-            next = *tasks.get(&node).ok_or_else(Problem::invalid)?;
-        }
-        done.extend(seen);
-    }
+    check_parents(&tasks, parents)?;
     while let Some((id, depth)) = queue.pop_front() {
         if depth > 256 {
             return Err(Problem::invalid());
@@ -125,4 +121,51 @@ pub(super) fn prepare(mut projects: Vec<Project>, limit: usize) -> Result<Vec<Pr
         return Err(Problem::invalid());
     }
     Ok(projects)
+}
+
+// A child with two parents becomes reachable only after both are processed.
+// This also catches a cycle along a secondary parent in an archived graph.
+fn check_parents(tasks: &HashSet<TaskKey>, edges: HashSet<(TaskKey, TaskKey)>) -> Result<()> {
+    let mut children = HashMap::<TaskKey, Vec<TaskKey>>::new();
+    let mut remaining = HashMap::<TaskKey, usize>::new();
+    for (child, parent) in edges {
+        if !tasks.contains(&child) || !tasks.contains(&parent) {
+            return Err(Problem::invalid());
+        }
+        children.entry(parent).or_default().push(child);
+        *remaining.entry(child).or_default() += 1;
+    }
+    let mut ready = tasks
+        .iter()
+        .copied()
+        .filter(|task| !remaining.contains_key(task))
+        .collect::<Vec<_>>();
+    while let Some(task) = ready.pop() {
+        for child in children.remove(&task).into_iter().flatten() {
+            let parents = remaining.get_mut(&child).ok_or_else(Problem::invalid)?;
+            *parents -= 1;
+            if *parents == 0 {
+                remaining.remove(&child);
+                ready.push(child);
+            }
+        }
+    }
+    if !remaining.is_empty() {
+        return Err(Problem::invalid());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn multiple_parents_are_valid_but_secondary_parent_cycles_are_not() {
+        let (a, b, c) = ((1, 21), (1, 22), (2, 23));
+        let tasks = HashSet::from([a, b, c]);
+        assert!(check_parents(&tasks, HashSet::from([(b, a), (b, c)])).is_ok());
+        assert!(check_parents(&tasks, HashSet::from([(b, a), (b, c), (c, b)])).is_err());
+        assert!(check_parents(&tasks, HashSet::from([(b, (3, 24))])).is_err());
+    }
 }
