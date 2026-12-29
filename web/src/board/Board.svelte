@@ -146,7 +146,13 @@
 				if (openedFamily === previous && board.focus === previous) {
 					const closedFamily = previous
 					void tick().then(() => {
-						if (props.selection === null && board.focus === closedFamily && !mask && !props.paused && familyOpener?.isConnected)
+						if (
+							props.selection === null &&
+							board.focus === closedFamily &&
+							!mask &&
+							!props.paused &&
+							familyOpener?.isConnected
+						)
 							familyOpener.focus()
 					})
 				} else if (location.hash) {
@@ -193,7 +199,8 @@
 			const offset = lane.left - box.left
 			const interrupted = pointerScroll && box.width < 630 && Math.abs(offset) > 1
 			pointerScroll = false
-			if (Math.abs(offset) > 0.5) track.scrollTo({ left: track.scrollLeft + offset, behavior: motion ? 'smooth' : 'instant' })
+			if (Math.abs(offset) > 0.5)
+				track.scrollTo({ left: track.scrollLeft + offset, behavior: motion ? 'smooth' : 'instant' })
 			if (interrupted) {
 				// A touch fling can finish after a station has already been selected.
 				// Correct the position after it settles unless another gesture takes over.
@@ -346,17 +353,25 @@
 		props.onselect(id)
 	}
 	function hotkeys(event: KeyboardEvent) {
-		if (props.paused || event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat || drag.moving)
+		if (
+			props.paused ||
+			event.defaultPrevented ||
+			event.isComposing ||
+			event.keyCode === 229 ||
+			event.repeat ||
+			drag.moving
+		)
 			return
 		const target = event.target as HTMLElement
 		const dialog = document.querySelector('dialog[open]')
-		if (event.key === 'Escape' && openedFamily !== null && props.selection === openedFamily && dialog?.classList.contains('detail'))
-			familyEscapeAt = performance.now()
 		if (
-			target.closest('dialog,input,textarea,select,[contenteditable]') ||
-			dialog
+			event.key === 'Escape' &&
+			openedFamily !== null &&
+			props.selection === openedFamily &&
+			dialog?.classList.contains('detail')
 		)
-			return
+			familyEscapeAt = performance.now()
+		if (target.closest('dialog,input,textarea,select,[contenteditable]') || dialog) return
 		if (mask) {
 			if (event.key === 'Escape') {
 				event.preventDefault()
@@ -367,7 +382,8 @@
 		if (event.key === 'Escape' && board.focused) {
 			event.preventDefault()
 			// The next key may arrive just after the drawer unmounts and restores focus.
-			if ((target === familyOpener || target === document.body) && performance.now() - familyEscapeAt < 250) return
+			if ((target === familyOpener || target === document.body) && performance.now() - familyEscapeAt < 250)
+				return
 			unfocus()
 		}
 		if (
@@ -425,7 +441,9 @@
 				masked={mask}
 				maskedTitle={t('project')}
 				actionLabel={t('info')}
-				accessLabel={!board.write && !board.owned ? t(props.project.is_archived ? 'archived' : 'read') : undefined}
+				accessLabel={!board.write && !board.owned
+					? t(props.project.is_archived ? 'archived' : 'read')
+					: undefined}
 				showIndicator
 				open={() => (board.tool = { kind: 'info' })}
 			/>
@@ -649,7 +667,7 @@
 				{/if}
 			</div>
 			<div
-				class="ba-track"
+				class={['ba-track', { landing: drag.landing }]}
 				role="group"
 				aria-label={t('columns')}
 				data-track

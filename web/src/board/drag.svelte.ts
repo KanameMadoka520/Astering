@@ -32,6 +32,7 @@ export class BoardDrag {
 	private last = 0
 	private clearClick = 0
 	private listeners?: AbortController
+	landing = $state.raw<AbortController | null>(null)
 	suppress = false
 	moving = $state.raw<Source | null>(null)
 	preview = $state.raw({ x: 0, y: 0 })
@@ -130,8 +131,7 @@ export class BoardDrag {
 		}
 		clearProject(this.board)
 		const hit = document.elementFromPoint(this.x, this.y)
-		const viewport = hit?.closest('[data-lane]')
-			?.querySelector<HTMLElement>('[data-viewport]')
+		const viewport = hit?.closest('[data-lane]')?.querySelector<HTMLElement>('[data-viewport]')
 		const box = viewport?.getBoundingClientRect()
 		const dx = edgeDelta(this.x - rect.left, rect.width, elapsed)
 		if (source.columns !== this.board.columns) {
@@ -177,9 +177,10 @@ export class BoardDrag {
 						y = item.bottom
 					}
 				}
-				const before = mounted || !column.cards.length
-					? dropAnchor(column.cards, index, source.task.id, column.more)
-					: undefined
+				const before =
+					mounted || !column.cards.length
+						? dropAnchor(column.cards, index, source.task.id, column.more)
+						: undefined
 				if (before === undefined) hint = this.board.t('unloaded')
 				else if (before !== null) {
 					mark = {
@@ -212,17 +213,50 @@ export class BoardDrag {
 		this.cancel()
 		if (!current) this.board.inform('stale')
 		else if (!mark && this.board.orderable) dropProject(this.board, source.task, this.x, this.y)
-		else if (mark && this.board.orderable) {
-			void this.board.move(source.task, source.lane.id, mark.lane, mark.before).then((saved) => {
-				if (saved && document.activeElement === document.body) {
-					void this.board.locateAfterMove(source.task, mark.lane)
-				}
-			})
+		else if (mark && this.board.orderable) void this.drop(source, mark)
+	}
+
+	private async drop(source: Source, mark: Drop) {
+		// A touch drag can leave focus on the last station. Keep the drop
+		// position until the receipt arrives, unless another interaction wins.
+		const prior = document.activeElement
+		const watch = new AbortController()
+		this.landing = watch
+		const release = () => {
+			watch.abort()
+			if (this.landing === watch) this.landing = null
+		}
+		const options = { capture: true, passive: true, signal: watch.signal }
+		for (const type of ['pointerdown', 'wheel', 'keydown', 'visibilitychange'])
+			document.addEventListener(type, release, options)
+		window.addEventListener('blur', release, options)
+		try {
+			const saved = await this.board.move(source.task, source.lane.id, mark.lane, mark.before)
+			if (
+				!saved ||
+				watch.signal.aborted ||
+				!source.root.isConnected ||
+				this.board.props.paused ||
+				this.board.mask
+			)
+				return
+			const current = document.activeElement
+			if (
+				current === document.body ||
+				(current === prior &&
+					current?.matches('button') &&
+					source.root.closest('[data-board]')?.contains(current))
+			)
+				await this.board.locateAfterMove(source.task, mark.lane)
+		} finally {
+			release()
 		}
 	}
 
 	cancel = () => {
 		clearProject(this.board)
+		this.landing?.abort()
+		this.landing = null
 		if (this.moving) {
 			this.suppress = true
 			this.clearClick = window.setTimeout(() => {

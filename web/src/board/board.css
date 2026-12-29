@@ -665,7 +665,8 @@
 		min-width: 0;
 		flex-basis: calc(100% - 19px);
 	}
-	.ba-board.dragging .ba-track {
+	.ba-board.dragging .ba-track,
+	.ba-track.landing {
 		scroll-snap-type: none;
 	}
 	.ba-project::before {
