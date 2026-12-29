@@ -202,3 +202,7 @@ python3 -Bu tools/rewrite/installed_proxy.py reverse-proxy325b "${bundle[@]}"
 - 初次复跑的两个旧脚本等待旧建卡路径，导致超时。脚本现按服务器声明校验精确的回执路径、幂等请求头和 201 响应。保留了原始无参数用例的包摘要和旧路径。
 - `package325host1` 通过容器安装、重启及与 .81 相互交接。`cycle325b`、`rollback325a` 和 `ownership325b` 在相同的优化二进制上通过三阶段读写、文件、工时、权限撤销与账户删除测试。中断和只读场景均用合成数据。[浏览器草稿的回退限制](CUTOVER-DRAFT.md)需在切回前处理。
 - 以上结果均来自隔离环境。正式切换仍需当次备份和核对。
+
+### 用实际归档复验浏览器
+
+在隔离环境运行 `tools/rewrite/distribution/assemble.py` 时按需附加 `--keep-test-manifest`。打包器在已核验归档旁单独保存 `test-vite-manifest.json`，并打印该文件的 SHA-256。它包含构建依赖图，只供本机浏览器定位资源与测量流量。发布和安装都不需要该文件，勿复制到静态目录。复测时核对归档 SHA-256、完整 Git 版本与清单 SHA-256，再在私有临时目录给测试器提供清单和从同一归档提取的 `site`。运行包中没有 `.vite` 目录。无此参数时输出保持原样。

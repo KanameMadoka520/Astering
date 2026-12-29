@@ -156,7 +156,7 @@ def tools(src, env):
     }
 
 
-def build(revision, dest, jobs):
+def build(revision, dest, jobs, *, keep_test_manifest=False):
     target = {"x86_64": "amd64", "aarch64": "arm64"}.get(platform.machine())
     check(platform.system() == "Linux" and target, "Unsupported runtime platform")
     revision = git("rev-parse", "--verify", "--end-of-options", revision + "^{commit}")
@@ -227,6 +227,13 @@ def build(revision, dest, jobs):
         filename = f"Astering-v{version}-linux-{target}-{revision[:12]}.tar.gz"
         path = dest / filename
         digest = archive(runtime, Path(work) / filename, metadata)
+        if keep_test_manifest:
+            # Private browser evidence only. Keep the module graph out of the
+            # runtime, its checksums and the HTTP file tree.
+            sidecar = dest / "test-vite-manifest.json"
+            with sidecar.open("xb") as target_file:
+                target_file.write((web / "dist/.vite/manifest.json").read_bytes())
+            print("Private test manifest", sha(sidecar), flush=True)
         (Path(work) / filename).rename(path)
         (dest / "SHA256SUMS").write_text(f"{digest}  {filename}\n")
         print("Verified runtime", filename, digest, flush=True)
@@ -237,9 +244,14 @@ def main():
     parser.add_argument("revision", help="Reviewable local Git commit")
     parser.add_argument("destination", type=Path, help="New private output directory")
     parser.add_argument("--jobs", choices=(1, 2), type=int, default=1)
+    parser.add_argument(
+        "--keep-test-manifest",
+        action="store_true",
+        help="Save the private Vite dependency graph next to the archive for browser tests",
+    )
     args = parser.parse_args()
     os.umask(0o077)
-    build(args.revision, args.destination, args.jobs)
+    build(args.revision, args.destination, args.jobs, keep_test_manifest=args.keep_test_manifest)
 
 
 if __name__ == "__main__":
