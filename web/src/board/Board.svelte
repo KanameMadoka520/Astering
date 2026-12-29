@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { onMount, tick, untrack } from 'svelte'
 	import {
-		ChevronDown,
 		ChevronLeft,
 		ChevronRight,
 		Columns2PlusRight,
@@ -25,13 +24,13 @@
 	import { prepareBoard } from './prepare'
 	import ToolPanel from './ToolPanel.svelte'
 	import ViewSelect from './ViewSelect.svelte'
+	import ProjectHeading from './ProjectHeading.svelte'
 	import Survey from './Survey.svelte'
 	import Profile from './Profile.svelte'
 	import ScreenshotPreview from './ScreenshotPreview.svelte'
 	import './board.css'
 
 	let props: BoardProps = $props()
-	const projectHeading = $props.id()
 	const board = new BoardModel(() => props)
 	$effect(() =>
 		props.guard?.((silent) => {
@@ -421,20 +420,15 @@
 	<Survey />
 	<div class="ba-header">
 		<div class="ba-title">
-			<h1 class="ba-project-heading" aria-labelledby={projectHeading}>
-				<button
-					class="ba-project"
-					title={mask ? t('project') : props.project.title}
-					aria-label={t('info')}
-					aria-disabled={mask}
-					onclick={() => {
-						if (!mask) board.tool = { kind: 'info' }
-					}}
-				>
-					<span id={projectHeading}>{mask ? t('project') : props.project.title}</span>
-					{#if !mask}<ChevronDown size={16} />{/if}
-				</button>
-			</h1>
+			<ProjectHeading
+				project={props.project}
+				masked={mask}
+				maskedTitle={t('project')}
+				actionLabel={t('info')}
+				accessLabel={!board.write && !board.owned ? t(props.project.is_archived ? 'archived' : 'read') : undefined}
+				showIndicator
+				open={() => (board.tool = { kind: 'info' })}
+			/>
 			{#if props.onfavorite && !mask}
 				<button
 					class="ba-control ba-icon ba-star"
@@ -445,9 +439,6 @@
 				>
 					<Star size={16} fill={props.project.is_favorite ? 'currentColor' : 'none'} />
 				</button>
-			{/if}
-			{#if !board.write && !board.owned && !mask}
-				<span class="ba-access">{t(props.project.is_archived ? 'archived' : 'read')}</span>
 			{/if}
 		</div>
 		{#if !mask}

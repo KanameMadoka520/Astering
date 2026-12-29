@@ -57,6 +57,7 @@
 	import Drawer from '../board/Drawer.svelte'
 	import Detail from '../board/Detail.svelte'
 	import ViewSelect from '../board/ViewSelect.svelte'
+	import ProjectHeading from '../board/ProjectHeading.svelte'
 	import ToolPanel from '../board/ToolPanel.svelte'
 	import ScreenshotPreview from '../board/ScreenshotPreview.svelte'
 	import Issue from '../shell/Issue.svelte'
@@ -84,7 +85,6 @@
 		scope?: import('../filters/access').FilterScope
 		masked?: boolean
 	} = $props()
-	const projectHeading = $props.id()
 	const [kind, pid, vid] = untrack(() => [view.view_kind as Kind, project.id!, view.id!] as const)
 	let zone = $derived(zoneFor(session.user.settings?.timezone))
 	let clock = $derived(zoned(zone))
@@ -473,19 +473,13 @@
 <section class="ba-board views" data-view={kind} data-voice-reference={!board.mask ? '/projects/' + pid : undefined} aria-label={t('view')}>
 	<div class="ba-header">
 		<div class="ba-title">
-			<h1 class="ba-project-heading" aria-labelledby={projectHeading}>
-				<button
-					class="ba-project"
-					title={masked ? t('project') : project.title}
-					disabled={masked}
-					onclick={() => (board.tool = { kind: 'info' })}
-				>
-					<span id={projectHeading}>{masked ? t('project') : project.title}</span>
-				</button>
-			</h1>
-			{#if !board.write && !scope && !masked}<span class="ba-access">
-					{t(project.is_archived ? 'archived' : 'read')}
-				</span>{/if}
+			<ProjectHeading
+				{project}
+				{masked}
+				maskedTitle={t('project')}
+				accessLabel={!board.write && !scope ? t(project.is_archived ? 'archived' : 'read') : undefined}
+				open={() => (board.tool = { kind: 'info' })}
+			/>
 		</div>
 		{#if masked}
 			<button class="ba-control ba-solid" onclick={restoreScreenshot}>
