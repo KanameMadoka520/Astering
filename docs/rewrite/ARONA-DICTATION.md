@@ -52,3 +52,9 @@
 全页中文 390 在同一站内 WSS 以 `control` 和三次 `commit` 接收三句中英文定稿。下一句已有临时字幕时断网，原已确认内容保留。恢复后可重新启动听写，跨对话时停止当前录音，避免未确认字句写到另一段对话。识别接入工作器容器使用 `--network none`，经私有 Unix 套接字连接真实 Rust 进程。音源取自通过固定校验的合成语音和本地 TTS，未开实际麦克风。
 
 `arona-site-dictation-before2` 退出 1。旧候选仅用单次协议，首句 `final` 使用 `command` 占位标识，浏览器发 `stop` 后关闭 WSS。`arona-site-dictation-live2` 使用 gate224 和 `arona-site242`，`dock`（英文触屏 Chromium 320）及 `sentences`（中文触屏 Chromium 390）均退出 0。构建和类型检查亦为 0。用隔离实验配置执行 `tools/rewrite/lab run python3 -Bu tools/rewrite/voice_journey.py <候选构建> dock sentences` 可复验。
+
+## 本站连接失败保持选定来源
+
+对应旧版 `:1161`。隔离账号保存了可用的云语音连接，个人默认留空。真实候选在听写面板列出备选云连接并选中本站均衡。暂时移走隔离解码工作器的 Unix 套接字后手动启动。真实 Rust 语音 WS 首帧只有本站 `control` 和 `balanced`，收到 `navigation_unavailable`，尚未发送 PCM。页面提示失败并释放音轨，原草稿可继续编辑。恢复套接字后，用户在同一面板明确重试，实际本站收到 PCM，停止后再次释放音轨，编辑后的草稿仍可读。
+
+`arona-site-unavailable-live5`（触屏 Chromium 320）及 `arona-site-unavailable-live6`（触屏 WebKit 390）均使用 gate224 与 `arona-scopes243`，退出 0。隔离 TLS 云连接全程无握手、识别或音频请求，真实聊天没有发出消息及上传转写。WebKit 的早期 `live4` 由运行器超时。最终版本启动合成波形后直接按实际连接及音轨状态确认录音终止。复跑入口为 `tools/rewrite/lab run python3 -Bu tools/rewrite/arona_live.py dictation-site-unavailable`，WebKit 使用私有 PulseAudio 套接字。

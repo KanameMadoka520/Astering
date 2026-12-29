@@ -82,6 +82,8 @@ CHECKPOINTS = {
     "dictation-boundaries": ["ready", "dock long stream started", "dock streamed all public paragraphs"],
     "dictation-timeline": ["ready"],
     "dictation-timeline-dash": ["ready"],
+    "dictation-site-unavailable": ["ready"],
+    "profile-model": ["ready"],
     "aloud": ["ready", "open reply running", "open reply completed", "hidden reply running", "hidden reply completed"],
     "shared-chat": ["ready", "initial shared reply", "revoked stream running", "newly granted reply"],
     "background": [
@@ -279,8 +281,9 @@ def main(suite):
     evidence = Path(os.environ["ARONA_EVIDENCE"]).resolve()
     engine = os.environ.get("ENGINE", "chromium")
     assert suite in CHECKPOINTS
+    site_unavailable = suite == "dictation-site-unavailable"
     speech_provider = {"dictation-boundaries": "qwen", "dictation-timeline": "openai",
-                       "dictation-timeline-dash": "dash"}.get(suite)
+                       "dictation-timeline-dash": "dash", "dictation-site-unavailable": "openai"}.get(suite)
     assert engine in ("chromium", "firefox", "webkit")
     assert web != lab and web.is_relative_to(lab) and (web / ".vite/manifest.json").is_file()
     assert not any(path.is_symlink() for path in web.rglob("*"))
@@ -305,7 +308,7 @@ def main(suite):
         env["ARONA_LIST_ORDER_SCOPED"] = "1"
     if suite == "compass-edit" and os.environ.get("ARONA_COMPASS_SCOPED") == "1":
         env["ARONA_COMPASS_SCOPED"] = "1"
-    if speech_provider in ("openai", "dash") and os.environ.get("ARONA_VOICE_PREVIEW") == "1":
+    if not site_unavailable and speech_provider in ("openai", "dash") and os.environ.get("ARONA_VOICE_PREVIEW") == "1":
         env["ARONA_VOICE_PREVIEW"] = "1"
     if engine == "webkit" and (lab / "wk-browser").is_file():
         env["BROWSER_PATH"] = str(lab / "wk-browser")
@@ -385,6 +388,11 @@ def main(suite):
                     peers, lab, work, env, users, connections, model_rules, provider=speech_provider,
                 )
                 runtime.update(same_origin())
+            if site_unavailable:
+                from voice_corpus import worker
+
+                socket = peers.enter_context(worker(work / "site"))
+                env["ARONA_SITE_SOCKET"] = runtime["NAVIGATION_SOCKET"] = str(socket)
             if suite == "configuration":
                 remote_id = "arona-layout-remote"
                 remote_key = secrets.token_hex(32)
@@ -404,6 +412,18 @@ def main(suite):
                               preset="custom", transport="streamable_http", read_tools=["first"], api_key=remote_key)
                 connections.append(dict(connection, id="arona-alternate", name="Alternate isolated model"))
                 model_rules.append(dict(permitted, connection_id="arona-alternate"))
+            if suite == "profile-model":
+                alt = work / "saved-model"
+                alt.mkdir()
+                alt_key = secrets.token_hex(32)
+                alt_code = Path(__file__).with_name("arona_profile_model_peer.py").read_text()
+                alt_host, alt_events, _ = peers.enter_context(private_peer(
+                    alt, DOMAIN, alt_code, dict(token=alt_key.encode(), common=PEER.read_bytes()),
+                ))
+                alt_id = "arona-saved-review"
+                connections.append(dict(connection, id=alt_id, name="Saved review connection", api_key=alt_key))
+                model_rules.append(dict(permitted, connection_id=alt_id, address=alt_host,
+                                        ca_pem=(alt / "ca.crt").read_text()))
             runtime["MODEL_PRIVATE_UPSTREAMS"] = json.dumps(model_rules)
             if suite in ("automation", "automation-clock"):
                 runtime["JOBS_AUTOMATIONS"] = "1"
@@ -413,7 +433,7 @@ def main(suite):
                 options = dict(connections=connections, assistant=CONNECTION)
                 if model_suite == "voice-file":
                     options.update(transcription=audio["id"], cleanup=CONNECTION)
-                if speech_provider:
+                if speech_provider and not site_unavailable:
                     options["transcription"] = speech_owner["id"]
                 if suite == "dictation-boundaries":
                     who = users[1]
@@ -467,12 +487,20 @@ def main(suite):
                 print("PASS private TLS provider checkpoints:", ", ".join(trace[1:]), flush=True)
                 if suite == "dictation-boundaries":
                     check_live_dictation(speech_events)
-                if speech_provider in ("openai", "dash"):
+                if site_unavailable:
+                    assert speech_events() == ["ready"], speech_events()
+                    print("PASS exposed cloud connection received no authentication, PCM or recognition calls", flush=True)
+                elif speech_provider in ("openai", "dash"):
                     check_continuous_dictation(speech_events, speech_provider)
                 if suite == "files":
                     verify_package(evidence, direct_pdf=package_width is not None)
                 if suite == "pdf":
                     verify_pdf(evidence)
+                if suite == "profile-model":
+                    assert alt_events() == [
+                        "ready", "the saved alternate connection received the one real model request",
+                    ], alt_events()
+                    print("PASS selected scenario reached its saved isolated model only", flush=True)
                 if suite == "configuration":
                     assert remote_events() == [
                         "ready", "initialize", "notifications/initialized", "tools/list", "tools/list", "close",
