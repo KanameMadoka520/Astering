@@ -1,6 +1,12 @@
 # Astering 3.0 交接
 
-**2026 年 12 月 30 日 03:48 访客附件修订**　当前自用运行包对应 `53bba65173fb`，详见[试用和核验说明](CANDIDATE-349.zh-CN.md)。修正了可编辑分享上传成功后误称已存入个人网盘的提示。主站仍为 .81。长稳已取消，E037 和 E146 仍等 Android 真机，先保留原头像用于自用。
+**2026 年 12 月 30 日 06:31 大型项目恢复与移动阅读**　自用运行包冻结于 `796b01208861`。详见[本包核对、实测和限制](CANDIDATE-351.zh-CN.md)、[中文操作指南](OPERATOR-GUIDE.zh-CN.md)和[试用包接续](IMPORT-CHECKS.md)。交付辅助提交只改脚本、试验和文档。主站继续运行 .81，未执行生产切换。长时间连续负载测试已取消。E037、E146 保留 Android 真机待验。
+
+- 本包的证据包括 `gate351b`、`pw351b-web`、`dist351a`、`witness351opt`、`verify-witness351opt`、`release351-support`、`postgres351opt`、`transfer351opt`、`release351-exercise`、`psql-check351b`、`release351-bytes`、`assistive-perf-351qa`、`sc-351opt-*`。三种浏览器均从原试用包导出，导入新包后分别重启新旧服务并重新登录，见 `trial-transfer-351e-*`。
+- 首轮 `release351-ui` 的 22 组浏览器流程中两项报错。保留该轮记录和后续检查。调整隔离环境和附件移除后的检查步骤后，`release351-finalui` 以同一个归档重新完成 22/22。详情见本包记录，单次 Chromium 刷新异常的根因仍未确认。
+- 本次恢复修正涉及[栏目筛选](FILTER-CHECKS.md)、[个人 ZIP](IMPORT-CHECKS.md)、[图文详情](BOARD-DETAIL.md)和[断线草稿](TASK-EDITOR.md)。公开再分发与生产切换前的约束分别保留，尚未在 GitHub 发布。
+
+**2026 年 12 月 30 日 03:48 访客附件修订**　该次自用运行包对应 `53bba65173fb`，详见[试用和核验说明](CANDIDATE-349.zh-CN.md)。修正了可编辑分享上传成功后误称已存入个人网盘的提示。主站仍为 .81。长稳已取消，E037 和 E146 仍等 Android 真机，先保留原头像用于自用。
 
 - `guest-attachment-348b-chromium` 复现不当提示，随后在 `guest-attachment-349release-*` 及 `guest-attachment-349final-*` 使用归档网页复验。后者额外等待移除弹窗完全显示，并检查对话框没有横向溢出。普通账号复验为 `member-detach-349a-*`。
 - `postgres348opt`、`transfer348opt` 的测试程序摘要与新包一致，来自受控上一包。新包完整重建前端、署名、压缩和归档。核对 `pw349a-web`、`dist349a`、`stage-349a`、`install-first349a`、`reverse-proxy349b`、`package349host1`、`trial349` 和 `guide-check349`。下载量见 `foot-349qa-*`。验收页在三种浏览器和三种窗口宽度均通过，见 `review349-test`。
