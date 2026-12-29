@@ -30,6 +30,16 @@
 
 按旧版 `bark.spec.ts` 的三个宽度补查。1440 像素中两版向各自实际服务保存一次合成密钥，响应和后续 GET 只确认存在密钥，刷新后输入框保持空白。改成另一个未保存的回环地址后，两版在 1440、390、320 像素都禁用试发并显示保存提示。复验零测试发送请求，窄屏文档无横向溢出。3.0 截图在 `account-flow-bark-form-a/candidate/`，.81 截图在 `account-flow-bark-form-b/legacy/`，分别对应 `account-bark-legacy-a.log` 的候选通过与 `account-bark-legacy-b.log` 的旧版通过。旧版内层设置容器在桌面缩窄到 390 时仍多出 40 像素，最终按原断言核对文档宽度，候选同时核对内层容器。
 
+`settings-receipts-bark-reread-final.log` 双版验证 320 初次保存实际成功、浏览器仅收到 HTML 408。新版清除输入中的密钥并锁住保存和试发。第一次重新读取遇到 503 时只保留一个设置重试入口，再点后读回当前目标，旧版刷新读回。之后 1440 的另一会话保存改址，仍持旧版本的 320 再提交，两个服务都返回真实 409。读回最新值后，密钥框保持空白。两版全过程零试发请求、零投递记录。候选改前 `settings-receipts-bark-base.log` 证实有失回执提示但页面没有重新读取入口，保存仍可再点。只配置了合成回环地址，没有联系第三方或设备。
+
+两个回执用例共用 `tools/rewrite/settings_receipts.py` 驱动，可按 `general` 或 `bark` 单独运行。以下使用已有隔离 gate224 和候选生产构建，证据路径须尚不存在。
+
+```bash
+export ASTERING_TEST_PROFILE=gate224
+tools/rewrite/lab run flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 python3 -Bu \
+  tools/rewrite/settings_receipts.py pw238-settings settings-receipts-bark-new bark
+```
+
 ## 已通过的 Chromium 实测
 
 | 流程 | gate127 证据前缀 |

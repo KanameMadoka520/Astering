@@ -1,5 +1,14 @@
 import { describe, it, expect } from 'vitest'
-import { normalize, draftChanges, currentTheme, validPassword, validate, resources, section } from './model'
+import {
+	normalize,
+	draftChanges,
+	reconcileSettings,
+	currentTheme,
+	validPassword,
+	validate,
+	resources,
+	section,
+} from './model'
 import { square } from './crop'
 const initial = normalize(
 	{
@@ -54,6 +63,23 @@ describe('Account preferences', () => {
 				background_brightness: null,
 				default_due_time: null,
 			},
+		})
+	})
+	it('keeps new server values and only restores edits to fields that remained untouched', () => {
+		const attempted = structuredClone(initial)
+		attempted.name = 'Saved with lost receipt'
+		attempted.frontend_settings.time_format = '12h'
+		attempted.frontend_settings.quick_add_default_reminders = [{ relative_period: -900 }]
+		attempted.frontend_settings.minimum_priority = 3
+		const latest = structuredClone(initial)
+		latest.name = 'Name saved elsewhere'
+		latest.week_start = 4
+		latest.frontend_settings.time_format = '12h'
+		latest.frontend_settings.minimum_priority = 5
+		const recovered = reconcileSettings(initial, attempted, latest)
+		expect(recovered.conflict).toBe(true)
+		expect(draftChanges(latest, recovered.form)).toEqual({
+			frontend_settings: { quick_add_default_reminders: [{ relative_period: -900 }] },
 		})
 	})
 	it('respects character minimum and UTF-8 byte limit', () => {

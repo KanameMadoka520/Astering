@@ -5,10 +5,12 @@
 	import { createQuery } from '@tanstack/svelte-query'
 	import { Save, Undo2, Plus, X, ExternalLink, RefreshCw } from '@lucide/svelte'
 	import type { UserGeneralSettings } from '@sdk/types.gen'
+	import { Failure } from '../core/session'
 	import {
 		type Context,
 		normalize,
 		draftChanges,
+		reconcileSettings,
 		resources,
 		validate,
 		themes,
@@ -46,7 +48,8 @@
 	let busy = $state(false),
 		issue = $state(''),
 		saved = $state(false),
-		needsRefresh = $state(false)
+		receipt = $state<'saved' | 'uncertain'>()
+	let needsRefresh = $derived(!!receipt)
 	let labels = $derived(
 		zh ? ['首个视图', '列表', '甘特图', '表格', '看板'] : ['First view', 'List', 'Gantt', 'Table', 'Board'],
 	)
@@ -97,7 +100,7 @@
 		const off = nav.guard(
 			(physical) =>
 				!busy &&
-				(needsRefresh ||
+				(receipt === 'saved' ||
 					!dirty ||
 					(!physical &&
 						window.confirm(zh ? '放弃尚未保存的个人设置？' : 'Discard unsaved personal settings?'))),
@@ -114,13 +117,14 @@
 	}
 	async function save() {
 		if (busy || (!needsRefresh && (!dirty || problem))) return
+		const checking = needsRefresh
 		busy = true
 		saved = false
 		issue = ''
 		try {
 			if (!needsRefresh) {
 				await writeSettings(session, $state.snapshot(patch), life.signal)
-				needsRefresh = true
+				receipt = 'saved'
 			}
 			const result = await readSettings(session, base.timezone !== draft.timezone, life.signal)
 			if (life.signal.aborted) return
@@ -132,17 +136,46 @@
 			)
 				language()
 			if (color !== theme) appearance(color)
-			base = normalize(result, lang, color)
-			draft = structuredClone(base)
-			needsRefresh = false
-			saved = true
+			const fresh = normalize(result, lang, color)
+			if (receipt === 'uncertain') {
+				const recovered = reconcileSettings(base, $state.snapshot(draft), fresh)
+				base = fresh
+				draft = structuredClone(recovered.form)
+				if (recovered.conflict)
+					issue = zh
+						? '已读取当前设置。其他设备已更新的字段保留其最新值。'
+						: 'Settings reloaded. Values changed on another device were kept.'
+				else if (Object.keys(draftChanges(base, draft)).length)
+					issue = zh
+						? '已读取当前设置，保留了未保存的编辑。请核对后再保存。'
+						: 'Settings reloaded. Review your remaining edits before saving.'
+				else saved = true
+			} else {
+				base = fresh
+				draft = structuredClone(base)
+				saved = true
+			}
+			receipt = undefined
 		} catch (e) {
 			if (!life.signal.aborted) {
-				issue = needsRefresh
-					? zh
+				if (
+					!receipt &&
+					(e instanceof TypeError || (e instanceof Failure && [0, 408, 502, 504].includes(e.status)))
+				)
+					receipt = 'uncertain'
+				if (receipt === 'saved')
+					issue = zh
 						? '更改已保存。重新读取设置以查看当前值。'
 						: 'Changes were saved. Reload settings to see the current values.'
-					: message(e, zh)
+				else if (receipt === 'uncertain')
+					issue = checking
+						? zh
+							? '未能读取当前设置。请重试。'
+							: 'Could not read the current settings. Try again.'
+						: zh
+							? '未收到保存回执。请先重新读取当前设置。'
+							: 'Save unconfirmed. Read the current settings before continuing.'
+				else issue = message(e, zh)
 			}
 		} finally {
 			busy = false

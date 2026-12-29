@@ -101,6 +101,30 @@ export function draftChanges(base: Form, draft: Form) {
 	if (Object.keys(frontend).length) changed.frontend_settings = frontend
 	return changed
 }
+function reconcileFields<T extends object>(before: T, attempted: T, current: T) {
+	const form = { ...current }
+	let conflict = false
+	for (const key of Object.keys(attempted) as (keyof T)[]) {
+		const previous = JSON.stringify(before[key])
+		const draft = JSON.stringify(attempted[key])
+		const latest = JSON.stringify(current[key])
+		if (draft === previous || draft === latest) continue
+		if (latest === previous) form[key] = attempted[key]
+		else conflict = true
+	}
+	return { form, conflict }
+}
+export function reconcileSettings(before: Form, attempted: Form, current: Form) {
+	const { frontend_settings: previousPreferences, ...previousAccount } = before
+	const { frontend_settings: pendingPreferences, ...pendingAccount } = attempted
+	const { frontend_settings: currentPreferences, ...currentAccount } = current
+	const account = reconcileFields(previousAccount, pendingAccount, currentAccount)
+	const frontend = reconcileFields(previousPreferences, pendingPreferences, currentPreferences)
+	return {
+		form: { ...account.form, frontend_settings: frontend.form },
+		conflict: account.conflict || frontend.conflict,
+	}
+}
 export function validate(f: Form, zh: boolean) {
 	const frontend = f.frontend_settings
 	if (f.name.includes('\0') || !f.timezone.trim())

@@ -29,6 +29,7 @@
 		problem = $state(''),
 		keyCleared = $state(false),
 		misplacedKey = $state(false),
+		saveUnconfirmed = $state(false),
 		conflict = $state<'save' | 'test'>()
 	let changed = $derived(!!saved?.has_key && normalize(saved.server_url) !== normalize(draft?.server_url))
 	let invalid = $derived(
@@ -52,7 +53,9 @@
 		queryFn: ({ signal }) => readSettings(signal),
 	}))
 	let stale = $derived(
-		!!conflict || (!!saved && !!query.data?.settings && saved.revision !== query.data.settings.revision),
+		saveUnconfirmed ||
+			!!conflict ||
+			(!!saved && !!query.data?.settings && saved.revision !== query.data.settings.revision),
 	)
 	const testReady = $derived(
 		!stale && !dirty && !invalid && !!saved?.has_key && !!normalize(saved.server_url),
@@ -64,6 +67,7 @@
 		conflict = undefined
 		keyCleared = false
 		misplacedKey = false
+		saveUnconfirmed = false
 	}
 	function changeServer(field: HTMLInputElement) {
 		if (!draft) return
@@ -82,7 +86,11 @@
 	}
 	$effect(() => {
 		const current = query.data?.settings
-		if (current && !posting && (!saved || (!dirty && !conflict && saved.revision !== current.revision)))
+		if (
+			current &&
+			!posting &&
+			(!saved || (!dirty && !conflict && !saveUnconfirmed && saved.revision !== current.revision))
+		)
 			edit(current)
 	})
 	onMount(() =>
@@ -97,14 +105,17 @@
 	async function reload() {
 		if (
 			posting ||
-			(dirty && !window.confirm(zh ? '重新读取将丢弃当前更改，继续吗？' : 'Discard your changes and reload?'))
+			(!saveUnconfirmed &&
+				dirty &&
+				!window.confirm(zh ? '重新读取将丢弃当前更改，继续吗？' : 'Discard your changes and reload?'))
 		)
 			return
 		const result = await query.refetch()
 		if (result.isSuccess && result.data.settings) {
 			edit(result.data.settings)
 			problem = status = ''
-		}
+		} else if (!session.signal.aborted)
+			problem = zh ? '未能读取推送设置。请重试。' : 'Could not read the push settings. Try again.'
 	}
 	async function submit(op: 'test' | 'save') {
 		if (!draft || !saved || posting || session.guest || stale || invalid || (op === 'test' && !testReady))
@@ -139,7 +150,7 @@
 			}
 			const { data } =
 				op === 'save'
-					? await barkSave({ client, body: { ...draft, server_url: endpoint } })
+					? await barkSave({ client, signal: session.signal, body: { ...draft, server_url: endpoint } })
 					: await barkTest({ client, signal: session.signal, headers: { 'If-Match': `"${revision}"` } })
 			session.check()
 			if (!data.settings) throw new Failure(500)
@@ -160,8 +171,16 @@
 			}
 		} catch (e) {
 			if (session.signal.aborted) return
-			if (e instanceof Failure && e.status === 409 && op === 'save') conflict = 'save'
-			else if (e instanceof Failure && e.status === 412 && op === 'test') {
+			if (op === 'save' && e instanceof Failure && e.status === 409) {
+				conflict = 'save'
+				draft.device_key = ''
+			} else if (
+				op === 'save' &&
+				(!(e instanceof Failure) || e.status === 0 || e.status === 408 || e.status >= 500)
+			) {
+				saveUnconfirmed = true
+				draft.device_key = ''
+			} else if (e instanceof Failure && e.status === 412 && op === 'test') {
 				try {
 					const data = await readSettings(session.signal)
 					session.cache.setQueryData(key, data)
@@ -204,7 +223,7 @@
 						? '先在手机安装 Bark，复制设备密钥。每个账户可绑定一个设备地址。提醒时间由任务或自动化决定。'
 						: 'Install Bark on your phone and copy its device key. Each account can use one destination. Set reminders on tasks or automations.'}
 				</p>
-				{#if query.isError}
+				{#if query.isError && !stale}
 					<p class="warning" role="alert">
 						{zh
 							? '暂时无法读取推送服务，请确认站点已启用 Bark。'
@@ -219,7 +238,7 @@
 							submit('save')
 						}}
 					>
-						<fieldset disabled={!!posting}>
+						<fieldset disabled={!!posting || saveUnconfirmed}>
 							<label class="toggle">
 								<input type="checkbox" bind:checked={draft.enabled} />{zh
 									? '启用手机推送'
@@ -305,7 +324,7 @@
 							</p>
 							{#if showEndpoint}<p>{zh ? '请求地址' : 'Endpoint'} · <bdi>{endpoint}/push</bdi></p>{/if}
 							{#if invalid}<p class="warning">{invalid}</p>{/if}
-							{#if stale}
+							{#if stale && !saveUnconfirmed}
 								<p class="warning" role="alert">
 									{#if conflict === 'test'}
 										{zh
@@ -319,7 +338,7 @@
 									{zh ? '重新读取' : 'Reload'}
 								</button>
 							{/if}
-							{#if problem}<p class="warning" role="alert">{problem}</p>{/if}
+							{#if problem && !saveUnconfirmed}<p class="warning" role="alert">{problem}</p>{/if}
 							{#if status}<p role="status">{status}</p>{/if}
 							<div class="row">
 								<button class="action solid" disabled={stale || !!invalid || !dirty}>
@@ -344,6 +363,17 @@
 									{zh ? '测试使用已保存的连接，请先保存。' : 'Save these changes before testing.'}
 								</p>{/if}
 						</fieldset>
+						{#if saveUnconfirmed}
+							<p class="warning" role="alert">
+								{problem ||
+									(zh
+										? '未收到保存回执。请读取已保存的推送设置。'
+										: 'Save unconfirmed. Read the current push settings.')}
+							</p>
+							<button type="button" class="action frame" disabled={query.isFetching} onclick={reload}>
+								{zh ? '重新读取' : 'Reload'}
+							</button>
+						{/if}
 					</form>
 				{:else if query.isPending}<progress aria-label={zh ? '正在读取设置' : 'Loading push settings'}
 					></progress>{/if}
