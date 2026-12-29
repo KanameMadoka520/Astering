@@ -43,7 +43,7 @@
 | E010 `arona-note-receipts:96` | 空目录首条笔记真实审核写入，收起浮窗时仍只重读笔记目录。见 `arona-note-create-live{1,2}`。 | `arona-note-receipt-live{1,2}` 从同页点击真实回执读到保存的正文，返回后保留聊天草稿。另一帐号读取被拒，同账号独立删除后重开同一回执仅显示不可用。 |
 | E010 `:135` | 新聊天默认笔记工具关闭，提示目录不列出六个工具，直接调用也拒绝。见 `arona-note-off-live{2,3}`。 | 有差异。旧请求显式传 off，3.0 缺省由 Rust 按同一范围收窄。 |
 | E010 `:151` | 真更新和删除，保存过程撞上 404 仍可在有核验删除回执时导出本人本机稿。删除干净记录关闭编辑器，邻记录不重读，换号或普通 404 隐藏内容。见 `arona-note-update-after-delete1`、`arona-note-delete-live{3,4}`。 | 已验。已删记录的后续打开保持不可用。 |
-| E011 `arona-review:248` | 实际删栏目预览、拒绝及审批期间新增任务后重新审核。正确审批后移动三个任务、零删除，真实 SSE 在模型最终回复前更新看板。见 `arona-column-delete-base1`、`arona-column-delete-live-webkit1`。 | 已验。旧用例提供脚本预览。 |
+| E011 `arona-review:248` | 实际删栏目预览、拒绝及审批期间新增任务后重新审核。正确审批后移动三个任务、零删除，真实 SSE 在模型最终回复前更新看板。以两次请求预算运行时，批准后显示已用请求及工具次数，继续同一回合且不再移动任务。见 `arona-column-delete-base1`、`arona-column-delete-live-webkit1`、`arona-column-budget-live{1,2}`。 | 已验。旧用例提供脚本预览及高额度计数。候选使用实际运行的 2 次请求额度验证同一边界。 |
 | E011 `:287` | 共享预览从查看改到编辑，过期审批失败，拒绝无授予，批准继承子项目，运行中撤权拦截后续写入。见 `arona-project-grant-live4`、`arona-project-grant-live7.out`。 | 已验。 |
 | E011 `:321` | 网页快照在本地显示，批准前无网盘链接，回环与未知来源被拒；真实上传原件审批后写入。见 `arona-web-background-live{3,4}`、`arona-live-background-chromium-3`。 | 网页成功取回由 Rust 层网络替身验证，公网未请求。浏览器中真实写入用隔离上传原件。 |
 | E012 `arona-task-order:304` | 实际工具把第三页末项移到首，保留前两页、原列和滚动，只重读目标列的相关页。见 `arona-board-narrow-live{1,2}`。 | 已验。 |
@@ -57,7 +57,7 @@
 | E013 `:342` | 全页聊天的中间说明、最终回复和参考来源打开独立链接，保留原文档。见 `arona-timeline-chromium-3`、`arona-sources-ui1`。 | 浏览器替身验证外部新标签页，未请求外网。 |
 | E013 `:379` | 浮窗内的链接跨站内页面后保留原会话和草稿，不重新发送；外部参考独立打开。日志同上。 | 已验。消息和来源分别由 Svelte 公共链接处理。 |
 | E013 `:457` | 显示先前各轮公开的说明、工具与结果，收到后续流式文字及重载后仍可读。见 `arona-timeline-chromium-3`、`arona-runtime-timeline-live{6,7}`。 | 有差异。旧用例断言供应商推理文段展开。3.0 保持隐藏思维不显示，安全的公开说明和用量分别可读。 |
-| E013 `:581` | 区分本次实际请求、当前上下文预算、回合累计用量，报告的精确值来自服务端。见 `arona-sources-ui1` 和 [来源与用量](ARONA-SOURCES.md)。 | 已验主要口径。旧九轮到第十轮累计数字和实时快照用脚本准备。 |
+| E013 `:581` | 真实九次请求累计 1,108,119 输入、6,310 输出时开始第十次，最新已完成请求、正在接收的请求、上下文与累计各有独立状态。结束后十次请求和 1,248,119 输入仅计一次，缺报显示横线，首轮明确零输出仍为零。见 `arona-usage-scopes-live{3,4}`、`arona-usage-scopes-cache1` 和 [来源与用量](ARONA-SOURCES.md)。 | 旧夹具在第十次流尚未结束时预置了用量。实际候选在服务商用量尚未随回执返回时显示等待；旧 Vue 按钮和详情样式也已替换。 |
 | E013 `:692` | 自动压缩、两个只读并行调查及一支失败，单独展开和统计一次，重载保留。见 `arona-runtime-timeline-live{6,7}`。 | 已验真实 Rust SSE、隔离模型与用量。 |
 | E014 `arona-tool-modules:23` | 真实 .81 保存重开三个选择器，候选验证互不越权、用户关停仍生效、过期配置收窄并可重查。见 `arona-legacy-ui2`、`arona-module-{revision,drift}-formal-{chromium,webkit}`、`arona-module-revision-scope-regression2`。 | 有差异。无法验证旧临时配置时按仅对话处理，需重新选工具。模板安全版本可正常还原。 |
 | E015 `arona-unread:13` | 后台实际完成，另一个用户无法读取，只在对应回复显示后由真实接口标已读。跨标签及迟到旧回执不会吞掉两段新回复。见双版 `arona-legacy-unread1`、`arona-unread-live{3,4}`、`arona-unread-race-live{1,2}`。 | 有差异。真 .81 来源标签需要刷新才清角标，候选回到可见标签后主动核对。 |

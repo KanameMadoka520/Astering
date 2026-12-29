@@ -53,7 +53,66 @@ class OutputSpeedPeer(common["Peer"]):
             self.send_error(400)
         return True
 
+    def usage_scopes(self, request, messages):
+        steps = ["list_projects", "list_projects", "list_tasks", "list_tasks", "get_task", "get_task",
+                 "get_project", "get_project", "list_view_tasks"]
+        last = messages[-1]
+        if last["role"] == "user":
+            number = 1
+        else:
+            call_id = last.get("tool_call_id", "")
+            assert call_id.startswith("usage-scope-")
+            number = int(call_id.removeprefix("usage-scope-")) + 1
+            data = json.loads(last["content"])
+            if number % 2 == 0:
+                assert [item["name"] for item in data["tools"]] == [steps[number - 2]]
+            elif number == 3:
+                assert any(item["title"] == "Usage fixture project" for item in data["items"])
+            elif number == 5:
+                assert any(item["title"] == "Usage fixture task" for item in data["items"])
+            elif number == 7:
+                assert data["title"] == "Usage fixture task"
+            elif number == 9:
+                assert data["title"] == "Usage fixture project" and data["views"]
+        assert 1 <= number <= 10
+        print(f"recorded scope request {number}", flush=True)
+        if number == 10:
+            self.open_stream()
+            self.delta("Compiling the tenth result.")
+            if common["await_mode"]("finish-usage-scopes"):
+                self.frame({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
+                self.frame({"choices": [], "usage": {"prompt_tokens": 140000}})
+                self.wfile.write(b"data: [DONE]\n\n")
+                self.wfile.flush()
+            return True
+        inputs = [120000] * 7 + [133090, 135029]
+        outputs = [0] + [810] * 7 + [640]
+        usage = {"prompt_tokens": inputs[number - 1], "completion_tokens": outputs[number - 1]}
+        if number in (1, 9):
+            usage["prompt_tokens_details"] = {"cached_tokens": 0 if number == 1 else 120000}
+        call = common["tool_call"]
+        reference = f"usage-scope-{number}"
+        name = steps[number - 1]
+        if number % 2 == 1:
+            tool = call(reference, "find_tools", {"query": name})
+        else:
+            def found(round_number, title):
+                data = next(json.loads(message["content"]) for message in messages
+                            if message.get("tool_call_id") == f"usage-scope-{round_number}")
+                return next(item["id"] for item in data["items"] if item["title"] == title)
+
+            args = {}
+            if number in (4, 8):
+                args["project_id" if number == 4 else "id"] = found(2, "Usage fixture project")
+            elif number == 6:
+                args["id"] = found(4, "Usage fixture task")
+            tool = call(reference, "invoke_tool", {"name": name, "arguments": args})
+        self.reply(request, "", tool, usage_trailer=usage)
+        return True
+
     def branch_request(self, request, messages, prompt):
+        if prompt == "Inspect ten requests while their usage is recorded." and request.get("stream") is True:
+            return self.usage_scopes(request, messages)
         if prompt == "Read the visible projects and compare the cache." and request.get("stream") is True:
             return self.cached(request, messages)
         if prompt == "Measure the reply after an earlier tool round." and request.get("stream") is True:

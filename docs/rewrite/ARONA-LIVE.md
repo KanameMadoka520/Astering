@@ -181,3 +181,15 @@ flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu
 `$L/arona-note-receipt-live1.log`（Chromium 1440）和 `$L/arona-note-receipt-live2.log`（WebKit 390）退出码均为 0。批准实际工具在空目录创建私有笔记，从回执读到准确的 Markdown 正文。返回与重开均保持原对话及未发草稿。独立请求以当前修订号删除笔记，再点同一历史链接确实重新请求。真实 404 返回前只显示加载状态，返回后提示笔记不可用，无旧正文或可恢复草稿。
 
 两组使用隔离 TLS 模型、Rust 服务、审批与实际读取。仅暂缓已收到的真实拒绝响应，没有替换读写结果。历史回执在原会话中继续有效记录当时的操作。对应旧规格 `arona-compass-receipts` 与 `arona-note-receipts` 的回执由脚本注入，旧版对照范围见 [原用例核对](ARONA-CASES.md)。
+
+### E011 栏目审批耗尽预算后继续同一回合
+
+在审批期间用独立请求给原栏目新增任务。服务端拒绝旧审批并生成新的预览，批准后所有三项移到指定栏目。模型请求已用 2/2，工具操作使用独立额度。暂停卡片显示两项实际计数，用户明确继续后，同一回合的累计额度加到四次模型请求和十六次工具操作。实际检查只有一条成功的栏目变更记录，模型只接收一次核验回执，三个任务均保留。
+
+`arona-column-budget-base1.log` 在 gate224 使用 `model-drafts-ui2-web`，退出 1。真实服务已暂停且预算为 2/2，旧构建的暂停卡片未显示计数。`arona-column-budget-live1`（Chromium 1440）、`arona-column-budget-live2`（触屏 WebKit 320）、旧拒绝及审批组合 `arona-column-budget-regression1`（触屏 WebKit 320）、`arona-column-budget-ui1-{bundle,type}` 的同名 `.exit` 均为 0。日志和截图在 `${ASTERING_LAB_DIR}`。复跑入口为 `tools/rewrite/arona_live.py column-budget`。使用真实 Rust、SSE、审批和任务 API，模型由私网 TLS 替身提供。旧用例中的大预算计数来自脚本预览。
+
+### E013 第十次请求与累计用量
+
+`arona-usage-scopes-live3`（Chromium 1440）和 `arona-usage-scopes-live4`（触屏 WebKit 320）在 gate224 各退出 0。真实运行发现并读取隔离项目、任务和视图。第十次请求开始输出时，累计仍是九次，输入 1,108,119，输出 6,310。最近完成请求单独显示 135,029 输入、640 输出。当前上下文用服务端报告，与 200,000 上限和 180,000 压缩阈值分别显示。第十次仅报告 140,000 输入，结束后累计十次，输入 1,248,119，输出仍是已知的 6,310，并明确用量不完整。最近请求和展开详情均用横线显示未报告的输出，首轮实际报告的零依然显示 0。重载后同一回合和累计一致。
+
+`arona-usage-scopes-base2` 在旧 `model-drafts-ui2-web` 上完成同样的十次请求，退出 1。服务商缺报的第十次输出被显示为 0。`arona-usage-scopes-cache1` 和 `arona-usage-scopes-ui1-{bundle,type}` 均退出 0。日志、截图与退出记录在 `${ASTERING_LAB_DIR}`，复跑入口为 `tools/rewrite/arona_live.py usage-scopes` 及 `cache-metrics`。浏览器未替换 SSE 或回执。隔离 TLS 模型提交已知数字，最后一次只在完成时报告。旧夹具预先把用量插入仍在流式返回的请求，候选在真实上游提供用量前显示等待。

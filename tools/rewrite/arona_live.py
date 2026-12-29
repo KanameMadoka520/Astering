@@ -59,6 +59,7 @@ CHECKPOINTS = {
         "the final streamed reply reported separate visible and reasoning counts",
         "a non-streaming request reported its own elapsed time and output", "the last response reported input only",
     ],
+    "usage-scopes": ["ready", *[f"recorded scope request {index}" for index in range(1, 11)]],
     "cache-metrics": [
         "ready", "round one reported 90 cached of 100 input",
         "round two reported 450 cached of 900 input", "round three did not report a cache count",
@@ -103,6 +104,9 @@ CHECKPOINTS = {
     "column-delete": [
         "ready", "Preview discovered the real column removal tool", "verified the owner declined the column removal",
         "Approve discovered the real column removal tool", "verified the refreshed three-task movement receipt",
+    ],
+    "column-budget": [
+        "ready", "Approve discovered the real column removal tool", "verified the refreshed three-task movement receipt",
     ],
     "voice-file": [
         "ready", "first WAV reached the recognizer", "second WAV reached the recognizer",
@@ -290,7 +294,7 @@ def main(suite):
         model_suite = {"module-revision": "scope", "module-drift": "scope", "file-access": "files",
                        "first-visit": "chat-navigation", "recorded-dictation": "voice-file",
                        "dictation-boundaries": "dock", "dock-geometry": "dock",
-                       "cache-metrics": "output-speed", "mobile-composition": "chat-navigation",
+                       "cache-metrics": "output-speed", "usage-scopes": "output-speed", "mobile-composition": "chat-navigation", "column-budget": "column-delete",
                        "unread-overlays": "landscape"}.get(suite, suite)
         if model_suite in (
             "files", "pdf", "landscape", "scope", "sources", "dock", "aloud", "shared-chat",
@@ -313,6 +317,8 @@ def main(suite):
                 connection["web_search_protocol"] = "openai-chat"
             if suite == "runtime-timeline":
                 connection["auto_compact_tokens"] = 4100
+            if suite == "usage-scopes":
+                connection.update(context_window=200000, auto_compact_tokens=180000)
             permitted = dict(
                 user_id=users[0]["uid"], connection_id=CONNECTION,
                 protocol=connection["protocol"], base_url=BASE, address=host,
@@ -388,6 +394,9 @@ def main(suite):
                 elif suite == "module-drift":
                     script = "module-revision"
                     env["ARONA_MODULE_DRIFT"] = "1"
+                elif suite == "column-budget":
+                    script = "column-delete"
+                    env["ARONA_COLUMN_BUDGET"] = "1"
                 elif suite == "unread-overlays":
                     script = "landscape"
                     env["ARONA_PORTRAIT_OVERLAYS"] = "1"

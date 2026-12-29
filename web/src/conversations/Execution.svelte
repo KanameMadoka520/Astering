@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { grantRecord } from './delegation'
 	import ReportButton from './ReportButton.svelte'
-	import { cache, created, measured } from './report'
+	import { cache, created, measured, tokenCount } from './report'
 	import type { RunResult, ChatTurn } from '@sdk/types.gen'
 	import { safeLink, seconds } from './format'
 	let {
@@ -96,7 +96,7 @@
 				</small>
 				{#if item.usage?.reported}<small>
 						{zh ? '输入 / 输出' : 'Input / output'}
-						{item.usage.input ?? '—'} / {item.usage.output ?? '—'}
+						{count(tokenCount(item.usage, 'input'))} / {count(tokenCount(item.usage, 'output'))}
 					</small>{/if}
 				{#if item.reply}<p>{item.reply}</p>{/if}
 				{#if item.error}<p>
@@ -142,8 +142,8 @@
 						{zh ? '关联图片' : 'Images referenced'} · {step.attachment_count}
 					</small>{/if}
 				{#if step.usage?.reported}<small>
-						{zh ? '本次压缩输入 / 输出' : 'Summary input / output'} · {step.usage.input ?? '—'} / {step.usage
-							.output ?? '—'}
+						{zh ? '本次压缩输入 / 输出' : 'Summary input / output'} · {count(tokenCount(step.usage, 'input'))} /
+						{count(tokenCount(step.usage, 'output'))}
 					</small>{/if}
 				{#if step.summary}<p>{step.summary}</p>{/if}
 				{#if step.error}<small>
@@ -172,10 +172,8 @@
 			<section class="usage-scope" data-scope="request">
 				<h4>{zh ? '最近完成的模型请求' : 'Latest completed model request'} · {roundLabel(latestRound)}</h4>
 				<small>
-					{zh ? '输入 / 输出' : 'Input / output'} · {count(
-						latest.usage?.reported ? latest.usage.input : null,
-					)} /
-					{count(latest.usage?.reported ? latest.usage.output : null)}
+					{zh ? '输入 / 输出' : 'Input / output'} · {count(tokenCount(latest.usage, 'input'))} /
+					{count(tokenCount(latest.usage, 'output'))}
 					{#if latest.duration_ms != null}· {seconds(latest.duration_ms)}{/if}
 				</small>
 				{#if latest.usage?.cache_reported}
@@ -201,9 +199,13 @@
 			<h4>{zh ? '本轮累计' : 'Turn total'}</h4>
 			<dl>
 				<div>
+					<dt>{zh ? '已完成的模型请求' : 'Completed model requests'}</dt>
+					<dd>{count(run.steps?.length ?? 0)}</dd>
+				</div>
+				<div>
 					<dt>{zh ? '累计输入 / 输出' : 'Total input / output'}</dt>
 					<dd>
-						{count(usage?.reported ? usage.input : null)} / {count(usage?.reported ? usage.output : null)}
+						{count(tokenCount(usage, 'input'))} / {count(tokenCount(usage, 'output'))}
 					</dd>
 				</div>
 				<div>
@@ -262,7 +264,8 @@
 				{#if step.usage?.reported}
 					{const hit = $derived(cache(step.usage))}
 					<small>
-						{zh ? '输入 / 输出' : 'Input / output'} · {step.usage.input ?? '—'} / {step.usage.output ?? '—'}
+						{zh ? '输入 / 输出' : 'Input / output'} · {count(tokenCount(step.usage, 'input'))} /
+						{count(tokenCount(step.usage, 'output'))}
 						{#if created(step.usage) !== undefined}
 							· {zh ? '缓存写入' : 'Cache writes'} {created(step.usage)}{/if}
 						{#if hit}

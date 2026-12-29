@@ -17,6 +17,7 @@ import {
 
 const expect = baseExpect.configure({ timeout: 12000 })
 const mobile = engine === 'webkit'
+const budgetRun = process.env.ARONA_COLUMN_BUDGET === '1'
 const context = await browser.newContext({
 	baseURL: base,
 	locale: 'en',
@@ -78,8 +79,9 @@ try {
 					mode: 'write',
 					approval: 'review',
 					allow_delete: true,
-					max_rounds: 9,
+					max_rounds: budgetRun ? 2 : 9,
 					max_operations: 8,
+					stop_at_segment_limit: budgetRun,
 					timeout_seconds: 45,
 					write_project_ids: [project.id],
 					tool_modules: { notes: 'off', compass: 'off', project_tasks: 'write' },
@@ -155,15 +157,18 @@ try {
 		}
 	}
 
-	phases.push('review actual movement impact and decline without any column or task change')
-	const decline = await request('Preview')
-	await raw.click()
-	await expect(review.locator('textarea')).toHaveValue(new RegExp(`"bucket_id":${archive.id}`))
-	await raw.click()
-	await verifyCurrent()
-	await button(review, 'Reject').click()
-	await expect(dock.getByText('The column removal was declined.', { exact: true })).toBeVisible()
-	await verifyCurrent()
+	let decline
+	if (!budgetRun) {
+		phases.push('review actual movement impact and decline without any column or task change')
+		decline = await request('Preview')
+		await raw.click()
+		await expect(review.locator('textarea')).toHaveValue(new RegExp(`"bucket_id":${archive.id}`))
+		await raw.click()
+		await verifyCurrent()
+		await button(review, 'Reject').click()
+		await expect(dock.getByText('The column removal was declined.', { exact: true })).toBeVisible()
+		await verifyCurrent()
+	}
 
 	phases.push('approve an old preview after another authenticated request adds a third task')
 	const stale = await request('Approve')
@@ -200,7 +205,7 @@ try {
 			),
 		)
 		.toBe(true)
-	assert.equal((await turn()).status, 'running')
+	await expect.poll(async () => (await turn())?.status).toBe(budgetRun ? 'paused' : 'running')
 	for (const task of [...entries, unaffected]) {
 		const found = await call(`${api}/tasks/${task.id}?expand=buckets`)
 		assert.equal(found.id, task.id)
@@ -211,19 +216,59 @@ try {
 	}
 	assert.ok(await initialDestination.evaluate((node) => node.isConnected))
 	assert.equal(navigations, 0)
-	assert.ok(streams >= 3)
+	assert.ok(streams >= (budgetRun ? 2 : 3))
 	assert.deepEqual(
 		decisions.map(({ decision, operation_id }) => [decision, operation_id]),
-		[
-			['reject', decline],
-			['approve', stale],
-			['approve', fresh],
-		],
+		[...(decline ? [['reject', decline]] : []), ['approve', stale], ['approve', fresh]],
 	)
+	if (budgetRun) {
+		phases.push('show real usage at the pause and explicitly continue the same operation once')
+		const paused = await turn()
+		const used = paused.result.budget
+		assert.equal(paused.result.pause, 'budget')
+		assert.equal(paused.result.segment_count, 1)
+		assert.equal(used.rounds, 2)
+		assert.equal(used.round_limit, 2)
+		assert.equal(used.operation_limit, 8)
+		assert.ok(used.operations > 0 && used.operations < used.operation_limit)
+		const limit = dock.locator('[data-paused-budget]')
+		await expect(limit).toContainText('Model requests 2/2')
+		await expect(limit).toContainText(`Tool operations ${used.operations}/8`)
+		await expect(button(dock, 'Continue')).toBeEnabled()
+		assert.ok(await limit.evaluate((item) => item.scrollWidth <= item.clientWidth + 1))
+		await page.screenshot({ path: join(evidence, 'column-delete-budget-pause.png') })
+		const before = (await call(detail)).turns.map(({ id }) => id)
+		const continuation = page.waitForResponse(
+			(response) => response.url().endsWith(detail + '/review') && response.request().method() === 'POST',
+		)
+		await button(dock, 'Continue').click()
+		const resumed = await continuation
+		assert.ok(resumed.ok())
+		assert.deepEqual(resumed.request().postDataJSON(), { turn_id: paused.id, decision: 'continue' })
+		await expect.poll(async () => (await turn())?.status).toBe('running')
+		const next = await turn()
+		assert.equal(next.id, paused.id)
+		assert.equal(next.result.segment_count, 2)
+		assert.equal(next.result.budget.round_limit, 4)
+		assert.equal(next.result.budget.operation_limit, 16)
+		assert.deepEqual(
+			(await call(detail)).turns.map(({ id }) => id),
+			before,
+		)
+	}
 	await writeFile(mode, 'release-column-delete')
 	await expect(
 		dock.getByText('The column was removed and all three tasks were moved.', { exact: true }),
 	).toBeVisible()
+	if (budgetRun) {
+		const finished = await turn()
+		const completed = finished.result.operations.filter(
+			(item) => item.verified === true && item.status === 'succeeded',
+		)
+		assert.equal(completed.length, 1)
+		assert.equal(completed[0].id, fresh)
+		assert.equal(decisions.filter((row) => row.decision === 'continue').length, 1)
+	}
 	await button(dock, 'Minimize').click()
 	assert.deepEqual(issues, [])
 	await page.screenshot({ path: join(evidence, 'column-delete-board-verified.png') })
@@ -231,7 +276,9 @@ try {
 	await expect(lane(destination.id)).toBeAttached()
 	await expect(lane(archive.id)).toHaveCount(0)
 	console.log(
-		'PASS real column deletion requires renewed approval after membership changes and preserves every task',
+		budgetRun
+			? 'PASS real reviewed column removal stays visible at the budget pause and continues without repeating the write'
+			: 'PASS real column deletion requires renewed approval after membership changes and preserves every task',
 		engine,
 	)
 } catch (error) {

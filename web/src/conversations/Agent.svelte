@@ -941,8 +941,28 @@
 			</button>
 		</div>
 	{:else if !chat.compacting && paused}
+		{const budget = $derived(last?.result?.budget)}
+		{const locale = $derived(zh ? 'zh-CN' : 'en')}
 		<div class="ar-row ar-waiting">
-			<span><Pause size={15} />{zh ? '已达到本段预算上限' : 'Segment limit reached'}</span>
+			<div role="status">
+				<span><Pause size={15} />{zh ? '已达到本段预算上限' : 'Segment limit reached'}</span>
+				{#if budget}
+					<small class="ar-pause-usage" data-paused-budget>
+						{#if budget.rounds != null && budget.round_limit}
+							<span>
+								{zh ? '模型请求' : 'Model requests'}
+								{budget.rounds.toLocaleString(locale)}/{budget.round_limit.toLocaleString(locale)}
+							</span>
+						{/if}
+						{#if budget.operations != null && budget.operation_limit}
+							<span>
+								{zh ? '工具操作' : 'Tool operations'}
+								{budget.operations.toLocaleString(locale)}/{budget.operation_limit.toLocaleString(locale)}
+							</span>
+						{/if}
+					</small>
+				{/if}
+			</div>
 			{#if resume.recheck}<button class="action" disabled={lock} onclick={() => perform({ stop: true })}>
 					{zh ? '停止' : 'Stop'}
 				</button>{/if}
@@ -1423,6 +1443,11 @@
 {/if}
 
 <style>
+	.ar-pause-usage {
+		display: flex;
+		flex-wrap: wrap;
+		column-gap: 8px;
+	}
 	.ar-send-recovery {
 		display: flex;
 		flex-wrap: wrap;
