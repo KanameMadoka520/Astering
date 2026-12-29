@@ -1,5 +1,11 @@
 # Astering 3.0 交接
 
+**2026 年 12 月 30 日 07:54 弱网下继续操作和阅读**　自用运行包对应 `349febc290dc`。详见[本包核对、实测和限制](CANDIDATE-352.zh-CN.md)、[中文指南](OPERATOR-GUIDE.zh-CN.md)和[英文指南](OPERATOR-GUIDE.en.md)。线上仍为 .81。长时负载已按要求取消，不作为后续等待条件。
+
+- 本轮离线重建网页，核对 `pw352i-web`、`dist352a`、`stage-352a`、`prepare352` 和原服务程序的 SHA-256。验证了 `release352-exercise`、`release352-shared`、`psql-check352` 及运行包间的个人 ZIP 接续。未重新编译源码树与二进制均相同的服务端，完整 SDK 与多库证据仍绑定 `796b01208861`。
+- 原来的 3 组命令被中断，保留部分记录。后续 `release352-journeys` 12 组、`release352-readers` 9 组、`release352-verifiedui` 22 组均完成。单独检查 `manual352w`、`manual352x` 和 `view-restored-352t-*`。冷缓存的 36 个样本按子进程逐一核对。操作时延见 `assistive-perf-352qa`。离线验收网页的 `review352-fit` 共 9 组通过。
+- [跨页操作](ASSISTIVE-REVIEW.md)、[失败资源的恢复](VIEW-DEPENDENCY-RECOVERY.md)、[热操作与首次输入](ASSISTIVE-PERF.md)均列出证据边界。下次有真机时优先核对 [E037、E146](ANDROID.md)。正式切换前验证最近的一致性备份及目标部署，按[交接步骤](HANDOVER.md)保护现网。未执行线上切换或公开发布。
+
 **2026 年 12 月 30 日 06:31 大型项目恢复与移动阅读**　自用运行包冻结于 `796b01208861`。详见[本包核对、实测和限制](CANDIDATE-351.zh-CN.md)、[中文操作指南](OPERATOR-GUIDE.zh-CN.md)和[试用包接续](IMPORT-CHECKS.md)。交付辅助提交只改脚本、试验和文档。主站继续运行 .81，未执行生产切换。长时间连续负载测试已取消。E037、E146 保留 Android 真机待验。
 
 - 本包的证据包括 `gate351b`、`pw351b-web`、`dist351a`、`witness351opt`、`verify-witness351opt`、`release351-support`、`postgres351opt`、`transfer351opt`、`release351-exercise`、`psql-check351b`、`release351-bytes`、`assistive-perf-351qa`、`sc-351opt-*`。三种浏览器均从原试用包导出，导入新包后分别重启新旧服务并重新登录，见 `trial-transfer-351e-*`。
