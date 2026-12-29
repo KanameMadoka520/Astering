@@ -14,7 +14,7 @@ import {
 } from './compass-flow-legacy-cases.mjs'
 import { writerScope } from './compass-flow-writer-scope.mjs'
 import { writerFocus, writerReceipt } from './compass-flow-writer-receipt.mjs'
-import { createMediaReceipt, createReceipt } from './compass-flow-create-receipt.mjs'
+import { compassCreateRequest, createMediaReceipt, createReceipt } from './compass-flow-create-receipt.mjs'
 import { editTags } from './compass-flow-tags.mjs'
 import { readerDeleteRace, readerLinks } from './compass-flow-reader-links.mjs'
 import { coreChain, visualRoot } from './compass-flow-root-specs.mjs'
@@ -558,10 +558,10 @@ async function editing(owner) {
 	} finally {
 		await context.setOffline(false)
 	}
-	const creation = page.waitForResponse(
-		(response) => response.request().method() === 'POST' && response.url().endsWith(path + '/entries'),
+	const creation = page.waitForResponse((response) =>
+		compassCreateRequest(response.request(), '/api/v2' + path + '/entries', legacy),
 	)
-	await save.click()
+	await (legacy ? save : save.or(button(page, 'Retry previous save'))).click()
 	const created = await creation
 	assert.equal(created.status(), 201)
 	const newRow = await created.json()
@@ -591,7 +591,7 @@ async function firstDraft(owner) {
 	const save = legacy ? page.locator('.compass-desk__save') : button(page, 'Save')
 	const back = legacy ? page.locator('.compass-desk__back') : button(page, 'Back to library')
 	const writes = []
-	const receipt = (request) => new URL(request.url()).pathname === endpoint && request.method() === 'POST'
+	const receipt = (request) => compassCreateRequest(request, endpoint, legacy)
 	page.on('request', (request) => {
 		if (receipt(request)) writes.push(request)
 	})
@@ -634,7 +634,8 @@ async function firstDraft(owner) {
 	const attempted = writes.length
 	const created = page.waitForResponse((response) => receipt(response.request()))
 	void created.catch(() => {})
-	await save.click()
+	const retry = button(page, 'Retry previous save')
+	await (legacy ? save : save.or(retry)).click()
 	const response = await created
 	assert.equal(response.status(), 201)
 	const published = await response.json()
@@ -643,6 +644,13 @@ async function firstDraft(owner) {
 	await expect(title).toHaveValue(name)
 	await expect(body).toHaveText(text)
 	assert.equal(writes.length, attempted + 1)
+	if (!legacy && attempted) {
+		const previous = writes[attempted - 1]
+		const retried = response.request()
+		assert.ok(previous.headers()['idempotency-key'])
+		assert.equal(retried.headers()['idempotency-key'], previous.headers()['idempotency-key'])
+		assert.deepEqual(retried.postDataJSON(), previous.postDataJSON())
+	}
 	const kept = await owner.call(item)
 	assert.equal(kept.title, name)
 	assert.equal(kept.kind, 'principle')
@@ -665,7 +673,7 @@ async function writerLimits(owner) {
 	const subtitle = page.getByRole('textbox', { name: 'Subtitle', exact: true })
 	const save = legacy ? page.locator('.compass-desk__save') : button(page, 'Save')
 	const endpoint = '/api/v2' + path + '/entries'
-	const receipt = (request) => new URL(request.url()).pathname === endpoint && request.method() === 'POST'
+	const receipt = (request) => compassCreateRequest(request, endpoint, legacy)
 	const creates = []
 	page.on('request', (request) => {
 		if (receipt(request)) creates.push(request)
@@ -1166,8 +1174,8 @@ async function media(owner) {
 	const photos = page.locator('.ProseMirror img')
 	await expect(photos).toHaveCount(2)
 	for (const image of await photos.all()) await decoded(image)
-	const creation = page.waitForResponse(
-		(response) => response.request().method() === 'POST' && response.url().endsWith(path + '/entries'),
+	const creation = page.waitForResponse((response) =>
+		compassCreateRequest(response.request(), '/api/v2' + path + '/entries', legacy),
 	)
 	await (legacy ? page.locator('.compass-desk__save') : button(page, 'Save')).click()
 	const created = await creation

@@ -27,7 +27,13 @@ async function create(page, title) {
 	await button(page.locator('.library header'), 'New note').click()
 	const modal = page.getByRole('dialog', { name: 'New note' })
 	await modal.getByRole('textbox', { name: 'Title' }).fill(title)
-	const response = write(page, 'POST', '/notes')
+	const response = page.waitForResponse((reply) => {
+		const path = new URL(reply.url()).pathname
+		return (
+			reply.request().method() === 'POST' &&
+			(path === '/api/v2/notes' || path === '/api/v2/notes/with-receipt')
+		)
+	})
 	await button(modal, 'Create').click()
 	const result = await response
 	assert.equal(result.status(), 201)

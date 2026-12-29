@@ -1,4 +1,5 @@
 import * as sdk from '@sdk/sdk.gen'
+import { receiptRoute } from '../core/creation'
 import type { AsterNoteLookupBodyWritable, AsterNoteSegmentWritable, AsterNote } from '@sdk/types.gen'
 import type { Session } from '../core/session'
 import { directorySize } from './link'
@@ -142,7 +143,7 @@ export async function save(
 export async function add(session: Session, title: string, key: string, signal: AbortSignal) {
 	const { data } = await sdk.notesCreate({
 		client: session.client,
-		headers: { 'Idempotency-Key': key },
+		...receiptRoute('/notes', key),
 		signal,
 		body: { title, pinned: false, content: '' },
 	})

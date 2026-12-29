@@ -121,28 +121,72 @@ export async function createReceipt({ actor, legacy, picture, output }) {
 	const posted = []
 	const keys = []
 	const statuses = []
+	const bodies = []
+	const unguarded = []
 	let dropNext = true
 	let limited = false
-	const endpoint = (url) => url.pathname === '/api/v2/notes'
+	let rollBack = false
+	const oldOrigin = process.env.RECEIPT_LEGACY_ORIGIN
+	const capability = !legacy && (await device.call('/info')).creation_receipt_paths === true
+	if (oldOrigin) {
+		assert.match(oldOrigin, /^http:\/\/127\.0\.0\.1:\d+$/)
+		assert.ok(capability, 'rollback requires the protected creation path')
+	}
+	const ordinary = '/api/v2/notes'
+	const protectedPath = capability ? ordinary + '/with-receipt' : ordinary
+	const endpoint = (url) => url.pathname === protectedPath
 	assert.deepEqual(await list(), [])
-	await page.route(endpoint, async (route) => {
-		if (route.request().method() !== 'POST') return route.continue()
-		keys.push(route.request().headers()['idempotency-key'] ?? '')
-		if (limited) {
-			limited = false
-			statuses.push(429)
-			return route.fulfill({ status: 429, headers: { 'Retry-After': '1' }, body: 'Temporary rate limit' })
-		}
-		const response = await route.fetch()
-		assert.ok(response.ok() || response.status() === 409)
-		statuses.push(response.status())
-		if (response.ok()) posted.push((await response.json()).id)
-		if (dropNext) {
-			dropNext = false
-			return route.abort('failed')
-		}
-		await route.fulfill({ response })
-	})
+	await page.route(
+		(url) => endpoint(url) || url.pathname === ordinary,
+		async (route) => {
+			const request = route.request()
+			if (request.method() !== 'POST') return route.continue()
+			const data = request.postData()
+			if (!endpoint(new URL(request.url()))) {
+				unguarded.push(data)
+				return route.continue()
+			}
+			const key = request.headers()['idempotency-key'] ?? ''
+			keys.push(key)
+			bodies.push(data)
+			if (rollBack) {
+				rollBack = false
+				// Use the separate .81 process without forwarding candidate credentials.
+				const response = await fetch(oldOrigin + protectedPath, {
+					method: 'POST',
+					redirect: 'manual',
+					body: data,
+					signal: AbortSignal.timeout(10_000),
+					headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
+				})
+				assert.equal(response.status, 405)
+				assert.ok(response.headers.get('allow') && !response.headers.get('allow').includes('POST'))
+				statuses.push(response.status)
+				return route.fulfill({
+					status: response.status,
+					headers: {
+						'Content-Type': response.headers.get('content-type'),
+						Allow: response.headers.get('allow'),
+					},
+					body: await response.text(),
+				})
+			}
+			if (limited) {
+				limited = false
+				statuses.push(429)
+				return route.fulfill({ status: 429, headers: { 'Retry-After': '1' }, body: 'Temporary rate limit' })
+			}
+			const response = await route.fetch({ maxRedirects: 0, maxRetries: 0 })
+			assert.ok(response.ok() || response.status() === 409)
+			statuses.push(response.status())
+			if (response.ok()) posted.push((await response.json()).id)
+			if (dropNext) {
+				dropNext = false
+				return route.abort('failed')
+			}
+			await route.fulfill({ response })
+		},
+	)
 	if (!legacy) {
 		await start.tap()
 		await field.fill(title)
@@ -214,6 +258,51 @@ export async function createReceipt({ actor, legacy, picture, output }) {
 			if (drop) await expect(verification).toContainText('Could not confirm creation')
 			else await expect(page).toHaveURL(/\/notes\/\d+$/)
 		}
+		if (oldOrigin) {
+			const draftTitle = 'The same note after a rollback'
+			const before = keys.length
+			await add(draftTitle, true)
+			const id = posted.at(-1)
+			assert.deepEqual(
+				(await list(draftTitle)).map((row) => row.id),
+				[id],
+			)
+			rollBack = true
+			const refused = page.waitForResponse(
+				(response) =>
+					response.status() === 405 &&
+					response.request().method() === 'POST' &&
+					endpoint(new URL(response.url())),
+			)
+			await retry.tap()
+			await refused
+			await expect(dialog).toBeVisible()
+			await expect(field).toHaveValue(draftTitle)
+			await expect(verification).toContainText('Could not confirm creation')
+			await expect(button(dialog, 'Check library')).toBeEnabled()
+			await expect(retry).toBeEnabled()
+			await expect(page).toHaveURL(/\/notes$/)
+			await picture(page, '320-create-legacy-405-retains-original-draft')
+			assert.equal(keys.length, before + 2)
+			assert.deepEqual(unguarded, [])
+			assert.deepEqual(
+				(await list(draftTitle)).map((row) => row.id),
+				[id],
+			)
+			await retry.tap()
+			await expect(page).toHaveURL(new RegExp(`/notes/${id}$`))
+			assert.deepEqual(statuses.slice(before), [201, 405, 201])
+			assert.deepEqual(keys.slice(before), Array(3).fill(keys[before]))
+			assert.deepEqual(bodies.slice(before), Array(3).fill(bodies[before]))
+			assert.deepEqual(
+				(await list(draftTitle)).map((row) => row.id),
+				[id],
+			)
+			output(
+				'creation retry across .81',
+				'201 lost, 405 remains unconfirmed, same key 201 returns original ID',
+			)
+		}
 		await add(title, false)
 		assert.equal((await list()).length, 2)
 		assert.notEqual(posted.at(-1), posted[0])
@@ -270,6 +359,7 @@ export async function createReceipt({ actor, legacy, picture, output }) {
 			'creation keys stay in the current attempt; expiry, simultaneous editing, separate creation and same-name creation verified',
 		)
 	}
+	assert.deepEqual(unguarded, [])
 	assert.deepEqual([...owner.errors, ...device.errors, ...outsider.errors], [])
 	await outsider.context.close()
 	await device.context.close()

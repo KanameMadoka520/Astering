@@ -55,6 +55,20 @@ def loopback(address):
             runner.join()
 
 
+@contextmanager
+def receipt_rollback(enabled, root):
+    if not enabled:
+        yield None
+        return
+    files = root / "rollback-files"
+    files.mkdir()
+    with database("a") as db, old(db, files) as service:
+        address = urlsplit(service)
+        assert address.scheme == "http" and ip_address(address.hostname).is_private and address.port
+        with loopback(address) as origin:
+            yield origin
+
+
 def flow(version, args, evidence, lab):
     allowed = ("PATH", "HOME", "TMPDIR", "LANG", "PLAYWRIGHT_BROWSERS_PATH", "LD_LIBRARY_PATH",
                "XDG_DATA_DIRS", "XDG_RUNTIME_DIR", "GIO_EXTRA_MODULES", "GST_PLUGIN_PATH_1_0",
@@ -84,12 +98,14 @@ def flow(version, args, evidence, lab):
             output = evidence / version
             output.mkdir()
             access = loopback(address) if version == "legacy" else nullcontext(f"http://{address.netloc}")
-            with access as origin:
+            with access as origin, receipt_rollback(version == "candidate" and args.rollback_receipt, path) as rollback:
                 env.update(LAB_ORIGIN=origin, LAB_DATABASE=db, ENGINE=args.engine, COMPASS_VERSION=version,
                            COMPASS_EVIDENCE=str(output), SYNTHETIC_LAB_LOGIN=os.environ["LAB_LOGIN"],
                            COMPASS_SUITE=args.suite, COMPASS_OBSERVE_DUPLICATES=str(int(args.observe_duplicates)),
                            COMPASS_HISTORY_TRACE=str(int(args.trace_history)),
                            COMPASS_HISTORY_TRANSITION=args.history_transition)
+                if rollback:
+                    env["RECEIPT_LEGACY_ORIGIN"] = rollback
                 return subprocess.run(["node", "tests/compass-flow.mjs"], cwd=ROOT / "web", env=env,
                                       timeout=300).returncode
 
@@ -115,6 +131,8 @@ if __name__ == "__main__":
                                           "create-media-receipt"))
     parser.add_argument("--version", choices=("both", "legacy", "candidate"), default="both")
     parser.add_argument("--observe-duplicates", action="store_true")
+    parser.add_argument("--rollback-receipt", action="store_true",
+                        help="route a candidate creation retry to a separate disposable .81 service")
     parser.add_argument("--trace-history", action="store_true")
     parser.add_argument("--history-transition", choices=("rapid", "same-document", "cold-list", "desktop"),
                         default="rapid")
@@ -125,6 +143,8 @@ if __name__ == "__main__":
         parser.error("The identity suite requires --version candidate")
     if args.suite == "create-media-receipt" and args.version != "candidate":
         parser.error("The create-media-receipt suite requires --version candidate")
+    if args.rollback_receipt and (args.suite != "create-receipt" or args.version == "legacy" or args.observe_duplicates):
+        parser.error("The rollback branch requires the protected candidate create-receipt suite")
     if args.suite in {"writer-tags", "reader-links", "visual-root"} and args.engine != "chromium":
         parser.error(f"The {args.suite} suite requires Chromium's browser controls")
     verify_lab()

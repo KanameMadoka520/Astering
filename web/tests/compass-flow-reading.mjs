@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { compassCreateRequest } from './compass-flow-create-receipt.mjs'
 
 const query = (page, key) => new URL(page.url()).searchParams.get(key)
 
@@ -596,7 +597,7 @@ export async function orphanDraftJourney(owner, { legacy, expect, button, entry,
 	const writes = []
 	page.on('request', (req) => {
 		const url = new URL(req.url()).pathname
-		if (req.method() === 'POST' && url === '/api/v2' + creation) writes.push('create')
+		if (compassCreateRequest(req, '/api/v2' + creation, legacy)) writes.push('create')
 		if (req.method() === 'PUT' && url === '/api/v2' + path) writes.push('update')
 	})
 	const rejected = page.waitForResponse((res) => res.request().method() === 'PUT' && res.url().endsWith(path))
@@ -608,10 +609,7 @@ export async function orphanDraftJourney(owner, { legacy, expect, button, entry,
 	await expect(title).toHaveValue('雨后保留的记录')
 	await expect(body).toHaveText(draft)
 	const unexpected = page
-		.waitForRequest(
-			(req) => req.method() === 'POST' && new URL(req.url()).pathname === '/api/v2' + creation,
-			{ timeout: 800 },
-		)
+		.waitForRequest((req) => compassCreateRequest(req, '/api/v2' + creation, legacy), { timeout: 800 })
 		.then(
 			() => true,
 			() => false,
@@ -620,8 +618,8 @@ export async function orphanDraftJourney(owner, { legacy, expect, button, entry,
 	assert.equal(await unexpected, false, 'ordinary keyboard save does not silently create another entry')
 	if (!legacy) await expect(page.getByRole('alert')).toContainText('Your draft is still here')
 	await shot(page, '320-orphan-draft-still-editable')
-	const created = page.waitForResponse(
-		(res) => res.request().method() === 'POST' && res.url().endsWith(creation),
+	const created = page.waitForResponse((res) =>
+		compassCreateRequest(res.request(), '/api/v2' + creation, legacy),
 	)
 	void created.catch(() => {})
 	await saveCopy.click()

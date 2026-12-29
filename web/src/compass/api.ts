@@ -1,4 +1,5 @@
 import { discardPositions } from './positions'
+import { receiptRoute } from '../core/creation'
 import * as sdk from '@sdk/sdk.gen'
 import type { CompassEntryBodyWritable, CompassSpaceBodyWritable } from '@sdk/types.gen'
 import type { Session } from '../core/session'
@@ -232,7 +233,7 @@ export async function saveEntry(
 		: await sdk.compassEntriesCreate({
 				...request,
 				path: { space },
-				headers: creationKey ? { 'Idempotency-Key': creationKey } : undefined,
+				...(creationKey ? receiptRoute('/compass/spaces/{space}/entries', creationKey) : {}),
 			})
 	guard(session, signal)
 	return publishEntry(session, normalizeEntry(data, entry, space), signal)

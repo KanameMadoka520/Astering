@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { compassCreateRequest } from './compass-flow-create-receipt.mjs'
 
 export async function readerContinuity(owner, { legacy, actor, button, entry, expect, shot, visit }) {
 	const { page } = owner
@@ -423,8 +424,8 @@ export async function teamContribution(owner, { legacy, actor, button, expect, s
 	const prose = page.locator('.ProseMirror[contenteditable="true"]').last()
 	await prose.tap()
 	await prose.fill(body)
-	const response = page.waitForResponse(
-		(r) => r.url().endsWith(place + '/entries') && r.request().method() === 'POST',
+	const response = page.waitForResponse((reply) =>
+		compassCreateRequest(reply.request(), '/api/v2' + place + '/entries', legacy),
 	)
 	await (legacy ? page.locator('.compass-desk__save') : button(page, 'Save')).tap()
 	const saved = await response
@@ -644,7 +645,7 @@ export async function writerDetails(owner, { legacy, button, expect, shot, visit
 	const heading = 'Walking without headphones'
 	const text = 'Let the street be loud for a while.'
 	const writes = []
-	const creation = (message) => message.method() === 'POST' && new URL(message.url()).pathname === endpoint
+	const creation = (message) => compassCreateRequest(message, endpoint, legacy)
 	page.on('request', (request) => {
 		if (creation(request)) writes.push(request.method())
 	})

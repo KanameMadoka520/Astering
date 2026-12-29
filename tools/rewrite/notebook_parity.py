@@ -16,13 +16,13 @@ from urllib.parse import urlsplit
 
 import requests
 
-from compass_flow import loopback
+from compass_flow import loopback, receipt_rollback
 from drive_flow import legacy_backend
 from notebook import browser_backend, terminate
 from preview import preview_root
 from private_fixture import private_peer
-from restore import ROOT, compose, created, database, dump, lab, restore, verify_lab
-from traffic_http import sql
+from restore import ROOT, candidate_binary, compose, created, database, dump, lab, restore, verify_lab
+from traffic_http import config, sql
 
 DOMAIN = "notebook-model.example.invalid"
 BASE = "https://" + DOMAIN + ":8443/v1"
@@ -103,10 +103,12 @@ def run_version(version, args, evidence):
         archive = root / "base"
         restore(db, archive, dump("reference", archive))
         archive.unlink()
-        if version == "candidate" and args.migrate_creation_receipts:
-            sql(db, (ROOT / "server/migrations/0009_note_creations.up.sql").read_text())
         files = root / "files"
         files.mkdir()
+        if version == "candidate" and args.rollback_receipt:
+            subprocess.run([candidate_binary(), "migrate", "up"], env=config(db, files), check=True, timeout=60)
+        elif version == "candidate" and args.migrate_creation_receipts:
+            sql(db, (ROOT / "server/migrations/0009_note_creations.up.sql").read_text())
         is_jobs = args.suite in ("jobs", "shared-job", "checkpoint", "apply-receipt", "apply-408", "transcript-job")
         token = secrets.token_hex(32) if is_jobs else None
         fixture = (
@@ -114,10 +116,14 @@ def run_version(version, args, evidence):
                          {"token": token.encode()})
             if is_jobs else nullcontext((None, None, None))
         )
-        with fixture as (host, events, mode), backend_for(version, args, db, root, files, host) as origin:
+        with (fixture as (host, events, mode),
+              backend_for(version, args, db, root, files, host) as origin,
+              receipt_rollback(version == "candidate" and args.rollback_receipt, root) as rollback):
             output = evidence / version
             output.mkdir()
             env.update(LAB_ORIGIN=origin, NOTEBOOK_EVIDENCE=str(output))
+            if rollback:
+                env['RECEIPT_LEGACY_ORIGIN'] = rollback
             peer = dict(base=BASE, key=token, connection=CONNECTION, mode=str(mode)) if is_jobs else None
             result = subprocess.run(
                 ["node", "tests/notebook-parity.mjs"], cwd=ROOT / "web", env=env, text=True,
@@ -167,9 +173,13 @@ if __name__ == "__main__":
     ))
     parser.add_argument("--version", choices=("both", "legacy", "candidate"), default="both")
     parser.add_argument("--migrate-creation-receipts", action="store_true")
+    parser.add_argument("--rollback-receipt", action="store_true",
+                        help="route a candidate creation retry to a separate disposable .81 service")
     args = parser.parse_args()
     if args.suite == "catchup" and args.version != "candidate":
         parser.error("The catchup suite requires --version candidate")
+    if args.rollback_receipt and (args.suite != "create-receipt" or args.version == "legacy"):
+        parser.error("The rollback branch requires the protected candidate create-receipt suite")
     verify_lab()
     assert re.fullmatch(r"notebook-parity-[a-z0-9][a-z0-9-]{0,40}", args.evidence)
     evidence = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True) / args.evidence

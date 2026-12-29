@@ -26,8 +26,11 @@ async function handoff(person, { legacy, picture, output, add }, zh) {
 	})
 	await visit(person, '/notes', output)
 	const newNote = button(legacy ? page.locator('.notes-page__header') : page, zh ? '新建笔记' : 'New note')
+	const endpoint = base + '/api/v2/notes'
 	const created = page.waitForResponse(
-		(response) => response.request().method() === 'POST' && response.url() === base + '/api/v2/notes',
+		(response) =>
+			response.request().method() === 'POST' &&
+			(response.url() === endpoint || (!legacy && response.url() === endpoint + '/with-receipt')),
 	)
 	await newNote.click()
 	if (!legacy) {

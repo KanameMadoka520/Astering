@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { compassCreateRequest } from './compass-flow-create-receipt.mjs'
 
 export async function writerFocus(owner, { legacy, expect, shot, visit, actor }) {
 	const desktop = await actor('mapper', 1440, 900, false)
@@ -12,7 +13,7 @@ export async function writerFocus(owner, { legacy, expect, shot, visit, actor })
 		const endpoint = '/api/v2' + path + '/entries'
 		const writes = []
 		page.on('request', (request) => {
-			if (request.method() === 'POST' && new URL(request.url()).pathname === endpoint) writes.push(request)
+			if (compassCreateRequest(request, endpoint, legacy)) writes.push(request)
 		})
 		const writePath = path + '/write?kind=principle'
 		await visit(page, writePath)
@@ -46,9 +47,7 @@ export async function writerFocus(owner, { legacy, expect, shot, visit, actor })
 		await title.focus()
 		await title.evaluate((field) => field.setSelectionRange(2, 6, 'backward'))
 		const [reply] = await Promise.all([
-			page.waitForResponse(
-				(response) => response.request().method() === 'POST' && new URL(response.url()).pathname === endpoint,
-			),
+			page.waitForResponse((response) => compassCreateRequest(response.request(), endpoint, legacy)),
 			title.press('Control+s'),
 		])
 		assert.equal(reply.status(), 201)

@@ -2,8 +2,16 @@ import assert from 'node:assert/strict'
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
+export function compassCreateRequest(request, endpoint, legacy) {
+	const path = new URL(request.url()).pathname
+	return (
+		request.method() === 'POST' && (path === endpoint || (!legacy && path === endpoint + '/with-receipt'))
+	)
+}
+
 export async function createMediaReceipt(owner, { expect, button, shot, visit }) {
 	const { page } = owner
+	const suffix = (await owner.call('/info')).creation_receipt_paths === true ? '/with-receipt' : ''
 	const text = 'Record the lower marking as the tide turns.'
 	const body = page.locator('.ProseMirror[contenteditable="true"]').last()
 	const save = button(page, 'Save')
@@ -18,7 +26,7 @@ export async function createMediaReceipt(owner, { expect, button, shot, visit })
 		assert.ok(original)
 		const space = await owner.call('/compass/spaces', { title: 'Field imaging notes' }, 'POST', 201)
 		const spacePath = '/compass/spaces/' + space.id
-		const endpoint = '/api/v2' + spacePath + '/entries'
+		const endpoint = '/api/v2' + spacePath + '/entries' + suffix
 		const title = ambiguous ? 'Check the image after reconnecting' : 'Replace the unavailable image'
 		const writes = []
 		await page.route('**' + endpoint, (route) => {
@@ -98,6 +106,13 @@ export async function createMediaReceipt(owner, { expect, button, shot, visit })
 export async function createReceipt(owner, { legacy, expect, button, shot, visit, actor }) {
 	const { page } = owner
 	const observe = legacy || process.env.COMPASS_OBSERVE_DUPLICATES === '1'
+	const capability = !legacy && (await owner.call('/info')).creation_receipt_paths === true
+	const oldOrigin = process.env.RECEIPT_LEGACY_ORIGIN
+	if (oldOrigin) {
+		assert.match(oldOrigin, /^http:\/\/127\.0\.0\.1:\d+$/)
+		assert.ok(capability, 'rollback requires the protected creation path')
+	}
+	const suffix = capability ? '/with-receipt' : ''
 	const title = page.getByRole('textbox', { name: legacy ? 'Title' : 'Entry title', exact: true })
 	const body = page.locator('.ProseMirror[contenteditable="true"]').last()
 	const save = legacy ? page.locator('.compass-desk__save') : button(page, 'Save')
@@ -107,29 +122,55 @@ export async function createReceipt(owner, { legacy, expect, button, shot, visit
 	const heading = 'North embankment readings'
 	const text = 'Read the upper marking before the water rises.'
 
-	async function start(name, limit = false) {
+	async function start(name, limit = false, rollback = false) {
 		const space = await owner.call('/compass/spaces', { title: name }, 'POST', 201)
 		const spacePath = '/compass/spaces/' + space.id
 		const writePath = spacePath + '/write?kind=principle'
-		const endpoint = '/api/v2' + spacePath + '/entries'
+		const ordinary = '/api/v2' + spacePath + '/entries'
+		const endpoint = ordinary + suffix
 		const writes = []
+		const unguarded = []
 		let created
-		await page.route('**' + endpoint, async (route) => {
-			const request = route.request()
-			if (request.method() !== 'POST') return route.continue()
-			writes.push({ body: request.postDataJSON(), key: request.headers()['idempotency-key'] })
-			if (writes.length === 2 && limit)
-				return route.fulfill({ status: 429, json: { detail: 'Lab retry throttled' } })
-			if (writes.length !== 1) return route.continue()
-			const upstream = await route.fetch({ maxRedirects: 0, maxRetries: 0 })
-			assert.equal(upstream.status(), 201)
-			created = (await upstream.json()).id
-			await route.fulfill({
-				status: 503,
-				contentType: 'text/html',
-				body: '<p>Lab gateway lost the first save receipt</p>',
-			})
-		})
+		await page.route(
+			(url) => url.pathname === ordinary || url.pathname === endpoint,
+			async (route) => {
+				const request = route.request()
+				if (request.method() !== 'POST') return route.continue()
+				if (new URL(request.url()).pathname !== endpoint) {
+					unguarded.push(request.postDataJSON())
+					return route.continue()
+				}
+				writes.push({ body: request.postDataJSON(), key: request.headers()['idempotency-key'] })
+				if (writes.length === 2 && rollback) {
+					// Use the separate .81 process without forwarding candidate credentials.
+					const response = await fetch(oldOrigin + endpoint, {
+						method: 'POST',
+						redirect: 'manual',
+						body: request.postData(),
+						signal: AbortSignal.timeout(10_000),
+						headers: { 'Content-Type': 'application/json', 'Idempotency-Key': writes.at(-1).key },
+					})
+					assert.equal(response.status, 404)
+					return route.fulfill({
+						status: response.status,
+						contentType: response.headers.get('content-type'),
+						body: await response.text(),
+					})
+				}
+				if (writes.length === 2 && limit)
+					return route.fulfill({ status: 429, json: { detail: 'Lab retry throttled' } })
+				if (writes.length !== 1) return route.continue()
+				const upstream = await route.fetch({ maxRedirects: 0, maxRetries: 0 })
+				assert.equal(upstream.status(), 201)
+				created = (await upstream.json()).id
+				if (rollback) return route.abort('failed')
+				await route.fulfill({
+					status: 503,
+					contentType: 'text/html',
+					body: '<p>Lab gateway lost the first save receipt</p>',
+				})
+			},
+		)
 		const send = async (control, status) => {
 			const [reply] = await Promise.all([
 				page.waitForResponse(
@@ -148,7 +189,15 @@ export async function createReceipt(owner, { legacy, expect, button, shot, visit
 		await expect(title).toBeVisible()
 		await title.fill(heading)
 		await body.fill(text)
-		await send(save, 503)
+		if (rollback) {
+			await Promise.all([
+				page.waitForEvent(
+					'requestfailed',
+					(request) => request.method() === 'POST' && new URL(request.url()).pathname === endpoint,
+				),
+				save.tap(),
+			])
+		} else await send(save, 503)
 		assert.ok(created > 0)
 		const read = () => owner.call('/compass/entries/' + created)
 		const first = await read()
@@ -159,7 +208,7 @@ export async function createReceipt(owner, { legacy, expect, button, shot, visit
 		await expect(body).toHaveText(text)
 		const rows = async () => (await owner.call(spacePath + '/entries')).items.map(({ id }) => id)
 		assert.deepEqual(await rows(), [created])
-		return { created, first, send, writes, read, rows, spacePath, writePath }
+		return { created, first, send, writes, unguarded, read, rows, spacePath, writePath }
 	}
 
 	const initial = await start('Field survey notebook', !observe)
@@ -206,8 +255,37 @@ export async function createReceipt(owner, { legacy, expect, button, shot, visit
 	await expect(page.getByRole('status').filter({ hasText: 'Saved · revision 1' })).toBeVisible()
 	assert.equal(initial.writes.length, 3)
 	assert.deepEqual(initial.writes, Array(3).fill(initial.writes[0]))
+	assert.deepEqual(initial.unguarded, [])
 	assert.deepEqual(await initial.rows(), [initial.created])
 	await shot(page, '320-previous-save-returns-original-entry')
+
+	if (oldOrigin) {
+		const rolledBack = await start('Rollback field notebook', false, true)
+		await expect(retry).toBeEnabled()
+		await rolledBack.send(retry, 404)
+		await expect(page).toHaveURL((url) => url.pathname + url.search === rolledBack.writePath)
+		await expect(message).toContainText('Retry it as entered or check the library.')
+		await expect(title).toHaveValue(heading)
+		await expect(body).toHaveText(text)
+		await expect(retry).toBeEnabled()
+		await expect(page.getByRole('status').filter({ hasText: 'Saved · revision 1' })).toHaveCount(0)
+		await shot(page, '320-creation-legacy-404-retains-original-draft')
+		assert.deepEqual(rolledBack.writes, Array(2).fill(rolledBack.writes[0]))
+		assert.deepEqual(rolledBack.unguarded, [])
+		assert.deepEqual(await rolledBack.rows(), [rolledBack.created])
+		assert.deepEqual(await rolledBack.read(), rolledBack.first)
+		const resolved = await rolledBack.send(retry, 201)
+		assert.equal((await resolved.json()).id, rolledBack.created)
+		await expect(page).toHaveURL(new RegExp(`/compass/entries/${rolledBack.created}/edit$`))
+		await expect(page.getByRole('status').filter({ hasText: 'Saved · revision 1' })).toBeVisible()
+		assert.deepEqual(rolledBack.writes, Array(3).fill(rolledBack.writes[0]))
+		assert.deepEqual(rolledBack.unguarded, [])
+		assert.deepEqual(await rolledBack.rows(), [rolledBack.created])
+		console.log(
+			'creation retry across .81',
+			'201 lost, 404 remains unconfirmed, same key 201 returns original ID',
+		)
+	}
 
 	const conflict = await start('Estuary station notebook')
 	await expect(retry).toBeEnabled()
@@ -215,6 +293,17 @@ export async function createReceipt(owner, { legacy, expect, button, shot, visit
 	await visitor.request(conflict.spacePath + '/entries', conflict.writes[0].body, 'POST', [403, 404], {
 		'Idempotency-Key': conflict.writes[0].key,
 	})
+	if (suffix) {
+		await visitor.request(
+			conflict.spacePath + '/entries' + suffix,
+			conflict.writes[0].body,
+			'POST',
+			[403, 404],
+			{
+				'Idempotency-Key': conflict.writes[0].key,
+			},
+		)
+	}
 	await visitor.context.close()
 	await owner.call(
 		'/compass/entries/' + conflict.created,
@@ -229,6 +318,7 @@ export async function createReceipt(owner, { legacy, expect, button, shot, visit
 	await expect(message).toContainText('has changed or was removed')
 	await expect(retry).toBeDisabled()
 	assert.deepEqual(conflict.writes[1], conflict.writes[0])
+	assert.deepEqual(conflict.unguarded, [])
 	assert.deepEqual(await conflict.rows(), [conflict.created])
 	assert.equal((await conflict.read()).title, 'Revised by another tab')
 	await shot(page, '320-original-creation-conflicted')
@@ -264,6 +354,7 @@ export async function createReceipt(owner, { legacy, expect, button, shot, visit
 	assert.equal((await owner.call('/compass/entries/' + id)).title, changedTitle)
 	assert.equal((await expired.read()).title, heading)
 	assert.equal(expired.writes.length, 2)
+	assert.deepEqual(expired.unguarded, [])
 	await expect(page).toHaveURL(new RegExp(`/compass/entries/${id}/edit$`))
 	assert.deepEqual(owner.errors, [])
 	await owner.context.close()
