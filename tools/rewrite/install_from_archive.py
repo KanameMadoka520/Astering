@@ -17,12 +17,10 @@ from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 
 from browser_env import browser_env
+from distribution.lab_bundle import select_bundle
 from distribution.package import sha, verify
 
 ROOT = Path(__file__).resolve().parents[2]
-COMMIT = "12e4d2296bfe1dcdd8dbdf24b50ed9028bff9acf"
-DIGEST = "dc282896dfd085e7461623d5cdbe9cb323e79382ff563479561088eecb9ba2ac"
-ARCHIVE = "Astering-v3.0.0-dev-linux-amd64-12e4d2296bfe.tar.gz"
 POSTGRES = "postgres:18.7-alpine"
 BASE_IMAGE = "debian:trixie-slim@sha256:62bd423aeee912639ca8ee681c2b762cb3e25137e0a92b20be455898a9f034ad"
 ORIGIN = "http://127.0.0.1:13458"
@@ -39,7 +37,8 @@ def terminate(_signal, _frame):
 
 
 class Rehearsal:
-    def __init__(self, work, evidence):
+    def __init__(self, work, evidence, bundle):
+        self.bundle = bundle
         self.tag = "a3-install-" + token_hex(7)
         self.work = work
         self.evidence = evidence
@@ -73,10 +72,11 @@ class Rehearsal:
         if app:
             os.chown(path, UID, UID)
 
-    def extract(self, origin):
-        snapshot = self.work / ARCHIVE
+    def extract(self, lab):
+        origin = self.bundle.locate(lab)
+        snapshot = self.work / origin.name
         shutil.copyfile(origin, snapshot)
-        record = verify(snapshot, COMMIT, DIGEST)
+        record = verify(snapshot, self.bundle.revision, self.bundle.digest)
         self.runtime.mkdir(mode=0o755)
         self.runtime.chmod(0o755)
         subprocess.run(["tar", "--no-same-owner", "--same-permissions", "-xzf", str(snapshot),
@@ -337,7 +337,8 @@ AND oid=(SELECT datdba FROM pg_database WHERE datname=current_database());
             assert self.sql("SELECT count(*) FROM tasks;") == "1"
             assert self.sql(f"SELECT title FROM tasks WHERE id={int(created['task'])};") == TASK
             result = dict(postgresql=self.pg_version, database_role=ROLE, database_superuser=False,
-                          process_uid=UID, archive_sha256=DIGEST, version=record["version"], revision=COMMIT,
+                          process_uid=UID, archive_sha256=self.bundle.digest,
+                          version=record["version"], revision=self.bundle.revision,
                           migrations_applied=int(revisions[1]), public_registration=False,
                           internal_network=True, published_ports=0, credentials_in_logs=False,
                           wrong_database_password_rejected=True, postgres_restarted=True,
@@ -348,20 +349,18 @@ AND oid=(SELECT datdba FROM pg_database WHERE datname=current_database());
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("name")
-    args = parser.parse_args()
+    args, bundle = select_bundle(parser)
     assert re.fullmatch(r"install-first[0-9]+[a-z]", args.name) and os.geteuid() == 0
     os.umask(0o077)
     signal.signal(signal.SIGTERM, terminate)
     lab = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True)
-    archive = (lab / "dist297a" / ARCHIVE).resolve(strict=True)
-    assert archive.is_relative_to(lab / "dist297a")
     evidence = lab / args.name
     evidence.mkdir()
     status = 1
     try:
         with TemporaryDirectory(prefix="a3-install-") as temp:
-            trial = Rehearsal(Path(temp), evidence)
-            record = trial.extract(archive)
+            trial = Rehearsal(Path(temp), evidence, bundle)
+            record = trial.extract(lab)
             trial.run(lab, record)
         status = 0
     finally:

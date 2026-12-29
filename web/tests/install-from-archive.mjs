@@ -79,7 +79,10 @@ try {
 			url.pathname.endsWith('.js')
 		)
 			js.add(url.pathname)
-		if (response.request().method() === 'POST' && /\/api\/v2\/projects(?:\/\d+\/tasks)?$/.test(url.pathname))
+		if (
+			response.request().method() === 'POST' &&
+			/\/api\/v2\/projects(?:\/\d+\/tasks(?:\/with-receipt)?)?$/.test(url.pathname)
+		)
 			writes.push(response.status())
 	})
 	await page.goto(base + '/')
@@ -126,10 +129,12 @@ try {
 		await button(lane, 'New task').click()
 		const title = lane.getByRole('textbox', { name: 'Task title' })
 		await title.fill(taskTitle)
-		const createdTask = posted(`/projects/${projectId}/tasks`)
+		const protectedCreation = info.creation_receipt_paths === true && info.task_creation_receipts === true
+		const createdTask = posted(`/projects/${projectId}/tasks${protectedCreation ? '/with-receipt' : ''}`)
 		await title.press('Enter')
 		const taskResponse = await createdTask
 		assert.equal(taskResponse.status(), 201)
+		assert.equal(Boolean(taskResponse.request().headers()['idempotency-key']), protectedCreation)
 		taskId = (await taskResponse.json()).id
 		assert.ok(Number.isInteger(taskId) && taskId > 0)
 		const card = button(lane, taskTitle)

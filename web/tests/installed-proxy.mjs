@@ -109,6 +109,8 @@ async function actor(user, path) {
 
 try {
 	const owner = await actor(users[0], '/projects')
+	const info = await owner.json('/info', 200)
+	const protectedCreation = info.creation_receipt_paths === true && info.task_creation_receipts === true
 	const { page } = owner
 	await button(page, 'New project').click()
 	const projectDialog = page.getByRole('dialog', { name: 'Create project', exact: true })
@@ -128,10 +130,11 @@ try {
 	await button(lane, 'New task').click()
 	const title = lane.getByRole('textbox', { name: 'Task title' })
 	await title.fill(taskTitle)
-	const taskReceipt = posted(page, `/projects/${projectId}/tasks`)
+	const taskReceipt = posted(page, `/projects/${projectId}/tasks${protectedCreation ? '/with-receipt' : ''}`)
 	await title.press('Enter')
 	const createdTask = await taskReceipt
 	assert.equal(createdTask.status(), 201)
+	assert.equal(Boolean(createdTask.request().headers()['idempotency-key']), protectedCreation)
 	const taskId = (await createdTask.json()).id
 	await expect(lane.getByText(taskTitle, { exact: true })).toBeVisible()
 	const taskPath = '/tasks/' + taskId

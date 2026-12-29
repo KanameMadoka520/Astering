@@ -186,3 +186,19 @@ proxy_pass http://astering_rust;
 首次安装证据为 `install-first303c`，HTTPS、WSS 和 SSE 为 `reverse-proxy306c`，两者对应 `dist297a`。`package304host1` 对应 `dist304a`，已在合成数据完成升级、回退和复升。实际主机的域名与证书、最终包、新一次一致性恢复、外部投递和设备仍须分别核验。[首次安装演练](INSTALL-REHEARSAL.md) · [当前交付记录](STATUS.md)
 
 本指南补做了 `opt304` CLI 参数核对、现有 12 项主机交接预检测试，以及 Bash、Nginx 和 systemd 的语法检查。初始化和恢复的失败条件、复核顺序、版本链接切换分别用临时夹具验证，结果位于实验日志 `private-install-preflight-310/`。这些检查未启动服务或执行实际切换。
+
+### 复验同一安装包
+
+本机隔离构建 `dist325a` 的来源为 `ae4c1b32992ed7bab3125c8074d1cfd8357e6a08`。首次安装、反向代理和容器交接使用同一份压缩包。复验需改用尚不存在的证据目录名。下面两条命令通过已有的隔离环境执行，不能指定线上地址。
+
+```bash
+bundle=(--bundle dist325a --commit ae4c1b32992ed7bab3125c8074d1cfd8357e6a08
+        --sha256 76d5886f92e1a2aa27690b9df38343f5579da575bf72b2ca67807c4bfbd2010e)
+python3 -Bu tools/rewrite/install_from_archive.py install-first325b "${bundle[@]}"
+python3 -Bu tools/rewrite/installed_proxy.py reverse-proxy325b "${bundle[@]}"
+```
+
+- `install-first325b` 和 `reverse-proxy325b` 都通过。未注册用户无法进入。普通数据库角色完成 12 项迁移，用 CLI 创建首个账户。浏览器新建项目和任务，数据库与应用重启后，新浏览器能登录并读回。Nginx 实际验证本地 HTTPS、WSS 双窗口工时更新和阿罗娜首段流式回复。第二段放行前已收到第一段，完成后核对持久化记录。服务商用本地替身。
+- 初次复跑的两个旧脚本等待旧建卡路径，导致超时。脚本现按服务器声明校验精确的回执路径、幂等请求头和 201 响应。保留了原始无参数用例的包摘要和旧路径。
+- `package325host1` 通过容器安装、重启及与 .81 相互交接。`cycle325b`、`rollback325a` 和 `ownership325b` 在相同的优化二进制上通过三阶段读写、文件、工时、权限撤销与账户删除测试。中断和只读场景均用合成数据。[浏览器草稿的回退限制](CUTOVER-DRAFT.md)需在切回前处理。
+- 以上结果均来自隔离环境。正式切换仍需当次备份和核对。

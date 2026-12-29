@@ -19,7 +19,8 @@ from time import monotonic, sleep
 
 from browser_env import browser_env
 from database_http import certificate
-from install_from_archive import ARCHIVE, COMMIT, DIGEST, OPERATOR, ORIGIN, ROOT, Rehearsal, terminate
+from distribution.lab_bundle import select_bundle
+from install_from_archive import OPERATOR, ORIGIN, ROOT, Rehearsal, terminate
 
 PROXY = "https://127.0.0.1:14443"
 EXAMPLE = ROOT / "docs/rewrite/REVERSE-PROXY.nginx.conf"
@@ -80,8 +81,8 @@ def peer(work, address):
 
 
 class ProxyTrial(Rehearsal):
-    def __init__(self, work, evidence):
-        super().__init__(work, evidence)
+    def __init__(self, work, evidence, bundle):
+        super().__init__(work, evidence, bundle)
         self.model_key, self.reader_password = token_hex(24), token_hex(22)
         self.redactions += [self.model_key, self.reader_password]
         self.users = []
@@ -168,7 +169,8 @@ class ProxyTrial(Rehearsal):
             assert fields.get("cache-control", "no-store") == "no-store"
         (self.evidence / "static.json").write_text(json.dumps(dict(asset_bytes=variants, conditional_status=304,
             untrusted_tls_rejected=True, web_index_matches_archive=True, deep_link_returns_index=True,
-            missing_paths_status=404, release=COMMIT, archive_sha256=DIGEST), indent=2) + "\n")
+            missing_paths_status=404, release=self.bundle.revision,
+            archive_sha256=self.bundle.digest), indent=2) + "\n")
         print("TLS CA validation, packaged index, history fallback and exact identity/gzip/Brotli plus 304 passed", flush=True)
 
     def certificates(self):
@@ -282,22 +284,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("name", nargs="?")
     parser.add_argument("--peer", nargs=2, metavar=("WORK", "ADDRESS"), help=argparse.SUPPRESS)
-    args = parser.parse_args()
+    args, bundle = select_bundle(parser)
     if args.peer:
         return peer(Path(args.peer[0]), args.peer[1])
-    assert re.fullmatch(r"reverse-proxy306[a-z]", args.name or "") and os.geteuid() == 0
+    assert re.fullmatch(r"reverse-proxy[0-9]+[a-z]", args.name or "") and os.geteuid() == 0
     os.umask(0o077)
     signal.signal(signal.SIGTERM, terminate)
     lab = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True)
-    archive = (lab / "dist297a" / ARCHIVE).resolve(strict=True)
-    assert archive.is_relative_to(lab / "dist297a")
     evidence = lab / args.name
     evidence.mkdir()
     status = 1
     try:
         with TemporaryDirectory(prefix="a3-reverse-proxy-", dir="/tmp") as tmp:
-            trial = ProxyTrial(Path(tmp), evidence)
-            release = trial.extract(archive)
+            trial = ProxyTrial(Path(tmp), evidence, bundle)
+            release = trial.extract(lab)
             trial.run(lab, release)
         status = 0
     finally:
