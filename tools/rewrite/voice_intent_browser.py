@@ -1,10 +1,14 @@
 """Verify the voice-control model handoff in the real application, without public egress."""
 
 import argparse
+from contextlib import contextmanager, nullcontext
 import json
 import os
 from pathlib import Path
 import secrets
+import socket
+from socketserver import StreamRequestHandler, UnixStreamServer
+import struct
 import subprocess
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
@@ -42,13 +46,65 @@ def observe(events, mode, done):
             mode.with_suffix("." + phases.pop(state)).touch()
 
 
-def exercise(web, out, engine, width):
+@contextmanager
+def captions(work, env, settings):
+    """Only script the words, keeping the browser audio graph, VAD and server stream."""
+    path = work / "captions.sock"
+    state = work / "caption-state"
+    state.write_text("partial")
+    env["VOICE_CAPTION"] = str(state)
+    settings["NAVIGATION_SOCKET"] = str(path)
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listen = f"127.0.0.1:{listener.getsockname()[1]}"
+    settings.update(SERVICE_INTERFACE=listen, SERVICE_PUBLICURL=f"http://{listen}/")
+    observed = set()
+    errors = []
+
+    class Decoder(StreamRequestHandler):
+        def handle(self):
+            try:
+                op, n = struct.unpack("!cI", self.rfile.read(5))
+                if op == b"C":
+                    assert not n
+                    result = b"live-x2"
+                else:
+                    assert op in (b"P", b"Q", b"S", b"Z")
+                    assert 3200 <= n <= 480000 and n % 2 == 0
+                    pcm = self.rfile.read(n)
+                    assert len(pcm) == n and any(pcm)
+                    stage = state.read_text()
+                    assert stage in ("partial", "corrected")
+                    observed.add(stage)
+                    result = (
+                        b"Open drive" if stage == "corrected" else b"Where should I look for it?"
+                    )
+                self.wfile.write(struct.pack("!I", len(result)) + result)
+            except Exception:
+                errors.append("invalid site recognition request")
+
+    with UnixStreamServer(str(path), Decoder) as srv:
+        thread = Thread(target=srv.serve_forever)
+        thread.start()
+        try:
+            yield
+        finally:
+            srv.shutdown()
+            thread.join()
+        assert not errors and observed == {"partial", "corrected"}
+
+
+def exercise(web, out, engine, width, early):
     lab = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True)
     assert web != lab and web.is_relative_to(lab) and (web / ".vite/manifest.json").is_file()
     assert not any(path.is_symlink() for path in web.rglob("*"))
     assert out != lab and out.is_relative_to(lab)
     out.mkdir(mode=0o700)
     env = browser_env(lab, engine)
+    if early and "ASTERING_LAB_SOUND_DIR" in os.environ:
+        audio = Path(os.environ["ASTERING_LAB_SOUND_DIR"]).resolve(strict=True)
+        assert audio.parent == lab and audio.name.startswith("ps-") and (audio / "only").is_socket()
+        env.update(PULSE_SERVER=f"unix:{audio}/only", PULSE_COOKIE=str(audio / "cookie"))
     env["VOICE_WIDTH"] = str(width)
     settings = dict(
         WEB_ROOT=str(web),
@@ -82,7 +138,8 @@ def exercise(web, out, engine, width):
                 for key in ["navigation", "long-chat"]
             ]
             settings["MODEL_PRIVATE_UPSTREAMS"] = json.dumps(grants)
-            with candidate(db, files, **settings) as base:
+            decoding = captions(work, env, settings) if early else nullcontext()
+            with decoding, candidate(db, files, **settings) as base:
                 auth = call(
                     base + "/api",
                     "/login",
@@ -128,8 +185,9 @@ def exercise(web, out, engine, width):
                 observer = Thread(target=observe, args=(events, mode, done))
                 observer.start()
                 try:
+                    scenario = "captions" if early else "live"
                     subprocess.run(
-                        ["node", "tests/voice-intent-live.mjs"],
+                        ["node", f"tests/voice-intent-{scenario}.mjs"],
                         cwd=ROOT / "web",
                         env=env,
                         input=json.dumps(
@@ -143,13 +201,16 @@ def exercise(web, out, engine, width):
                     done.set()
                     observer.join()
                     print("TLS checkpoints", events(), flush=True)
+                expected = ["ready"] + ["preview"] * 4 if early else EXPECTED
                 for _ in range(40):
-                    if events() == EXPECTED:
+                    if events() == expected:
                         break
                     time.sleep(0.05)
-                assert events() == EXPECTED
+                assert events() == expected
                 print(
-                    "PASS exact model selection, four-turn history, scope, cancellation and reset",
+                    "PASS real PCM, opt-in, changed words, cancel, reuse, lost permission"
+                    if early
+                    else "PASS exact model selection, four-turn history, scope, cancellation and reset",
                     flush=True,
                 )
 
@@ -162,5 +223,8 @@ if __name__ == "__main__":
     p.add_argument("out", type=Path)
     p.add_argument("engine", choices=("chromium", "firefox", "webkit"))
     p.add_argument("width", type=int, choices=(320, 390, 1440))
+    p.add_argument("--captions", action="store_true")
     args = p.parse_args()
-    exercise(args.web.resolve(strict=True), args.out.resolve(), args.engine, args.width)
+    exercise(
+        args.web.resolve(strict=True), args.out.resolve(), args.engine, args.width, args.captions
+    )

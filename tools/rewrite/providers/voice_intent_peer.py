@@ -21,6 +21,8 @@ REFERENCE = [
 
 
 def answer(source):
+    if source == {"now": "Where should I look for it?", "surface": "notes"}:
+        return "preview", {"page": "calendar"}
     if source == {"now": "Where did I put that thing?", "surface": "notes", "recent": HISTORY}:
         return "bounded", {"page": "calendar"}
     if source == {"now": "Where did I put that thing?", "surface": "calendar"}:

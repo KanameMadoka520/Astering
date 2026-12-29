@@ -1,7 +1,10 @@
-import { navigationInterpret } from '@sdk/sdk.gen'
+import { navigationInterpret, voiceControlOptions } from '@sdk/sdk.gen'
 import type { VoiceAlias, VoiceChoice } from '@sdk/types.gen'
 import { route, type Navigation } from '../core/navigation.svelte'
-import type { Session } from '../core/session'
+import { Failure, type Session } from '../core/session'
+import { profileKey } from './preferences'
+import { conversational, IntentPreview, type PreviewHint } from './preview'
+import { assistantRequest, sensitiveSpeech } from './language/draft'
 import { calendarDateAt, resolveCalendarWallTime } from '../calendar/calendar'
 import { calendarStep, defaultView, position } from '../calendar/position'
 import { resources } from './resources'
@@ -140,14 +143,115 @@ export type Options = {
 }
 
 type Visit = VoiceLocation & { text: string }
+
+function mountedSurface(nav: Navigation) {
+	const ready = nav.current.project && nav.current.view
+	const table = ready
+		? document.querySelector<HTMLElement>('main .ba-board[data-view="table"] [data-voice-scroll="table"]')
+		: null
+	const board = ready && !table ? document.querySelector<HTMLElement>('main .ba-board[data-board]') : null
+	const surface: Surface =
+		nav.current.name === 'calendar'
+			? 'calendar'
+			: nav.current.name === 'notes'
+				? 'notes'
+				: table
+					? 'table'
+					: board
+						? 'board'
+						: undefined
+	return { table, surface }
+}
+
+function contextKey(
+	session: Session,
+	nav: Navigation,
+	today: string,
+	surface?: Surface,
+	profile?: VoiceChoice,
+) {
+	return JSON.stringify([
+		session.connectionChanges,
+		nav.url.href,
+		today,
+		surface,
+		profile && profileKey(profile),
+	])
+}
+
 export class Navigator {
 	private history: Visit[] = []
+	readonly preview = new IntentPreview()
 	offered?: Resolution
 	private pending = ''
 	clear() {
+		this.preview.reset()
 		this.history = []
 		this.offered = undefined
 		this.pending = ''
+	}
+
+	private recent() {
+		return this.history.map(({ page, text }) => ({
+			page,
+			text: sensitiveSpeech(text) || assistantRequest(text) ? page : text,
+		}))
+	}
+
+	private async interpret(
+		session: Session,
+		signal: AbortSignal,
+		profile: VoiceChoice,
+		text: string,
+		surface?: Surface,
+	) {
+		const { data } = await navigationInterpret({
+			client: session.client,
+			signal,
+			body: {
+				method: 'assistant',
+				profile_id: profile.id,
+				connection_id: profile.connection_id,
+				text,
+				surface,
+				recent: this.recent(),
+			},
+		})
+		return data
+	}
+
+	caption(
+		session: Session,
+		nav: Navigation,
+		words: string,
+		aliases: VoiceAlias[],
+		profile: VoiceChoice | undefined,
+		show: (hint?: PreviewHint) => void,
+	) {
+		// Never infer a selection, answer a confirmation or qualify a search
+		// with a partial transcript.
+		if (this.offered || nav.preparingPage || session.signal.aborted) return
+		const { surface } = mountedSurface(nav)
+		const today = calendarDateAt(new Date(), session.user.settings?.timezone || 'UTC')
+		const scope = contextKey(session, nav, today, surface, profile)
+		this.preview.caption(words, {
+			today,
+			scope,
+			surface,
+			aliases,
+			show,
+			interpret: profile
+				? (text, signal) => {
+						session.check()
+						if (
+							nav.preparingPage ||
+							scope !== contextKey(session, nav, today, mountedSurface(nav).surface, profile)
+						)
+							throw new DOMException('Stale command', 'AbortError')
+						return this.interpret(session, signal, profile, text, surface)
+					}
+				: undefined,
+		})
 	}
 
 	async execute(
@@ -286,20 +390,7 @@ export class Navigator {
 			return open(url, c.page, c.label)
 		}
 		if (typeof input !== 'string') return prior?.choices.includes(input) ? select(input) : { kind: 'stayed' }
-		const table =
-			project && view
-				? document.querySelector<HTMLElement>('main .ba-board[data-view="table"] [data-voice-scroll="table"]')
-				: null
-		const surface: Surface =
-			nav.current.name === 'calendar'
-				? 'calendar'
-				: nav.current.name === 'notes'
-					? 'notes'
-					: table
-						? 'table'
-						: mountedBoard()
-							? 'board'
-							: undefined
+		const { table, surface } = mountedSurface(nav)
 		const cmd = parseCommand(text, today, surface)
 		if (cmd.kind === 'cancel') return { kind: 'cancel' }
 		if (cmd.kind === 'decline') return { kind: 'declined' }
@@ -436,6 +527,7 @@ export class Navigator {
 		const alias = aliasTarget(options.aliases.filter(safeAlias), text)
 		if (alias) {
 			trace?.via('shortcut')
+			confirmed = alias.page
 			return target(alias)
 		}
 		if (cmd.kind === 'match') {
@@ -448,25 +540,40 @@ export class Navigator {
 				)
 			}
 		}
-		if (cmd.kind !== 'match') return perform(cmd)
+		const profile = options.assistant
+		const reference = profile && !prior && conversational(text, cmd)
+		if (cmd.kind !== 'match' && !reference) return perform(cmd)
+		if (sensitiveSpeech(text) || assistantRequest(text)) return { kind: 'blocked' }
 		if (options.assistant || options.local) {
-			const recent = this.history.map(({ page, text }) => ({ page, text }))
-			const profile = options.assistant
+			const recent = this.recent()
 			trace?.mark(profile ? 'assistant' : 'local', performance.now())
-			const { data } = await navigationInterpret({
-				client: session.client,
-				signal,
-				body: profile
-					? {
-							method: 'assistant',
-							profile_id: profile.id,
-							connection_id: profile.connection_id,
-							text,
-							surface,
-							recent,
-						}
-					: { method: 'local', text },
-			})
+			const verification = new AbortController()
+			const scoped = AbortSignal.any([signal, verification.signal])
+			const prediction =
+				profile && this.preview.take(text, contextKey(session, nav, today, surface, profile), scoped)
+			let data
+			if (prediction && profile) {
+				// An early reply may predate a different client's profile update.
+				// Verify the binding again, without sending the words a second time.
+				try {
+					const [answer] = await Promise.all([
+						prediction,
+						voiceControlOptions({ client: session.client, signal: scoped }).then(({ data }) => {
+							if (!data.profiles?.some((row) => profileKey(row) === profileKey(profile)))
+								throw new Failure(503, 0, 'navigation_unavailable')
+						}),
+					])
+					check()
+					data = answer
+				} finally {
+					// Stop the other request immediately if one side failed.
+					verification.abort()
+				}
+			} else if (profile) data = await this.interpret(session, signal, profile, text, surface)
+			else
+				data = (
+					await navigationInterpret({ client: session.client, signal, body: { method: 'local', text } })
+				).data
 			check()
 			trace?.mark('matching', performance.now())
 			trace?.diagnose(data.reason, !!data.suggest_only)

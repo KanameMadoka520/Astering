@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onDestroy, onMount, tick, untrack } from 'svelte'
+	import { MediaQuery } from 'svelte/reactivity'
 	import { ChevronDown, ChevronUp, CornerDownLeft, Mic, Settings2, Square, X } from '@lucide/svelte'
 	import * as api from '@sdk/sdk.gen'
 	import type { NavigationCapabilities, VoiceAliasBook, VoiceChoice } from '@sdk/types.gen'
@@ -19,6 +20,7 @@
 	import { readAloud, stopReading, holdMicrophone, microphoneInUse, replyReading } from '../native/playback'
 	import { getNativeAndroidClientInfo } from '../native/bridge'
 	import { Navigator } from './commands'
+	import type { PreviewHint } from './preview'
 	import { returnPath, type VoiceTrail } from './trail'
 	import { activityLog, traceFor, resultFor } from './diagnostics'
 	import { outcome as traceOutcome, type CommandTrace, type TraceResult } from './trace'
@@ -191,9 +193,32 @@
 	let announcement = ''
 
 	let review = $state(pref.review)
+	let hint = $state.raw<PreviewHint>()
+	let previewProfile = $state(pref.previewProfile)
+	let canAnticipate = $derived(!ondictate && !!current?.stream && !!selected && !review && mode !== 'manual')
+	function resetPreview() {
+		commands.preview.reset()
+		hint = undefined
+	}
 	let delay = $state<Pause>(pref.delay)
 	let auto = $state(pref.auto)
 	let reviewing = $state(false)
+	const phone = new MediaQuery('max-width: 760px')
+	let typingAgain = $state(false)
+	let compact = $derived(
+		typingAgain &&
+			phone.current &&
+			mode === 'continuous' &&
+			!show &&
+			!capture &&
+			!reviewing &&
+			!small &&
+			!result &&
+			!problem &&
+			!draft &&
+			!missingProfile &&
+			!failed,
+	)
 	let resumeRevision = $state<number>()
 	let stoppedByUser = false
 	function stop() {
@@ -201,6 +226,10 @@
 		capture?.stop()
 	}
 	function save() {
+		typingAgain = false
+		if (profile !== pref.profile) previewProfile = undefined
+		pref.previewProfile = previewProfile
+		hint = undefined
 		commands.clear()
 		continuation = ''
 		draft = ''
@@ -299,6 +328,8 @@
 	}
 	let operation: AbortController | undefined
 	function clearCommand() {
+		typingAgain = false
+		hint = undefined
 		if (reviewing) text = ''
 		reviewing = false
 		resumeRevision = undefined
@@ -418,6 +449,10 @@
 			})
 			active.throwIfAborted()
 			classification = resultFor[outcome.kind]
+			// A repeated keyboard command needs the field, not the setup form.
+			// Keep the same input mounted to avoid losing the phone keyboard.
+			typingAgain =
+				typing && mode === 'continuous' && ['opened', 'returned', 'moved', 'already'].includes(outcome.kind)
 			if ((outcome.kind === 'opened' || outcome.kind === 'returned') && from && nav.url.href !== previous)
 				arrival = { from, to: nav.url.href }
 			switch (outcome.kind) {
@@ -618,6 +653,7 @@
 		next?.focus()
 	}
 	function start(press?: import('./hold.svelte').Hold, resume = false) {
+		typingAgain = false
 		if (
 			!current ||
 			busy ||
@@ -658,11 +694,15 @@
 			onstage: (s) => {
 				stage = s
 				if (s === 'listening') {
+					resetPreview()
 					if (live) finishSpeech('silent')
 					live = false
 					pause = 0
 				}
-				if (s === 'finishing') spoken?.commit(performance.now(), pause)
+				if (s === 'finishing') {
+					commands.preview.flush()
+					spoken?.commit(performance.now(), pause)
+				}
 			},
 			onframe: (f) => {
 				elapsed = f.elapsed
@@ -680,6 +720,25 @@
 			onpartial: (partial) => {
 				if (partial.trim()) spoken?.caption(performance.now())
 				heard = partial.slice(-240)
+				if (
+					!nav ||
+					ondictate ||
+					review ||
+					press ||
+					mode === 'manual' ||
+					!live ||
+					stage !== 'listening' ||
+					signal.aborted ||
+					capture !== recorder ||
+					nav.preparingPage ||
+					capturePage !== nav.url.href ||
+					(continuation && performance.now() < until)
+				)
+					return
+				const model = canAnticipate && previewProfile === profile ? selected : undefined
+				commands.caption(session, nav, partial, book?.aliases ?? [], model, (value) => {
+					if (capture === recorder && !signal.aborted && !working) hint = value
+				})
 			},
 			onconfirmed: ondictate
 				? (confirmed) => {
@@ -697,6 +756,8 @@
 					}
 				: undefined,
 			ontext: async (words) => {
+				commands.preview.finalize(words)
+				hint = undefined
 				if (press && (!(await press.released) || signal.aborted)) return false
 				if (!ondictate) {
 					const today = calendarDateAt(new Date(), session.user.settings?.timezone || 'UTC')
@@ -720,8 +781,12 @@
 						return false
 					}
 				}
-				accepted = await run(words)
-				return accepted
+				try {
+					accepted = await run(words)
+					return accepted
+				} finally {
+					resetPreview()
+				}
 			},
 			onerror: (f) => {
 				finishSpeech(traceOutcome(f))
@@ -742,6 +807,7 @@
 				small = false
 			},
 			onend: () => {
+				resetPreview()
 				if (!signal.aborted) void tidy?.finish()
 				finishSpeech('cancelled')
 				release?.()
@@ -771,7 +837,7 @@
 	// actually covered, including the safe inset when the mobile header hides.
 	$effect(() => {
 		const node = mounted
-		if (!node || !small || ondictate || !nav || nav.current.task) return
+		if (!node || !(small || compact) || ondictate || !nav || nav.current.task) return
 		const main = document.getElementById('main-content')
 		if (!main) return
 		const position = () => {
@@ -842,7 +908,7 @@
 
 <dialog
 	data-follows-navigation
-	class={['voice-unit', { minimal: small }]}
+	class={['voice-unit', { minimal: small || compact, 'v-compact': compact }]}
 	aria-label={heading}
 	{@attach mount}
 >
@@ -863,7 +929,7 @@
 			>
 				<Square size={15} fill="currentColor" />
 			</button>
-		{:else if small}
+		{:else if small || (compact && current)}
 			<button
 				class="icon-key"
 				disabled={!current || busy || loading || refreshing || failed || missingProfile}
@@ -882,6 +948,7 @@
 				disabled={loading || failed || working}
 				onclick={() => {
 					show = !show
+					typingAgain = false
 					small = false
 				}}
 			>
@@ -890,13 +957,14 @@
 		{/if}
 		<button
 			class="icon-key"
-			aria-label={small ? (zh ? '展开' : 'Expand') : zh ? '收起' : 'Collapse'}
+			aria-label={small || compact ? (zh ? '展开' : 'Expand') : zh ? '收起' : 'Collapse'}
 			onclick={() => {
-				small = !small
+				small = !(small || compact)
+				typingAgain = false
 				show = false
 			}}
 		>
-			{#if small}<ChevronDown size={18} />{:else}<ChevronUp size={18} />{/if}
+			{#if small || compact}<ChevronDown size={18} />{:else}<ChevronUp size={18} />{/if}
 		</button>
 		<button class="icon-key" aria-label={zh ? '关闭语音面板' : 'Close voice panel'} onclick={onclose}>
 			<X size={18} />
@@ -964,7 +1032,19 @@
 			</div>
 		{/if}
 		{#if heard && (ondictate || !sensitiveSpeech(heard))}<p class="v-heard" title={heard}>{heard}</p>{/if}
-		{#if output && !nav?.preparingPage}
+		{#if hint && capture && !working && !nav?.preparingPage}
+			<p class="v-prediction" data-command-prediction>
+				{#if hint.status === 'matching'}
+					{zh ? '正在理解 · 等待说完' : 'Interpreting · waiting for your final words'}
+				{:else if hint.status === 'failed'}
+					{zh ? '暂时无法预判 · 等待说完' : 'Preview unavailable · still listening'}
+				{:else if hint.page}
+					{zh ? '可能前往' : 'Likely destination'} · {pages[hint.page][locale]}
+				{:else}
+					{zh ? '已预判 · 等待说完' : 'Preview ready · waiting for your final words'}
+				{/if}
+			</p>
+		{:else if output && !nav?.preparingPage}
 			<div class="v-receipt">
 				<p class="v-output" role="status">{output}</p>
 				{#if arrival && arrival.to === nav?.url.href}
@@ -1084,7 +1164,7 @@
 					</div>
 				{/if}
 			{/if}
-			{#if !busy && !loading && !failed && !reviewing}
+			{#if !busy && !loading && !failed && !reviewing && !compact}
 				{#if show}
 					<label>
 						{zh ? '语音识别' : 'Speech recognition'}
@@ -1246,6 +1326,25 @@
 								? '优先识别明确口令。选择模板后，复杂指令及本次面板最近 4 条成功指令可发给该模型。只查找和翻页。'
 								: 'Exact commands run first. A selected model may receive a complex command and up to four previous successful instructions from this panel. Navigation only.'}
 						</small>
+						{#if canAnticipate}
+							<label class="v-check">
+								<input
+									type="checkbox"
+									data-command-anticipate
+									checked={previewProfile === profile}
+									onchange={(e) => {
+										previewProfile = e.currentTarget.checked ? profile : undefined
+										save()
+									}}
+								/>
+								{zh ? '提前理解复杂指令' : 'Interpret complex speech early'}
+							</label>
+							<small>
+								{zh
+									? '仅本次登录和所选模板。说完前可将一段临时字幕交给模型，改口也可能计费。只按最终识别结果操作。'
+									: 'For this login and template only. One partial caption per turn may be sent to the model and billed even if corrected. Only final words can trigger navigation.'}
+							</small>
+						{/if}
 						{#if availableVoice}
 							<label class="v-check">
 								<input

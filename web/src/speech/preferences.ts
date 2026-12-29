@@ -7,6 +7,9 @@ type Local = {
 	mode: Mode
 	source?: string
 	profile?: string
+	// Sending unfinished speech is opt-in for one signed-in model binding.
+	// It is deliberately absent from the durable .81 preference record.
+	previewProfile?: string
 	narrate: boolean
 	review: boolean
 	auto: boolean

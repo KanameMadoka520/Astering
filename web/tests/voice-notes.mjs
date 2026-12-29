@@ -94,8 +94,32 @@ export async function spokenNotes({ page, api, me, base, width, zh, legacy, expe
 	if (!legacy) {
 		await send('下一屏')
 		await expect.poll(() => preview.evaluate((el) => el.scrollTop)).toBeGreaterThan(30)
+		if (width <= 760) {
+			await expect(panel).toHaveClass(/v-compact/)
+			await expect(field).toBeEditable()
+			await expect(field).toBeFocused()
+			await expect(panel.locator('.v-mode')).toHaveCount(0)
+			await expect(panel.locator('.v-output')).toBeVisible()
+			await expect(panel.locator('.v-heard')).toContainText('下一屏')
+			await expect.poll(() => panel.evaluate((node) => node.offsetHeight)).toBeLessThan(180)
+			await expect
+				.poll(() =>
+					page.evaluate(() => {
+						const v = document.querySelector('.voice-unit')
+						const article = document.querySelector('.article .read')
+						return article.getBoundingClientRect().top >= v.getBoundingClientRect().bottom
+					}),
+				)
+				.toBe(true)
+			console.log('Compact keyboard controls', width, await panel.evaluate((node) => node.offsetHeight))
+		} else await expect(panel.locator('.v-mode')).toBeVisible()
 	}
 	await shot('reading')
+	if (!legacy && width <= 760) {
+		await panel.getByRole('button', { name: zh ? '展开' : 'Expand', exact: true }).tap()
+		await expect(panel.locator('.v-mode button').last()).toHaveAttribute('aria-pressed', 'true')
+		await expect(field).toBeEditable()
+	}
 	await send('查看转录记录')
 	await expect(page.locator(legacy ? '#note-transcript-panel' : '.panels.source')).toBeInViewport()
 	if (zh) await expect(preview).toBeHidden()
