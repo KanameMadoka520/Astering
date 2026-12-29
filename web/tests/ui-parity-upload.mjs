@@ -99,7 +99,8 @@ async function retry(actor) {
 		{ times: 1 },
 	)
 	const lost = await choose(p, file('lost-receipt.txt', 1024))
-	await expect(lost.getByRole('status')).toContainText('Uploaded 0 / 1')
+	await expect(lost.getByRole('status')).toHaveText('Confirmed uploads 0 / 1')
+	await expect(lost.getByText('No reliable receipt. Refresh and check before retrying.', { exact: true })).toBeVisible()
 	await expect(button(lost, 'Retry files not uploaded')).toHaveCount(0)
 	await button(lost, 'Done').click()
 	await expect(p.locator('dialog.detail .files')).toContainText('lost-receipt.txt')

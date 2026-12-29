@@ -54,17 +54,27 @@ try {
 		})
 		await p.goto(base + '/tasks/' + task.id)
 		const picker = p.locator('.assignment .picker')
+		const identity = p.locator('button.action.identity')
+		const avatar = identity.locator('img')
 		const open = p.getByRole('button', { name: zh ? '指派成员' : 'Assign people' })
 		await expect(open).toBeVisible()
 		assert.equal(avatarReads.filter((url) => names.some(([user]) => url.pathname.endsWith('/' + user))).length, 0)
+		await expect(avatar).toBeVisible()
+		await expect.poll(() => avatar.evaluate((node) => node.complete && node.naturalWidth > 0)).toBe(true)
+		const accountUrl = await avatar.evaluate((node) => node.currentSrc)
+		assert.ok(accountUrl.startsWith('blob:'))
 		await press(open)
 		let selected
+		const pickerUrls = []
 		for (const [user, name] of names) {
 			const result = picker.getByRole('button', { name: name + ' @' + user, exact: true })
 			await result.scrollIntoViewIfNeeded()
 			const img = result.locator('img')
 			await expect(img).toBeVisible()
 			await expect.poll(() => img.evaluate((node) => node.complete && node.naturalWidth > 0)).toBe(true)
+			const src = await img.evaluate((node) => node.currentSrc)
+			assert.ok(src.startsWith('blob:'))
+			pickerUrls.push(src)
 			await expect(result.locator('bdi')).toHaveText(name)
 			assert.ok(await result.evaluate((node) => {
 				const avatar = node.querySelector('img')
@@ -81,11 +91,35 @@ try {
 		assert.ok((await request(actor, '/tasks/' + task.id)).assignees.some((user) => user.username === 'visitor'))
 		await press(p.locator('.assignment').getByRole('button', { name: zh ? '收起' : 'Close', exact: true }))
 		await expect(picker).toHaveCount(0)
-		await expect.poll(() => p.evaluate(() =>
-			window.avatarUrls.opened.every((url) => window.avatarUrls.closed.includes(url))
-		)).toBe(true)
+		// The still-mounted account avatar keeps its own URL while all picker
+		// URLs, plus any other detached images, must already have been released.
+		await expect(avatar).toBeVisible()
+		await expect
+			.poll(() => p.evaluate(({ accountUrl, pickerUrls }) => {
+				const { opened, closed } = window.avatarUrls
+				const remaining = opened.filter((url) => !closed.includes(url))
+				return {
+					pickerReleased: pickerUrls.filter((url) => opened.includes(url) && closed.includes(url)).length,
+					remaining: remaining.length,
+					accountRetained: remaining[0] === accountUrl &&
+						document.querySelector('button.action.identity img')?.currentSrc === accountUrl,
+				}
+			}, { accountUrl, pickerUrls }))
+			.toEqual({ pickerReleased: names.length, remaining: 1, accountRetained: true })
+		console.log('PASS', engine, width, 'picker URLs released, the only retained image is the visible account avatar')
+		const detail = p.locator('dialog.detail')
+		await press(detail.locator('[data-detail-close]'))
+		await expect(detail).toBeHidden()
+		await expect(avatar).toHaveAttribute('src', accountUrl)
+		await press(identity)
+		await press(p.getByRole('button', { name: zh ? '退出登录' : 'Sign out', exact: true }))
+		await expect(p.locator('#password')).toBeVisible()
+		await expect.poll(() => p.evaluate((accountUrl) => {
+			const { opened, closed } = window.avatarUrls
+			return opened.includes(accountUrl) && opened.every((url) => closed.includes(url))
+		}, accountUrl)).toBe(true)
 		await actor.ctx.close()
-		console.log('PASS', engine, width, 'visible avatar reads, long names, real assignment, and object URL release')
+		console.log('PASS', engine, width, 'visible avatar reads, long names, real assignment, and all URLs released on sign out')
 	}
 	assert.deepEqual(errors, [])
 } finally {
