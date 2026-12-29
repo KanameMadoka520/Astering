@@ -1,6 +1,6 @@
 # 笔记旧测试逐项对照
 
-编号按 .81 原文件的测试声明及参数顺序。下表的证据名称对应实验室目录，详见[笔记工作流、截图与复跑](NOTEBOOK-UX.md)。浏览器测试使用隔离服务和合成账户。
+编号按 .81 原文件的测试声明及参数顺序。下表的证据名称对应实验室目录。E060–E062 逐条的最新复验在 [W005 笔记旧用例对照](NOTES-CASES.md)，测试方法见[笔记工作流、截图与复跑](NOTEBOOK-UX.md)。浏览器测试使用隔离服务和合成账户。
 
 | 键 | .81 原行为 | 新旧复验证据 | 余项或差异 |
 | --- | --- | --- | --- |
@@ -12,7 +12,7 @@
 | E060.04 | 有输入、识别无响应和安全服务商诊断 | `notebook-parity-diagnostics-final` 1440 英文，实际 PCM 送样，临时字幕出现后等待提示清除 | 真实服务商故障未测；候选不展示服务端错误原文 |
 | E060.05 | 静音和安全服务商诊断 | `notebook-parity-diagnostics-final` 320 中文，累计八秒以上静音 PCM，无文字和附件，验证安全诊断 | 同上 |
 | E061.01 | 1440 个人笔记、下载、选段进入草稿 | `notebook-parity-handoff-final` 双版检查 Markdown 下载字节、转录焦点和未发送草稿 | 候选会建立未附工具授权的空聊天记录 |
-| E061.02 | 320 个人笔记、下载、选段进入草稿 | `notebook-parity-handoff-final`、`notebook-parity-pages-selected-b`，第二页三段的草稿和正文精确读回，确认保存才加一修订 | — |
+| E061.02 | 390 个人笔记、下载、选段进入草稿 | `notebook-cases-handoff-390-a` 按原 390 中文双版验证。另在 320 用 `notebook-parity-handoff-final`、`notebook-parity-pages-selected-b` 验证草稿与跨页选段，确认保存才加一修订 | — |
 | E061.03 | 冲突时保留本机草稿，明确比较后才保存 | `notebook-parity-editing-a` 真 409 及明确保存；`notebook-parity-article-receipt-{a,b}` 加真实丢回执、失败回读、二端改稿及 408 | — |
 | E061.04 | 320 短屏默认看到正文，键盘返回正文，桌面直接取用转录 | `notebook-parity-article-viewport-g` 双版 320×640 正文超过 27% 可见，1120 转录落焦且正文、录音按钮同屏，零写入 | 候选多一个预览分区，Home 返回编辑；Esc 与取消删除恢复菜单焦点 |
 | E061.05 | 其他账号不能读正文或转录 | `notebook-identity-a` 真换号；`notebook-parity-pages-b`、`notebook-parity-create-receipt-a` 实际 404 | — |

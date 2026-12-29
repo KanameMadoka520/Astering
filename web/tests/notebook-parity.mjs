@@ -624,6 +624,8 @@ async function checkpoint(person) {
 }
 
 async function jobs(owner, other) {
+	const usage = async () => (await other.call('/user/storage')).note_organization_bytes
+	const originalUsage = await usage()
 	const first = await setupJob(owner, 'tide')
 	const second = await setupJob(other, 'ridge')
 	for (const [their, your] of [
@@ -700,9 +702,53 @@ async function jobs(owner, other) {
 	output(
 		'PASS two real multi-step jobs continue in the background, ownership denies reads and writes, stale preview rejects then appends exactly once',
 	)
+
+	const mobile = other.page
+	const mobilePanel = await second.reopen()
+	const secondJob = await second.activity()
+	const mobileDialog = mobile.getByRole('dialog')
+	const applyPath = '/api/v2' + second.path + '/organization/' + secondJob.id + '/apply'
+	const applyRequests = []
+	mobile.on('request', (request) => {
+		if (request.method() === 'POST' && new URL(request.url()).pathname === applyPath)
+			applyRequests.push(request.postDataJSON())
+	})
+	await expect(mobilePanel.getByText(second.phrase, { exact: true })).toBeVisible()
+	assert.ok((await usage()) > originalUsage)
+	await button(mobilePanel, legacy ? 'Append to article' : 'Append').tap()
+	await expect(mobileDialog).toContainText(
+		legacy
+			? 'Existing article text and original transcripts will be retained.'
+			: 'Existing article text and original segments will be retained.',
+	)
+	assert.deepEqual(applyRequests, [])
+	assert.equal((await other.call(second.path)).revision, second.note.revision)
+	await picture(mobile, '390-private-apply-confirmation')
+	await button(mobileDialog, legacy ? 'Apply this preview' : 'Confirm').tap()
+	const expectedContent = `${second.content}\n\n${secondJob.result}`
+	await expect.poll(async () => (await other.call(second.path)).content).toBe(expectedContent)
+	assert.deepEqual(applyRequests, [{ mode: 'append', expected_revision: second.note.revision }])
+	assert.equal((await other.call(second.path)).revision, second.note.revision + 1)
+	await second.reopen()
+	await button(mobilePanel, legacy ? 'Discard preview and checkpoints' : 'Discard job').tap()
+	await button(mobileDialog, legacy ? 'Discard preview and checkpoints' : 'Confirm').tap()
+	await expect.poll(async () => Boolean(await second.activity())).toBe(false)
+	await expect(mobilePanel.getByText(second.phrase, { exact: true })).toHaveCount(0)
+	assert.equal(await usage(), originalUsage)
+	const retained = await other.call(second.path)
+	assert.equal(retained.content, expectedContent)
+	assert.equal(retained.revision, second.note.revision + 1)
+	assert.deepEqual(
+		(await other.call(second.path + '/segments')).items.map((row) => row.text),
+		[second.raw],
+	)
+	await picture(mobile, '390-private-preview-discarded')
+	output(
+		'PASS 390 private result requires confirmation, appends one revision, and discard clears only job usage',
+	)
 }
 
-async function applyReceipt(owner) {
+async function applyReceipt(owner, gatewayTimeout = false) {
 	const { page, call, errors } = owner
 	const { note, path, activity, reopen, content, phrase, raw } = await setupJob(owner, 'tide')
 	writeFileSync(peer.mode, 'release')
@@ -728,6 +774,8 @@ async function applyReceipt(owner) {
 			if (intercept !== 'lose-receipt') return route.continue()
 			const response = await route.fetch({ maxRetries: 0 })
 			serviceStatus = response.status()
+			if (gatewayTimeout)
+				return route.fulfill({ status: 408, contentType: 'text/html', body: 'Synthetic gateway timeout' })
 			await route.abort('failed')
 		},
 	)
@@ -742,7 +790,20 @@ async function applyReceipt(owner) {
 		await picture(page, '390-legacy-apply-waits-for-review-after-lost-response')
 		await visit(owner, path, output)
 	} else {
-		await expect(confirmation).toHaveCount(0)
+		try {
+			await expect(confirmation).toHaveCount(0)
+		} catch (error) {
+			await picture(page, '390-committed-apply-awaits-recovery')
+			output(
+				'committed apply',
+				serviceStatus,
+				'article reads',
+				articleReads - readsBefore,
+				'writes',
+				writes.length,
+			)
+			throw error
+		}
 		assert.equal(articleReads - readsBefore, 1)
 	}
 	const editor = page.getByRole('textbox', { name: legacy ? 'Article in Markdown' : 'Article', exact: true })
@@ -750,7 +811,7 @@ async function applyReceipt(owner) {
 	assert.deepEqual(writes, [{ expected_revision: note.revision, mode: 'append' }])
 	assert.equal((await call(path)).revision, note.revision + 1)
 	await picture(page, '390-article-verified-after-lost-apply-response')
-	if (!legacy) {
+	if (!legacy && !gatewayTimeout) {
 		await button(page, 'Organize').tap()
 		panel = confirmation
 		intercept = 'unavailable'
@@ -781,14 +842,60 @@ async function applyReceipt(owner) {
 		[raw],
 	)
 	assert.deepEqual(errors, [])
-	output('PASS real apply with a disrupted response, verified saved article, and original segments retained')
+	output(
+		'PASS real apply with a disrupted response, verified saved article, and original segments retained',
+		gatewayTimeout ? 'HTTP 408 after origin 201' : 'response dropped after origin 201',
+	)
+}
+
+async function privateLink(owner, stranger) {
+	const title = 'Private station observations'
+	const content = 'Private note report about the northern relay.'
+	const raw = 'Unrelated users cannot find this transcription.'
+	const note = await owner.call('/notes', { title, content }, 'POST', 201)
+	const path = '/notes/' + note.id
+	await add(owner, path, raw)
+	await visit(owner, path, output)
+	await expect(owner.page.getByRole('textbox', { name: 'Note title', exact: true })).toHaveValue(title)
+	await expect(
+		owner.page.getByRole('textbox', { name: legacy ? 'Article in Markdown' : 'Article', exact: true }),
+	).toHaveValue(content)
+	await stranger.call(path, undefined, 'GET', 404)
+	await stranger.call(path + '/segments', undefined, 'GET', 404)
+	const attempts = []
+	stranger.page.on('request', (request) => {
+		const url = new URL(request.url())
+		if (url.pathname === '/api/v2' + path || url.pathname.startsWith('/api/v2' + path + '/'))
+			attempts.push([request.method(), url.pathname])
+	})
+	await visit(stranger, path + '?section=transcript', output)
+	await expect(
+		stranger.page.getByText(
+			legacy
+				? 'This note was deleted or is no longer accessible.'
+				: 'This note does not exist or is unavailable.',
+			{ exact: true },
+		),
+	).toBeVisible()
+	await expect(stranger.page.getByRole('textbox', { name: 'Note title', exact: true })).toHaveCount(0)
+	await expect(
+		stranger.page.getByRole('textbox', { name: legacy ? 'Article in Markdown' : 'Article', exact: true }),
+	).toHaveCount(0)
+	for (const privateText of [title, content, raw])
+		await expect(stranger.page.getByText(privateText, { exact: true })).toHaveCount(0)
+	assert.deepEqual(attempts, [['GET', '/api/v2' + path]])
+	await picture(stranger.page, '390-private-note-deep-link-denied')
+	assert.deepEqual([...owner.errors, ...stranger.errors], [])
+	output(
+		'PASS private deep link denies note and transcript, without exposing title, article, original text or requesting segments',
+	)
 }
 
 try {
 	if (suite === 'diagnostics') {
 		await diagnosticsJourney({ actor, legacy, picture, output })
-	} else if (suite === 'handoff') {
-		await handoffJourney({ actor, legacy, picture, output, add })
+	} else if (suite === 'handoff' || suite === 'handoff-390') {
+		await handoffJourney({ actor, legacy, picture, output, add }, suite === 'handoff-390' ? [390] : undefined)
 	} else if (suite === 'editing') {
 		await editingJourney({ actor, legacy, picture, output })
 	} else if (suite === 'pages') {
@@ -807,8 +914,10 @@ try {
 		await articleViewport({ actor, legacy, picture, output })
 	} else if (suite === 'checkpoint') {
 		await checkpoint(await actor('mapper', 390))
-	} else if (suite === 'apply-receipt') {
-		await applyReceipt(await actor('mapper', 390))
+	} else if (suite === 'apply-receipt' || suite === 'apply-408') {
+		await applyReceipt(await actor('mapper', 390), suite === 'apply-408')
+	} else if (suite === 'private-link') {
+		await privateLink(await actor('mapper', 1440), await actor('reader', 390))
 	} else if (suite === 'shared-job') {
 		await sharedJobJourney(await actor('mapper', 1440), await actor('reader', 390), {
 			legacy,

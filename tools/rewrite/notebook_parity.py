@@ -107,7 +107,7 @@ def run_version(version, args, evidence):
             sql(db, (ROOT / "server/migrations/0009_note_creations.up.sql").read_text())
         files = root / "files"
         files.mkdir()
-        is_jobs = args.suite in ("jobs", "shared-job", "checkpoint", "apply-receipt", "transcript-job")
+        is_jobs = args.suite in ("jobs", "shared-job", "checkpoint", "apply-receipt", "apply-408", "transcript-job")
         token = secrets.token_hex(32) if is_jobs else None
         fixture = (
             private_peer(root, DOMAIN, Path(__file__).with_name("notebook").joinpath("organization_peer.py").read_text(),
@@ -163,7 +163,7 @@ if __name__ == "__main__":
     parser.add_argument("suite", choices=(
         "capture", "capture-tail", "catchup", "append", "jobs", "diagnostics", "handoff", "editing", "pages",
         "shared-job", "checkpoint", "apply-receipt", "clock-zones", "transcript-job", "article-receipt",
-        "create-receipt", "recording-prefs", "article-viewport",
+        "create-receipt", "recording-prefs", "article-viewport", "handoff-390", "private-link", "apply-408",
     ))
     parser.add_argument("--version", choices=("both", "legacy", "candidate"), default="both")
     parser.add_argument("--migrate-creation-receipts", action="store_true")

@@ -128,7 +128,7 @@
 		} catch (e) {
 			if (life.signal.aborted || session.signal.aborted) return
 			const status = (e as { status?: number })?.status
-			if (writing && (!status || status >= 500)) {
+			if (writing && (!status || status === 408 || status >= 500)) {
 				action = undefined
 				checkingArticle = true
 				const articleKey = record(id)
@@ -205,8 +205,8 @@
 						: 'Discard this job? The original segments and article will stay intact.'
 					: action === 'append'
 						? zh
-							? '确认把整理结果追加到当前正文末尾？'
-							: 'Append this result to the article?'
+							? '确认把整理结果追加到当前正文末尾？已有正文和原始分段都会保留。'
+							: 'Append this result to the article? Existing article text and original segments will be retained.'
 						: zh
 							? '整理结果将替换整篇正文，原始分段保留。确认替换？'
 							: 'Replace the entire article? Original segments will be retained.'}

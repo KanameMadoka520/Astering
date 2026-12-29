@@ -174,9 +174,11 @@ async function handoff(person, { legacy, picture, output, add }, zh) {
 	)
 }
 
-export async function handoffJourney(setup) {
-	for (const width of [320, 1440])
-		await handoff(await setup.actor(width === 320 ? 'mapper' : 'editor', width), setup, width === 320)
+export async function handoffJourney(setup, widths = [320, 1440]) {
+	for (const width of widths) {
+		const mobile = width < 901
+		await handoff(await setup.actor(mobile ? 'mapper' : 'editor', width), setup, mobile)
+	}
 }
 
 export async function editingJourney({ actor, legacy, picture, output }) {

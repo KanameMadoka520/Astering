@@ -4,6 +4,7 @@ import { expect, visit } from './notebook-fixture.mjs'
 const original = 'Keep the edited article intact.'
 const first = 'An idea saved while the recording is still open.'
 const last = 'A final thought saved after pressing stop.'
+const interim = 'A sentence still being recognized.'
 const requestID = 'da4b1ac7-f23c-42c3-a69a-b8d0ce7d0e6a'
 const profiles = [
 	{
@@ -11,6 +12,7 @@ const profiles = [
 		name: 'Local DashScope fixture',
 		protocol: 'dashscope-asr',
 		model: 'fun-asr-realtime',
+		base_url: 'https://speech.example.invalid/api-ws/v1/inference',
 		endpoint: 'wss://speech.example.invalid/api-ws/v1/inference',
 		sample_rate: 16000,
 	},
@@ -19,6 +21,7 @@ const profiles = [
 		name: 'Local OpenAI fixture',
 		protocol: 'openai-realtime',
 		model: 'gpt-live-transcribe',
+		base_url: 'https://speech.example.invalid/v1',
 		endpoint: 'wss://speech.example.invalid/v1/realtime?intent=transcription',
 		sample_rate: 24000,
 	},
@@ -60,10 +63,30 @@ async function scenario(person, profile, { add, legacy, picture, transcript, out
 	const path = '/notes/' + note.id
 	const detail = '/api/v2' + path
 	const other = profiles.find(({ id }) => id !== profile.id)
+	await call('/ai/settings', {
+		connections: profiles.map(({ id, name, model, protocol, base_url }) => ({
+			id,
+			name,
+			model,
+			protocol,
+			base_url,
+			kind: 'transcription',
+			api_key: 'fixture-key-only',
+		})),
+		transcription: profile.id,
+		assistant: '',
+		cleanup: '',
+	})
+	const catalog = await call('/notes/live-connections')
+	assert.equal(catalog.length, profiles.length)
+	for (const { id, endpoint, sample_rate } of profiles) {
+		const actual = catalog.find((item) => item.id === id)
+		assert.deepEqual(
+			{ endpoint: actual?.endpoint, rate: actual?.sample_rate, selected: Boolean(actual?.default) },
+			{ endpoint, rate: sample_rate, selected: id === profile.id },
+		)
+	}
 	await microphone(page)
-	await page.route('**/api/v2/notes/live-connections', (route) =>
-		route.fulfill({ json: profiles.map((item) => ({ ...item, default: item.id === profile.id })) }),
-	)
 	const sockets = []
 	const during = []
 	const uploads = []
@@ -78,6 +101,7 @@ async function scenario(person, profile, { add, legacy, picture, transcript, out
 		sockets.push(wire)
 		peer.onMessage((data) => {
 			if (typeof data !== 'string') {
+				wire.firstFrame ??= data.byteLength
 				wire.bytes += data.byteLength
 				wire.frameSizes.add(data.byteLength)
 				return
@@ -170,6 +194,13 @@ async function scenario(person, profile, { add, legacy, picture, transcript, out
 	await expect(picker.locator('option[value]:not([value=""])')).toHaveCount(2)
 	await expect(picker).toHaveValue(profile.id)
 	await picker.selectOption(other.id)
+	await expect(
+		settings
+			.getByText(legacy ? `${other.sample_rate / 1000} kHz` : `${other.sample_rate} Hz`, {
+				exact: false,
+			})
+			.first(),
+	).toBeVisible()
 	await expect(settings.getByText(other.endpoint, { exact: legacy })).toBeVisible()
 	await expect(automatic).not.toBeChecked()
 	await setPrefs(true)
@@ -192,10 +223,16 @@ async function scenario(person, profile, { add, legacy, picture, transcript, out
 	assert.deepEqual(wire.start, { kind: 'start', note: note.id, connection: profile.id, append: false })
 	assert.ok(wire.frameSizes.has(profile.sample_rate / 5))
 	assert.ok([...wire.frameSizes].every((length) => length > 0 && length <= profile.sample_rate / 5))
+	assert.equal(wire.firstFrame, profile.sample_rate / 5)
+	wire.peer.send(JSON.stringify({ type: 'partial', id: 'first', text: interim }))
+	await expect(recorder.getByText(interim)).toBeVisible()
 	const one = await add(person, path, first, { ...wire.capture, end: 1000 })
 	assert.equal(one.segment.article_appended, false)
-	wire.peer.send(JSON.stringify({ type: 'segment', ...one }))
+	wire.peer.send(JSON.stringify({ type: 'segment', id: 'first', ...one }))
 	await expect(transcript(page, first)).toHaveCount(1)
+	await expect(recorder.getByText(interim)).toBeHidden()
+	if (legacy) await expect(recorder).toContainText(zh ? '正在录音并识别' : 'Recording and transcribing')
+	else await expect(recorder.locator('[data-phase="recording"]')).toContainText(zh ? '听写中' : 'Recording')
 	assert.equal(wire.stops, 0)
 	await expect
 		.poll(async () => Number(await recorder.getByRole('meter').getAttribute('value')))
@@ -217,10 +254,30 @@ async function scenario(person, profile, { add, legacy, picture, transcript, out
 	await expect.poll(() => wire.stops).toBe(1)
 	const tail = await add(person, path, last, { ...wire.capture, start: 1000, end: 1600 })
 	assert.equal(tail.segment.article_appended, false)
-	wire.peer.send(JSON.stringify({ type: 'segment', ...tail }))
-	wire.peer.send(JSON.stringify({ type: 'done', request_id: requestID }))
+	wire.peer.send(JSON.stringify({ type: 'segment', id: 'last', ...tail }))
+	wire.peer.send(
+		JSON.stringify({
+			type: 'done',
+			request_id: requestID,
+			diagnostics: {
+				elapsed_ms: 2500,
+				received_bytes: wire.bytes,
+				audio_duration_ms: Math.round((wire.bytes * 500) / profile.sample_rate),
+				last_audio_ms: 2000,
+				partial_updates: 1,
+				saved_segments: 2,
+				first_text_ms: 200,
+				last_text_ms: 2400,
+			},
+		}),
+	)
 	await expect(transcript(page, last)).toHaveCount(1)
 	await expect(start).toBeEnabled()
+	if (legacy) await expect(recorder).toContainText(zh ? '记录已结束' : 'Recording finished')
+	else
+		await expect(recorder.locator('[data-phase="idle"]')).toContainText(
+			zh ? '听写已结束' : 'Recording finished',
+		)
 	const tracks = () =>
 		page.evaluate(() => window.notebookPreferenceMic.tracks.map((track) => track.readyState))
 	await expect.poll(tracks).toEqual(['ended'])
@@ -232,6 +289,23 @@ async function scenario(person, profile, { add, legacy, picture, transcript, out
 	assert.equal(stored.segment_count, 2)
 	assert.deepEqual(during, [], 'no browser article GET or write during this recording')
 	assert.deepEqual(uploads, [])
+	await options.click()
+	if (legacy) {
+		const diagnostics = recorder.locator('.live-voice__diagnostics')
+		await expect(diagnostics).toContainText(requestID)
+		await expect(diagnostics).toContainText(
+			zh ? '1 次临时字幕 · 2 段已保存' : '1 interim updates · 2 segments saved',
+		)
+	} else {
+		await settings.getByText(zh ? '本次诊断' : 'Session diagnostics', { exact: true }).click()
+		const field = (name) =>
+			settings.locator('dt').getByText(name, { exact: true }).locator('xpath=following-sibling::dd[1]')
+		await expect(field(zh ? '诊断编号' : 'Request ID')).toHaveText(requestID)
+		await expect(field(zh ? '临时字幕' : 'Interim events')).toHaveText('1')
+		await expect(field(zh ? '本次实时回执' : 'Live save receipts')).toHaveText('2')
+		await expect(field(zh ? '已交给浏览器发送' : 'Sent to socket')).not.toHaveText(/^0 B · 0$/)
+	}
+	await picture(page, `${width}-finished-diagnostics`)
 	await open()
 	await expect(transcript(page, first)).toHaveCount(1)
 	await expect(transcript(page, last)).toHaveCount(1)
@@ -246,6 +320,7 @@ async function scenario(person, profile, { add, legacy, picture, transcript, out
 	await expect(automatic).not.toBeChecked()
 	assert.equal(await microphoneRequests(), 0)
 	assert.equal(sockets.length, 1)
+	assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1), false)
 	await picture(page, `${width}-preferences-off-after-reload`)
 	output(`PASS ${width} ${profile.protocol} raw-only recording`, {
 		pcmBytes: wire.bytes,
