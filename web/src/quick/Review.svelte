@@ -457,15 +457,6 @@
 			<button class="action frame" disabled={writing} onclick={dismiss}>
 				{uncertain ? endRecovery : (zh ? '关闭' : 'Close')}
 			</button>
-			{#if retryable}<button class="action solid" aria-disabled={writing || checkingScope || blocked} onclick={submit}>
-					<RefreshCw size={15} />{result.rejected.size
-						? zh
-							? '重试未完成项'
-							: 'Retry unfinished entries'
-						: zh
-							? '重试缺失关联'
-							: 'Retry missing links'}
-				</button>{/if}
 		{:else}
 			<button class="action frame" disabled={writing} onclick={dismiss}>
 				{uncertain ? endRecovery : (zh ? '返回编辑' : 'Edit text')}
@@ -486,6 +477,15 @@
 					</button>{/if}
 			{/if}
 		{/if}
+		{#if started && retryable}<button class="action solid" aria-disabled={writing || checkingScope || blocked} onclick={submit}>
+				<RefreshCw size={15} />{result.rejected.size
+					? zh
+						? '重试未完成项'
+						: 'Retry unfinished entries'
+					: zh
+						? '重试缺失关联'
+						: 'Retry missing links'}
+			</button>{/if}
 	{/snippet}
 </Modal>{/if}
 {#if active && confirmingClose}<ConfirmClose

@@ -20,7 +20,7 @@ def main():
         "comments", "dates", "properties", "sorting", "columns", "assignees",
         "batch", "relations", "hierarchy", "schedule", "privacy", "projection", "versions", "history",
         "announcement", "routine", "preferred", "description", "upload", "detail", "timeline",
-        "routine-history", "quick-safety", "filter-favorites", "workspace-parity",
+        "routine-history", "quick-safety", "quick-mixed", "filter-favorites", "workspace-parity",
     )
     parser.add_argument("case", nargs="?", default="editor",
                         choices=[c for c in cases if (ROOT / f"web/tests/ui-parity-{c}.mjs").is_file()])

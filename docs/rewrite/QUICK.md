@@ -60,3 +60,18 @@ ASTERING_LAB_DIR="$L" QUICK_EVIDENCE="$L/board/quick" \
 另一独立所有者在恢复期间实际把提交者从可写降为只读。候选再次尝试恢复前读取来源项目和本批目标，隐藏旧回执，暂停写入并保留本机下一稿。再次授权后，第一次权限复核返回受控 503，仍无写入。第二次手动核对得到实际权限，单独再点重试才补写原失败项。核对入口本身只发 GET。
 
 `board-recovery-build2` 的生产构建、Worker 类型、77 项单测均通过，Svelte 检查零错误零警告。同构建 `board-drafts-regression1` 退出 0，重验 1366／320 已知拒绝和 201 丢回执，以及 390 的看板、全局搜索与任务关联。桌面和触屏证据位于 `$L/board-drafts-after6/{legacy,candidate}/`，包含 `edit-next-{before,during}-retry-{1440,390}.png` 及 `reloaded-parent-and-child-rows-{1440,390}.png`。候选另有 `reader-keeps-next-draft-390.png` 和 `exact-copy-not-submitted-390.png`。未实测重载恢复尚未完成的批次、实体设备和系统输入法。[冲突恢复启动器](../../tools/rewrite/board_parity_drafts.py) · [浏览器步骤](../../web/tests/board-parity-quick-draft.mjs)
+
+## 多项目同时存在回执丢失和明确拒绝
+
+`quick-mixed-331.d/baseline3` 在 `opt324 + pw330z` 上以 Chromium 390 从全局搜索打开快捷新建。同一批次向两个项目分别发出一次请求。A 由真实 Rust 写入、返回 201，浏览器丢弃响应，独立查询读到原任务编号。B 由测试在到达服务前返回 409，独立查询没有该任务。基线在提示 B 可重试后却未提供重试按钮，退出 1。
+
+修正后的 `quick-mixed-331.d/fixed` 退出 0。审核页只重试 B，得到真实 201 和唯一任务。A 仍只有一次 POST，保留原任务编号；页面继续提示 A 未确认，仍可在新标签核对 A。两个版本均有 `mixed-outcomes.png`，候选另有 `only-rejected-group-retried.png`。
+
+使用同一个 Rust 服务和不同的静态包复跑。浏览器只通过私有回环连接临时合成服务，所有数据进入隔离临时库。
+
+```bash
+export ASTERING_TEST_PROFILE=opt324 A3_WEB=/absolute/lab/path/to/bundle
+export UI_EVIDENCE=/absolute/lab/path/to/new-evidence
+flock "$L/interactive.lock" nice -n15 tools/rewrite/lab run python3 -Bu \
+  tools/rewrite/ui_parity_editor.py quick-mixed --isolated
+```
