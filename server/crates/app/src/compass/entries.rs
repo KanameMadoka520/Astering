@@ -247,7 +247,7 @@ impl Write {
     }
 
     async fn save(self, app: &Application, actor: &AccountActor) -> Result<Json<Value>> {
-        self.persist(app, actor, true).await
+        self.persist(app, actor, true, None).await
     }
     /// The agent can repeat references already visible within this space.
     /// The model may never turn an arbitrary Drive ID into a shared file.
@@ -256,13 +256,15 @@ impl Write {
         app: &Application,
         actor: &Actor,
     ) -> Result<Json<Value>> {
-        self.persist(app, &AccountActor::from(actor), false).await
+        self.persist(app, &AccountActor::from(actor), false, None)
+            .await
     }
     async fn persist(
         self,
         app: &Application,
         actor: &AccountActor,
         allow_drive: bool,
+        receipt: Option<crate::creation::Receipt>,
     ) -> Result<Json<Value>> {
         let (sid, old, mut f) = self.prepare(app, actor).await?;
         let (ids, excerpt) = f.normalize().await?;
@@ -270,6 +272,29 @@ impl Write {
             Prepared::load(app, actor, sid, if allow_drive { &ids } else { &[] }).await?;
         let mut tx = actor.begin(app).await?;
         let role = access(&mut tx, actor.id(), sid, true).await?;
+        // A receipt cannot grant access. Lock and authorize the requested
+        // space before resolving a retry, and never replay a stale snapshot.
+        if let Some(receipt) = &receipt
+            && let Some(id) = receipt.claim(&mut tx).await?
+        {
+            let row = sqlx::query_as::<_, Entry>(&format!(
+                "SELECT {META},COALESCE(content,'') AS content FROM compass_entries
+                 WHERE id=$1 AND space_id=$2 AND created_by_id=$3 AND revision=1"
+            ))
+            .bind(id)
+            .bind(sid)
+            .bind(actor.id())
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| receipt.conflict())?;
+            f.revision = 1;
+            if row.fields != f {
+                return Err(receipt.conflict());
+            }
+            actor.revalidate(&mut tx).await?;
+            tx.commit().await?;
+            return Ok(Json(row.json(role)?));
+        }
         let existing = if let Some(row) = old {
             let revision = sqlx::query_scalar::<_, i64>(
                 "SELECT revision FROM compass_entries
@@ -349,6 +374,9 @@ impl Write {
             FROM compass_entries WHERE id=$1")
             .bind(id).bind(snapshot).execute(&mut *tx).await?;
         touch(&mut tx, sid, created).await?;
+        if let Some(receipt) = receipt {
+            receipt.confirm(&mut tx, id).await?;
+        }
         actor.revalidate(&mut tx).await?;
         tx.commit().await?;
         Ok(Json(result))
@@ -368,12 +396,14 @@ pub(super) async fn create(
     State(app): State<Application>,
     actor: AccountActor,
     Path(sid): Path<i64>,
+    headers: HeaderMap,
     NamedJson(fields): NamedJson<Value>,
 ) -> Result<(StatusCode, Json<Value>)> {
+    let receipt = crate::creation::COMPASS.request(actor.id(), &headers)?;
     Ok((
         StatusCode::CREATED,
         Write::Create(sid, Form::Entry.decode(fields)?)
-            .save(&app, &actor)
+            .persist(&app, &actor, true, receipt)
             .await?,
     ))
 }

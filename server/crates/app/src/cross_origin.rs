@@ -194,6 +194,7 @@ fn requested_headers(headers: &HeaderMap) -> Result<Option<HeaderValue>, ()> {
                 | "content-language"
                 | "cache-control"
                 | "pragma"
+                | "idempotency-key"
                 | "if-match"
                 | "if-none-match"
                 | "if-unmodified-since"
@@ -429,6 +430,16 @@ mod tests {
             assert!(Origins::new("https://site.test".into(), true, bad, 0).is_err())
         }
     }
+    #[test]
+    fn preflight_allows_creation_receipts_without_relaxing_other_headers() {
+        let mut headers = HeaderMap::new();
+        let name = "access-control-request-headers";
+        headers.insert(name, "authorization, Idempotency-Key".parse().unwrap());
+        assert!(requested_headers(&headers).unwrap().is_some());
+        headers.insert(name, "idempotency-key, cookie".parse().unwrap());
+        assert!(requested_headers(&headers).is_err());
+    }
+
     #[test]
     fn no_cross_origin_device_secrets_or_conflicting_mcp_origins() {
         let policy = Origins::new("https://site.test".into(), true, "https://app.test", 5).unwrap();

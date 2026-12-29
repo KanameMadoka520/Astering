@@ -39,6 +39,7 @@ const CHANGES: &[Change] = &[
     change!("0007_totp_replay", "aster_totp_replay"),
     change!("0008_cleanup_receipts", "astering_cleanup_receipts"),
     change!("0009_note_creations", "astering_note_creations"),
+    change!("0010_compass_creations", "astering_compass_creations"),
 ];
 
 type Check<T> = Result<T, &'static str>;
@@ -121,6 +122,10 @@ pub(super) async fn serving(db: &sqlx::PgPool) -> bool {
            AND has_table_privilege('public.astering_note_creations', 'INSERT')
            AND has_table_privilege('public.astering_note_creations', 'UPDATE')
            AND has_table_privilege('public.astering_note_creations', 'DELETE')
+           AND has_table_privilege('public.astering_compass_creations', 'SELECT')
+           AND has_table_privilege('public.astering_compass_creations', 'INSERT')
+           AND has_table_privilege('public.astering_compass_creations', 'UPDATE')
+           AND has_table_privilege('public.astering_compass_creations', 'DELETE')
          ORDER BY version LIMIT $1",
     )
     .bind((CHANGES.len() + 1) as i64)
@@ -237,7 +242,10 @@ async fn revert(db: &mut PgConnection, from: usize) -> Check<()> {
         if c.table.ends_with("()")
             || matches!(
                 c.key,
-                "0007_totp_replay" | "0008_cleanup_receipts" | "0009_note_creations"
+                "0007_totp_replay"
+                    | "0008_cleanup_receipts"
+                    | "0009_note_creations"
+                    | "0010_compass_creations"
             )
         {
             execute(db, &down).await?;

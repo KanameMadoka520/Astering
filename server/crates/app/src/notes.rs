@@ -169,13 +169,14 @@ async fn read(State(app): State<Application>, actor: Actor, Key(id): Key) -> Res
 async fn create(
     State(app): State<Application>,
     actor: Actor,
-    request: creation::RequestKey,
+    headers: axum::http::HeaderMap,
     NamedJson(body): NamedJson<Article>,
 ) -> Result<(StatusCode, Json<Value>)> {
+    let request = crate::creation::NOTE.request(actor.id(), &headers)?;
     let edit = body.edit()?;
     let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
-    let item = if let Some(key) = request.0 {
-        creation::once(&mut tx, actor.id(), &key, edit)
+    let item = if let Some(receipt) = request {
+        creation::once(&mut tx, actor.id(), receipt, edit)
             .await?
             .json()
     } else {

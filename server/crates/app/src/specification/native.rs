@@ -36,24 +36,30 @@ pub(super) fn catalog(source: &str) -> Result<Value, StatusCode> {
         auth["APITokenAuth"]["description"] =
             json!("A scoped Astering API token created at /api/v2/tokens.");
         time::describe(&mut doc)?;
-        let notes = &mut doc["paths"]["/notes"]["post"];
-        if !notes["operationId"].is_string() {
-            return Err(ERROR);
+        for path in ["/notes", "/compass/spaces/{space}/entries"] {
+            let operation = &mut doc["paths"][path]["post"];
+            if !operation["operationId"].is_string() {
+                return Err(ERROR);
+            }
+            if operation["parameters"].is_null() {
+                operation["parameters"] = json!([]);
+            }
+            operation["parameters"].as_array_mut().ok_or(ERROR)?.push(json!({
+                "name":"Idempotency-Key","in":"header","required":false,
+                "description":"Use a new UUID v4 per creation. If the response is lost, reuse it only for the same account, destination and unchanged submission within 10 minutes. A confirmed retry returns 201 and the original record. Check the list before submitting a fresh creation.",
+                "schema":{"type":"string","format":"uuid"}
+            }));
+            // Compass also uses 409 for conflicting revisions or image references.
+            if operation["responses"]["409"].is_null() {
+                operation["responses"]["409"] = json!({});
+            }
+            operation["responses"]["409"]["description"] = json!(
+                "The submission conflicts with current data, image references or an earlier request. Check the current records before retrying."
+            );
+            operation["responses"]["503"] = json!({
+                "description":"The schema for confirming creations is not installed. No record was added."
+            });
         }
-        if notes["parameters"].is_null() {
-            notes["parameters"] = json!([]);
-        }
-        notes["parameters"].as_array_mut().ok_or(ERROR)?.push(json!({
-            "name":"Idempotency-Key","in":"header","required":false,
-            "description":"Generate a fresh UUID v4 per new note. On a lost response, reuse it only for the same account and unchanged submission within 10 minutes. A confirmed retry returns 201 and the original note. For older requests, check the notes list before submitting a fresh creation.",
-            "schema":{"type":"string","format":"uuid"}
-        }));
-        notes["responses"]["409"] = json!({
-            "description":"The earlier request cannot be confirmed with these fields, or its note has changed or been deleted. Review the notes list."
-        });
-        notes["responses"]["503"] = json!({
-            "description":"The schema for confirming creations is not installed. No note was added."
-        });
         let push = &mut doc["paths"]["/user/push/bark/test"]["post"];
         if !push["operationId"].is_string() {
             return Err(ERROR);
