@@ -688,8 +688,8 @@ try {
 			password,
 			step: (name) => (stage = name),
 		})
-	} else if (suite === 'civil') {
-		results.civil = await civil({
+	} else if (suite === 'civil' || suite === 'civil-widths') {
+		const civilDependencies = {
 			actor,
 			go,
 			shot,
@@ -703,7 +703,20 @@ try {
 			step: (name) => {
 				stage = name
 			},
-		})
+		}
+		if (suite === 'civil') results.civil = await civil(civilDependencies)
+		else {
+			results.civil = []
+			const viewports = [
+				['mapper', 1440, 'en'],
+				['editor', 390, 'zh-CN'],
+				['reader', 320, 'en'],
+			].filter(
+				([, width]) => !process.env.CALENDAR_CIVIL_WIDTH || width === +process.env.CALENDAR_CIVIL_WIDTH,
+			)
+			for (const [user, width, language] of viewports)
+				results.civil.push(await civil(civilDependencies, { user, width, language, fromMonth: true }))
+		}
 	} else if (suite === 'upcoming-page' || suite === 'upcoming-receipt') {
 		results.upcomingPage = await upcomingPage({
 			actor,
