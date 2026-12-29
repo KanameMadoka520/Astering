@@ -42,6 +42,7 @@ async function exercise(width, kind) {
 	const page = await context.newPage()
 	const errors = [],
 		outside = [],
+		bodyReads = [],
 		operations = []
 	let attempts = 0,
 		allow = false,
@@ -58,7 +59,11 @@ async function exercise(width, kind) {
 			if (['http:', 'https:'].includes(u.protocol) && u.origin !== base) outside.push(u.hostname)
 			if (req.method() === 'GET') {
 				if (u.pathname === '/api/v2/ai/conversations') directories++
-				if (/^\/api\/v2\/ai\/conversations\/[^/]+$/.test(u.pathname)) details++
+				const body = /^\/api\/v2\/ai\/conversations\/([^/]+)(\/history-window)?$/.exec(u.pathname)
+				if (body) {
+					details++
+					bodyReads.push(body[1] !== conversation ? 'unrelated' : body[2] ? 'window' : 'full')
+				}
 			}
 			if (u.pathname.startsWith('/api/v2/ai/conversations') && !['GET', 'HEAD'].includes(req.method())) {
 				operations.push([req.method(), u.pathname.endsWith('/read') ? 'read' : 'change'])
@@ -229,6 +234,7 @@ async function exercise(width, kind) {
 		await expect(page.getByText(reply, { exact: true }).first()).toBeVisible()
 		const detail = await snapshot()
 		assert.equal(details, 1, 'opening one selected chat must use one detail request')
+		assert.ok(['window', 'full'].includes(bodyReads[0]), 'the only read must address the selected chat')
 		if (!lazy) assert.equal(detail.reader, 2)
 		else if (rich) assert.ok(detail.reader >= 3)
 		else if (saveData) assert.equal(detail.reader, 0)
@@ -250,6 +256,7 @@ async function exercise(width, kind) {
 			},
 		)
 		const settled = await snapshot()
+		assert.equal(details, 1, 'formatting must not fetch the conversation again')
 		const row = {
 			index,
 			name,
@@ -262,6 +269,7 @@ async function exercise(width, kind) {
 			saveData,
 			settled,
 			details,
+			bodyReads,
 			directories,
 		}
 		results.push(row)
