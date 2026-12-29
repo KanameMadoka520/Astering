@@ -173,6 +173,14 @@ export function affectedResources(run: RunResult) {
 		!orderedViews.size
 	)
 		return
+	// Filtered calendars read exactly one project. Unfiltered or unfamiliar
+	// query shapes still need revalidation after a project change.
+	const knownProjects = [...projects].every(positive)
+	function affectsCalendar(filter: unknown) {
+		if (projects.size === 0) return false
+		if (!knownProjects || !filter || typeof filter !== 'object' || !('project_id' in filter)) return true
+		return !positive(filter.project_id) || projects.has(filter.project_id)
+	}
 	return ({ queryKey: [key, id, entity] }: { queryKey: readonly unknown[] }) =>
 		((covers.size > 0 || metadata) && key === 'projects') ||
 		((key === 'backdrop' || key === 'background-editor') && covers.has(Number(id))) ||
@@ -193,7 +201,8 @@ export function affectedResources(run: RunResult) {
 				(positive(entity) &&
 					((id === 'space' && compassSpaceIds.has(entity)) ||
 						(id === 'entry' && compassEntryIds.has(entity)))))) ||
-		(projects.size > 0 && (key === 'upcoming' || key === 'calendar-tasks')) ||
+		(projects.size > 0 && key === 'upcoming') ||
+		(key === 'calendar-tasks' && affectsCalendar(id)) ||
 		(key === 'saved-filter' && typeof id === 'number' && positive(id) && projects.has(projectID(id))) ||
 		((key === 'board' || key === 'views') && positive(id) && positive(entity) && orderedViews.has(`${id}/${entity}`)) ||
 		(regional.has(String(key)) && projects.has(Number(id))) ||

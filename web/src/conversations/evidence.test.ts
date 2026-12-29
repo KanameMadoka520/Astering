@@ -262,6 +262,11 @@ it('previews local bulk moves by actual ID and clears all affected task and boar
 	expect(changed?.({ queryKey: ['task', 8] })).toBe(true)
 	expect(changed?.({ queryKey: ['board', 4] })).toBe(true)
 	expect(changed?.({ queryKey: ['board', 5] })).toBe(false)
+	for (const project_id of [3, 4, undefined]) {
+		expect(changed?.({ queryKey: ['calendar-tasks', { project_id }] })).toBe(true)
+	}
+	expect(changed?.({ queryKey: ['calendar-tasks'] })).toBe(true)
+	expect(changed?.({ queryKey: ['calendar-tasks', { project_id: 5 }] })).toBe(false)
 })
 it('refreshes routines and virtual boards, and limits covers and notices to their project', () => {
 	const edit = { verified: true, status: 'succeeded' as const, project_ids: [3] }
