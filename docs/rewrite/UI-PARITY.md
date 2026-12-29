@@ -44,6 +44,7 @@
 - W006、W009、E050 与 E169 的 `dual-pwa158a-*` 与后续 `dual-pwacold230b-*` 三引擎双版均退出 0。旧 375 和候选 390 两次整页刷新都实际询问同版等待线程，全程无更新提示与接管，另一标签控制器保持。较新提示被后续同版清除，静默与迟到应答不会造成误报，点击时失去响应仍保留文档，再次明确点击后才确认接管，第二页输入保留。旧版后三种应答组合使用旧用例替身。系统安装窗口仍由浏览器替身触发。[网页安装联测](INSTALLATION.md)
 - E055 的 `v-flow-222dev` 实测 1366 Chromium 键盘进入真实笔记；`v-flow-230app` 实测 320×820／390×820 Chrome 同源 HTTPS/WSS，页面请求模拟安卓 `session` 和 `clientInfo` 后，经文件麦克风和 AudioWorklet 收到识别字幕，触屏打开真实笔记并释放设备，每次仅一条语音连接。横向溢出小于 2 像素。原三项均有对应网页证据，实体 Android WebView 和系统授权仍独立待验。[浏览器麦克风与安卓桥接](VOICE.md) · [设备边界](ANDROID.md)
 - W020 与 E165 的 `arona-speech-region-legacy1` 和 `arona-speech-region-zh2` 双版 320 实际保存北京和新加坡，核对默认识别模型及跨地域密钥拒绝。候选其他宽度测试覆盖新密钥保护和无横向溢出，为 E167 提供阿里云设置部分的证据。同源握手和 WAV 使用测试替身，阿里云真实授权未验。[语音连接地域联测](SPEECH-PROVIDER-FLOWS.md)
+- E165 已在 Chromium 320 和 1440 中文补齐旧第 51 行的双版用户操作。实选区域并保存重开、同区切模型、拒绝跨区复用旧密钥，选取合成 WAV 前不可测音频，用户实际操作一次握手及一次文件测试并看到新结果。四份 `arona-speech-diagnostic245*` 证据均退出 0。诊断与旧用例一致使用同源替身，其他保存及回读使用实际服务。[握手和文件诊断](SPEECH-PROVIDER-FLOWS.md)
 
 ## 引导、通知、用量与网盘
 
@@ -629,7 +630,7 @@ E018 的 `compass-flow-core-chain-a` 双版 320 实际新建、遭遇另端写�
 ## 最近补验的入口与设备范围
 
 - E007、E009、E064、E065 与 W003。实际 .81 的 `arona-legacy-dock3` 在 320／390 验证浮窗缩起后保留原编辑器和选区。gate217 候选另验桌面真实几何操作、移动浏览器触屏、同文档切账号、中文 16 行长稿及选中备用模型后真实提交。390 两引擎六组遮挡逐一关闭后才发送唯一已读回执。缓存总览使用已明确报告的请求，缺报显示说明。系统键盘和实体输入法未测。[阿罗娜窄屏与浮窗](ARONA-RESPONSIVE.md)
-- W020、E164、E165、E167。gate220 在移动宽度的 Chromium 和 WebKit 验证四种实际端点的预览、不同 Gemini 流式地址、阿里云标准及专属工作空间、服务端保存默认项和重开。口令、认证参数或查询串不会由预览回显。目录使用隔离 TLS 模型，语音握手与 WAV 保留同源替身，真实外部服务及设置页之后的发布组合未验。[连接设置逐项对照](AI-CONNECTION-CASES.md)
+- W020、E164、E165、E167。gate220 在移动宽度的 Chromium 和 WebKit 验证四种实际端点的预览、不同 Gemini 流式地址、阿里云标准及专属工作空间、服务端保存默认项和重开。口令、认证参数或查询串不会由预览回显。目录使用隔离 TLS 模型，语音握手与 WAV 保留同源替身。真实外部服务另验。[连接设置逐项对照](AI-CONNECTION-CASES.md)
 - E023 与 W041、W043 的 `compass-flow-library-tails-b` 在实际 .81 与 gate193 的 Chromium 验证分类和标签交集、逐一取消与重载、1440 断网后一次成功恢复、390 两主题长标题与回收入口，全程零写入。[星图区分项](COMPASS-LEGACY-CASES.md)
 - W004、W005、E061 的 `notebook-parity-create-receipt-a/b` 和 `notebook-parity-article-receipt-a/b` 分别验证真实建稿或保存后丢回执、限流、独立账号拒绝以及第二设备修改。候选对已保存的正文只核对真实修订，建稿的明确重试沿用原请求编号。旧版再次确认可新增一份。[笔记旧断言](NOTEBOOK-LEGACY-CASES.md)
 - W070、E086 的 `board-touch-perf-matrix-{1-after-a6,2-before-a1,3-before-a1,4-after-a6}` 在 320／390 模拟触屏中各执行真实移动并回读，对满栏及取消没有额外写入。之前 320 一次未找到移动把手未再复现，保留原失败且未确定原因。本轮没有追加耗时测量。[看板首屏与手势](BOARD.md)
@@ -668,6 +669,7 @@ E018 的 `compass-flow-core-chain-a` 双版 320 实际新建、遭遇另端写�
 - E044 的七个旧定义已在 Chromium、WebKit 和 Firefox 双版核对。额外的 `dual-shell-resize-final2` 双版、`dual-shell-resize-webkit2` 候选验证触摸打开后从 375 加宽到 1024，遮罩消失且焦点转往桌面开关。抽屉内另开的搜索保有焦点和输入。旧 .81 完整七组补跑 `dual-shell-surface4` 也通过。[侧栏流程](SHELL-FLOWS.md)
 - E040 的九个旧浏览器定义已覆盖设备会话样式、表格平移、网盘首次上传、看板与详情连续导航、大字号日历和语音控件。`dual-dayboard-mobile1` 额外双版 390 浅深主题与相反系统主题，触屏打开真实任务再返回原栏目和列表，五阶段无横溢且只有一次文档读取。旧 390 网盘浮层遮挡指针的情况使用键盘完成，候选通过实际触屏。设备硬件和 Android WebView 另行验证。[外观联测](APPEARANCE-FLOWS.md)
 - W070 `board-lane-window-bench1-local-retry`、`-slow` 各以 A→B→B→A 复验 10,000 张卡、30 栏，每版 24 次详情开关。390 的本地标题 P95 为 250.7→247.7 ms，弱网为 273.1→279.4 ms。窄屏延后绘制远处栏使选栏后的卡片就绪中位增加约 30 ms，实验 CSS 未合入。`board-lane-window-flow1` 两版均成功完成触屏横滑、远距离切栏、关闭还焦和键盘返回，三组对应手机截图逐字节相同。[大看板对照](BOARD.md)
+- W070 的 `board-task-read-earlier-bench2-{local,slow}` 同样按 A→B→B→A 复验万卡合成项目。明确进入详情后提前调度任务读取，首次开详情均一次真实 GET。390 回环及弱网的正文和讨论区 P95 从 552.8、1024.7 ms 增至 637.9、1086.9 ms，标题分别从 230.5、241.5 ms 变为 227.2、262.7 ms。保留现有详情读取。[任务读取调度对照](BOARD.md)
 - W028 常规设置已实测改名、周首日、并发保留侧栏宽 422、未保存确认和重载。目录姓名及完整邮箱开关使用独立账户实际查询回读。W065 视图表单双版实际新增与编辑，桌面直接拖动写入并重载，候选支持移动相邻顺序、读者禁止修改、删除视图保留任务。精确的头像转换和实机输入仍单独核对。[常规设置](ACCOUNT-FLOWS.md) · [项目视图](PROJECT-VIEWS.md)
 - E023 的十八个书库定义已形成逐项证据，与完整 E025 设置对照一起覆盖 W041–W044。W046 的阅读入口有 E024 的二十二组证据及 E019、E020 的原图读取及引用保护。实体打印和系统选图保持独立范围。[星图逐项对照](COMPASS-LEGACY-CASES.md)
 - E134 的 `arona-profile-model-live1/2` 核对两个同名模板按唯一编号更新、保存 24 次预算和显式备用模型、应用并冷重载。下一条真实消息只请求备用隔离 TLS 模型，其他同名模板和账户默认值保持。E016 的 `arona-first-visit-no-voice1/2`、`arona-site-unavailable-live5/6` 补 320 与 390 的无来源说明、本站运行时不可用和显式恢复，中断时保留稿并释放音轨，不会自动切换备选云端。[阿罗娜逐项对照](ARONA-CASES.md)
@@ -677,6 +679,8 @@ E018 的 `compass-flow-core-chain-a` 双版 320 实际新建、遭遇另端写�
 - W065 的 `project-views-create-receipt-b` 双版把真实 201 遮为 HTML 503，独立读回唯一视图且各只发一次 POST。候选 `project-views-create-receipt-focus-c` 在 390 原字号、320 及 768×360 的 200% 放大字号核对恢复入口获得焦点、点击无遮挡，320 首次显式读取失败时仍可保留草稿再核对。[项目视图表单](PROJECT-VIEWS.md#w065-项目视图表单)
 - E132 的 `task-adjacent-live3` 和 `task-adjacent-webkit3` 在候选 390／1440 验取消时回原卡、上一项和下一项以及输入法组合期间零误写。先等真实保存再切到目的卡。390 模拟触屏另在第二标签真实退出后才放行已返回 200 的回执，原页留在登录界面，邻任务没有读取与写入。`task-adjacent-related1` 用双版 Chromium 复验相同两宽的关联任务先保存一次原描述。[任务正文与回焦](TASK-FOLLOW.md#e132--相邻卡片保稿与回焦)
 - W070 的 `board-detail-source-trace1` 用隐藏源映射分出首次、热开中原生 `showModal()` 前与调用本身的耗时，识别标题绘制前详情、关联和讨论组件的部分开销。源映射未随应用提供。单次追踪用于定位，分位沿用无追踪的交错计时。[万卡详情耗时](BOARD.md)
+- E165 按第 51 行在 Chromium 320／1440 中文双版验证北京和新加坡保存、同区切换及跨区密钥保护。`arona-speech-diagnostic245c-320-a`、`arona-speech-diagnostic245b-1440-a` 及候选 `arona-speech-diagnostic245-{320,1440}-c` 各通过握手、选 WAV 后的音频检测和结果替换。诊断响应沿用旧用例的同源替身。[语音连接地域联测](SPEECH-PROVIDER-FLOWS.md)
+- E167 的四个网页定义已分别核对。`model-mobile-gemini245e-live1/2` 在 360 Chromium 与 390 WebKit 验四协议、真实保存默认、进入阿罗娜、预览发布并打开匿名可用时间，Gemini 目录沿用同源替身。`project-views-mobile-pages-b` 双版 360 打开抽屉和四种真实项目视图，详情标题准确且无横溢。`dual-e167-update-360-b` 双版 360 触屏明确更新，候选实际等待中的工作线程接管。`access-flow-mobile-login-c` 双版 360 真登录。实体触屏、系统安装及真实外部提供方另验。[连接设置](AI-CONNECTION-CASES.md) · [项目视图](PROJECT-VIEWS.md) · [更新提示](INSTALLATION.md#e167-窄屏更新提示) · [登录](ACCESS-FLOWS.md)
 
 ## 迁移来源与回调
 
