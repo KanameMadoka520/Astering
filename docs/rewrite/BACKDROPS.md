@@ -45,12 +45,21 @@ ASTERING_LAB_DIR="$L" BACKDROPS_EVIDENCE="$L/board/backdrops" \
 | `flow-media.spec.ts:28` 的原图、WebP 与窄屏回执 | 两种格式经过浏览器真实上传和字节回读，见 [媒体流程](MEDIA-FLOWS.md)。`drive-referencechain-c` 双版补实际从网盘选入同一原件及移除背景保留其它引用，见 [网盘三处引用](DRIVE-FLOWS.md#一原件同时成为背景附件和聊天材料) |
 | `project-context.spec.ts:14`、`starlight.spec.ts` 的局部背景和隐私 | 无关路由、星辰主题的自定义图片与截图脱敏见 [外观流程](APPEARANCE-FLOWS.md) 及 [项目视图](PROJECT-VIEWS.md)。候选图库的 HTTP 检索和图片读写用本地 HTTPS 替身验证。商业服务账号、配额和真实外网未测 |
 | 双人修改和出入权限变化 | `background-writes-c` 候选重验写入丢回执后读回竞争者的新图、过期删除 412，及带草稿失权后的真实写入 403。`background-resume-a` 证实旧候选失权后回到前台没有 GET，草稿与项目标题仍在画面。`background-resume-c` 证实先遇 503 后仅主动读回，恢复原草稿；随后真实撤权，两个前台事件只触发一次 403，清除标题、预览及之前可读的 Blob URL，保持同一文档、零写入。候选权限撤回用真实隔离账号和 ACL，前台事件和 503 由浏览器测试脚本模拟 |
+| 等待网盘预览期间返回前台 | `background-pending-baseline-b` 在 390 英文触屏让网盘预览实际返回 200，先留住给浏览器的响应。这时管理员真实撤权，独立请求读项目和背景均为 403。改前，模拟前台和联网事件没有触发权限读取，旧项目标题、选图及应用按钮仍可见。`background-pending-final-c` 的候选将权限核验和预览分开。在预览响应放行前发出一次真实 GET 并收到 403，清除原对象 URL、项目标题和写入入口。放行迟到的预览后仍无法查看，原项目背景字节不变。同一文档完成，全程零写入。 |
+| .81 已打开的背景设置权限变化 | `background-pending-legacy-c` 用独立 .81 合成库实测 390 像素。在设置页查看已保存的背景，真实撤权后模拟回前台，.81 继续显示预览。重载后收到 403 并移除预览，全程无写入。旧版在选网盘文件时直接应用，旧版对照只核查已打开设置的预览。 |
 
 `background-resume-c/` 有 `candidate-recheck-after-interruption-390.png` 与 `candidate-revoked-on-resume-390.png`。`background-writes-c/` 保存 1440 与 390 的错误核对、读回、过期删除与撤权证据。复验使用已安装的 Chromium 与 `drive-backdrop-c` 构建。
+
+候选与 .81 的新增试验退出码均为 0。前后可见画面分别是 `background-pending-baseline-b/candidate-revoked-while-preview-pending-before-390.png` 和 `background-pending-final-c/candidate-revoked-while-preview-pending-after-390.png`。.81 证据在 `background-pending-legacy-c/legacy-revoked-{still-displays-background,after-reload}-390.png`。旧版 A 曾在权限回包前读取计数，B 遇到启动连接错误，C 等待回包并沿用页面的重新打开入口。现有空闲恢复和 503 重试用 `background-pending-resume-b` 回归通过。候选长项目名称会截断，编号在窄屏上保持完整一行。
 
 ```sh
 export ASTERING_TEST_PROFILE=gate224
 flock "$L/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu \
   tools/rewrite/project_background.py "$L/background-resume-local" \
   "$L/board/bundles/drive-backdrop-c" --case revocation
+for version in legacy candidate; do
+  flock "$L/interactive.lock" nice -n15 tools/rewrite/lab run python3 -Bu \
+    tools/rewrite/project_background.py "$L/background-pending-local-$version" \
+    "$L/board/bundles/backdrop-replay-safe-b" --case pending-revocation --version "$version"
+done
 ```

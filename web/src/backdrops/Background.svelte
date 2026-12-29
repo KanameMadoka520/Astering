@@ -60,7 +60,7 @@
 		ownFile = $state<HTMLInputElement>(),
 		currentHeading = $state<HTMLHeadingElement>()
 	let operation = $state.raw<AbortController>()
-	let locked = $derived(busy || waiting || record.isFetching || info.isFetching)
+	let locked = $derived(busy || waiting || checkingAccess || record.isFetching || info.isFetching)
 	let loaded = $state(0),
 		total = $state<number>(),
 		rate = $state(0)
@@ -71,6 +71,7 @@
 			(quiet) =>
 				!busy &&
 				!waiting &&
+				!checkingAccess &&
 				(!source ||
 					(!quiet &&
 						window.confirm(
@@ -78,7 +79,7 @@
 						))),
 		)
 		const resume = () => {
-			if (!document.hidden && !busy && !waiting && !session.guest) void verifyAccess()
+			if (!document.hidden && !checkingAccess && !session.guest) void verifyAccess()
 		}
 		document.addEventListener('visibilitychange', resume)
 		window.addEventListener('online', resume)
@@ -101,7 +102,7 @@
 		webp = false
 	}
 	async function verifyAccess() {
-		waiting = checkingAccess = true
+		checkingAccess = true
 		try {
 			const { data } = await record.refetch({ cancelRefetch: false, throwOnError: true })
 			if (life.signal.aborted || session.signal.aborted) return
@@ -109,7 +110,7 @@
 		} catch (error) {
 			if (!life.signal.aborted && !session.signal.aborted && inaccessible(error)) clearChoices()
 		} finally {
-			checkingAccess = waiting = false
+			checkingAccess = false
 		}
 	}
 	function clearChoices() {
@@ -652,6 +653,10 @@
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
+	}
+	.caption .digits {
+		flex: none;
+		white-space: nowrap;
 	}
 	.empty {
 		display: grid;

@@ -7,6 +7,7 @@ import { chromium, expect as baseExpect } from '@playwright/test'
 const {
 	LAB_ORIGIN: base, LAB_DATABASE: database, APP_EVIDENCE: folder,
 	BACKGROUND_OBSERVE: observe, BACKGROUND_CASE: scenario, SYNTHETIC_LAB_LOGIN: password, BROWSER_PATH: executablePath,
+	BACKGROUND_VERSION: version,
 } = process.env
 assert.match(base, /^http:\/\/127\.0\.0\.1:[1-9]\d+$/)
 assert.match(database, /^rehearsal_[0-9a-f]{12}_b$/)
@@ -15,6 +16,7 @@ const api = base + '/api/v2'
 const expect = baseExpect.configure({ timeout: 9000 })
 const browser = await chromium.launch({ executablePath })
 const remote = []
+const legacy = version === 'legacy'
 const first = { name: 'first.jpg', mimeType: 'image/jpeg', buffer: await fixture('image.jpg') }
 const second = { name: 'second.png', mimeType: 'image/png', buffer: await fixture('image-blue.png') }
 
@@ -43,11 +45,12 @@ async function actor(width, username = 'mapper') {
 	const { id } = await who.json()
 	const p = await ctx.newPage()
 	p.setDefaultTimeout(9000)
-	await p.addInitScript(({ base, id }) => {
+	await p.addInitScript(({ base, id, legacyToken }) => {
 		localStorage.setItem('API_URL', base)
+		if (legacyToken) localStorage.setItem('token', legacyToken)
 		for (const suffix of ['auto', 'zh-CN', 'en'])
 			localStorage.setItem('astering.ui.person.' + id + '.lang.' + suffix, 'en')
-	}, { base, id })
+	}, { base, id, legacyToken: legacy ? token : undefined })
 	const press = (node) => phone ? node.tap() : node.click()
 	const shot = (name) => p.screenshot({ path: join(folder, name + '-' + width + '.png') })
 	return { ctx, p, send, press, shot }
@@ -81,9 +84,11 @@ async function hasBytes(owner, path, file) {
 async function replace(owner, path, file) {
 	const reread = await owner.send(path)
 	const tag = reread.headers()['x-astering-background-etag']
-	assert(tag)
+	if (!legacy) assert(tag)
 	const changed = await owner.send(path + '/backgrounds/upload', { method: 'PUT',
-		multipart: { background: file }, headers: { 'If-Match': tag, 'X-Vikunja-Image-Mode': 'original' } })
+		multipart: { background: file }, headers: {
+			...(tag ? { 'If-Match': tag } : {}), 'X-Vikunja-Image-Mode': 'original',
+		} })
 	assert.equal(changed.status(), 200)
 }
 
@@ -304,8 +309,131 @@ async function revokeOnResume() {
 	await owner.ctx.close()
 }
 
+async function revokeDuringPreview() {
+	const owner = await actor(390)
+	const editor = await actor(390, 'reader')
+	const { p, send, press, shot } = editor
+	const projectTitle = 'Embankment landscape access'
+	const path = await prepare(owner, 390, projectTitle)
+	const membership = path + '/users'
+	assert.equal((await owner.send(membership, { method: 'POST', data: { username: 'reader', permission: 1 } })).status(), 201)
+	await replace(owner, path, second)
+	const reads = []
+	let writes = 0
+	const check = () => p.evaluate(() => {
+		document.dispatchEvent(new Event('visibilitychange'))
+		window.dispatchEvent(new Event('online'))
+	})
+	const revoke = async () => {
+		assert.equal((await owner.send(membership + '/reader', { method: 'DELETE' })).status(), 204)
+		assert.equal((await send(path)).status(), 403)
+		assert.equal((await send(path + '/background')).status(), 403)
+	}
+	const track = () => {
+		p.on('response', (response) => {
+			if (response.url() === api + path && response.request().method() === 'GET') reads.push(response.status())
+		})
+		p.on('request', (request) => {
+			if (request.method() !== 'GET' && request.url().startsWith(api + path)) writes++
+		})
+	}
+
+	try {
+		if (legacy) {
+			const view = (await (await send(path)).json()).views[0].id
+			const route = base + path + '/settings/background'
+			const read = async (target, ready) => {
+				const reload = p.getByRole('button', { name: 'Reload page', exact: true })
+				await p.goto(target)
+				await expect(ready.or(reload)).toBeVisible()
+				if (await reload.isVisible()) await p.goto(target)
+				await expect(ready).toBeVisible()
+			}
+			await read(base + path + '/' + view, p.locator('.app-container-background'))
+			await expect(p.locator('.app-container-background')).toHaveClass(/is-visible/)
+			await read(route, p.locator('.project-background-setting'))
+			await expect(p.locator('.cover-preview img')).toBeVisible()
+			track()
+			await revoke()
+			await check()
+			await expect(p.locator('.cover-preview img')).toBeVisible()
+			await shot('legacy-revoked-still-displays-background')
+			assert.deepEqual(reads, [])
+			await p.reload()
+			await expect.poll(() => reads.includes(403)).toBe(true)
+			await expect(p.locator('.cover-preview img')).toHaveCount(0)
+			assert.equal(writes, 0)
+			await shot('legacy-revoked-after-reload')
+			console.log('legacy rehearse visibility after true revoke, no immediate check, zero writes')
+			return
+		}
+
+		await begin(editor, path)
+		await expect(p.getByRole('img', { name: 'Project background', exact: true })).toBeVisible()
+		await upload(editor, first)
+		const selected = p.getByRole('img', { name: 'Selected image', exact: true })
+		await expect(selected).toBeVisible()
+		if (observe !== '1') {
+			await expect(p.locator('.caption .digits')).toHaveCSS('white-space', 'nowrap')
+			assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+		}
+		const oldUrl = await selected.getAttribute('src')
+		const drive = await send('/drive/files', { method: 'POST', multipart: { file: second } })
+		assert.equal(drive.status(), 200)
+		const { file_id: id } = await drive.json()
+		let releasePreview
+		let startPreview
+		const held = new Promise((resolve) => { releasePreview = resolve })
+		const pending = new Promise((resolve) => { startPreview = resolve })
+		await p.route(new RegExp('/drive/files/' + id + '/preview\\?size=lg$'), async (route) => {
+			const upstream = await route.fetch({ maxRedirects: 0, maxRetries: 0 })
+			startPreview(upstream.status())
+			await held
+			await route.fulfill({ response: upstream })
+		})
+		try {
+			await press(p.getByRole('button', { name: 'Choose from Drive', exact: true }))
+			const picker = p.getByRole('dialog', { name: 'Choose from Drive' })
+			await press(picker.locator('[data-file="' + id + '"]'))
+			assert.equal(await pending, 200)
+			track()
+			await revoke()
+			await p.evaluate(() => { window.sameBackgroundDocument = true })
+			await check()
+			if (observe === '1') {
+				releasePreview()
+				await expect(picker).toHaveCount(0)
+				await expect(selected).not.toHaveAttribute('src', oldUrl)
+				await expect(p.getByText(projectTitle + ' 390', { exact: true })).toBeVisible()
+				await expect(p.getByRole('button', { name: 'Apply background' })).toBeEnabled()
+				assert.deepEqual(reads, [])
+				await shot('candidate-revoked-while-preview-pending-before')
+			} else {
+				await expect(p.getByText('This project background is unavailable.')).toBeVisible()
+				releasePreview()
+				await expect(selected).toHaveCount(0)
+				await expect(p.getByText(projectTitle + ' 390', { exact: true })).toHaveCount(0)
+				await expect(p.getByRole('button', { name: 'Apply background' })).toHaveCount(0)
+				assert.deepEqual(reads, [403])
+				assert.equal(await p.evaluate((url) => fetch(url).then(() => true, () => false), oldUrl), false)
+				await shot('candidate-revoked-while-preview-pending-after')
+			}
+			assert.equal(writes, 0)
+			assert.equal(await p.evaluate(() => window.sameBackgroundDocument), true)
+			await hasBytes(owner, path, second)
+			console.log('candidate pending preview after real revoke with project reads', reads, 'and writes', writes)
+		} finally {
+			releasePreview()
+		}
+	} finally {
+		await editor.ctx.close()
+		await owner.ctx.close()
+	}
+}
+
 try {
 	if (scenario === 'revocation') await revokeOnResume()
+	else if (scenario === 'pending-revocation') await revokeDuringPreview()
 	else {
 		for (const width of [1440, 390]) await missingReceipt(width)
 		if (observe !== '1') await revokedWriter()

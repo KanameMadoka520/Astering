@@ -17,8 +17,11 @@ def main():
     parser.add_argument('output', type=Path)
     parser.add_argument('web', type=Path)
     parser.add_argument('--observe', action='store_true')
-    parser.add_argument('--case', choices=('writes', 'revocation'), default='writes')
+    parser.add_argument('--case', choices=('writes', 'revocation', 'pending-revocation'), default='writes')
+    parser.add_argument('--version', choices=('legacy', 'candidate'), default='candidate')
     args = parser.parse_args()
+    if args.version == 'legacy' and args.case != 'pending-revocation':
+        parser.error('the legacy version is only used for the pending-revocation comparison')
     verify_lab()
     os.umask(0o077)
     lab = Path(os.environ['ASTERING_LAB_DIR']).resolve(strict=True)
@@ -29,10 +32,11 @@ def main():
     print('Web', sha256((web / '.vite/manifest.json').read_bytes()).hexdigest(), flush=True)
     print('Browser steps', sha256(script.read_bytes()).hexdigest(), flush=True)
     output.mkdir()
-    with app_copy('candidate', web) as (origin, db):
+    with app_copy(args.version, web) as (origin, db):
         env = browser_env(lab, 'chromium')
         env.update(LAB_ORIGIN=origin, LAB_DATABASE=db, APP_EVIDENCE=str(output),
                    BACKGROUND_OBSERVE=str(int(args.observe)), BACKGROUND_CASE=args.case,
+                   BACKGROUND_VERSION=args.version,
                    SYNTHETIC_LAB_LOGIN=os.environ['LAB_LOGIN'])
         result = subprocess.run(['node', 'tests/' + script.name], cwd=ROOT / 'web', env=env, timeout=160)
     return result.returncode
