@@ -32,8 +32,16 @@
 			{/each}
 		</select>
 	</label>
-	<button class="ba-control" aria-disabled={!canMove || busy} onclick={move}>
-		{busy ? t('saving') : t('move')}
+	<button
+		class="ba-control"
+		aria-disabled={!canMove || busy}
+		aria-label={busy ? t('saving') : t('move')}
+		onclick={move}
+	>
+		{#if busy}{t('saving')}{:else}
+			<span class="move-full">{t('move')}</span>
+			<span class="move-short">{board.props.lang === 'zh-CN' ? '移动' : 'Move'}</span>
+		{/if}
 	</button>
 </div>
 
@@ -61,6 +69,34 @@
 	[aria-disabled='true'] {
 		opacity: 0.6;
 		cursor: default;
+	}
+	.move-short {
+		display: none;
+	}
+	@media (max-width: 600px) {
+		.column-picker {
+			flex-wrap: wrap;
+			gap: 4px;
+		}
+		label {
+			flex-basis: 10em;
+			overflow-wrap: normal;
+		}
+		select {
+			inline-size: 0;
+			min-inline-size: 4.5ch;
+			font-size: 0.9rem;
+		}
+		.move-full {
+			display: none;
+		}
+		.move-short {
+			display: inline;
+		}
+		.column-picker .ba-control {
+			padding-inline: 5px;
+			white-space: normal;
+		}
 	}
 	@media (pointer: coarse), (max-width: 768px) {
 		select,

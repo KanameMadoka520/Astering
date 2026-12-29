@@ -56,25 +56,37 @@
 	{#if !board.mask && current.is_unread && board.props.selection === current.id && board.props.detail?.id === current.id && board.props.session && !board.props.session.guest}
 		<TaskRead session={board.props.session} id={current.id} zh={board.props.lang === 'zh-CN'} />
 	{/if}
-	{#if board.props.session && !board.props.session.guest}
-		<Routine session={board.props.session} {board} task={current} writable={!!writable} />
-		<Assignees session={board.props.session} task={current} lang={board.props.lang} writable={!!writable} />
-	{/if}
-	{#if board.props.session && (!board.props.session.guest || board.props.session.guest === current.project_id)}
-		<TaskLabels
-			session={board.props.session}
-			lang={board.props.lang}
-			task={current}
-			writable={writable && (!board.props.session.guest || board.props.detail?.id === current.id)}
-		/>
-	{/if}
 	{#if board.props.session}
-		<Description bind:this={description} {board} session={board.props.session} task={current} writable={!!writable} />
-	{:else if current.description}
-		<h4>{t('body')}</h4>
-		<Document html={current.description} />
+		<div class="assignment-fields">
+			{#if !board.props.session.guest}
+				<div class={['field', { unset: !current.routine?.revision && !current.routine?.enabled }]}>
+					<Routine session={board.props.session} {board} task={current} {writable} />
+				</div>
+				<div class={['field', { unset: !current.assignees?.length }]}>
+					<Assignees session={board.props.session} task={current} lang={board.props.lang} {writable} />
+				</div>
+			{/if}
+			{#if !board.props.session.guest || board.props.session.guest === current.project_id}
+				<div class={['field', { unset: !current.labels?.length }]}>
+					<TaskLabels
+						session={board.props.session}
+						lang={board.props.lang}
+						task={current}
+						writable={writable && (!board.props.session.guest || board.props.detail?.id === current.id)}
+					/>
+				</div>
+			{/if}
+		</div>
 	{/if}
-	<Links {board} task={current} {select} prepareNavigation={prepareDescriptionNavigation} />
+	<div class="task-reading">
+		{#if board.props.session}
+			<Description bind:this={description} {board} session={board.props.session} task={current} {writable} />
+		{:else if current.description}
+			<h4>{t('body')}</h4>
+			<Document html={current.description} />
+		{/if}
+		<Links {board} task={current} {select} prepareNavigation={prepareDescriptionNavigation} />
+	</div>
 	{#if board.props.session}
 		{#if features?.data?.task_attachments_enabled !== false}<Files
 				session={board.props.session}
@@ -106,9 +118,78 @@
 {/if}
 
 <style>
+	.assignment-fields,
+	.field,
+	.task-reading {
+		display: contents;
+	}
 	h4 {
 		border-top: 1px solid var(--line);
 		padding-top: 1rem;
 		font-size: 0.9rem;
+	}
+	@media (max-width: 600px) {
+		.assignment-fields:has(:global(button), :global(strong)) {
+			display: flex;
+			flex-wrap: wrap;
+			align-items: start;
+			gap: 4px;
+			border-block-start: 1px solid var(--line);
+			padding-block-start: 3px;
+		}
+		.field:has(:global(button), :global(strong)) {
+			display: block;
+			flex: 1 1 100%;
+			min-inline-size: 0;
+		}
+		.field.unset {
+			flex: 1 1 5em;
+			max-inline-size: 100%;
+		}
+		.field:has(:global(button[aria-expanded='true'])) {
+			flex-basis: 100%;
+		}
+		.field.unset > :global(.summary),
+		.field.unset > :global(.assignment),
+		.field.unset > :global(.applied) {
+			border: 0;
+			margin: 0;
+			padding: 0;
+		}
+		.field.unset :global(.assignment .ba-row > :is(svg, strong)),
+		.field.unset :global(.applied > :is(svg, strong)) {
+			display: none;
+		}
+		.field :global(button:is(.ba-control, .action, .icon-key)) {
+			min-block-size: 44px;
+			min-inline-size: 44px;
+			max-inline-size: 100%;
+			white-space: normal;
+		}
+		.field.unset :global(.summary > button),
+		.field.unset :global(.assignment .ba-row > button),
+		.field.unset :global(.applied > .action) {
+			inline-size: 100%;
+			padding-inline: 4px;
+			font-size: 0.8125rem;
+		}
+		.task-reading :global(.description) {
+			border-block-start: 1px solid var(--line);
+			margin-block: 6px 12px;
+		}
+		.task-reading :global(.description > .commands:first-child) {
+			margin-block: 0;
+		}
+		.task-reading :global(.links) {
+			margin-block-start: 4px;
+		}
+	}
+	@media (min-width: 400px) and (max-width: 600px) {
+		.field.unset:has(> :global(.summary)) {
+			flex-basis: 10em;
+		}
+		.field.unset:has(> :global(.assignment)) {
+			flex-basis: 7em;
+		}
 	}
 </style>

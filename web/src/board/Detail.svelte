@@ -310,6 +310,20 @@
 
 <svelte:window onbeforeunload={leaving} />
 
+{#snippet locate(current: Card)}
+	<button
+		class="ba-control"
+		title={t('locate')}
+		aria-label={t('locate')}
+		onclick={() => {
+			board.rememberCard(current.id, lane?.lane.id)
+			board.closeDetail()
+		}}
+	>
+		<Target size={16} />
+	</button>
+{/snippet}
+
 <Drawer
 	title={t('details')}
 	closeLabel={t('close')}
@@ -354,6 +368,9 @@
 				>
 					<ChevronRight size={18} />
 				</button>
+			{/if}
+			{#if board.index.loaded.has(current.id)}
+				<span class="mobile-locate">{@render locate(current)}</span>
 			{/if}
 		</div>
 		{#key task.id}
@@ -414,18 +431,26 @@
 						<button class="ba-control" onclick={() => board.revertCheckIn()}>{t('undo')}</button>
 					{/if}
 					{#if board.props.session}
-						<button class="ba-control" disabled={pending} onclick={(event) => openProperty(undefined, event.currentTarget)}>
-							<Settings2 size={15} />{board.props.lang === 'zh-CN' ? '编辑任务' : 'Edit task'}
+						<button
+							class="ba-control"
+							aria-label={zh ? '编辑任务' : 'Edit task'}
+							disabled={pending}
+							onclick={(event) => openProperty(undefined, event.currentTarget)}
+						>
+							<Settings2 size={15} /><span class="desktop-caption">{zh ? '编辑任务' : 'Edit task'}</span>
+							<span class="mobile-caption">{zh ? '编辑' : 'Edit'}</span>
 						</button>
 						{#if canPickDate}
 							<button
 								class="ba-control"
 								disabled={pending}
 								aria-haspopup="dialog"
+								aria-label={zh ? '截止日期' : 'Due date'}
 								bind:this={dateTrigger}
 								onclick={(event) => openDate('due_date', false, event.currentTarget)}
 							>
-								<CalendarDays size={15} />{zh ? '截止日期' : 'Due date'}
+								<CalendarDays size={15} /><span class="desktop-caption">{zh ? '截止日期' : 'Due date'}</span>
+								<span class="mobile-caption">{zh ? '截止' : 'Due'}</span>
 							</button>
 							{#if pickingDate === current.id}
 								{#key dateAttempt}
@@ -460,15 +485,27 @@
 						{/if}
 					{/if}
 					{#if editing !== task.id && !board.drafts.has(task.id)}
-						<button class="ba-control" bind:this={editButton} onclick={() => (editing = current.id)}>
+						<button
+							class="ba-control tool-icon"
+							title={t('rename')}
+							bind:this={editButton}
+							onclick={() => (editing = current.id)}
+						>
 							<Pencil size={15} />
-							{t('rename')}
+							<span class="tool-label">{t('rename')}</span>
 						</button>
 					{/if}
 				{/if}
 				{#if personalSession && tracker?.enabled()}
-					<button class="ba-control" onclick={() => tracker?.open(current.id!)}>
-						<Timer size={15} />{zh ? '工时' : 'Time'}{#if current.time_entries_count} · {current.time_entries_count}{/if}
+					<button
+						class="ba-control tool-icon"
+						title={zh ? '工时' : 'Time'}
+						onclick={() => tracker?.open(current.id!)}
+					>
+						<Timer size={15} /><span class="tool-label">
+							{zh ? '工时' : 'Time'}
+						</span>{#if current.time_entries_count}
+							· {current.time_entries_count}{/if}
 					</button>
 				{/if}
 				<div class="detail-utilities">
@@ -510,17 +547,7 @@
 						<Copy size={15} />
 					</button>
 					{#if board.index.loaded.has(task.id)}
-						<button
-							class="ba-control"
-							title={t('locate')}
-							aria-label={t('locate')}
-							onclick={() => {
-								board.rememberCard(current.id, lane?.lane.id)
-								board.closeDetail()
-							}}
-						>
-							<Target size={16} />
-						</button>
+						<span class="desktop-locate">{@render locate(current)}</span>
 					{/if}
 				</div>
 				<span role="status">{pending ? t('saving') : copyStatus}</span>
@@ -542,9 +569,11 @@
 			{#if task.cover_image_attachment_id && board.props.getcover}
 				<Cover {task} {board} fetchCover={board.props.getcover} />
 			{/if}
-			<dl>
-				<dt>{t('status')}</dt>
-				<dd data-task-status>{t(task.done ? 'complete' : 'incomplete')}</dd>
+			<dl class="facts">
+				<div class="fact">
+					<dt>{t('status')}</dt>
+					<dd data-task-status>{t(task.done ? 'complete' : 'incomplete')}</dd>
+				</div>
 				{#each scheduleEdges as field}
 					{const label = $derived(dateLabel(field, zh))}
 					{const civil = $derived(task.all_day && (field === 'start_date' ? task.all_day_start : lastAllDayDate(task.all_day_end)))}
@@ -554,44 +583,80 @@
 						{:else if stamp !== undefined}<time datetime={task[field]}>{board.date.format(stamp)}</time>{/if}
 					{/snippet}
 					{#if civil || stamp !== undefined || canPickDate}
-						<dt>{label}</dt>
-						<dd>
-							{#if canPickDate}
-								<button class="ba-control date" aria-label={label} aria-haspopup="dialog" disabled={pending}
-									onclick={(event) => openDate(field, true, event.currentTarget)}>
-									{#if civil || stamp !== undefined}{@render dateValue()}{:else}{zh ? '设置日期' : 'Set date'}{/if}
-								</button>
-							{:else}{@render dateValue()}{/if}
-						</dd>
+						<div class={['fact', { unset: !civil && stamp === undefined }]}>
+							<dt>{label}</dt>
+							<dd>
+								{#if canPickDate}
+									<button
+										class="ba-control date"
+										aria-label={label}
+										aria-haspopup="dialog"
+										disabled={pending}
+										onclick={(event) => openDate(field, true, event.currentTarget)}
+									>
+										{#if civil || stamp !== undefined}
+											{@render dateValue()}
+										{:else}
+											<span class="desktop-caption">{zh ? '设置日期' : 'Set date'}</span>
+											<span class="mobile-caption">
+												{field === 'start_date' ? (zh ? '开始' : 'Start') : zh ? '结束' : 'End'}
+											</span>
+										{/if}
+									</button>
+								{:else}{@render dateValue()}{/if}
+							</dd>
+						</div>
 					{/if}
 				{/each}
 				{#if due !== undefined && Number.isFinite(due)}
-					<dt>{t('due')}</dt>
-					<dd><time datetime={task.due_date}>{board.date.format(due)}</time></dd>
+					<div class="fact">
+						<dt>{t('due')}</dt>
+						<dd><time datetime={task.due_date}>{board.date.format(due)}</time></dd>
+					</div>
 				{/if}
 				{#if canPickDate || task.reminders?.length}
-					<dt>{t('reminders')}</dt>
-					<dd>
-						{#if canPickDate}
-							<button class="ba-control date" aria-haspopup="dialog" disabled={pending || board.props.paused}
-								onclick={(event) => openProperty('reminder', event.currentTarget)}>
-								{zh ? '设置提醒' : 'Set reminders'}
-							</button>
-						{/if}
-						{#if task.reminders?.length}{task.reminders.length}{/if}
-					</dd>
+					<div class={['fact', { unset: !task.reminders?.length }]}>
+						<dt>{t('reminders')}</dt>
+						<dd>
+							{#if canPickDate}
+								<button
+									class="ba-control date"
+									aria-label={zh ? '设置提醒' : 'Set reminders'}
+									aria-haspopup="dialog"
+									disabled={pending || board.props.paused}
+									onclick={(event) => openProperty('reminder', event.currentTarget)}
+								>
+									<span class="desktop-caption">{zh ? '设置提醒' : 'Set reminders'}</span>
+									<span class="mobile-caption">{zh ? '提醒' : 'Alert'}</span>
+								</button>
+							{/if}
+							{#if task.reminders?.length}{task.reminders.length}{/if}
+						</dd>
+					</div>
 				{/if}
-				{#if task.priority}<dt>{t('priority')}</dt>
-					<dd>{task.priority}</dd>{/if}
-				{#if task.percent_done}<dt>{t('progress')}</dt>
-					<dd>{Math.round(task.percent_done * 100)}%</dd>{/if}
+				{#if task.priority}
+					<div class="fact">
+						<dt>{t('priority')}</dt>
+						<dd>{task.priority}</dd>
+					</div>
+				{/if}
+				{#if task.percent_done}
+					<div class="fact">
+						<dt>{t('progress')}</dt>
+						<dd>{Math.round(task.percent_done * 100)}%</dd>
+					</div>
+				{/if}
 				{#if (!board.props.session || board.props.session.guest) && task.assignees?.length}
-					<dt>{t('assignees')}</dt>
-					<dd>{task.assignees.map((person) => person.name || person.username).join(' · ')}</dd>
+					<div class="fact">
+						<dt>{t('assignees')}</dt>
+						<dd>{task.assignees.map((person) => person.name || person.username).join(' · ')}</dd>
+					</div>
 				{/if}
 				{#if !board.props.session && task.labels?.length}
-					<dt>{t('labels')}</dt>
-					<dd>{task.labels.map((tag) => tag.title).join(' · ')}</dd>
+					<div class="fact">
+						<dt>{t('labels')}</dt>
+						<dd>{task.labels.map((tag) => tag.title).join(' · ')}</dd>
+					</div>
 				{/if}
 			</dl>
 			{#key fieldAttempt}
@@ -718,7 +783,13 @@
 	.detail-utilities {
 		display: contents;
 	}
-	.tools span {
+	.desktop-locate {
+		display: contents;
+	}
+	.mobile-locate {
+		display: none;
+	}
+	.tools span[role] {
 		font-size: 0.8125rem;
 	}
 	dl {
@@ -733,6 +804,12 @@
 	}
 	dd {
 		margin: 0;
+	}
+	.fact {
+		display: contents;
+	}
+	.mobile-caption {
+		display: none;
 	}
 	.date:has(time) {
 		text-align: start;
@@ -752,25 +829,102 @@
 		margin-inline-start: 0.5rem;
 		color: var(--muted);
 	}
-	.tools span:empty {
+	.tools span[role]:empty {
 		display: none;
+	}
+	@media (max-width: 600px) {
+		.navigation {
+			margin-bottom: 4px;
+		}
+		.path {
+			margin-block: 0;
+			padding-inline: 5px;
+		}
+		h3 {
+			margin: 4px 0 8px;
+			line-height: 1.2;
+		}
+		.tools {
+			gap: 4px;
+			margin-bottom: 6px;
+		}
+		.tools .ba-control {
+			max-inline-size: 100%;
+			padding-inline: 5px;
+			white-space: normal;
+		}
+		.tools .ba-control :global(svg) {
+			flex: none;
+		}
+		.tools .tool-icon {
+			position: relative;
+		}
+		.tool-label,
+		.unset dt {
+			position: absolute;
+			inline-size: 1px;
+			block-size: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+			white-space: nowrap;
+		}
+		.detail-utilities :global(.follow.compact.narrow) {
+			min-block-size: 44px;
+			min-inline-size: 44px;
+			padding-inline: 7px;
+		}
+		.facts {
+			display: flex;
+			flex-wrap: wrap;
+			gap: 4px;
+			margin: 8px 0;
+		}
+		.fact {
+			display: grid;
+			align-content: center;
+			flex: 1 1 auto;
+			min-inline-size: 0;
+			max-inline-size: 100%;
+			padding: 4px;
+			background: var(--paper);
+			border-inline-start: 2px solid var(--line);
+		}
+		.fact:has(time) {
+			flex-basis: 9em;
+		}
+		.fact dt {
+			font-size: 0.82em;
+		}
+		.fact dd {
+			min-inline-size: 0;
+		}
+		.fact .date {
+			inline-size: 100%;
+			white-space: normal;
+			padding: 3px 4px;
+		}
+		.unset {
+			position: relative;
+			flex: 1 1 44px;
+			min-inline-size: 46px;
+			padding: 0;
+			background: transparent;
+			border: 1px dashed var(--line);
+		}
+		.desktop-caption,
+		.desktop-locate {
+			display: none;
+		}
+		.mobile-caption {
+			display: inline;
+		}
+		.mobile-locate {
+			display: contents;
+		}
 	}
 	@media (max-width: 360px) {
 		.tools {
 			position: relative;
-		}
-		.detail-utilities {
-			display: flex;
-			align-items: center;
-			flex-wrap: wrap;
-			gap: inherit;
-			max-width: 100%;
-		}
-	}
-	@media (max-width: 375px) {
-		.tools .ba-control {
-			padding-inline: 6px;
-			min-width: 40px;
 		}
 	}
 </style>

@@ -220,6 +220,13 @@
 	/* An opaque phone drawer covers the whole screen. Animate only the
 	   accent strip so the body and controls can paint at full opacity. */
 	@media (max-width: 600px) {
+		.detail header {
+			flex: none;
+			padding-inline: clamp(10px, 4vw, 18px) 6px;
+		}
+		.detail .content {
+			padding: 6px clamp(10px, 4vw, 18px) max(16px, env(safe-area-inset-bottom, 0px));
+		}
 		dialog.detail::backdrop {
 			background: var(--surface);
 		}
