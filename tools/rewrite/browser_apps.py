@@ -135,6 +135,7 @@ def main():
     parser.add_argument("engine", choices=("chromium", "firefox", "webkit"))
     parser.add_argument("--version", choices=("legacy", "candidate", "both"), default="both")
     parser.add_argument("--isolated", action="store_true", help="use a private Linux loopback network")
+    parser.add_argument("--profile", action="store_true", help="use the matching private Vite maps for page-timing")
     parser.add_argument(
         "--alias-width", type=int, choices=(320, 390, 1360, 1440),
         help="shortcut viewport (default 390 for .81 comparisons, all design widths for candidate-only)",
@@ -142,10 +143,13 @@ def main():
     args = parser.parse_args()
     if args.alias_width and args.flow != "spoken-aliases":
         parser.error("--alias-width requires spoken-aliases")
+    if args.profile and not (args.flow == "page-timing" and args.engine == "chromium"
+                             and args.version == "candidate" and args.isolated):
+        parser.error("--profile requires isolated candidate Chromium page-timing")
     if args.isolated and (
         args.engine != "chromium"
         or args.flow not in (
-            "start-reload", "dayBoard", "draft-reload", "shell", "workspace-recent", "spoken", "spoken-draft", "spoken-notes", "spoken-preferences",
+            "navigation", "page-timing", "start-reload", "dayBoard", "draft-reload", "shell", "workspace-recent", "spoken", "spoken-draft", "spoken-notes", "spoken-preferences",
             "spoken-recordings", "spoken-opening", "spoken-examples", "spoken-shortcuts", "spoken-aliases",
         )
     ):
@@ -214,6 +218,10 @@ def main():
                     == "1"
                 )
             env = browser_env(lab, args.engine)
+            if args.profile:
+                maps = lab / (args.bundle + "-maps")
+                assert maps.resolve(strict=True).parent == lab and not maps.is_symlink()
+                env["APP_TIMING_MAPS"] = str(maps)
             if args.flow == "spoken-opening":
                 manifest = json.loads((web / ".vite/manifest.json").read_text())
                 env["LAB_VOICE_CHUNK"] = "/" + manifest["src/speech/Panel.svelte"]["file"]

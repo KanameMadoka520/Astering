@@ -267,18 +267,23 @@
 	let menu = $state<HTMLDialogElement>(),
 		account = $state<HTMLDialogElement>()
 	let desktopMenuButton = $state<HTMLButtonElement>()
-	// Do not mount a hidden duplicate of either navigation tree. Opening the
-	// native dialog is synchronous so its focusable descendants already exist.
+	// Reuse only the phone's static links after the first visit. The project
+	// tree, private filters and ticking badges still live only in an open rail.
+	// Never keep a duplicate phone rail when switching to the desktop layout.
 	const mobile = new MediaQuery('max-width: 840px')
 	const phone = new MediaQuery('max-width: 767px')
 	let showLinks = $state(false)
+	let usedPhoneMenu = $state(false)
 	let showOptions = $state(false)
 	let conversationMenuPath: string | undefined
 	function openMenu() {
 		routeGate?.cancel()
 		if (!menu?.isConnected || menu.open) return
 		conversationMenuPath = route.name === 'ai' ? nav.url.href : undefined
-		flushSync(() => (showLinks = true))
+		flushSync(() => {
+			usedPhoneMenu = true
+			showLinks = true
+		})
 		menu.showModal()
 	}
 	$effect(() => {
@@ -692,7 +697,7 @@
 		</button>
 	{/if}
 {/snippet}
-{#snippet links(full: boolean)}
+{#snippet links(full: boolean, activeRail: boolean)}
 	<a
 		class={{ current: home }}
 		aria-current={home ? 'page' : undefined}
@@ -762,7 +767,7 @@
 	>
 		<CalendarDays size={20} />{labels.calendar}
 	</a>
-	{#if tracker.enabled()}
+	{#if activeRail && tracker.enabled()}
 		<a
 			class={{ current: route.name === 'timeTracking' }}
 			href="/time-tracking"
@@ -849,8 +854,8 @@
 	>
 		<UsersRound size={20} />{labels.teams}
 	</a>
-	{#if !masked && !session.guest}<Gauge {meter} {lang} mode={full ? 'full' : 'short'} />{/if}
-	{#if full && !masked}
+	{#if activeRail && !masked && !session.guest}<Gauge {meter} {lang} mode={full ? 'full' : 'short'} />{/if}
+	{#if activeRail && full && !masked}
 		{#if projects.isError}
 			<div class="rail-error" role="status" data-rail-error>
 				{zh ? '暂时无法加载项目。' : 'Your projects couldn’t be loaded.'}
@@ -976,7 +981,7 @@
 		style:width={expanded && !mobile.current ? railWidth + 'px' : undefined}
 		aria-label={zh ? '主导航' : 'Main navigation'}
 	>
-		{#if !mobile.current}{@render links(expanded)}{/if}
+		{#if !mobile.current}{@render links(expanded, true)}{/if}
 	</nav>
 	{#if !session.guest}
 		<RailSize {session} {zh} visible={expanded && !mobile.current && !masked} bind:width={railWidth} />
@@ -1351,7 +1356,7 @@
 		}
 	}}
 >
-	{#if showLinks || popup === 'guide'}
+	{#if showLinks || popup === 'guide' || (mobile.current && usedPhoneMenu)}
 		<div class="cap">
 			<div class="signature">
 				<Brand />
@@ -1380,7 +1385,7 @@
 					{#if route.name === 'ai' && showLinks}{@render notificationBell()}{/if}
 				</div>
 			{/if}
-			{@render links(true)}
+			{@render links(true, showLinks || popup === 'guide')}
 		</nav>
 	{/if}
 </dialog>

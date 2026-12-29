@@ -655,6 +655,9 @@ async function timing(width) {
 			await expect(page.locator(selector).first()).toBeVisible()
 		}
 		await page.evaluate(() => document.fonts.ready)
+		const finishProfile = process.env.APP_TIMING_MAPS
+			? await (await import('./route-profile.mjs')).startProfile(cdp, base, process.env.APP_TIMING_MAPS)
+			: null
 		const counts = new Map()
 		page.on('request', (req) => {
 			const path = new URL(req.url()).pathname
@@ -672,6 +675,7 @@ async function timing(width) {
 				const start = performance.now()
 				for (let turn = 0; turn < 20; turn++) {
 					for (const [path, selector] of targets) {
+						const menuStarted = performance.now()
 						if (mobile) {
 							const menu = document.querySelector('[data-open-navigation]')
 							if (!menu?.getClientRects().length) throw new Error('No mobile navigation')
@@ -707,9 +711,18 @@ async function timing(width) {
 						await frame()
 						const time = performance.now() - t
 						watch?.disconnect()
+						if (
+							mobile &&
+							document.querySelector(
+								'dialog.side[open], dialog.side [data-rail-row], dialog.side .full, dialog.side .filter-link',
+							)
+						)
+							throw new Error('Closed drawer retained a private rail or stayed open')
 						results.push({
 							turn,
 							path,
+							at: t,
+							menuMs: mobile ? Math.round(t - menuStarted) : 0,
 							ms: Math.round(time),
 							live: history ? document.querySelectorAll('.chart button[data-day]').length : 0,
 							mounted: mounted.size,
@@ -722,6 +735,10 @@ async function timing(width) {
 			},
 			{ targets, mobile: width < 760 },
 		)
+		if (finishProfile) {
+			const counts = await finishProfile(results.results)
+			await writeFile(join(folder, `route-cost-${width}.json`), JSON.stringify(counts, null, 2))
+		}
 		for (const [path] of targets) {
 			const samples = results.results.filter((item) => item.path === path)
 			const sorted = samples.map((item) => item.ms).sort((a, b) => a - b)

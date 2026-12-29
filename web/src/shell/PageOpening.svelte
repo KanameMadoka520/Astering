@@ -51,18 +51,20 @@
 			if (valid(ticket)) status = 'slow'
 		}, 180)
 		limit = window.setTimeout(() => failed(ticket), 20000)
-		void pages[path]().then(
-			() => {
-				if (!valid(ticket)) return
-				cancel()
-				// The non-modal voice panel follows us across pages. Keep
-				// blocking a late import behind any other open dialog.
-				if (document.querySelector('dialog[open]:not([data-follows-navigation])')) return
-				nav.go(path)
-				if (nav.url !== from) ticket.arrived?.()
-			},
-			() => failed(ticket),
-		)
+		const enter = () => {
+			if (!valid(ticket)) return
+			cancel()
+			// The non-modal voice panel follows us across pages. Keep
+			// blocking a late import behind any other open dialog.
+			if (document.querySelector('dialog[open]:not([data-follows-navigation])')) return
+			nav.go(path)
+			if (nav.url !== from) ticket.arrived?.()
+		}
+		const module = pages[path]()
+		// Avoid combining the phone menu's modal focus restoration and page
+		// construction into one uninterrupted task on slower touch devices.
+		if (arrived && !(module instanceof Promise)) window.setTimeout(enter, 0)
+		else void Promise.resolve<unknown>(module).then(enter, () => failed(ticket))
 	}
 	let problem = $derived(status === 'failed')
 	const transfer = $derived(
