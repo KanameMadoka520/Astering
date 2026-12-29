@@ -28,6 +28,7 @@
 	import Survey from './Survey.svelte'
 	import Profile from './Profile.svelte'
 	import ScreenshotPreview from './ScreenshotPreview.svelte'
+	import { writable } from './cards'
 	import './board.css'
 
 	let props: BoardProps = $props()
@@ -36,9 +37,14 @@
 		props.guard?.((silent) => {
 			if ([...board.pending].some((k) => k.startsWith('create:'))) return false
 			if (![...board.quickDrafts.values()].some((draft) => draft.trim())) return true
-			return !silent && window.confirm(board.t('discardBatch'))
+			return (
+				!silent && window.confirm(board.t(board.taskCreations.size ? 'creationDiscardLeave' : 'discardBatch'))
+			)
 		}),
 	)
+	$effect(() => {
+		if (!writable(props)) untrack(() => board.clearTaskCreations())
+	})
 	const drag = new BoardDrag(board)
 	let t = $derived(board.t)
 	let root = $state<HTMLElement>()
@@ -54,7 +60,7 @@
 	let mask = $derived(board.mask)
 	let ledger = $derived(board.layout === 'ledger')
 	let addTo = $derived(
-		active && board.addable(active) ? active : board.lanes.find((lane) => board.addable(lane)),
+		active && board.openable(active) ? active : board.lanes.find((lane) => board.openable(lane)),
 	)
 	let previous: number | null = null
 	let openedFamily: number | null = null

@@ -170,6 +170,37 @@ const labels = {
 		'未收到保存回执，请先核对结果，避免重复提交。',
 		'No receipt. Check the result before submitting again.',
 	],
+	creationRetry: ['重试此草稿', 'Retry this draft'],
+	creationNoRetry: [
+		'当前站点无法安全重试此草稿。请核对看板。',
+		'This site cannot safely retry the draft. Check the board.',
+	],
+	creationExpired: [
+		'原草稿的安全重试时限已过。请核对看板。',
+		'The safe retry window has ended. Check the board.',
+	],
+	creationConflict: [
+		'无法确认原任务仍在该栏目。请核对看板。',
+		'The original tasks could not be confirmed in this column. Check the board.',
+	],
+	creationCheck: ['核对看板', 'Check the board'],
+	creationChecked: [
+		'已刷新看板。请核对栏目、筛选和其他分页。原稿仍未确认。',
+		'Board refreshed. Check the column, filters and other pages. The original draft is still unconfirmed.',
+	],
+	creationCheckFailed: [
+		'暂时无法刷新看板。原稿仍未确认。',
+		'Could not refresh the board. The original draft is still unconfirmed.',
+	],
+	creationDiscard: ['丢弃草稿', 'Discard draft'],
+	creationDiscardWarning: [
+		'丢弃这份草稿？原任务可能已经保存。丢弃草稿不会删除任何已保存任务。',
+		'Discard this draft? The tasks may already have been saved. Discarding the draft keeps any saved tasks.',
+	],
+	creationDiscardLeave: [
+		'离开看板并丢弃草稿？未确认的任务可能已经保存。',
+		'Leave the board and discard drafts? Unconfirmed tasks may already have been saved.',
+	],
 	laneBeforeUnavailable: ['暂时无法读取栏目目录。此次未提交新建。', 'Could not read the column list. No creation was sent.'],
 	laneRefused: ['服务器拒绝了新建请求。', 'The server rejected the column creation.'],
 	laneCheck: ['核对栏目', 'Check columns'],

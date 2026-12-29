@@ -16,6 +16,7 @@
 	import { parse, parseDraft, type Plan } from '../quick/parse'
 	import type { Task } from './types'
 	import { observeLane } from './laneVisibility'
+	import { creationTimeRemaining } from '../core/creation'
 
 	let {
 		board,
@@ -54,7 +55,7 @@
 	let rows = $derived(column.rows)
 	let hidden = $derived(column.loaded - column.cards.length)
 	let shown = $derived(active || visible || pinned || board.jump?.lane === lane.id)
-	let quick = $derived(board.quick === lane.id && board.manual)
+	let quick = $derived(board.quick === lane.id && board.manual && board.write)
 	let canFold = $derived(board.canFold && !quick && !review && !creating)
 	let folded = $derived(canFold && board.folded.has(lane.id))
 	let isMain = $derived(!board.mask && board.props.view.default_bucket_id === lane.id)
@@ -92,6 +93,23 @@
 		titles.length > 100 ? 'batchMax' : titles.length > remainingSlots(lane) ? 'batchFull' : null,
 	)
 	let inputError = $derived(board.errors.get(createKey))
+	let taskCreation = $derived(board.taskCreations.get(lane.id))
+	let expired = $state(false)
+	let checking = $state(false)
+	let checkResult = $state<'creationChecked' | 'creationCheckFailed'>()
+	let retryIssue: 'creationNoRetry' | 'creationConflict' | 'creationExpired' | undefined = $derived(
+		taskCreation?.unavailable ??
+			(expired ? 'creationExpired' : !taskCreation?.receipt ? 'creationNoRetry' : undefined),
+	)
+	$effect(() => {
+		const receipt = taskCreation?.receipt
+		expired = false
+		if (!receipt || !quick) return
+		const time = creationTimeRemaining(receipt)
+		expired = time <= 0
+		const timer = setTimeout(() => (expired = true), Math.max(0, time))
+		return () => clearTimeout(timer)
+	})
 
 	function paint(instance: Virtualizer<HTMLDivElement, HTMLElement>) {
 		total = instance.getTotalSize()
@@ -253,7 +271,7 @@
 		closeReview()
 	}
 	async function submit() {
-		if (creating || composing || review || blocked || !board.addable(lane)) return
+		if (creating || composing || review || taskCreation || blocked || !board.addable(lane)) return
 		const s = board.props.session
 		if (s && !s.guest && !board.mask && titles.length) {
 			board.errors.delete(createKey)
@@ -269,10 +287,36 @@
 		await board.create(lane.id)
 		if (keepFocus && owner?.contains(document.activeElement)) editor?.focus({ preventScroll: true })
 	}
+	async function retryCreation() {
+		if (creating || checking || !taskCreation || retryIssue) return
+		const from = document.activeElement
+		checkResult = undefined
+		await board.create(lane.id, true)
+		await tick()
+		if (document.activeElement === from || (!from?.isConnected && document.activeElement === document.body))
+			editor?.focus({ preventScroll: true })
+	}
+	async function checkCreation() {
+		const read = board.props.onrefreshbuckets
+		if (creating || checking || !taskCreation || !read) return
+		checking = true
+		checkResult = undefined
+		try {
+			await read()
+			checkResult = 'creationChecked'
+		} catch {
+			checkResult = 'creationCheckFailed'
+		} finally {
+			checking = false
+		}
+	}
 	function cancel() {
-		if (creating) return
+		if (creating || checking) return
+		if (taskCreation && !window.confirm(t('creationDiscardWarning'))) return
+		board.taskCreations.delete(lane.id)
 		board.quickDrafts.delete(lane.id)
 		board.errors.delete(createKey)
+		checkResult = undefined
 		board.quick = null
 		owner?.querySelector<HTMLButtonElement>('[data-add]')?.focus()
 	}
@@ -378,7 +422,7 @@
 						{#if lane.limit}<span>/{lane.limit}</span>{/if}
 					</span>
 				{/if}
-				{#if board.addable(lane)}
+				{#if board.openable(lane)}
 					<button
 						class={['ba-control', 'icon', { draft: Boolean(draft) }]}
 						data-add={lane.id}
@@ -411,7 +455,7 @@
 					class="ba-field"
 					aria-label={t('title')}
 					aria-disabled={creating || !!review}
-					readonly={creating || !!review}
+					readonly={creating || !!review || !!taskCreation}
 					placeholder={t('title')}
 					value={draft}
 					onkeydown={inputKey}
@@ -422,31 +466,49 @@
 						board.quickDrafts.set(lane.id, event.currentTarget.value)
 						board.errors.delete(createKey)
 					}}></textarea>
-				{#if board.props.oncreatebatch}
+				{#if board.props.oncreatebatch && !taskCreation}
 					<p class="paste-hint" aria-live="polite">
 						{#if multiline}<b>{titles.length} / 100</b> {t('batchHint')}{:else}{t('pasteHint')}{/if}
 					</p>
 				{/if}
-				{#if blocked}<p class="ba-issue" role="alert">{t(blocked)}</p>{:else if inputError}<p
+				{#if taskCreation}
+					<p class="ba-issue" role="alert">{t('uncertain')} {retryIssue ? t(retryIssue) : ''}</p>
+					{#if checkResult}<p class="paste-hint" role="status">{t(checkResult)}</p>{/if}
+				{:else if blocked}<p class="ba-issue" role="alert">{t(blocked)}</p>{:else if inputError}<p
 						class="ba-issue"
 						role="alert"
 					>
 						{t(inputError)}
 					</p>{/if}
 				<div class="ba-row">
-					<button
-						class="ba-control ba-solid"
-						aria-disabled={creating || full}
-						disabled={!!blocked}
-						onclick={submit}
-					>
-						<Plus size={16} />
-						{full ? t('full') : creating ? t('saving') : t('add')}
-						{#if titles.length > 1}<b>{titles.length}</b>{/if}
-					</button>
-					<button class="ba-control" aria-disabled={creating} onclick={cancel}>
+					{#if taskCreation}
+						{#if !retryIssue}
+							<button
+								class="ba-control ba-solid"
+								aria-disabled={creating || checking}
+								onclick={retryCreation}
+							>
+								{creating ? t('saving') : t('creationRetry')}
+							</button>
+						{/if}
+						{#if board.props.onrefreshbuckets}
+							<button class="ba-control" aria-disabled={creating || checking} onclick={checkCreation}>
+								{t('creationCheck')}
+							</button>
+						{/if}
+					{:else}<button
+							class="ba-control ba-solid"
+							aria-disabled={creating || full}
+							disabled={!!blocked}
+							onclick={submit}
+						>
+							<Plus size={16} />
+							{full ? t('full') : creating ? t('saving') : t('add')}
+							{#if titles.length > 1}<b>{titles.length}</b>{/if}
+						</button>{/if}
+					<button class="ba-control" aria-disabled={creating || checking} onclick={cancel}>
 						<X size={15} />
-						{t('cancel')}
+						{t(taskCreation ? 'creationDiscard' : 'cancel')}
 					</button>
 				</div>
 			</div>
@@ -518,7 +580,7 @@
 					{#if board.errors.has(loadKey)}<span class="ba-issue" role="alert">{t('loadFailed')}</span>{/if}
 				</div>
 			{/if}
-			{#if board.addable(lane) && !quick}
+			{#if board.openable(lane) && !quick}
 				<button class="ba-control add" onclick={() => board.add(lane)}>
 					<Plus size={16} />
 					{t('create')}

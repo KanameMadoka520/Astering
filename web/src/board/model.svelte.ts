@@ -3,6 +3,12 @@ import { nearby, type Place } from './returnFocus'
 import { defaultsFor, taskDates } from '../settings/preferred'
 import { doneClick } from '../settings/feedback'
 import { guestTaskTitle } from '../guest/taskTitle'
+import {
+	creationKey,
+	creationTimeRemaining,
+	startCreationWindow,
+	type CreationWindow,
+} from '../core/creation'
 import { SvelteMap, SvelteSet } from 'svelte/reactivity'
 import {
 	blockedMove,
@@ -39,6 +45,13 @@ type Tool =
 
 export type Layout = 'rail' | 'ledger'
 export type Jump = { lane: number; task?: number; editor?: boolean; focus?: boolean; instant?: boolean; target?: 'family' }
+
+type TaskCreation = {
+	titles: string[]
+	skippedLabel: boolean
+	receipt?: CreationWindow & { key: string }
+	unavailable?: 'creationNoRetry' | 'creationConflict'
+}
 
 function issue(reason: unknown): Label {
 	if (reason instanceof TypeError) return 'uncertain'
@@ -78,6 +91,7 @@ export class BoardModel {
 	jump = $state.raw<Jump | null>(null)
 	lastCard = $state.raw<Place | null>(null)
 	readonly quickDrafts = new SvelteMap<number, string>()
+	readonly taskCreations = new SvelteMap<number, TaskCreation>()
 	readonly drafts = new SvelteMap<number, { title: string; before: string }>()
 	columnDraft: string | null = null
 	readonly pending = new SvelteSet<string>()
@@ -158,7 +172,15 @@ export class BoardModel {
 	dispose() {
 		this.closed = true
 		this.columnDraft = null
+		this.clearTaskCreations()
 		clearTimeout(this.timer)
+	}
+
+	clearTaskCreations() {
+		for (const id of this.quickDrafts.keys()) this.errors.delete('create:' + id)
+		this.quickDrafts.clear()
+		this.taskCreations.clear()
+		this.quick = null
 	}
 
 	setMask(value: boolean) {
@@ -229,8 +251,12 @@ export class BoardModel {
 		return this.write && this.manual && !isFull(lane)
 	}
 
+	openable(lane: Lane) {
+		return this.write && this.manual && (!isFull(lane) || this.taskCreations.has(lane.id))
+	}
+
 	add(lane: Lane) {
-		if (!this.addable(lane)) return
+		if (!this.openable(lane)) return
 		this.quick = lane.id
 		this.jump = { lane: lane.id, editor: true }
 	}
@@ -310,9 +336,15 @@ export class BoardModel {
 		}
 	}
 
-	async create(id: number) {
+	async create(id: number, retry = false) {
 		const lane = this.lanes.find((bucket) => bucket.id === id)
-		if (!lane || !this.addable(lane)) return
+		const prior = this.taskCreations.get(id)
+		if (
+			!lane ||
+			!this.openable(lane) ||
+			(retry ? !prior?.receipt || prior.unavailable : prior || !this.addable(lane))
+		)
+			return
 		const key = 'create:' + id
 		const draft = this.quickDrafts.get(id)
 		if (!draft?.trim()) {
@@ -320,25 +352,60 @@ export class BoardModel {
 			return
 		}
 		const batch = this.props.oncreatebatch
-		const entries = batch ? quickTitles(draft) : [draft.trim()]
-		const guest = this.props.session?.guest ? entries.map(guestTaskTitle) : undefined
-		const titles = guest?.map((entry) => entry.title) ?? entries
-		if (titles.length > 100 || titles.length > remainingSlots(lane)) {
-			this.errors.set(key, titles.length > 100 ? 'batchMax' : 'batchFull')
-			return
+		let submitted = prior
+		if (!submitted) {
+			const entries = batch ? quickTitles(draft) : [draft.trim()]
+			const guest = this.props.session?.guest ? entries.map(guestTaskTitle) : undefined
+			const titles = guest?.map((entry) => entry.title) ?? entries
+			if (titles.length > 100 || titles.length > remainingSlots(lane)) {
+				this.errors.set(key, titles.length > 100 ? 'batchMax' : 'batchFull')
+				return
+			}
+			submitted = { titles, skippedLabel: guest?.some((entry) => entry.skippedLabel) ?? false }
 		}
+		const attempt = submitted
 		const saved = await this.run(key, async () => {
-			if (batch && titles.length > 1) return batch(id, titles)
-			return [await this.props.oncreate(id, titles[0])]
+			if (prior?.receipt && creationTimeRemaining(prior.receipt) <= 0) return null
+			const supported = await this.props.ontaskreceipts?.(retry).catch(() => undefined)
+			if (
+				this.closed ||
+				!this.write ||
+				!this.manual ||
+				this.props.paused ||
+				this.props.session?.signal.aborted
+			)
+				return null
+			if (prior?.receipt) {
+				if (this.taskCreations.get(id) !== prior || creationTimeRemaining(prior.receipt) <= 0) return null
+				if (supported === false) this.taskCreations.set(id, { ...prior, unavailable: 'creationNoRetry' })
+				if (!supported) return null
+			} else if (supported) {
+				attempt.receipt = { key: creationKey(), ...startCreationWindow() }
+			}
+			const { titles, receipt } = attempt
+			try {
+				if (batch && titles.length > 1) return await batch(id, titles, receipt?.key)
+				return [await this.props.oncreate(id, titles[0], receipt?.key)]
+			} catch (error) {
+				if (this.closed || !writable(this.props) || this.props.session?.signal.aborted) throw error
+				const status = (error as { status?: number } | null)?.status
+				if (prior && (status === 401 || status === 403 || status === 404)) {
+					this.taskCreations.delete(id)
+					this.quickDrafts.delete(id)
+				} else if (!status || status === 408 || status === 429 || status >= 500) {
+					this.taskCreations.set(id, attempt)
+				} else if (prior) {
+					this.taskCreations.set(id, { ...prior, unavailable: 'creationConflict' })
+				}
+				throw error
+			}
 		})
-		if (!saved) return
+		if (!saved?.result || !writable(this.props) || this.props.session?.signal.aborted) return
+		this.taskCreations.delete(id)
 		if (this.quickDrafts.get(id) === draft) this.quickDrafts.delete(id)
 		const hidden =
 			this.filtered || this.focus !== null || saved.result.some((task) => !this.index.loaded.has(task.id!))
-		this.informCreation(
-			hidden,
-			guest?.some((entry) => entry.skippedLabel),
-		)
+		this.informCreation(hidden, attempt.skippedLabel)
 	}
 
 	async toggle(task: Card) {

@@ -15,6 +15,26 @@ import type {
 } from '@sdk/types.gen'
 import { Failure, type Session } from './session'
 
+function validateTaskReceipt(
+	tasks: Task[] | null | undefined,
+	project: number,
+	titles: string[],
+): asserts tasks is Task[] {
+	if (
+		!Array.isArray(tasks) ||
+		tasks.length !== titles.length ||
+		tasks.some(
+			(task, index) =>
+				!Number.isSafeInteger(task?.id) ||
+				task.id! <= 0 ||
+				task.project_id !== project ||
+				task.title !== titles[index],
+		) ||
+		new Set(tasks.map((task) => task.id)).size !== titles.length
+	)
+		throw new TypeError('Unverified task receipt')
+}
+
 export const projectIndex = (session: Session, first?: (items: readonly Project[]) => void) => ({
 	queryKey: ['projects'],
 	queryFn: async ({ signal }: { signal: AbortSignal }) => {
@@ -328,6 +348,16 @@ export function boardSource(
 	}
 	const actions = {
 		session,
+		async ontaskreceipts(fresh: boolean) {
+			const info = await cache.fetchQuery({
+				queryKey: ['settings', 'capabilities'],
+				queryFn: async ({ signal }) => (await api.info({ client, signal })).data,
+				staleTime: fresh ? 0 : 60000,
+				retry: false,
+			})
+			session.check()
+			return 'task_creation_receipts' in info && info.task_creation_receipts === true
+		},
 		async oncheckin(task: Task) {
 			const done = !completed(task)
 			const current = task.routine
@@ -419,25 +449,32 @@ export function boardSource(
 				if (pid) keys.push(['board', pid], ['views', pid])
 			await Promise.all(keys.map(invalidate))
 		},
-		async oncreate(bucket_id: number, title: string) {
+		async oncreate(bucket_id: number, title: string, receiptKey?: string) {
 			if (path.project <= 0) throw new Failure(403)
-			const { data } = await api.tasksCreate({
-				client,
-				path: { project: path.project },
-				body: { bucket_id, title },
-			})
+			const { data } = await mutation(() =>
+				api.tasksCreate({
+					client,
+					path: { project: path.project },
+					body: { bucket_id, title },
+					...(receiptKey ? { headers: { 'Idempotency-Key': receiptKey } } : {}),
+				}),
+			)
+			validateTaskReceipt([data], path.project, [title])
 			await changed(data)
 			return data
 		},
-		async oncreatebatch(bucket_id: number, titles: string[]) {
+		async oncreatebatch(bucket_id: number, titles: string[], receiptKey?: string) {
 			if (path.project <= 0) throw new Failure(403)
-			const { data } = await api.tasksBulkCreate({
-				client,
-				path: { project: path.project },
-				body: { tasks: titles.map((title) => ({ bucket_id, title })) },
-			})
+			const { data } = await mutation(() =>
+				api.tasksBulkCreate({
+					client,
+					path: { project: path.project },
+					body: { tasks: titles.map((title) => ({ bucket_id, title })) },
+					...(receiptKey ? { headers: { 'Idempotency-Key': receiptKey } } : {}),
+				}),
+			)
+			validateTaskReceipt(data.tasks, path.project, titles)
 			await changed()
-			if (data.tasks?.length !== titles.length) throw new TypeError('Missing batch receipt')
 			return data.tasks
 		},
 		async onupdate(task: Task, changes: Partial<Task>) {
