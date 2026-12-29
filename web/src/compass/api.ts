@@ -223,12 +223,17 @@ export async function saveEntry(
 	body: CompassEntryBodyWritable,
 	signal: AbortSignal,
 	entry?: number,
+	creationKey?: string,
 ) {
 	guard(session, signal)
 	const request = { client: session.client, body, signal }
 	const { data } = entry
 		? await sdk.compassEntriesUpdate({ ...request, path: { entry } })
-		: await sdk.compassEntriesCreate({ ...request, path: { space } })
+		: await sdk.compassEntriesCreate({
+				...request,
+				path: { space },
+				headers: creationKey ? { 'Idempotency-Key': creationKey } : undefined,
+			})
 	guard(session, signal)
 	return publishEntry(session, normalizeEntry(data, entry, space), signal)
 }

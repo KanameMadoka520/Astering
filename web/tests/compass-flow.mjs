@@ -13,6 +13,7 @@ import {
 } from './compass-flow-legacy-cases.mjs'
 import { writerScope } from './compass-flow-writer-scope.mjs'
 import { writerFocus, writerReceipt } from './compass-flow-writer-receipt.mjs'
+import { createReceipt } from './compass-flow-create-receipt.mjs'
 import { editTags } from './compass-flow-tags.mjs'
 import { readerDeleteRace, readerLinks } from './compass-flow-reader-links.mjs'
 import { coreChain, visualRoot } from './compass-flow-root-specs.mjs'
@@ -1118,6 +1119,7 @@ async function media(owner) {
 try {
 	const viewport = {
 		'core-chain': [320, 844],
+		'create-receipt': [320, 844],
 		'library-paths': [320, 844],
 		'library-tails': [1440, 900],
 		'reader-links': [1440, 900],
@@ -1143,6 +1145,7 @@ try {
 		'writer-touch': (person) => writerTouch(person, journey),
 		'writer-scope': (person) => writerScope(person, journey),
 		'writer-receipt': (person) => writerReceipt(person, journey),
+		'create-receipt': (person) => createReceipt(person, journey),
 		'writer-focus': (person) => writerFocus(person, journey),
 		'writer-tags': (person) => editTags(person, journey),
 		'reader-links': (person) => readerLinks(person, journey),

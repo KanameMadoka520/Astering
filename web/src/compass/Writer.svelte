@@ -9,6 +9,7 @@
 </script>
 
 <script lang="ts">
+	import type { CompassEntryBodyWritable } from '@sdk/types.gen'
 	import { onMount, onDestroy, tick, untrack } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { BookOpen, Save, Pin, PinOff, Eye, PenLine, Trash2, X } from '@lucide/svelte'
@@ -100,6 +101,17 @@
 	let checkingAccess = $state(false)
 	let checkingSave = $state(false)
 	let uncertain: { revision: number; fields: CompassDraftFields; state: Entry['state'] } | undefined
+	type CreationAttempt = {
+		key: string
+		fields: CompassDraftFields
+		body: CompassEntryBodyWritable
+		started: number
+		elapsed: number
+	}
+	let creation = $state.raw<CreationAttempt>()
+	let creationStatus = $state(recovered?.creation)
+	let creationExpired = $state(false)
+	let creatingSeparate = $state(false)
 	let bypass = false
 	let composingTag = false
 	const tagSeparator = /[,，、]/
@@ -158,6 +170,34 @@
 	let subtitleIssue = $derived(overrun(subtitleCount, COMPASS_LIMITS.subtitle))
 	let invalidBody = $derived(bodyBytes > COMPASS_LIMITS.contentBytes || photos > 100)
 	let ready = $derived(!working && !busy && !blocked && !stale && !invalidBody && (dirty || !!tag.trim()))
+	let checkingCreation = $derived(!!creationStatus && (!id || orphan))
+	let retryCreation = $derived(
+		creationStatus === 'unconfirmed' &&
+			!!creation &&
+			!creationExpired &&
+			!tag.trim() &&
+			!changedCompassDraftFields(creation.fields, form).length,
+	)
+	function remaining(attempt: CreationAttempt) {
+		return 600_000 - Math.max(Date.now() - attempt.started, performance.now() - attempt.elapsed)
+	}
+	$effect(() => {
+		const attempt = creation
+		if (!attempt || creationStatus !== 'unconfirmed') return
+		const time = remaining(attempt)
+		creationExpired = time <= 0
+		if (time <= 0) return
+		const timer = setTimeout(() => (creationExpired = true), time)
+		return () => clearTimeout(timer)
+	})
+	function creationKey() {
+		if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
+		const bytes = crypto.getRandomValues(new Uint8Array(16))
+		bytes[6] = (bytes[6]! & 15) | 64
+		bytes[8] = (bytes[8]! & 63) | 128
+		const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
+		return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-')
+	}
 	function overrun(count: number, limit: number) {
 		const excess = count - limit
 		if (excess <= 0) return ''
@@ -192,6 +232,7 @@
 			baseRevision: version,
 			savedAt: new Date().toISOString(),
 			fields: form,
+			...(creationStatus ? { creation: creationStatus } : {}),
 		})
 		if (ok) last = readCompassStorage(key)
 		stored = ok ? 'stored' : 'memory'
@@ -295,6 +336,8 @@
 		if (!remote && !confirming) return
 		dispose()
 		uncertain = undefined
+		creation = undefined
+		creationStatus = undefined
 		base = remote
 		version = remote?.revision ?? 0
 		form = remote ? writing(remote) : emptyCompassDraftFields(isCompassKind(kind) ? kind : 'note')
@@ -427,7 +470,7 @@
 		}
 		return false
 	}
-	async function write(copy = false, selection?: TitleSelection) {
+	async function write(copy = false, selection?: TitleSelection, separate = false) {
 		if (!ready) return
 		checkedTitle = true
 		if (titleIssue || subtitleIssue) {
@@ -460,15 +503,41 @@
 			state: existing?.state ?? ('active' as const),
 			revision: existing?.revision,
 		}
+		const previousCreation = creation
+		const previousStatus = creationStatus
+		let submitted: CreationAttempt | undefined
+		if (!target) {
+			if (previousStatus && !separate) {
+				if (!previousCreation || !retryCreation) return
+				if (remaining(previousCreation) <= 0) {
+					creationExpired = true
+					return
+				}
+				submitted = previousCreation
+			} else {
+				submitted = {
+					key: creationKey(),
+					fields: { ...form, tags: [...form.tags] },
+					body: sent,
+					started: Date.now(),
+					elapsed: performance.now(),
+				}
+			}
+			creation = submitted
+			creationStatus = 'unconfirmed'
+			store()
+		}
 		busy = true
 		error = ''
 		notice = ''
 		try {
 			if (target && uncertain && !(await verifySave(target))) return
-			const next = await saveEntry(session, sid, sent, life.signal, target)
-			if (life.signal.aborted) return
+			const next = await saveEntry(session, sid, submitted?.body ?? sent, life.signal, target, submitted?.key)
+			if (life.signal.aborted || session.signal.aborted) return
 			dispose()
 			if (!target) {
+				creation = undefined
+				creationStatus = undefined
 				createdEntry.set(session, {
 					id: next.id,
 					revision: next.revision,
@@ -484,9 +553,26 @@
 			savedRevision = next.revision
 			form = writing(next)
 		} catch (e) {
-			if (life.signal.aborted) return
+			if (life.signal.aborted || session.signal.aborted) return
 			const response = e as { status?: number; code?: number } | undefined
 			error = problem(e, zh)
+			if (submitted) {
+				const status = response?.status
+				if (status === 409) {
+					creationStatus = 'conflict'
+					creation = undefined
+				} else if (
+					(!previousStatus || previousCreation !== submitted) &&
+					status &&
+					status !== 408 &&
+					status !== 429 &&
+					status < 500
+				) {
+					creation = previousCreation
+					creationStatus = previousStatus
+				}
+				if (creationStatus === 'conflict' || (creationStatus && creation === submitted)) error = ''
+			}
 			store()
 			if (existing && (!response?.status || response.status === 408 || response.status >= 500)) {
 				uncertain = { revision: existing.revision, fields: sent, state: sent.state }
@@ -715,11 +801,47 @@
 							? '预览'
 							: 'Preview'}{/if}
 				</button>
-				<button class="action yellow" disabled={!ready} onclick={() => write(orphan)}>
-					<Save size={16} />{orphan ? (zh ? '另存为新条目' : 'Save as new') : zh ? '保存' : 'Save'}
+				<button
+					class="action yellow"
+					disabled={!ready || (checkingCreation && !retryCreation)}
+					onclick={() => write(orphan)}
+				>
+					<Save size={16} />{checkingCreation
+						? zh
+							? '重试上次保存'
+							: 'Retry previous save'
+						: orphan
+							? zh
+								? '另存为新条目'
+								: 'Save as new'
+							: zh
+								? '保存'
+								: 'Save'}
 				</button>
 			</div>
 			{#if error}<p class="issue" role="alert">{error}</p>{/if}
+			{#if checkingCreation && !busy}
+				<div class="creation-check">
+					<p class="issue" role="alert">
+						{creationStatus === 'conflict'
+							? zh
+								? '上次保存的条目已被更改或删除。请返回书库核对。'
+								: 'The entry from your previous save has changed or was removed. Check the library.'
+							: retryCreation
+								? zh
+									? '无法确认上次保存。可原样重试或返回书库查看。'
+									: 'The previous save could not be confirmed. Retry it as entered or check the library.'
+								: zh
+									? '上次可能已保存。请先返回书库核对，再决定是否另建。'
+									: 'The previous save may have succeeded. Check the library before creating a separate entry.'}
+					</p>
+					{#if !retryCreation}
+						<button class="action frame" disabled={!ready} onclick={() => (creatingSeparate = true)}>
+							{zh ? '另建一篇条目' : 'Create a separate entry'}
+						</button>
+					{/if}
+				</div>
+			{/if}
 			{#if notice}<p class="calm">{notice}</p>{/if}
 			<div class="layout">
 				<div class="primary cs-paper">
@@ -930,8 +1052,43 @@
 			</button>{/snippet}
 	</Modal>
 {/if}
+{#if creatingSeparate}
+	<Modal
+		{lang}
+		kicker="COMPASS"
+		title={zh ? '另建一篇条目？' : 'Create a separate entry?'}
+		close={() => (creatingSeparate = false)}
+	>
+		<p>
+			{zh
+				? '上次可能已保存。继续将以当前草稿新建一篇独立条目。'
+				: 'The previous save may have succeeded. Continuing creates a separate entry from the current draft.'}
+		</p>
+		{#snippet footer()}
+			<button
+				class="action solid"
+				onclick={() => {
+					creatingSeparate = false
+					void write(orphan, undefined, true)
+				}}
+			>
+				{zh ? '确认另建' : 'Create separate entry'}
+			</button>
+		{/snippet}
+	</Modal>
+{/if}
 
 <style>
+	.creation-check {
+		display: flex;
+		align-items: flex-start;
+		flex-direction: column;
+		gap: 0.4rem;
+		margin-block-end: 0.6rem;
+	}
+	.creation-check p {
+		margin: 0;
+	}
 	.leave-actions {
 		justify-content: flex-end;
 	}

@@ -16,8 +16,8 @@ from threading import Thread
 from urllib.parse import urlsplit
 
 from preview import preview_root
-from restore import ROOT, database, dump, old, restore, verify_lab
-from traffic_http import candidate
+from restore import ROOT, candidate_binary, database, dump, old, restore, verify_lab
+from traffic_http import candidate, config
 
 
 def terminate(signum, _frame):
@@ -70,6 +70,10 @@ def flow(version, args, evidence, lab):
         archive.unlink()
         files = path / "files"
         files.mkdir()
+        if version == "candidate":
+            # The deployed candidate uses its own schema additions. The .81 copy stays at its original revision.
+            subprocess.run([candidate_binary(), "migrate", "up"], env=config(db, files),
+                           check=True, timeout=60)
         backend = (old(db, files) if version == "legacy" else
                    candidate(db, files, WEB_ROOT=str(preview_root(args.bundle))))
         with backend as service:
@@ -83,7 +87,7 @@ def flow(version, args, evidence, lab):
             with access as origin:
                 env.update(LAB_ORIGIN=origin, LAB_DATABASE=db, ENGINE=args.engine, COMPASS_VERSION=version,
                            COMPASS_EVIDENCE=str(output), SYNTHETIC_LAB_LOGIN=os.environ["LAB_LOGIN"],
-                           COMPASS_SUITE=args.suite)
+                           COMPASS_SUITE=args.suite, COMPASS_OBSERVE_DUPLICATES=str(int(args.observe_duplicates)))
                 return subprocess.run(["node", "tests/compass-flow.mjs"], cwd=ROOT / "web", env=env,
                                       timeout=300).returncode
 
@@ -104,8 +108,9 @@ if __name__ == "__main__":
                                           "history-pages", "library-restore", "library-paths", "library-paths-access",
                                           "active-writer-access", "active-reader-access", "locked-space-scope",
                                           "writer-tags", "reader-links", "reader-delete-race",
-                                          "core-chain", "visual-root", "library-tails"))
+                                          "core-chain", "visual-root", "library-tails", "create-receipt"))
     parser.add_argument("--version", choices=("both", "legacy", "candidate"), default="both")
+    parser.add_argument("--observe-duplicates", action="store_true")
     args = parser.parse_args()
     if args.suite == "identity" and args.version != "candidate":
         parser.error("The identity suite requires --version candidate")

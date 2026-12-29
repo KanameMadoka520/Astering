@@ -74,7 +74,7 @@ flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run \
 | ------- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | -------------------------------- |
 | E018.01 | 新建成功，另端修改产生 409，保留本机后再保存，恢复首个版本 | `core-chain` 双版均从 320 触屏新建同一原则开始。另一标签保存后触发真实 409，保留草稿只改本地，再主动保存与恢复。独立标签回读从修订 1 到修订 4 的完整结果。 | — |
 | E018.02 | 首稿离开、重开，离线保存失败后手动重试                     | first-draft-a                                                                                      | —                                |
-| E022.01 | 新条目详情与正文用 Ctrl+S 持久化，停留编辑台               | editing-final-d 连续 Ctrl+S 保持焦点。team-contribution C 在 320 触控建档。writer-focus 双版从标题用 Enter 进入副标题和题记，Ctrl+S 持久化后保留标题选区 | 物理手机长按选区与软键盘 |
+| E022.01 | 新条目详情与正文用 Ctrl+S 持久化，停留编辑台               | editing-final-d 连续 Ctrl+S 保持焦点。team-contribution C 在 320 触控建档。writer-focus 双版从标题用 Enter 进入副标题和题记，Ctrl+S 持久化后保留标题选区。create-safe-final B 验证创建成功但失去回执时，同一次创建只保留一个条目 | 物理手机长按选区与软键盘 |
 | E022.02 | 改旧条目新增修订并保留归档和置顶                           | writer-touch G/I，320 触控真写已归档置顶条目，修订增加且两种状态均保留                             | —                                |
 | E022.03 | 空标题或超字数聚焦字段，零提交                             | writer-limits-after，客户端表单                                                                    | —                                |
 | E022.04 | 回车、逗号、重复、数量及长度、顺序                         | `writer-tags` 双版验证第 25 个标签、41 字、大小写去重、退格、顿号组合输入、一次写入及顺序               | 物理设备输入法 |
@@ -102,6 +102,14 @@ flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run \
 `compass-flow-writer-focus-e` 在 1440 桌面和 390 触屏模拟用真实浏览器检查 E022.01，两个尺寸、双版本均通过。桌面新稿的标题自动获得焦点；Enter 由标题进入副标题，再进入题记，未提交。回到标题选择一段文字，Ctrl+S 只提交一次 201，服务端读回三段元信息，编辑地址和选区正确。候选移动端在按 Enter 后才展开详情，并让整个题记输入框滚至可见。候选修正前的 `compass-writer-focus-before.exit=1` 记录桌面新稿未自动聚焦标题。C 候选通过，旧版冷态显示「Reload page」，D、E 重新走完整双版流程；E 的一次旧版导航网络变化仅重试读取。截图见 `compass-flow-writer-focus-e/{legacy,candidate}/{390,1440}-writer-enter-to-epigraph.png`。实体软键盘和输入法未覆盖。
 
 `compass-flow-writer-receipt-c` 用 gate224 对照 E022.14。390 英文编辑置顶并已归档的同一条目，实际断网后 Ctrl+S 保留本机题目和正文，服务端修订仍为 1。在线后明确重试，独立会话读回修订 2，归档和置顶保留。下一版服务端实际写入修订 3 后，浏览器收到 HTML 408。.81 再按 Ctrl+S 发送旧修订 PUT，得到 409 并保留正文。候选首次只读核对故意收到 503，下一次 Ctrl+S 只读并确认已保存，期间没有第二次 PUT。候选继续做了一轮同样的中断，在核对期间改了正文，复核后保留较新的草稿。用户再次保存才生成修订 5，独立会话读回新文字。C 两版退出 0。截图为 `390-existing-draft-{offline,caught-up,after-last-save}.png`，候选另有 `390-existing-draft-{receipt-unverified,checked}.png`。A 中旧版 HTML 408 的提示文字与首次离线不同，原驱动用同一提示断言导致退出 1。B 修正后两版通过，C 增加继续编辑及已核对版本的缓存更新。
+
+`compass-create-receipt-observe-c.log/.exit` 对照 E022.01 的新建回执边界。原候选 gate224 与 .81 都真实提交 201，浏览器随后收到 HTML 503。在同一 320 英文触屏编辑台重试后，又返回另一个 ID 的 201。读取和书库均确认两条标题、正文相同的独立条目。`compass-create-safe-final-b.log/.exit` 用 gate245、`compass-create-safe` 并在候选临时库执行该版本 `migrate up`。第一次真实创建后仍返回模拟 503，第二次显式重试遇到模拟 429，第三次携带同一请求键和完全相同的请求体，返回原 ID 的 201。书库仍为一条、修订为 1。更改草稿后 Ctrl+S 不重发。第二个账号携同键写私人空间遭拒。另一端真实改动条目后，原键返回 409，并保留服务端更新。客户端最多在首次调用后的 10 分钟内允许同键和相同内容重试。超时后点击零写入。重载可恢复文字和未核实状态，键未写入本机存储。用户明知上次可能已保存，再确认另建才提交一个新键。候选和旧版的浏览器用例均退出 0，截图见 `compass-flow-create-safe-final-b/{legacy,candidate}/`。旧版一次只读导航遇到 `ERR_NETWORK_CHANGED` 后重试成功。
+
+```sh
+export ASTERING_TEST_PROFILE=gate245
+flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 tools/rewrite/lab run \
+  python3 -Bu tools/rewrite/compass_flow.py compass-create-safe compass-flow-create-safe-local chromium create-receipt
+```
 
 `compass-flow-export-access-c` 用 gate224 在 320 双版实际下载团队空间的 53 条 Markdown，逐条核对全文，排除回收。旧版读取两页，候选三页。第二次导出时，把最后一个实际正文 HTTP 200 暂留在浏览器路由，管理员撤回另一会话的成员资格，该会话直接读取空间确认为拒绝，再放行这份 HTTP 200。旧版生成第二份文件，候选下载前重新确认空间访问，页面随真实拒绝关闭导出并隐藏原标题，下载仍只有先前有权限的一份。两版没有浏览器业务写入。C 退出 0，截图及第一次文件在 `compass-flow-export-access-c/{legacy,candidate}/`。A 原驱动预备 31 条，尚未超过旧分页，候选旧构建收到最后一个 200 后关闭导出而未显示权限拒绝。B 增加到 53 条并补权限核对，两版预期均通过。现有文件副本来自权限有效时的导出，复验覆盖新下载拦截。
 

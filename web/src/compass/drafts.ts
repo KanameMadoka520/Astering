@@ -39,6 +39,7 @@ export type CompassDraft = {
 	baseRevision: number
 	savedAt: string
 	fields: CompassDraftFields
+	creation?: 'unconfirmed' | 'conflict'
 }
 
 export function emptyCompassDraftFields(kind: CompassKind = 'note'): CompassDraftFields {
@@ -87,6 +88,8 @@ export function loadCompassDraft(key: string, spaceId: number, entryId: number):
 	// A draft that names another space or entry was not written for this page; never mix them.
 	if (record.v !== 1 || !fields || record.spaceId !== spaceId || record.entryId !== Math.max(entryId, 0))
 		return null
+	const creation =
+		record.creation === 'unconfirmed' || record.creation === 'conflict' ? record.creation : undefined
 	return {
 		v: 1,
 		spaceId,
@@ -94,6 +97,7 @@ export function loadCompassDraft(key: string, spaceId: number, entryId: number):
 		baseRevision: typeof record.baseRevision === 'number' ? record.baseRevision : 0,
 		savedAt: typeof record.savedAt === 'string' ? record.savedAt : '',
 		fields,
+		...(creation ? { creation } : {}),
 	}
 }
 
