@@ -139,6 +139,14 @@ try {
 	await expect(label(0)).toBeVisible()
 	await expect(empty).toBeVisible()
 	await expect(card).toHaveCount(0)
+	const observer = await context.newPage()
+	await observer.goto(base + '/notes')
+	await expect(observer.getByText('Create your first note.', { exact: true })).toBeVisible()
+	await page.bringToFront()
+	let observerReads = 0
+	observer.on('request', (request) => {
+		if (request.method() === 'GET' && new URL(request.url()).pathname === notes) observerReads++
+	})
 	const directory = await page.locator('.directory').elementHandle()
 	let navigations = 0
 	let libraryReads = 0
@@ -178,6 +186,7 @@ try {
 	assert.equal((await call(notes)).total, 0)
 	assert.ok(!(await turn()).result.operations.some((operation) => operation.verified))
 	assert.equal(libraryReads, 0)
+	assert.equal(observerReads, 0)
 	const approval = await propose('accepted', title)
 	await review.getByRole('button', { name: 'Approve', exact: true }).click()
 	await expect(review).toHaveCount(0)
@@ -186,6 +195,8 @@ try {
 	await expect(label(1)).toBeVisible()
 	await expect(card).toHaveCount(1)
 	await expect(card.getByText(title, { exact: true })).toBeVisible()
+	await expect(observer.locator('.directory [data-note]').getByText(title, { exact: true })).toBeVisible()
+	assert.equal(observerReads, 1)
 	await expect(empty).toHaveCount(0)
 	const current = (await call(notes)).items[0]
 	const saved = await call(`${notes}/${current.id}`)
@@ -208,6 +219,7 @@ try {
 	assert.equal(navigations, 0)
 	assert.deepEqual(taskReads, [])
 	await page.screenshot({ path: join(evidence, 'first-note-before-final.png') })
+	await observer.screenshot({ path: join(evidence, 'first-note-in-another-tab-before-final.png') })
 	await writeFile(mode, 'release-note-create')
 	await open.click()
 	await expect(dock.getByText('The accepted note check finished.', { exact: true })).toBeVisible()
@@ -215,7 +227,9 @@ try {
 	await expect(receipt).toHaveCount(1)
 	await expect(receipt.getByRole('link', { name: title })).toHaveAttribute('href', '/notes/' + saved.id)
 	assert.equal(libraryReads, 1)
+	assert.equal(observerReads, 1)
 	assert.ok(streams.some((type) => type?.startsWith('text/event-stream')))
+	await observer.close()
 	await dock.getByRole('button', { name: 'Minimize', exact: true }).click()
 	await page.reload()
 	await expect(label(1)).toBeVisible()

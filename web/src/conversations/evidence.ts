@@ -4,6 +4,7 @@ import type { RunResult } from '@sdk/types.gen'
 import type { Session } from '../core/session'
 import { taskDeletionKey } from './taskDeletion'
 import { noteDeletionKey } from './noteDeletion'
+import { notifyNotebook } from '../notes/sync'
 import {
 	receipts,
 	verifiedDeletedTasks,
@@ -204,9 +205,12 @@ export async function syncActions(session: Session, run: RunResult) {
 	for (const deletion of verifiedDeletedTasks(run)) {
 		session.cache.setQueryData(taskDeletionKey(deletion.project, deletion.task), deletion)
 	}
+	let noteChanged = false
 	if (!session.guest) {
 		for (const entry of receipts(run)) {
-			if (entry.kind === 'note' && entry.change === 'deleted') {
+			if (entry.kind !== 'note') continue
+			noteChanged = true
+			if (entry.change === 'deleted') {
 				session.cache.setQueryData(noteDeletionKey(entry.id), { id: entry.id, revision: entry.revision })
 			}
 		}
@@ -214,7 +218,9 @@ export async function syncActions(session: Session, run: RunResult) {
 	const predicate = affectedResources(run)
 	if (!predicate) return
 	await session.cache.cancelQueries({ predicate })
-	if (!session.signal.aborted) await session.cache.invalidateQueries({ predicate })
+	if (session.signal.aborted) return
+	if (noteChanged) notifyNotebook(session)
+	await session.cache.invalidateQueries({ predicate })
 }
 
 export function deletionPlan(op: import('@sdk/types.gen').Operation) {

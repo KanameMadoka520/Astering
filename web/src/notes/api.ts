@@ -3,6 +3,7 @@ import type { AsterNoteLookupBodyWritable, AsterNoteSegmentWritable, AsterNote }
 import type { Session } from '../core/session'
 import { directorySize } from './link'
 import { article, segment, isId, type Page, type Text, type Article } from './model'
+import { notifyNotebook } from './sync'
 export const record = (id: number) => ['notes', 'record', id] as const
 const lists = ['notes', 'list'] as const
 export const pages = (id: number) => ['notes', 'segments', id] as const
@@ -21,6 +22,9 @@ export function library(
 	return {
 		queryKey: [...lists, page, q, pinned, filter],
 		gcTime: q || filter ? 0 : 30000,
+		refetchOnMount: 'always' as const,
+		refetchOnWindowFocus: false,
+		refetchOnReconnect: false,
 		queryFn: async ({ signal }: { signal: AbortSignal }) => {
 			const options = { client: session.client, signal }
 			const { data } = filter
@@ -41,6 +45,8 @@ export function noteQuery(session: Session, id: number) {
 		enabled: isId(id),
 		gcTime: 0,
 		structuralSharing: false,
+		refetchOnWindowFocus: false,
+		refetchOnReconnect: false,
 		queryFn: async ({ signal }: { signal: AbortSignal }) => {
 			const { data } = await sdk.notesRead({ client: session.client, path: { id }, signal })
 			guard(session, signal)
@@ -60,6 +66,7 @@ export function segmentQuery(session: Session, id: number, after: number) {
 						previous && (previous as Page).total > (next as Page).total ? previous : next
 				: false,
 		refetchOnWindowFocus: false,
+		refetchOnReconnect: false,
 		queryFn: async ({ signal }: { signal: AbortSignal }): Promise<Page> => {
 			const { data } = await sdk.noteSegmentsList({
 				client: session.client,
@@ -80,10 +87,11 @@ export function segmentQuery(session: Session, id: number, after: number) {
 		},
 	}
 }
-export function changed(session: Session) {
+export function changed(session: Session, notify = false) {
 	session.check()
 	void session.cache.invalidateQueries({ queryKey: lists })
 	void session.cache.invalidateQueries({ queryKey: ['storage'] })
+	if (notify) notifyNotebook(session)
 }
 export async function publish(session: Session, note: Article) {
 	session.check()
@@ -91,7 +99,7 @@ export async function publish(session: Session, note: Article) {
 	await session.cache.cancelQueries({ queryKey: key })
 	session.check()
 	session.cache.setQueryData<Article>(key, (old) => (old && old.revision > note.revision ? old : note))
-	changed(session)
+	changed(session, true)
 }
 export async function save(
 	session: Session,
@@ -120,7 +128,7 @@ export async function add(session: Session, title: string, key: string, signal: 
 	})
 	guard(session, signal)
 	const note = article(data)
-	changed(session)
+	changed(session, true)
 	return note
 }
 export async function remove(session: Session, note: Article, signal: AbortSignal) {
@@ -136,7 +144,7 @@ export async function remove(session: Session, note: Article, signal: AbortSigna
 	session.cache.removeQueries({ queryKey: pages(id) })
 	session.cache.removeQueries({ queryKey: record(id) })
 	session.cache.removeQueries({ queryKey: lists, type: 'inactive' })
-	changed(session)
+	changed(session, true)
 }
 export async function append(
 	session: Session,
@@ -148,7 +156,7 @@ export async function append(
 	guard(session, signal)
 	const item = segment(data, id)
 	if (item.client_id !== body.client_id) throw new Error('Mismatched receipt')
-	changed(session)
+	changed(session, true)
 	await Promise.all([record(id), pages(id)].map((queryKey) => session.cache.invalidateQueries({ queryKey })))
 	return item
 }

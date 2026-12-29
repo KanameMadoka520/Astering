@@ -337,6 +337,13 @@ export class Session {
 		this.check()
 		return key.slice('astering.workspace.'.length)
 	}
+	async notebookChannel() {
+		this.check()
+		if (this.guest || !globalThis.crypto?.subtle) return
+		const name = await workspaceChannel('notes/' + this.key)
+		this.check()
+		return name
+	}
 	// This key is independent of the persisted profile scope and broadcast
 	// channel. A new login, even to the same account, cannot resume the draft.
 	async tabDraftKey(salt: Uint8Array<ArrayBuffer>) {

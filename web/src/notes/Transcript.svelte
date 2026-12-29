@@ -89,6 +89,7 @@
 	let raw = $state.raw<AsterNoteSegmentWritable>()
 	let tooLarge = $state(false)
 	let reloadArticle = false
+	let notifyTabs = false
 	let refreshTimer: ReturnType<typeof setTimeout> | undefined
 	let latestReceiptCount = 0
 	let reconciledCount = 0
@@ -268,7 +269,8 @@
 		clearTimeout(refreshTimer)
 		refreshTimer = undefined
 		if (session.signal.aborted || life.signal.aborted) return
-		changed(session)
+		changed(session, notifyTabs)
+		notifyTabs = false
 		if (reloadArticle) {
 			reloadArticle = false
 			void session.cache.invalidateQueries({ queryKey: record(id) })
@@ -279,6 +281,7 @@
 		if (receipt.segment.append_to_article && !receipt.segment.article_appended) tooLarge = true
 		const key = latest(id)
 		const first = latestReceiptCount === 0
+		if (receipt.stats.segment_count > latestReceiptCount) notifyTabs = true
 		latestReceiptCount = Math.max(latestReceiptCount, receipt.stats.segment_count)
 		const previousTail = session.cache.getQueryData<Page>(key)
 		const tail = session.cache.setQueryData<Page>(key, (previous) =>
@@ -347,7 +350,7 @@
 	onDestroy(() => {
 		if (refreshTimer) {
 			clearTimeout(refreshTimer)
-			if (!session.signal.aborted) changed(session)
+			if (!session.signal.aborted) changed(session, notifyTabs)
 		}
 		life.abort()
 	})

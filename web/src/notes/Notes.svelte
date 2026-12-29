@@ -28,6 +28,7 @@
 	import { zoneFor, localDate } from '../history/dates'
 	import { add, changed, library, noteQuery } from './api'
 	import { attachDirectory } from './directory'
+	import { watchNotebook } from './sync'
 	import { dateTime, target, pageParam, isId, searchBody, type Lookup, type Context } from './model'
 	import Workspace from './Workspace.svelte'
 	import Cover from './Cover.svelte'
@@ -87,6 +88,11 @@
 	let listing = $state<HTMLElement>()
 	const life = new AbortController()
 	onDestroy(() => life.abort())
+	watchNotebook(
+		untrack(() => session),
+		() => id,
+		life.signal,
+	)
 	const ready = () =>
 		!life.signal.aborted &&
 		!creating &&
