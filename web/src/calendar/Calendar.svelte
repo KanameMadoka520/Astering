@@ -585,6 +585,14 @@
 	.calendar-content.agenda {
 		display: block;
 	}
+	@container (max-width: 700px) {
+		.calendar-screen:not(.landscape) .calendar-content.agenda:has(.date-strip) {
+			padding-block-start: 0;
+		}
+		.calendar-screen:not(.landscape) .date-strip {
+			padding-block-start: clamp(8px, 1.3cqw, 20px);
+		}
+	}
 	@container (min-width:378px) {
 		.calendar-screen:not(.landscape) .date-strip:not(.expanded) {
 			display: grid;

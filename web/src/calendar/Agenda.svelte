@@ -1,30 +1,66 @@
 <script lang="ts">
 	import { Plus, ArrowUpRight, CalendarCheck2 } from '@lucide/svelte'
-	import { calendarDateLabel, addCalendarDays } from './calendar'
+	import { calendarDateLabel, calendarTimeLabel, addCalendarDays } from './calendar'
 	import { calendarLunarLabel } from './calendarDisplay'
 	import { fullDay, eventTime, theme, occupied, elapsedText, type Display } from './model'
 	let { display, dates, single = false }: { display: Display; dates: string[]; single?: boolean } = $props()
+	const headingId = $props.id()
 	let zh = $derived(display.lang === 'zh-CN')
 	let expanded = $state<Record<string, number>>({})
 	let days = $derived(
 		dates.map((date) => {
 			const events = display.segments.get(date) ?? []
 			const { bands, minutes } = occupied(events)
-			const day = events[0]?.dayMinutes ?? 1440
-			return { date, events, bands, minutes, day }
+			const range = events.find((event) => event.kind === 'range' && event.durationMinutes > 0)
+			const day = range?.dayMinutes ?? 1440
+			const clocks = range
+				? [0, 0.25, 0.5, 0.75, 1].map((fraction) => {
+						const instant = new Date(range.startMs + (day * fraction - range.topMinutes) * 60_000)
+						return calendarTimeLabel(instant, display.zone, display.lang)
+					})
+				: []
+			return { date, events, bands, minutes, day, clocks }
 		}),
 	)
 	let calendar = $derived(days.filter((d) => single || d.events.length || d.date === display.selected))
 	const limit = 40
+
+	function keepFocusVisible({ target }: FocusEvent) {
+		if (single || !(target instanceof HTMLButtonElement)) return
+		const heading = target.closest('section')?.querySelector('header')
+		const list = target.closest<HTMLElement>('.agenda-list')
+		if (!list || !heading || heading.contains(target)) return
+		requestAnimationFrame(() => {
+			if (document.activeElement !== target) return
+			// Landscape scrolls the list next to the picker. Portrait scrolls both together.
+			const scroller = getComputedStyle(list).overflowY === 'auto' ? list : list.closest('.calendar-content')
+			if (!scroller) return
+			const label = heading.getBoundingClientRect()
+			const event = target.getBoundingClientRect()
+			const viewportTop = scroller.getBoundingClientRect().top + scroller.clientTop
+			const top = Math.max(viewportTop, label.right > event.left ? label.bottom : viewportTop) + 4
+			const bottom = viewportTop + scroller.clientHeight - 4
+			const start = event.top - top
+			const end = event.bottom - bottom
+			if (start < 0 || end > 0) {
+				const offset = start < 0 || event.height > bottom - top ? start : end
+				scroller.scrollBy({ top: offset, behavior: 'instant' })
+			}
+		})
+	}
 </script>
 
-<div class={['agenda', { single, compact: display.compact }]}>
-	{#each calendar as { date, events, bands, minutes, day } (date)}
+<div class={['agenda', { single, compact: display.compact }]} onfocusin={keepFocusVisible}>
+	{#each calendar as { date, events, bands, minutes, day, clocks } (date)}
 		{const visible = $derived(expanded[date] ?? limit)}
-		<section class={{ current: display.today === date }} data-agenda-date={date}>
+		<section
+			class={{ current: display.today === date }}
+			data-agenda-date={date}
+			aria-labelledby={`${headingId}-${date}`}
+		>
 			<header>
 				<div>
-					<h3>
+					<h3 id={`${headingId}-${date}`}>
 						<span>{calendarDateLabel(date, display.lang, { weekday: 'short' })}</span>
 						<time datetime={date}>
 							{calendarDateLabel(date, display.lang, { month: 'short', day: 'numeric' })}
@@ -50,11 +86,16 @@
 								· {zh ? '占用' : 'Busy'}
 								{elapsedText(minutes, display.lang)}{/if}
 						</div>
-						{#if minutes > 0}<div class="ruler" aria-hidden="true">
-								{#each bands as band}<i
-										style:left={(100 * band.start) / day + '%'}
-										style:width={(100 * (band.end - band.start)) / day + '%'}
-									></i>{/each}
+						{#if minutes > 0}<div class="occupancy" aria-hidden="true">
+								<div class="ruler" style:--hour-step={100 / (day / 60) + '%'}>
+									{#each bands as band}<i
+											style:left={(100 * band.start) / day + '%'}
+											style:width={(100 * (band.end - band.start)) / day + '%'}
+										></i>{/each}
+								</div>
+								<div class="ruler-labels">
+									{#each clocks as clock, index}<span style:--station={index * 25 + '%'}>{clock}</span>{/each}
+								</div>
 							</div>{/if}
 					</div>
 					{#each events.slice(0, visible) as event (event.id)}
@@ -121,13 +162,19 @@
 		scroll-margin-top: 12px;
 	}
 	header {
+		align-self: start;
 		display: flex;
 		align-items: flex-start;
 		justify-content: space-between;
 		gap: 6px;
 		padding: 12px 12px 12px 16px;
-		border-inline-end: 1px solid var(--line);
-		background: linear-gradient(125deg, transparent 76%, var(--dim) 76%, var(--dim) 77%, transparent 77.3%);
+		border-bottom: 1px solid var(--line);
+		background: linear-gradient(125deg, transparent 76%, var(--dim) 76% 77%, transparent 77.3%) var(--paper);
+	}
+	.agenda:not(.single) header {
+		position: sticky;
+		top: 0;
+		z-index: 1;
 	}
 	.current header {
 		box-shadow: inset 4px 0 var(--accent);
@@ -153,6 +200,7 @@
 	}
 	.stack {
 		min-width: 0;
+		border-inline-start: 1px solid var(--line);
 	}
 	.stats,
 	.event,
@@ -163,22 +211,57 @@
 		padding: 10px 16px;
 	}
 	.stats {
-		justify-content: space-between;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) min(50%, 22rem);
 		min-height: 38px;
 		border-bottom: 1px solid var(--dim);
 	}
+	.occupancy {
+		min-width: 0;
+		container: occupancy / inline-size;
+	}
 	.ruler {
 		position: relative;
-		flex: 0 1 36%;
 		height: 8px;
+		overflow: hidden;
 		background:
-			repeating-linear-gradient(90deg, var(--line) 0 1px, transparent 1px calc(100% / 24)), var(--paper);
+			repeating-linear-gradient(90deg, var(--line) 0 1px, transparent 1px var(--hour-step)), var(--paper);
 	}
 	.ruler i {
 		position: absolute;
 		height: 100%;
 		min-width: 2px;
 		background: var(--blue);
+	}
+	.ruler-labels {
+		position: relative;
+		min-height: 1lh;
+		font: 600 0.65rem / 1.35 var(--mono);
+	}
+	.ruler-labels span {
+		position: absolute;
+		left: var(--station);
+		transform: translateX(-50%);
+	}
+	.ruler-labels span:first-child {
+		transform: none;
+	}
+	.ruler-labels span:last-child {
+		transform: translateX(-100%);
+	}
+	@container occupancy (max-width: 15rem) {
+		.ruler-labels span:nth-child(even) {
+			display: none;
+		}
+	}
+	@media (forced-colors: active) {
+		.ruler {
+			border: 1px solid ButtonBorder;
+		}
+		.ruler i {
+			forced-color-adjust: none;
+			background: Highlight;
+		}
 	}
 	.event {
 		width: 100%;
@@ -259,6 +342,9 @@
 			border-bottom: 1px solid var(--dim);
 			background: var(--paper);
 		}
+		.stack {
+			border-inline-start: 0;
+		}
 		header > div,
 		h3 {
 			display: flex;
@@ -273,13 +359,6 @@
 			flex-wrap: wrap;
 			row-gap: 2px;
 		}
-		.stats {
-			flex-wrap: wrap;
-		}
-		.ruler {
-			flex: 1;
-			max-width: 38%;
-		}
 		.stats,
 		.event,
 		.empty {
@@ -290,6 +369,12 @@
 		}
 		.event time {
 			flex-basis: 5.7rem;
+		}
+	}
+	@container (max-width: 36rem) {
+		.stats {
+			grid-template-columns: minmax(0, 1fr);
+			gap: 4px;
 		}
 	}
 	@container (max-width:420px) {
