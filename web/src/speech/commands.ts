@@ -587,10 +587,17 @@ export class Navigator {
 			check()
 			trace?.mark('matching', performance.now())
 			trace?.diagnose(data.reason, !!data.suggest_only)
+			// A rejected control is not a request to find a similarly named
+			// project. Doing so also leaves a pending project search that
+			// swallows the next, corrected command.
+			if (data.reason === 'scope') return { kind: 'blocked' }
+			if (data.reason === 'context' || data.reason === 'ungrounded' || data.reason === 'invalid')
+				return { kind: 'clarify' }
 			const { intent } = data
 			if (intent && !data.suggest_only) {
 				const local = surfaceCommand(intent, surface, text)
 				if (local) return perform(local)
+				if (intent.control) return { kind: 'clarify' }
 				if (intent.reference && isDestination(intent.page))
 					return target(recallTarget(this.history, intent.page, intent.reference))
 			}
@@ -606,7 +613,6 @@ export class Navigator {
 					choices: targets.map((t) => ({ page: t.page, target: t, label: t.subject })),
 					prompt: 'choose',
 				})
-			if (data.reason === 'scope') return { kind: 'blocked' }
 		}
 		if (cmd.kind === 'match') return resolve(await resolveUnqualified(cmd.name, library))
 		return { kind: 'clarify' }

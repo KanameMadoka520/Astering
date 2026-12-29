@@ -1,6 +1,7 @@
 """A private TLS classifier which rejects any unexpected context, tool or secret."""
 
 import json
+from itertools import count
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import ssl
@@ -18,9 +19,19 @@ REFERENCE = [
     {"text": "打开笔记里的第二篇", "page": "note"},
     {"text": "Open drive", "page": "drive"},
 ]
+steps = count()
 
 
 def answer(source):
+    if source == {"now": "How about the same spot one week later?", "surface": "calendar"}:
+        if next(steps) == 0:
+            return "wrong-control", {"page": "board", "control": "lastColumn"}
+        return "week", {"page": "calendar", "control": "nextWeek"}
+    if source == {
+        "now": "我记得有个 private-rare-phrase",
+        "recent": [{"text": "Open drive", "page": "drive"}],
+    }:
+        return "not-grounded", {"page": "project", "subject": "Invented classification"}
     if source == {"now": "Where should I look for it?", "surface": "notes"}:
         return "preview", {"page": "calendar"}
     if source == {"now": "Where did I put that thing earlier?", "surface": "notes"}:

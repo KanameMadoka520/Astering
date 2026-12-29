@@ -170,6 +170,98 @@ try {
 	await route(target)
 	await close()
 	console.log('PASS reference resolves through local ID, close forgets, invalid model URL rejected')
+	const project = await request('/projects', { title: 'private-fixture calendar' })
+	assert.equal(documents, 1)
+	await page.goto('/calendar?project=' + project.id + '&date=2026-03-05&view=day')
+	await expect(page.locator('[data-timeline-date="2026-03-05"]')).toBeVisible()
+	const command = 'How about the same spot one week later?'
+	const wrong = await post(command)
+	assert.equal(wrong.intent.page, 'unknown')
+	assert.equal(wrong.reason, 'context')
+	await expect(field).toBeEditable()
+	await expect(page).toHaveURL(
+		(url) => url.pathname === '/calendar' && url.searchParams.get('date') === '2026-03-05',
+	)
+	const valid = await post(command)
+	assert.equal(valid.intent.control, 'nextWeek')
+	await expect(page).toHaveURL(
+		(url) =>
+			url.searchParams.get('date') === '2026-03-12' && url.searchParams.get('project') === String(project.id),
+	)
+	assert.deepEqual(
+		seen.slice(-2),
+		[0, 1].map(() => ({
+			method: 'assistant',
+			profile_id: 'custom-1',
+			connection_id: 'navigation',
+			text: command,
+			surface: 'calendar',
+			recent: [],
+		})),
+	)
+	await close()
+	await page.evaluate(() =>
+		Object.defineProperty(navigator, 'clipboard', {
+			configurable: true,
+			value: {
+				writeText: async (report) => {
+					window.voiceReport = report
+				},
+			},
+		}),
+	)
+	await receipt('Open drive', '/drive')
+	const miss = await post('我记得有个 private-rare-phrase')
+	assert.equal(miss.reason, 'ungrounded')
+	assert.equal(miss.intent.page, 'unknown')
+	await expect(field).toBeEditable()
+	await route('/drive')
+	await settings.click()
+	await panel.locator('[data-voice-diagnostics]').click()
+	const rows = panel.locator('.trace-row')
+	await expect(rows).toHaveCount(4)
+	await expect(rows.first()).toContainText('Not grounded')
+	await panel.locator('[data-copy-trace]').click()
+	await expect.poll(() => page.evaluate(() => window.voiceReport?.length)).toBeGreaterThan(0)
+	const raw = await page.evaluate(() => window.voiceReport)
+	assert.doesNotMatch(
+		raw,
+		/private|rare|我记得|drive|https?:|\/api\/|user_id|subject|\btext\b|title|connection|project|custom-1|Invented|calendar|2026-/i,
+	)
+	const report = JSON.parse(raw)
+	assert.deepEqual(Object.keys(report).sort(), ['attempts', 'format'])
+	assert.equal(report.format, 'astering-voice-1')
+	assert.equal(report.attempts.length, 4)
+	for (const row of report.attempts) {
+		for (const [name, value] of Object.entries(row)) {
+			if (['source', 'mode', 'path', 'reason', 'outcome'].includes(name)) continue
+			assert.ok(['intentMs', 'responseMs', 'resolveMs', 'routeMs'].includes(name))
+			assert.ok(Number.isInteger(value) && value >= 0)
+		}
+	}
+	const [unknown, local] = report.attempts
+	assert.equal(unknown.source, 'typed')
+	assert.equal(unknown.path, 'assistant')
+	assert.equal(unknown.reason, 'ungrounded')
+	assert.equal(unknown.outcome, 'ambiguous')
+	assert.ok(Number.isFinite(unknown.intentMs))
+	assert.equal(local.outcome, 'done')
+	assert.ok(Number.isFinite(local.routeMs) && Number.isFinite(local.responseMs))
+	await shot('safe-command-report')
+	await panel.locator('[data-clear-trace]').click()
+	await expect(rows).toHaveCount(0)
+	await close()
+	await receipt('打开笔记里的第二篇', target)
+	await close()
+	await page.reload()
+	await show()
+	await settings.click()
+	await panel.locator('[data-voice-diagnostics]').click()
+	await expect(rows).toHaveCount(0)
+	await close()
+	console.log(
+		'PASS project remains local, cross-surface control declined, grounded calendar turn, redacted diagnostic reset',
+	)
 	const waiting = page.waitForRequest((req) => new URL(req.url()).pathname === intent)
 	await writeFile(release, 'wait')
 	await send('Where should I go first?')
@@ -224,8 +316,8 @@ try {
 	await route(target)
 	await receipt('Open drive', '/drive')
 	await verifyNoRecall()
-	assert.equal(documents, 1)
-	assert.equal(seen.length, 6)
+	assert.equal(documents, 3)
+	assert.equal(seen.length, 9)
 	assert.deepEqual(issues, [])
 	console.log('PASS late response, stale binding refused, explicit basic mode', engine, width)
 } catch (e) {
