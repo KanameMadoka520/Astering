@@ -797,6 +797,7 @@
 		// Keep the panel visible when the mobile shell hides its title bar.
 		const root = document.getElementById('app')
 		root?.dispatchEvent(new Event('voice-replace'))
+		if (ondictate && dialog.closest('.ar-dock')) dialog.dataset.fromDock = ''
 		root?.append(dialog)
 		root?.addEventListener('voice-replace', onclose, { signal })
 		dialog.show()
@@ -841,7 +842,7 @@
 
 <dialog
 	data-follows-navigation
-	class={['voice-unit', { minimal: small, conversation: nav?.current.name === 'ai' }]}
+	class={['voice-unit', { minimal: small }]}
 	aria-label={heading}
 	{@attach mount}
 >

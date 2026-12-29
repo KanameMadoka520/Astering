@@ -388,6 +388,19 @@ async function device(width = 1366) {
 async function deviceTouch() {
 	for (const width of [320, 390]) await device(width)
 }
+async function checkVoiceHeader(page, button, file) {
+	await expect(button).toBeVisible()
+	await button.tap({ trial: true })
+	assert.equal(
+		await button.evaluate((el) => {
+			const { x, y, width, height } = el.getBoundingClientRect()
+			return el.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+		}),
+		true,
+	)
+	await page.screenshot({ path: join(evidence, file), animations: 'disabled' })
+}
+
 async function sentences() {
 	const { context, headers, page, panel, start, tap, trackStates, errors, sockets, requests } = await open(
 		'zh-CN',
@@ -481,6 +494,11 @@ async function sentences() {
 		await tap(start)
 		await expect(panel.getByRole('status')).toContainText('等待说话')
 		assert.deepEqual(await trackStates(), ['ended', 'ended', 'live'])
+		await checkVoiceHeader(
+			page,
+			page.getByRole('button', { name: '对话历史', exact: true }),
+			'sentences-header-390.png',
+		)
 		const beforeSwitch = sockets.length
 		await play(3)
 		await expect.poll(() => sockets.length).toBe(beforeSwitch + 1)
@@ -967,6 +985,16 @@ async function dock() {
 			.toMatch(new RegExp('^' + normalize(notes) + '吧?$'))
 		const confirmed = await draft.inputValue()
 		const original = await draft.elementHandle()
+		await checkVoiceHeader(
+			page,
+			floating.getByRole('button', { name: 'Minimize', exact: true }),
+			'dock-header-320.png',
+		)
+		await checkVoiceHeader(
+			page,
+			floating.getByRole('button', { name: 'Conversation history', exact: true }),
+			'dock-history-320.png',
+		)
 		await play(3)
 		await expect.poll(() => sockets.length).toBe(2)
 		await expect.poll(() => sockets[1].events.includes('transcript')).toBe(true)

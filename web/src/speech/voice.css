@@ -248,11 +248,16 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
-@media (max-width: 32rem) {
-	/* Arona already hides the global header on narrow screens. */
-	.voice-unit:not(.conversation) {
-		inset-block-start: calc(52px + env(safe-area-inset-top));
-		max-height: calc(100dvh - 68px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+@media (max-width: 760px) {
+	/* In a conversation the history bar replaces the shell header.
+	   Keep its buttons reachable even while transcribing a sentence. */
+	.voice-unit {
+		--voice-top: calc(52px + env(safe-area-inset-top));
+		inset-block-start: var(--voice-top);
+		max-height: calc(100dvh - var(--voice-top) - 16px - env(safe-area-inset-bottom));
+	}
+	.voice-unit[data-from-dock] {
+		--voice-top: calc(104px + env(safe-area-inset-top));
 	}
 }
 @media (width<440px) {
