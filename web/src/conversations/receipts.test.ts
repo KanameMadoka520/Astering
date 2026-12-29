@@ -220,11 +220,13 @@ it('validates Compass space, entry and restored revision IDs before linking', ()
 	expect(read('create_compass_space', {}, base)[0]).toMatchObject({
 		kind: 'compass',
 		scope: 'space',
+		space: 7,
 		change: 'created',
 	})
 	expect(read('create_compass_entry', { space_id: 3 }, { ...base, space_id: 3 })[0]).toMatchObject({
 		kind: 'compass',
 		scope: 'entry',
+		space: 3,
 		change: 'created',
 	})
 	expect(read('create_compass_entry', { space_id: 4 }, { ...base, space_id: 3 })).toEqual([])
@@ -233,6 +235,7 @@ it('validates Compass space, entry and restored revision IDs before linking', ()
 	expect(read('restore_compass_revision', restore, { ...base, space_id: 3, revision: 3 })[0]).toMatchObject({
 		kind: 'compass',
 		scope: 'entry',
+		space: 3,
 		change: 'restored',
 	})
 })

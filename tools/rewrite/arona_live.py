@@ -290,6 +290,8 @@ def main(suite):
         env["ARONA_PACKAGE_WIDTH"] = package_width
     if suite == "list-order" and os.environ.get("ARONA_LIST_ORDER_SCOPED") == "1":
         env["ARONA_LIST_ORDER_SCOPED"] = "1"
+    if suite == "compass-edit" and os.environ.get("ARONA_COMPASS_SCOPED") == "1":
+        env["ARONA_COMPASS_SCOPED"] = "1"
     if engine == "webkit" and (lab / "wk-browser").is_file():
         env["BROWSER_PATH"] = str(lab / "wk-browser")
     if suite in ("recorded-dictation", "dictation-boundaries") and "ASTERING_LAB_SOUND_DIR" in os.environ:

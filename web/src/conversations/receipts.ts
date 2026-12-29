@@ -66,6 +66,7 @@ export type Receipt =
 	| {
 			kind: 'compass'
 			id: number
+			space: number
 			revision: number
 			title: string
 			scope: 'space' | 'entry'
@@ -175,13 +176,14 @@ function compassReceipt(tool: string, args: Fields, result: Fields): Receipt | u
 	const { id, title, revision } = result
 	if (!positive(id) || typeof title !== 'string' || !title.trim() || !positive(revision)) return
 	const scope = tool.endsWith('_space') ? 'space' : 'entry'
-	if (scope === 'entry' && !positive(result.space_id)) return
-	if (tool === 'create_compass_entry' && args.space_id !== result.space_id) return
-	if (tool.startsWith('create_')) return { kind: 'compass', id, title, revision, scope, change: 'created' }
+	const space = scope === 'space' ? id : result.space_id
+	if (!positive(space) || (tool === 'create_compass_entry' && args.space_id !== space)) return
+	const target = { kind: 'compass', id, space, title, revision, scope } as const
+	if (tool.startsWith('create_')) return { ...target, change: 'created' }
 	const restore = tool === 'restore_compass_revision'
 	const previous = restore ? args.expected_revision : args.revision
 	if (id !== args.id || !positive(previous) || revision <= previous) return
-	return { kind: 'compass', id, title, revision, scope, change: restore ? 'restored' : 'updated' }
+	return { ...target, change: restore ? 'restored' : 'updated' }
 }
 
 function verifiedAction(action: Action, op: Operation) {

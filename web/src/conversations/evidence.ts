@@ -78,6 +78,12 @@ const regional = new Set(['board', 'columns', 'views', 'project-versions'])
 export function affectedResources(run: RunResult) {
 	const { images, entries } = evidence(run)
 	const noteIds = new Set(entries.filter((entry) => entry.kind === 'note').map((entry) => entry.id))
+	// Individual Compass reads need the committed entry and space from the same receipt.
+	const compassEntries = entries.filter((entry) => entry.kind === 'compass')
+	const compassSpaceIds = new Set(compassEntries.map((entry) => entry.space))
+	const compassEntryIds = new Set(
+		compassEntries.filter((entry) => entry.scope === 'entry').map((entry) => entry.id),
+	)
 	const projects = new Set(images.map((i) => i.project)),
 		tasks = new Set(images.map((i) => i.task)),
 		covers = new Set<number>(),
@@ -180,7 +186,12 @@ export function affectedResources(run: RunResult) {
 			key === 'notes' &&
 			(id === 'list' ||
 				((id === 'record' || id === 'segments') && positive(entity) && noteIds.has(entity)))) ||
-		(compass && key === 'compass' && id !== 'teams') ||
+		(compass &&
+			key === 'compass' &&
+			(id === 'index' ||
+				(positive(entity) &&
+					((id === 'space' && compassSpaceIds.has(entity)) ||
+						(id === 'entry' && compassEntryIds.has(entity)))))) ||
 		(projects.size > 0 && (key === 'upcoming' || key === 'calendar-tasks')) ||
 		(key === 'saved-filter' && typeof id === 'number' && positive(id) && projects.has(projectID(id))) ||
 		((key === 'board' || key === 'views') && positive(id) && positive(entity) && orderedViews.has(`${id}/${entity}`)) ||

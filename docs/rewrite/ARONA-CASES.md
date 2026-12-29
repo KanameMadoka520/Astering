@@ -15,8 +15,8 @@
 | E005 `arona-attachments:39` | 批图只问一次转换格式，单项失败只补传该文件。见 `conversations-browser-*-upload{3,4}`、`arona-files-ui3`。 | 已验。新版复用网盘上传和进度组件。完整包的跨帐号、回收、恢复另见 E063。 |
 | E005 `:125` | 键盘选网盘文件，按引用附加、重载后仍关联原件，没有产生第二个网盘文件。见 `arona-files-{chromium,webkit}-8`。 | 已验。网盘选择使用对话框和 Tab。 |
 | E005 `:182` | 1440/390 临时图片请求失败，原位键盘重试、还焦到图片、保留草稿引用。见 `arona-files-{chromium,webkit}-8` 与 [附件流程](ARONA-PACKAGE.md)。 | 历史图片的键盘重试回焦、预览退出和同文档换号均已验。转发链接、原件引用和已知 ETag 不授予另一账号访问，迟到图片不出现在换号后的页面。见 [附件历史与权限](ARONA-PACKAGE.md#历史图片转发链接和换号) `arona-file-access-live{2,3}`。 |
-| E006 `arona-compass-receipts:107` | 1440/390 使用实际工具创建条目，已打开资料库更新计数、保留现有行、无任务重读和整页加载。见 `arona-live-compass-chromium-1`。 | 已验。`arona-compass-receipt-live1` 复验桌面私人条目、390 像素团队条目，点击真实回执并返回后保留聊天草稿。团队管理员移除成员后，再点同一回执确实重新鉴权，等待与拒绝期间不显示缓存正文。 |
-| E006 `:139` | 私网模型实际读和改条目，编辑器保留本地内容并出现真实版本冲突，其他帐号私有条目及只读模式拒绝写入。见 `arona-compass-edit-live{3,4}`；旧版 `arona-legacy-compass2` 使用脚本回执和真实冲突。 | 已验。冲突文案和编辑器组件变化。 |
+| E006 `arona-compass-receipts:107` | 1440/390 使用实际工具创建条目，已打开资料库更新计数、保留现有行、无任务重读和整页加载。见 `arona-compass-library224-1`。 | 已验。桌面私人条目、390 像素团队条目均可从真实回执打开，返回后保留聊天草稿。团队管理员移除成员后，再点同一回执确实重新鉴权，等待与拒绝期间不显示缓存正文。 |
+| E006 `:139` | 私网模型实际读和改条目，编辑器保留本地内容并出现真实版本冲突，其他帐号私有条目及只读模式拒绝写入。见 `arona-compass-edit-live{3,4}`；旧版 `arona-legacy-compass2` 使用脚本回执和真实冲突。 | 已验。冲突文案和编辑器组件变化。`arona-compass-scope-live{1,2}` 另外确认审核更新 A 时，另一资料库 B 仍显示自己的草稿，B 的条目和资料库读取均为 0。 |
 | E007 `arona-floating-geometry:46` | 1440 移动、缩放、限制在视口、重置、保留草稿。见三引擎 `conversations-browser-*-dock*` 及 [浮窗](ARONA-DOCK.md)。 | 已验键盘移动、尺寸和恢复。新版可抓取的窗口边缘和按钮路径不同。 |
 | E007 `:107` | 390 像素浮窗不提供移动和缩放把手。候选实测触摸正文滚动、缩起后同一草稿与选区、窄屏重载再恢复桌面几何。见 `arona-legacy-dock3`、`arona-dock-geometry-live{5,6}` 和 [窄屏复验](ARONA-RESPONSIVE.md)。 | 候选独立启动按钮可垂直拖动，桌面尺寸和位置按设备保留，换号无旧聊天或草稿。触摸事件由浏览器模拟。 |
 | E008 `arona-live-receipts:263` | 真实新建任务出现一次，已加载两页局部重读。见 `arona-live-tasks-chromium-2`、`arona-task-completion-reads{3,4}`。 | 已验。 |
@@ -40,9 +40,9 @@
 | E009 `:414` | 768×390 一行标题和触控，长回复和面板可用。见 `arona-landscape-ui5`。 | 已验。实体平板方向切换待验。 |
 | E009 `:429` | 桌面侧栏、配置与消息详情可用。见 `arona-configuration-live{2,3}`、`arona-runtime-timeline-live7`。 | 界面变化。设置和消息详情按需展开。 |
 | E009 `:450` | 模型、MCP、权限切换保留草稿，运行中锁定。见 `arona-configuration-live{2,3}`。 | 已验实际模型选择和隔离 MCP。 |
-| E010 `arona-note-receipts:96` | 空目录首条笔记真实审核写入，收起浮窗时仍只重读笔记目录。见 `arona-note-create-live{1,2}`。 | `arona-note-receipt-live{1,2}` 从同页点击真实回执读到保存的正文，返回后保留聊天草稿。另一帐号读取被拒，同账号独立删除后重开同一回执仅显示不可用。 |
+| E010 `arona-note-receipts:96` | 空目录首条笔记真实审核写入，收起浮窗时仍只重读笔记目录。见 `arona-note-create-live{1,2}`，gate224 复验 `arona-note-create224-live1`。 | `arona-note-receipt-live{1,2}` 从同页点击真实回执读到保存的正文，返回后保留聊天草稿。另一帐号读取被拒，同账号独立删除后重开同一回执仅显示不可用。 |
 | E010 `:135` | 新聊天默认笔记工具关闭，提示目录不列出六个工具，直接调用也拒绝。见 `arona-note-off-live{2,3}`。 | 有差异。旧请求显式传 off，3.0 缺省由 Rust 按同一范围收窄。 |
-| E010 `:151` | 真更新和删除，保存过程撞上 404 仍可在有核验删除回执时导出本人本机稿。删除干净记录关闭编辑器，邻记录不重读，换号或普通 404 隐藏内容。见 `arona-note-update-after-delete1`、`arona-note-delete-live{3,4}`。 | 已验。已删记录的后续打开保持不可用。 |
+| E010 `:151` | 真更新和删除，保存过程撞上 404 仍可在有核验删除回执时导出本人本机稿。删除干净记录关闭编辑器，邻记录不重读，换号或普通 404 隐藏内容。见 `arona-note-update-after-delete1`、`arona-note-delete-live{3,4}`，gate224 复验删除见 `arona-note-delete224-live1`。 | 已验。已删记录的后续打开保持不可用。 |
 | E011 `arona-review:248` | 实际删栏目预览、拒绝及审批期间新增任务后重新审核。正确审批后移动三个任务、零删除，真实 SSE 在模型最终回复前更新看板。以两次请求预算运行时，批准后显示已用请求及工具次数，继续同一回合且不再移动任务。见 `arona-column-delete-base1`、`arona-column-delete-live-webkit1`、`arona-column-budget-live{1,2}`。 | 已验。旧用例提供脚本预览及高额度计数。候选使用实际运行的 2 次请求额度验证同一边界。 |
 | E011 `:287` | 共享预览从查看改到编辑，过期审批失败，拒绝无授予，批准继承子项目，运行中撤权拦截后续写入。见 `arona-project-grant-live4`、`arona-project-grant-live7.out`。 | 已验。 |
 | E011 `:321` | 网页快照在本地显示，批准前无网盘链接，回环与未知来源被拒；真实上传原件审批后写入。见 `arona-web-background-live{3,4}`、`arona-live-background-chromium-3`。 | 网页成功取回由 Rust 层网络替身验证，公网未请求。浏览器中真实写入用隔离上传原件。 |

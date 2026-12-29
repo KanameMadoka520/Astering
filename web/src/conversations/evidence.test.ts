@@ -133,13 +133,89 @@ it('separates notes, space, and unrelated query families for verified edits', ()
 	expect(notes({ queryKey: ['notes', 'list', 1] })).toBe(true)
 	expect(affectedResources({ operations: [note] })!({ queryKey: ['notes', 'record', 3] })).toBe(false)
 	expect(notes({ queryKey: ['compass', 'entry', 3] })).toBe(false)
-	expect(space({ queryKey: ['compass', 'entry', 3] })).toBe(true)
+	expect(space({ queryKey: ['compass', 'index'] })).toBe(true)
+	expect(space({ queryKey: ['compass', 'entry', 3] })).toBe(false)
 	expect(space({ queryKey: ['compass', 'teams'] })).toBe(false)
 	expect(space({ queryKey: ['board', 3] })).toBe(false)
 	expect(
 		affectedResources({ operations: [{ ...verified, tool: 'delete_note', verified: false }] }),
 	).toBeUndefined()
 })
+
+it('refreshes only the Compass entry, its parent space and the directory for a verified revision', () => {
+	const operation = {
+		id: 'checked-compass-revision',
+		tool: 'restore_compass_revision',
+		arguments: '{"id":7,"revision":1,"expected_revision":3}',
+		project_ids: [],
+		status: 'succeeded' as const,
+		verified: true,
+	}
+	const result = {
+		id: 7,
+		space_id: 4,
+		title: 'Field survey',
+		revision: 4,
+		verified: true,
+		operation_id: operation.id,
+	}
+	const action = {
+		tool: operation.tool,
+		arguments: operation.arguments,
+		success: true,
+		result_ref: operation.id,
+		result: JSON.stringify(result),
+	}
+	const affects = affectedResources({ operations: [operation], actions: [action] })!
+	for (const queryKey of [
+		['compass', 'index'],
+		['compass', 'space', 4, 'entries', { page: 2 }],
+		['compass', 'space', 4, 'topics'],
+		['compass', 'entry', 7, 'article'],
+		['compass', 'entry', 7, 'history', 2],
+		['storage'],
+	])
+		expect(affects({ queryKey })).toBe(true)
+	for (const queryKey of [
+		['compass', 'space', 6, 'entries'],
+		['compass', 'entry', 8, 'article'],
+		['compass', 'teams', 4],
+		['compass', 'team-author', 4, 7],
+	])
+		expect(affects({ queryKey })).toBe(false)
+	const mismatched = { ...action, result: JSON.stringify({ ...result, operation_id: 'different' }) }
+	const unbound = affectedResources({ operations: [operation], actions: [mismatched] })!
+	expect(unbound({ queryKey: ['compass', 'index'] })).toBe(true)
+	expect(unbound({ queryKey: ['compass', 'entry', 7, 'article'] })).toBe(false)
+})
+
+it('distinguishes a changed Compass space from an entry with the same numeric ID', () => {
+	const operation = {
+		id: 'checked-compass-space',
+		tool: 'update_compass_space',
+		arguments: '{"id":7,"revision":1}',
+		project_ids: [],
+		status: 'succeeded' as const,
+		verified: true,
+	}
+	const action = {
+		tool: operation.tool,
+		arguments: operation.arguments,
+		success: true,
+		result_ref: operation.id,
+		result: JSON.stringify({
+			id: 7,
+			title: 'Field survey',
+			revision: 2,
+			verified: true,
+			operation_id: operation.id,
+		}),
+	}
+	const affects = affectedResources({ operations: [operation], actions: [action] })!
+	expect(affects({ queryKey: ['compass', 'space', 7, 'header'] })).toBe(true)
+	expect(affects({ queryKey: ['compass', 'entry', 7, 'article'] })).toBe(false)
+})
+
 it('limits project sharing previews to consistent, direct account grants', () => {
 	const op = {
 		tool: 'share_project',

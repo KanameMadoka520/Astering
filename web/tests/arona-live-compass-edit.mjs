@@ -16,6 +16,7 @@ import {
 } from './arona-flow-lab.mjs'
 
 const mobile = engine === 'webkit'
+const scoped = process.env.ARONA_COMPASS_SCOPED === '1'
 const label = (en, zh) => (mobile ? zh : en)
 const width = mobile ? 390 : 1440
 const context = await browser.newContext({
@@ -61,6 +62,14 @@ try {
 	const create = (space, title, content, owner) =>
 		call(`${spaces}/${space.id}/entries`, { title, kind: 'note', content }, 'POST', owner)
 	const original = await create(library, 'Original field survey', '<p>Original field notes.</p>', headers)
+	const neighbor = scoped
+		? await create(
+				await call(spaces, { title: 'Unrelated Compass library' }),
+				'Unrelated Compass entry',
+				'<p>Separate work in another library.</p>',
+				headers,
+			)
+		: original
 	const privateEntry = await create(
 		privateLibrary,
 		'Unshared synthetic Compass entry',
@@ -92,7 +101,7 @@ try {
 			},
 		})),
 	})
-	await page.goto(base + '/compass/entries/' + original.id + '/edit')
+	await page.goto(base + '/compass/entries/' + neighbor.id + '/edit')
 	const form = page.locator('input[autocomplete=username]')
 	const editor = page.getByRole('textbox', { name: label('Entry title', '条目标题'), exact: true })
 	await form.or(editor).first().waitFor()
@@ -101,16 +110,26 @@ try {
 		await page.locator('#password').fill(users[0].password)
 		await page.locator('button[type=submit]').click()
 	}
-	await expect(editor).toHaveValue(original.title)
+	await expect(editor).toHaveValue(neighbor.title)
 	await editor.fill(draft)
 	let taskReads = 0
 	let navigations = 0
 	let streams = 0
+	const neighborReads = []
+	let trackNeighbor = false
 	page.on('request', (request) => {
 		const path = new URL(request.url()).pathname
 		if (request.isNavigationRequest() && request.frame() === page.mainFrame()) navigations++
-		if (request.method() === 'GET' && /\/api\/v2\/(tasks(?:\/|$)|projects\/\d+\/views\/)/.test(path))
-			taskReads++
+		if (request.method() !== 'GET') return
+		if (/\/api\/v2\/(tasks(?:\/|$)|projects\/\d+\/views\/)/.test(path)) taskReads++
+		if (
+			trackNeighbor &&
+			(path === `${entries}/${neighbor.id}` ||
+				path.startsWith(`${entries}/${neighbor.id}/`) ||
+				path === `${spaces}/${neighbor.space_id}` ||
+				path.startsWith(`${spaces}/${neighbor.space_id}/`))
+		)
+			neighborReads.push(path)
 	})
 	page.on('response', (response) => {
 		const path = new URL(response.url()).pathname
@@ -163,6 +182,7 @@ try {
 		content: '<p>A revision approved through the assistant.</p>',
 	})
 	assert.equal((await call(resource)).revision, original.revision)
+	trackNeighbor = scoped
 	await review.getByRole('button', { name: label('Approve', '批准执行'), exact: true }).click()
 	await expect(review).toHaveCount(0)
 	await dock.getByRole('button', { name: label('Minimize', '最小化'), exact: true }).click()
@@ -171,9 +191,18 @@ try {
 		name: label('New revision found', '发现更新，已暂停编辑'),
 		exact: true,
 	})
-	await expect(comparison).toBeVisible()
-	await expect(page.getByRole('heading', { name: draft, exact: true })).toBeVisible()
-	await expect(page.getByRole('heading', { name: remote, exact: true })).toBeVisible()
+	if (scoped) {
+		await expect(editor).toHaveValue(draft)
+		await expect
+			.poll(async () =>
+				(await turn()).result.operations.filter((row) => row.verified === true).map((row) => row.id),
+			)
+			.toEqual([pending.id])
+	} else {
+		await expect(comparison).toBeVisible()
+		await expect(page.getByRole('heading', { name: draft, exact: true })).toBeVisible()
+		await expect(page.getByRole('heading', { name: remote, exact: true })).toBeVisible()
+	}
 	const active = await turn()
 	assert.equal(active.status, 'running')
 	assert.deepEqual(
@@ -190,18 +219,20 @@ try {
 		name: label('Keep draft and edit', '保留草稿，继续编辑'),
 		exact: true,
 	})
-	await keep.click()
-	await expect(editor).toHaveValue(draft)
-	await call(resource, { revision: saved.revision, title: nextRemote }, 'PATCH')
-	await page.getByRole('button', { name: label('Save', '保存'), exact: true }).click()
-	await expect.poll(() => revisions).toEqual([409])
-	await expect(comparison).toBeVisible()
-	await expect(page.getByRole('heading', { name: draft, exact: true })).toBeVisible()
-	await expect(page.getByRole('heading', { name: nextRemote, exact: true })).toBeVisible()
-	assert.equal((await call(resource)).revision, saved.revision + 1)
-	await page.screenshot({ path: join(evidence, 'compass-real-revision-conflict.png') })
-	await keep.click()
-	await expect(editor).toHaveValue(draft)
+	if (!scoped) {
+		await keep.click()
+		await expect(editor).toHaveValue(draft)
+		await call(resource, { revision: saved.revision, title: nextRemote }, 'PATCH')
+		await page.getByRole('button', { name: label('Save', '保存'), exact: true }).click()
+		await expect.poll(() => revisions).toEqual([409])
+		await expect(comparison).toBeVisible()
+		await expect(page.getByRole('heading', { name: draft, exact: true })).toBeVisible()
+		await expect(page.getByRole('heading', { name: nextRemote, exact: true })).toBeVisible()
+		assert.equal((await call(resource)).revision, saved.revision + 1)
+		await page.screenshot({ path: join(evidence, 'compass-real-revision-conflict.png') })
+		await keep.click()
+		await expect(editor).toHaveValue(draft)
+	}
 	await writeFile(mode, release)
 	await expect.poll(async () => (await turn()).status).toBe('completed')
 	await open.click()
@@ -213,12 +244,24 @@ try {
 		'/compass/entries/' + original.id,
 	)
 	await expect(receipt).not.toContainText(draft)
+	if (scoped) {
+		await expect(comparison).toHaveCount(0)
+		await dock.getByRole('button', { name: label('Minimize', '最小化'), exact: true }).click()
+		await expect(editor).toBeVisible()
+		await expect(editor).toHaveValue(draft)
+		assert.equal(new URL(page.url()).pathname, `/compass/entries/${neighbor.id}/edit`)
+		assert.equal((await call(`${entries}/${neighbor.id}`)).revision, neighbor.revision)
+		assert.deepEqual(neighborReads, [], 'An approved receipt refreshed a different Compass library or entry')
+		await page.screenshot({ path: join(evidence, 'compass-unrelated-editor-kept.png') })
+	}
 	assert.equal(navigations, 0)
 	assert.equal(taskReads, 0)
 	assert.ok(streams > 0)
 	assert.deepEqual(issues, [])
 	console.log(
-		'PASS real mixed permissions, reviewed Compass revision, draft comparison and stale browser save 409',
+		scoped
+			? 'PASS real approved Compass revision kept another library and its draft untouched'
+			: 'PASS real mixed permissions, reviewed Compass revision, draft comparison and stale browser save 409',
 		engine,
 		width,
 	)
