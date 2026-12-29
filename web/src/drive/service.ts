@@ -8,7 +8,7 @@ import type {
 } from '@sdk/types.gen'
 import type { Session } from '../core/session'
 import { categoryIndex } from './categoryIndex'
-import { entry, safeName, trashed, type Entry } from './model'
+import { criteria, entry, safeName, toQuery, trashed, type Entry, type Filter } from './model'
 
 // Only a successfully read private directory can advertise this extension.
 // Sessions on .81 and those that never opened Drive retain single previews.
@@ -21,6 +21,18 @@ export function guard(session: Session, signal: AbortSignal) {
 	session.check()
 	signal.throwIfAborted()
 }
+
+// Direct navigation and the mounted page must observe the same private
+// query. Capture its normalized scope now, even if a filter changes later.
+export function directoryQuery(session: Session, filter: Filter | URLSearchParams) {
+	const scope = toQuery(filter instanceof URLSearchParams ? criteria(filter) : filter)
+	return {
+		queryKey: ['drive', 'list', scope],
+		gcTime: 8000,
+		queryFn: ({ signal }: { signal: AbortSignal }) => list(session, scope, signal),
+	}
+}
+
 export async function list(session: Session, query: DriveListData['query'], signal: AbortSignal) {
 	const index = categoryIndex(session)
 	const { data, response } = await driveList({

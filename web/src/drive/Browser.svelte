@@ -32,14 +32,13 @@
 	import type { Lang } from '../board/types'
 	import { readPreference, writePreference } from '../shell/prefs'
 	import { zoneFor } from '../history/dates'
-	import { list, invalidateDrive } from './service'
+	import { directoryQuery, invalidateDrive } from './service'
 	import {
 		criteria,
 		boundedText,
 		nativeCategories,
 		entry,
 		pathFor,
-		toQuery,
 		pageSize,
 		formatDate,
 		size,
@@ -88,7 +87,6 @@
 	let scope = $derived(nav?.url.href ?? pathFor(filter))
 	let trash = $derived(filter.mode === 'trash')
 	let canUpload = $derived(!picker || !trash)
-	let query = $derived(toQuery(filter))
 	let title = $derived(picker ? (zh ? '从网盘选择' : 'Choose from Drive') : zh ? '我的网盘' : 'My Drive')
 	let modes = $derived([
 		{ mode: 'all' as Scope, icon: HardDrive, name: zh ? '全部文件' : 'Files' },
@@ -120,14 +118,7 @@
 	let pageFocus = $state<{ page: number; control: string }>()
 	let prior = $state('')
 	let active = $derived(filter.search || filter.category || filter.file || (filter.images && !images))
-	const request = createQuery(() => {
-		const pinned = query
-		return {
-			queryKey: ['drive', 'list', pinned],
-			gcTime: 8000,
-			queryFn: ({ signal }) => list(session, pinned, signal),
-		}
-	})
+	const request = createQuery(() => directoryQuery(session, filter))
 	let records = $derived(request.data?.files ?? [])
 	let repeatedNames = $derived.by(() => {
 		const seen = new Set<string>()

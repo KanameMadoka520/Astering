@@ -152,6 +152,17 @@
 		remoteChange = 0
 		session = next
 		opening = undefined
+		if (!entry && nav.current.name === 'drive' && !next.guest && next.user.id && !document.hidden) {
+			// Start only this directory, in parallel with loading the grid UI.
+			// Thumbnails and original files still require the mounted page.
+			const target = nav.url.href
+			void import('./drive/service')
+				.then(({ directoryQuery }) => {
+					if (session !== next || next.signal.aborted || nav.url.href !== target || document.hidden) return
+					return next.cache.prefetchQuery(directoryQuery(next, nav.url.searchParams))
+				})
+				.catch(() => {}) // The normal route presents any load error and retry.
+		}
 		if (!entry && nav.current.name === 'ai' && !next.guest && next.user.id) {
 			// The landing page always uses this directory. Leave private message
 			// bodies to the page itself: unobserved detail queries expire immediately.

@@ -206,6 +206,7 @@ async function holdPreview(page, path, { sizeQuery = false, batchFiles = [] } = 
 				status: held.responseStatusCode,
 				mime: mime.split(';')[0],
 				items: ids.length,
+				ids,
 				size: url.searchParams.get('size'),
 				cache: header('cache-control'),
 				etag: Boolean(header('etag')),
@@ -570,12 +571,18 @@ async function scrollOneOut(owner, width) {
 	for (let i = 0; i < 16; i++) {
 		files.unshift(await owner.upload(`${prefix}-${i}.png`, i % 2 ? orange : blue))
 	}
-	const [gone, , , stays] = files
 	const page = await owner.context.newPage()
-	const gate = await holdPreview(page, batchPath, { batchFiles: files.slice(0, 4) })
+	// A 4n+1 viewport gives its first image a separate request. Both layouts
+	// still include rows 2–4 in the first full batch. Verify the four actual
+	// response members before deciding which two rows to move apart.
+	const gate = await holdPreview(page, batchPath, { batchFiles: files.slice(1, 4) })
 	await visit(page, searchPath(prefix))
 	const before = await gate.arrived()
 	assert.equal(before.items, 4)
+	const offset = before.ids.includes(files[0].file_id) ? 0 : 1
+	const batch = files.slice(offset, offset + 4)
+	assert.deepEqual(new Set(before.ids), new Set(batch.map((file) => file.file_id)))
+	const [gone, , , stays] = batch
 	const list = drive(page).locator('.results')
 	const first = card(page, gone)
 	const fourth = card(page, stays)
@@ -617,7 +624,7 @@ async function scrollOneOut(owner, width) {
 	const end = await monitor(page, [recordImage(gone)])
 	const release = await gate.release()
 	assert.equal(release, 'continued')
-	assert.equal(await photoColor(fourth.locator('img')), 'blue')
+	assert.equal(await photoColor(fourth.locator('img')), offset ? 'orange' : 'blue')
 	await checks(first.locator('img')).toHaveCount(0)
 	const seen = await end()
 	await screenshot(page, width, 'batch-scroll-shared-request')
@@ -625,9 +632,9 @@ async function scrollOneOut(owner, width) {
 	await page.mouse.wheel(0, -delta)
 	await checks.poll(intersections).toEqual([true, true])
 	await fresh
-	assert.equal(await photoColor(first.locator('img')), 'orange')
+	assert.equal(await photoColor(first.locator('img')), offset ? 'blue' : 'orange')
 	await page.evaluate(() => window.stopDriveIntersections())
-	return { before, release, delta, seen, leftItemReadAgain: true }
+	return { before, offset, release, delta, seen, leftItemReadAgain: true }
 }
 
 async function retryOnlyFailed(owner, width) {
