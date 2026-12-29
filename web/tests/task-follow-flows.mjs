@@ -1956,6 +1956,18 @@ try {
 		'assignee-persistence': () => assigneePersistence({ actor, project, openPage, taskPath, taskChange, legacy, version, base, expect }),
 		'legacy-checklist': () => legacyChecklist({ actor, project, openPage, taskPath, taskChange, legacy, version, base, expect }),
 		'leave-deleted-draft': () => leaveDeletedDraft({ actor, project, openPage, taskPath, legacy, version, base, expect }),
+		'task-label-receipts': async () => {
+			const { taskLabelReceipts } = await import('./task-follow-fields.mjs')
+			await taskLabelReceipts({ actor, project, openPage, taskPath, legacy, version, base, expect })
+		},
+		'task-priority-progress': async () => {
+			const { taskPriorityProgress } = await import('./task-follow-fields.mjs')
+			await taskPriorityProgress({ actor, project, openPage, taskPath, legacy, version, base, expect })
+		},
+		'task-link-geometry': async () => {
+			const { taskLinkGeometry } = await import('./task-follow-geometry.mjs')
+			await taskLinkGeometry({ actor, project, openPage, taskPath, legacy, version, base, expect })
+		},
 		reminders: async () => {
 			const { taskReminders } = await import('./task-follow-reminders.mjs')
 			await taskReminders({ actor, project, openPage, taskPath, taskChange, legacy, version, base, expect })
