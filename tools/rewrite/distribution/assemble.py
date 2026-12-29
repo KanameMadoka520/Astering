@@ -16,6 +16,7 @@ import tarfile
 import tempfile
 import tomllib
 
+import credits
 from package import WEB_FILES, EXTENSIONS, archive, check, sha, verify_site
 
 REPO = Path(__file__).resolve().parents[3]
@@ -24,6 +25,10 @@ INPUTS = [
     "web",
     "frontend/public",
     "frontend/src/client/generated",
+    "frontend/src/assets/arona/README.md",
+    "frontend/src/assets/arona/arona.png",
+    "docs/rewrite/ARTWORK.md",
+    "docs/brand-identity.md",
     "pkg/modules/mcp/filter_syntax.md",
     "pkg/swagger/swagger.json",
     "pkg/routes/api/v1/redoc/redoc.standalone.js",
@@ -172,8 +177,16 @@ def build(revision, dest, jobs):
         run(web, "pnpm", "install", "--offline", "--frozen-lockfile", "--ignore-scripts", env=env)
         run(web, "node_modules/.bin/tsc", "-p", "worker", env=env)
         run(web, "node_modules/.bin/svelte-check", "--tsconfig", "./tsconfig.json", env=env)
-        run(web, "node_modules/.bin/vite", "build", env=env)
+        modules = Path(work) / "web-modules.json"
+        run(
+            web,
+            "node_modules/.bin/vite",
+            "build",
+            env=env | {"ASTERING_CREDITS_MODULES": str(modules), "VITE_ASTERING_COMPONENTS": "1"},
+        )
         run(web, "node", "worker/verify-encodings.mjs", "dist", env=env)
+        triple = platform.machine() + "-unknown-linux-gnu"
+        cargo = credits.cargo_metadata(server, triple, env=env)
         run(
             server,
             "cargo",
@@ -187,6 +200,8 @@ def build(revision, dest, jobs):
         )
         runtime = Path(work) / "runtime"
         metadata["worker"] = stage(src, runtime, version, env)
+        metadata["inventory"] = credits.generate(src, runtime / "site", modules, cargo)
+        print("Component inventory", metadata["inventory"], flush=True)
         filename = f"Astering-v{version}-linux-{target}-{revision[:12]}.tar.gz"
         path = dest / filename
         digest = archive(runtime, Path(work) / filename, metadata)

@@ -62,3 +62,16 @@ python3 -B tools/rewrite/distribution/rehearse.py "$output"/*.tar.gz --commit "$
 ## 第十一版迁移的压缩资源交付检查
 
 以 `43268384d6ef` 冻结源码离线构建 `$L/dist275a`。运行包 47,575,852 B，SHA-256 `c35677c5024c76482e0e13a2cf1291d5a592c5f0be823410923f040302bba821`，私有演练镜像 `sha256:43feef307ae9c3d7e700267e86b5fa79033a6045cb31b25c1fc20c855b9fbafd`。构建和 `package275a` 演练均为 0。非 root 容器替换前后分别核对原文件与两种编码、权重、条件请求、字节范围、入口和 PWA。临时网络、卷及容器清理完毕。该包早于后续停机和会话修复，仅证明本次封包流程。
+
+## 运行时清单与 API 文档
+
+[组件追溯](DEPENDENCIES.md)按实际目标和 Vite 输出生成。标准发行构建在站点内生成 `credits/COMPONENTS.json`、`credits/THIRD-PARTY-NOTICES.txt` 和 `credits/RUST-STD-COPYRIGHT.html.txt`，归档验证检查三份文件与构建记录的对应关系。旧包的原始验证路径保持兼容。用户确认此部署仅供自用，保留原阿罗娜 PNG 及来源说明，接收者仍须独立核对第三方图像的再分发范围。图片基准 SHA-256 为 `fc0dca84089b69d6b84d0f87332ac58c03d11a37ecb5464d62d0fbe8e18034cf`。
+
+两份文档阅读器按 npm 原包的 SHA-512 完整性字段验包，再与仓库现有脚本逐字节比较。运行时构建不下载这些文件。
+
+| 依赖 | 已核对的独立脚本 SHA-256 | 随包保留的文本 |
+| --- | --- | --- |
+| [ReDoc 2.5.2](https://registry.npmjs.org/redoc/2.5.2) | `6beb5aea23b71d09122ee35de8f326e38aec050e774f3bfba1f34e5c36608986` | `redoc-LICENSE.txt` 和 `redoc.standalone.js.LICENSE.txt`。按脚本头的相对地址增设纯文本路由。 |
+| [Scalar API Reference 1.44.20](https://registry.npmjs.org/@scalar/api-reference/1.44.20) | `f349c815d31be09d11e386726da989e3af50c2f1885910764b51f5b0fae9e28e` | 独立脚本引用的[上游许可](https://github.com/scalar/scalar/blob/main/LICENSE)保存在 `scalar-LICENSE.txt`，原文 SHA-256 为 `380cd0a6ad700e1f821f2a509f0dd9ff835041cee2d43daf5dedc1adb2bcc620`。 |
+
+独立脚本原包匹配可以确认版本。缺少原始打包输入的内嵌依赖在清单中继续标记，不能从站点前端的锁文件推断。

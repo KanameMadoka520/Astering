@@ -21,7 +21,7 @@ import tempfile
 
 import requests
 
-from package import MAX_BYTES, check, sha, verify
+from package import INVENTORY, MAX_BYTES, check, sha, verify
 from encoded_assets import verify_transfers
 
 REPO = Path(__file__).resolve().parents[3]
@@ -96,6 +96,22 @@ def read_assets(origin, record):
             check(result.status_code == 200, f"Failed to fetch {path} (HTTP {result.status_code})")
             expected = record["files"]["site/" + path]["sha256"]
             check(hashlib.sha256(result.content).hexdigest() == expected, "Changed asset " + path)
+        if "inventory" in record:
+            for path in INVENTORY:
+                if path not in record["files"]:
+                    continue
+                public = path.removeprefix("site")
+                result = client.get(origin + public, timeout=12, allow_redirects=False)
+                mime = "application/json" if public.endswith(".json") else "text/plain"
+                check(
+                    result.status_code == 200 and result.headers["Content-Type"].startswith(mime),
+                    "Missing or unexpected response for " + path,
+                )
+                check(
+                    hashlib.sha256(result.content).hexdigest() == record["files"][path]["sha256"],
+                    "Component documentation differs from package",
+                )
+            print("PASS delivered component documentation, types and bytes")
         verify_transfers(client, origin, record["files"])
         print("PASS served entry, version, worker, manifest and favicon match package")
 

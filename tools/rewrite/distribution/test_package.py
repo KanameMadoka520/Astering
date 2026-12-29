@@ -52,6 +52,9 @@ class Archives(unittest.TestCase):
             "site/assets/a-Abcd1234.js.gz.br",
             "site/assets/a-Abcd1234.wasm.br",
             "site/credits/LICENSE.txt.gz",
+            "site/credits/cargo-metadata.json",
+            "site/credits/other/COMPONENTS.json",
+            "site/credits/RUST-STD-COPYRIGHT.html",
             "site/assets/NotoSansSC.ttf",
             "site/assets/other-ab123_cd.ttf",
             "site/fonts/NotoSansSC-ab123_cd.ttf",
@@ -68,8 +71,33 @@ class Archives(unittest.TestCase):
             "site/assets/NotoSansSC-ab123_cd.ttf",
             "site/images/brand/a.webp",
             "site/credits/three-LICENSE.txt",
+            "site/credits/COMPONENTS.json",
+            "site/credits/THIRD-PARTY-NOTICES.txt",
+            "site/credits/RUST-STD-COPYRIGHT.html.txt",
         ]:
             self.assertTrue(allowed(path), path)
+
+    def test_notice_files_are_paired_and_bound_to_runtime(self):
+        root = self.runtime("inventory")
+        dest = self.work / "comp.tgz"
+        credits = root / "site/credits"
+        credits.mkdir()
+        (credits / "COMPONENTS.json").write_bytes(b"{}")
+        metadata = {"epoch": 1, "revision": REV}
+        with self.assertRaisesRegex(ValueError, "component inventory"):
+            archive(root, dest, metadata)
+        metadata["inventory"] = dict(
+            components=1, with_issues=0, manifest_bytes=2, notice_bytes=1, rust_copyright_bytes=0
+        )
+        with self.assertRaisesRegex(ValueError, "component notice"):
+            archive(root, dest, metadata)
+        (credits / "THIRD-PARTY-NOTICES.txt").write_bytes(b"A")
+        (credits / "RUST-STD-COPYRIGHT.html.txt").write_bytes(b"B")
+        with self.assertRaisesRegex(ValueError, "component notice"):
+            archive(root, dest, metadata)
+        metadata["inventory"]["rust_copyright_bytes"] = 1
+        archive(root, dest, metadata)
+        self.assertEqual(verify(dest, REV, sha(dest))["inventory"], metadata["inventory"])
 
     def test_pdf_font_bytes(self):
         root = self.runtime("pdf")

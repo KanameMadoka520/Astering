@@ -9,6 +9,11 @@ import re
 import tarfile
 
 SCHEMA = "astering.runtime.1"
+INVENTORY = {
+    "site/credits/COMPONENTS.json": "manifest_bytes",
+    "site/credits/THIRD-PARTY-NOTICES.txt": "notice_bytes",
+    "site/credits/RUST-STD-COPYRIGHT.html.txt": "rust_copyright_bytes",
+}
 ROOT_FILES = {"astering", "LICENSE", "Dockerfile", "RECORD.json"}
 WEB_FILES = {"favicon.ico", "manifest.webmanifest", "index.html", "sw.js", "web-version.json"}
 EXTENSIONS = {
@@ -17,7 +22,9 @@ EXTENSIONS = {
     "images": {".svg", ".png", ".webp", ".ico"},
 }
 PDF_FONT = re.compile(r"site/assets/NotoSansSC-[a-zA-Z0-9_-]{8}\.ttf")
-ENCODED = re.compile(r"site/assets/[a-zA-Z0-9_][a-zA-Z0-9_.-]*-[a-zA-Z0-9_-]{8}\.(?:js|css)\.(?:br|gz)")
+ENCODED = re.compile(
+    r"site/assets/[a-zA-Z0-9_][a-zA-Z0-9_.-]*-[a-zA-Z0-9_-]{8}\.(?:js|css)\.(?:br|gz)"
+)
 PDF_FONT_SHA256 = "a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da"
 MAX_BYTES = 512 * 1024 * 1024
 
@@ -48,6 +55,7 @@ def allowed(name):
         return parts[1] in WEB_FILES
     return (
         PDF_FONT.fullmatch(name) is not None
+        or name == "site/credits/COMPONENTS.json"
         or ENCODED.fullmatch(name) is not None
         or PurePosixPath(name).suffix in EXTENSIONS.get(parts[1], set())
     )
@@ -123,8 +131,31 @@ def verify_site(site, version):
     return build["id"]
 
 
+def verify_inventory(files, metadata):
+    # Older development archives have neither a manifest nor the new headers.
+    if "inventory" not in metadata and INVENTORY.keys().isdisjoint(files):
+        return
+    counts = metadata.get("inventory")
+    check(
+        isinstance(counts, dict)
+        and counts.keys() == set(INVENTORY.values()) | {"components", "with_issues"}
+        and all(type(value) is int and value >= 0 for value in counts.values())
+        and counts["components"] > 0
+        and counts["with_issues"] <= counts["components"]
+        and counts["manifest_bytes"] > 0
+        and counts["notice_bytes"] > 0,
+        "Missing or malformed component inventory",
+    )
+    for path, key in INVENTORY.items():
+        check(
+            files.get(path, {}).get("size", 0) == counts[key],
+            "Inconsistent component notice " + path,
+        )
+
+
 def archive(root, destination, metadata):
     records = describe(root)
+    verify_inventory(records, metadata)
     check("RECORD.json" not in records, "Refusing to overwrite an existing record")
     record = dict(schema=SCHEMA, **metadata, files=records)
     (root / "RECORD.json").write_text(json.dumps(record, sort_keys=True, indent=2) + "\n")
@@ -182,6 +213,7 @@ def verify(path, revision, digest=None):
     check(record["revision"] == revision and record["epoch"] == epoch, "Wrong source snapshot")
     required = (ROOT_FILES - {"RECORD.json"}) | {"site/" + name for name in WEB_FILES}
     check(required <= files.keys() and record["files"] == files, "Runtime inventory mismatch")
+    verify_inventory(files, record)
     verify_encodings(files)
     return record
 

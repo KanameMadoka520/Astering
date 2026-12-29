@@ -183,6 +183,12 @@ pub(super) fn routes(app: &Application) -> Router {
             get(|| async { script(V1_SCRIPT) }),
         )
         .route(
+            "/api/v1/docs/redoc.standalone.js.LICENSE.txt",
+            get(|| async {
+                include_str!("../../../../web/public/credits/redoc.standalone.js.LICENSE.txt")
+            }),
+        )
+        .route(
             "/api/v2/docs/scalar.standalone.js",
             get(|| async { script(V2_SCRIPT) }),
         )

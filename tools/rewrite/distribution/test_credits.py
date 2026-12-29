@@ -1,0 +1,178 @@
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+import credits
+
+
+class CreditTests(unittest.TestCase):
+    def setUp(self):
+        private = TemporaryDirectory()
+        self.addCleanup(private.cleanup)
+        self.root = Path(private.name)
+
+    def put(self, name, data):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(data)
+        return path
+
+    def test_target_graph_excludes_dev_and_separates_build_dependencies(self):
+        entry = self.root / "server/crates/app/Cargo.toml"
+        packages = [
+            {"id": name, "manifest_path": str(location), "name": name, "source": origin,
+             "targets": [{"kind": [kind]}]}
+            for name, kind, origin, location in (
+                ("astering", "bin", None, entry),
+                ("sql", "lib", "registry", self.root / "sql"),
+                ("shared", "lib", "registry", self.root / "shared"),
+                ("macro", "proc-macro", "registry", self.root / "macro"),
+                ("tool", "lib", "registry", self.root / "tool"),
+                ("test", "lib", "registry", self.root / "test"),
+            )
+        ]
+        edges = {
+            "astering": {"sql": None, "tool": "build", "macro": None, "test": "dev"},
+            "sql": {"shared": None},
+            "tool": {"shared": None},
+            "macro": {"shared": None},
+        }
+        resolve = {"nodes": [
+            {"id": package["id"], "deps": [
+                {"pkg": dest, "dep_kinds": [{"kind": kind}]}
+                for dest, kind in edges.get(package["id"], {}).items()
+            ]}
+            for package in packages
+        ]}
+        rows = credits.rust_graph({"packages": packages, "resolve": resolve}, entry)
+        self.assertEqual({package["id"]: scopes for package, scopes in rows}, {
+            "sql": ["rust-runtime"], "tool": ["rust-build"], "macro": ["rust-build"],
+            "shared": ["rust-build", "rust-runtime"],
+        })
+
+    def test_lock_uses_package_identities_and_ignores_importers_and_snapshots(self):
+        path = self.put("pnpm-lock.yaml", """lockfileVersion: '9.0'
+importers:
+  app: {}
+packages:
+  '@scope/sub@1.2.3':
+    resolution: {integrity: sha512-YQ==}
+  tool@1.0.0:
+    resolution: {integrity: sha512-Yg==}
+snapshots:
+  invented@1.0.0: {}
+""")
+        self.assertEqual(credits.npm_lock(path), {
+            ("@scope/sub", "1.2.3"): "sha512-YQ==", ("tool", "1.0.0"): "sha512-Yg==",
+        })
+
+    def chunk_fixture(self):
+        self.put("web/node_modules/example/package.json", '{"name":"example","version":"1"}')
+        names = {
+            "assets/main-1234.js": ["src/main.ts"],
+            "assets/pdf-worker-1234.js": ["src/pdf-worker.ts", "node_modules/example/lib.js"],
+            "assets/livePcmCapture-1234.js": ["src/notes/livePcmCapture.js"],
+            "sw.js": ["worker/sw.ts"],
+        }
+        chunks = {}
+        for name, modules in names.items():
+            path = self.put(f"site/{name}", name)
+            chunks[name] = {
+                "sha256": credits.file_hash(path),
+                "modules": [{"id": module, "rendered": 1} for module in modules],
+            }
+        chunks["assets/main-1234.js"]["modules"].append(
+            {"id": "node_modules/build-only/index.js", "rendered": 0}
+        )
+        return {"schema": credits.MODULES_SCHEMA, "chunks": chunks}
+
+    def test_chunks_cover_dynamic_worker_worklet_sw_and_skip_elided_modules(self):
+        sidecar = self.chunk_fixture()
+        installed, internal = credits.web_modules(self.root / "web", self.root / "site", sidecar)
+        self.assertEqual(installed, {
+            self.root / "web/node_modules/example": {"assets/pdf-worker-1234.js"},
+        })
+        self.assertEqual(internal["worker/sw.ts"], {"sw.js"})
+        self.assertEqual(internal["src/notes/livePcmCapture.js"], {"assets/livePcmCapture-1234.js"})
+        sidecar["chunks"].pop("assets/pdf-worker-1234.js")
+        with self.assertRaisesRegex(ValueError, "differs from the delivered chunks"):
+            credits.web_modules(self.root / "web", self.root / "site", sidecar)
+
+    def test_modified_delivered_bytes_cannot_reuse_a_sidecar(self):
+        sidecar = self.chunk_fixture()
+        self.put("site/sw.js", "different")
+        with self.assertRaisesRegex(ValueError, "hash differs for sw.js"):
+            credits.web_modules(self.root / "web", self.root / "site", sidecar)
+
+    def test_npm_package_must_exist_in_lock_even_if_a_local_package_is_present(self):
+        sidecar = self.chunk_fixture()
+        self.put("site/credits/existing.txt", "a notice")
+        self.put("web/pnpm-lock.yaml", """lockfileVersion: '9.0'
+packages:
+  other@1:
+    resolution: {integrity: sha512-YQ==}
+""")
+        with self.assertRaisesRegex(ValueError, "absent from pnpm-lock.yaml: example"):
+            credits.add_web(credits.Inventory(self.root / "site"), self.root, self.root / "site", sidecar)
+
+    def test_embedded_versions_require_all_sources_and_ignore_wrong_versions(self):
+        files = {"index.js": "const a = 1", "other.js": "export default 2"}
+        for version in ("1", "2"):
+            base = f"web/node_modules/.pnpm/example@{version}/node_modules/example"
+            self.put(base + "/package.json", json.dumps({"name": "example", "version": version}))
+            self.put(base + "/index.js", files["index.js"])
+            self.put(base + "/other.js", files["other.js"] if version == "1" else "export default 3")
+        self.assertEqual(set(credits.embedded_candidates(self.root / "web", "example", files)), {"1"})
+        self.assertEqual(credits.embedded_candidates(
+            self.root / "web", "example", {**files, "missing.js": "a"}
+        ), {})
+
+    def test_artwork_byte_mismatch_is_rejected(self):
+        source = self.put("web/font.woff2", "source")
+        self.put("site/assets/font-abcdef.woff2", "changed")
+        with self.assertRaisesRegex(ValueError, "differs from the frozen source"):
+            credits.copied_asset(self.root / "site", "assets/font-*.woff2", source)
+
+    def test_notices_deduplicate_bytes_and_inventory_is_deterministic(self):
+        existing = self.put("existing/LICENSE", "One shared upstream licence")
+        common = self.put("common/LICENSE", "A different shared licence")
+        outputs = []
+        for name, owners in (("a", ("owner-two", "owner-one")), ("b", ("owner-one", "owner-two"))):
+            self.put(f"{name}/credits/prior.txt", existing.read_text())
+            output = self.root / name / "credits"
+            inventory = credits.Inventory(self.root / name)
+            for owner in owners:
+                inventory.add({"id": owner}, [("LICENSE", common), ("NOTICE", existing)])
+            inventory.output({"source": "frozen"}, "x86_64-unknown-linux-gnu")
+            data = (output / credits.COMPONENTS).read_bytes()
+            text = (output / credits.NOTICES).read_bytes()
+            outputs.append((data, text))
+            self.assertEqual(text.count(common.read_bytes()), 1)
+            self.assertEqual(text.count(existing.read_bytes()), 0)
+            files = json.loads(data)["components"][0]["texts"]
+            self.assertEqual(files[1]["path"], "prior.txt")
+            self.assertEqual(files[0]["section"], credits.file_hash(common))
+            with self.assertRaisesRegex(ValueError, "Refusing to overwrite"):
+                inventory.output({}, "x86_64-unknown-linux-gnu")
+        self.assertEqual(*outputs)
+
+    def test_rust_standard_library_preserves_upstream_html_as_plain_text_asset(self):
+        source = self.put("toolchain/COPYRIGHT-library.html", "<html>Copyright notice</html>")
+        self.put("site/credits/existing.txt", "a notice")
+        inventory = credits.Inventory(self.root / "site")
+        body = credits.add_standard_library(inventory, {"version": "1.90.0", "doc": source.parent})
+        sizes = inventory.output({}, "x86_64-unknown-linux-gnu", body)
+        output = self.root / "site/credits" / credits.RUST_COPYRIGHT
+        self.assertEqual(output.read_bytes(), source.read_bytes())
+        self.assertEqual(output.suffix, ".txt")
+        self.assertEqual(sizes["rust_copyright_bytes"], source.stat().st_size)
+        component = json.loads((output.parent / credits.COMPONENTS).read_bytes())["components"][0]
+        self.assertEqual(component["texts"][0]["sha256"], credits.file_hash(output))
+        missing = credits.Inventory(self.root / "site")
+        self.assertIsNone(credits.add_standard_library(missing, {"version": "1.90.0"}))
+        self.assertEqual(missing.entries[0]["issues"], ["license-text-unavailable"])
+
+
+if __name__ == "__main__":
+    unittest.main()

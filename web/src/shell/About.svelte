@@ -24,6 +24,9 @@
 		['Three.js', 'three-LICENSE'],
 		['Anybody', 'anybody-LICENSE'],
 		['Martian Mono', 'martian-mono-LICENSE'],
+		['ReDoc', 'redoc-LICENSE'],
+		['ReDoc · JS', 'redoc.standalone.js.LICENSE'],
+		['Scalar', 'scalar-LICENSE'],
 	] as const
 </script>
 
@@ -96,6 +99,14 @@
 				{zh ? '感谢参考项目 Vikunja' : 'Thanks to Vikunja for inspiration'}
 			</a>
 			<span>{zh ? '美术与组件署名' : 'Artwork and components'}</span>
+			{#if import.meta.env.VITE_ASTERING_COMPONENTS === '1'}
+				<a href="/credits/COMPONENTS.json" target="_blank" rel="noopener noreferrer">
+					{zh ? '此版本包含的组件' : 'Components in this build'}
+				</a>
+				<a href="/credits/THIRD-PARTY-NOTICES.txt" target="_blank" rel="noopener noreferrer">
+					{zh ? '第三方许可与署名' : 'Third-party notices'}
+				</a>
+			{/if}
 			{#each credits as item}
 				<a href={'/credits/' + item[1] + '.txt'} target="_blank" rel="noopener noreferrer">{item[0]}</a>
 			{/each}
