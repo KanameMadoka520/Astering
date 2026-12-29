@@ -248,6 +248,7 @@ impl Application {
         let showcase = showcase::Store::new(cfg.files.clone());
         let mut conversations = Directory::new(cfg.files, &cfg.secret, cfg.page_max as usize)
             .map_err(|_| "Cannot initialize conversation directory")?;
+        drive.bind_conversations(&mut conversations)?;
         conversations.private_models(config::private_models()?)?;
         if let Some(route) = config::private_mcp()? {
             conversations.private_endpoint(route)?;

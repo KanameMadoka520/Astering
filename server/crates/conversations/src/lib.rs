@@ -24,6 +24,8 @@ pub use astering_agent_runtime::{
 pub use http::settings::service::{ModelSession, SpeechModel, TextModel, TextReply};
 #[cfg(feature = "http")]
 pub use http::tools::{ChatImage, HistoricalResult, Tools};
+#[cfg(feature = "http")]
+pub use storage::media::{DriveStorage, PendingDriveUpload};
 
 use admission::Lane;
 use index::{Account, Cancellation};
@@ -174,6 +176,8 @@ pub struct Directory(Arc<Inner>);
 
 struct Inner {
     #[cfg(feature = "http")]
+    drive: Option<Box<dyn DriveStorage>>,
+    #[cfg(feature = "http")]
     active: tokio_util::task::TaskTracker,
     #[cfg(feature = "http")]
     private_mcp: Option<astering_agent_runtime::mcp::PrivateRoute>,
@@ -253,6 +257,8 @@ impl Directory {
             return Err(Error::Config);
         }
         Ok(Self(Arc::new(Inner {
+            #[cfg(feature = "http")]
+            drive: None,
             #[cfg(feature = "http")]
             active: Default::default(),
             #[cfg(feature = "http")]

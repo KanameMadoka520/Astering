@@ -239,7 +239,7 @@ pub(super) async fn download(
             detail.decorate(&files, stamp.size(), &sizes)?;
             let (extension, mime) = format.extension_and_mime();
             let blobs = Blobs {
-                base: &inner.base,
+                inner,
                 files: &files,
                 access: &access,
                 authorized: Some(&sizes),

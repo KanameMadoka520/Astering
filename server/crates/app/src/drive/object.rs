@@ -1,5 +1,6 @@
 //! The compatibility S3 store owns numeric originals and .81 previews. Private
 //! account state, job logs and encryption keys never go to an object service.
+mod conversations;
 mod doctor;
 mod legacy_previews;
 pub(crate) mod maintenance;
@@ -211,19 +212,26 @@ impl Bucket {
         Ok(Some((bytes, tag)))
     }
 
-    pub(super) async fn open(&self, item: &File) -> Result<blob::Opened> {
-        if item.id <= 0 || item.size < 0 {
+    // Both streaming to a drive scratch file and a bounded conversation read
+    // use this validation. Callers hold a transfer permit through the body.
+    async fn get_original(&self, id: i64, size: i64) -> Result<reqwest::Response> {
+        if id <= 0 || size < 0 {
             return Err(MISSING);
         }
-        let _slot = self.transfers.acquire().await.map_err(|_| BUSY)?;
-        let mut reply = self.request(item.id, Method::GET, None, None, None).await?;
+        let reply = self.request(id, Method::GET, None, None, None).await?;
         if reply.status() == StatusCode::NOT_FOUND {
             verify_missing(reply).await?;
             return Err(MISSING);
         }
-        if reply.status() != StatusCode::OK || reply.content_length() != Some(item.size as u64) {
+        if reply.status() != StatusCode::OK || reply.content_length() != Some(size as u64) {
             return Err(BUSY);
         }
+        Ok(reply)
+    }
+
+    pub(super) async fn open(&self, item: &File) -> Result<blob::Opened> {
+        let _slot = self.transfers.acquire().await.map_err(|_| BUSY)?;
+        let mut reply = self.get_original(item.id, item.size).await?;
         let scratch = tempfile::tempfile_in(self.staging.path()).map_err(|_| STORAGE)?;
         let mut file = tokio::fs::File::from_std(scratch);
         let mut buffer = Vec::with_capacity(64);
@@ -259,6 +267,15 @@ impl Bucket {
             .map_err(|_| STORAGE)?;
         let size = i64::try_from(meta.len()).map_err(|_| STORAGE)?;
         let (source, _) = blob::original(path, id, size)?;
+        self.put_original(id, source, size).await
+    }
+
+    async fn put_original(
+        self: &Arc<Self>,
+        id: i64,
+        source: std::fs::File,
+        size: i64,
+    ) -> Result<Uploaded> {
         let content = tokio::fs::File::from_std(source);
         let response = self
             .request(id, Method::PUT, Some((content, size)), None, None)

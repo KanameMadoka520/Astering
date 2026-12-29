@@ -95,7 +95,7 @@ impl<'a> Evidence<'a> {
         prior: Option<&ChatAttachment>,
     ) -> Result<ChatAttachment> {
         let blobs = Blobs {
-            base: &self.inner.base,
+            inner: self.inner,
             files: self.files,
             access: self.access,
             authorized: Some(&self.sizes),

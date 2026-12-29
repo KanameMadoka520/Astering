@@ -82,6 +82,12 @@ impl Access {
             .await
             .map_err(|_| Error::Storage)?;
             if let Some(upload) = pending {
+                // A definite constraint rejection can still undo this upload.
+                // After COMMIT starts an interrupted reply is ambiguous.
+                sqlx::query("SET CONSTRAINTS ALL IMMEDIATE")
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|_| Error::Storage)?;
                 upload.keep();
             }
             tx.commit().await.map_err(|_| Error::Unknown)

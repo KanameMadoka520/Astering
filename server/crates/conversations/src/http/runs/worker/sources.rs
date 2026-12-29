@@ -299,7 +299,7 @@ impl Worker {
                             .get(file)
                             .copied()
                             .ok_or(Error::Missing)?;
-                        let data = crate::storage::media::read_drive(&inner.base, *file, size)?;
+                        let data = inner.read_drive(*file, size)?;
                         if resources::attachments::fingerprint(&data) != *hash {
                             return Err(Error::Changed);
                         }

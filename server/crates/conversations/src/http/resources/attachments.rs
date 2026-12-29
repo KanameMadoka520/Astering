@@ -11,7 +11,7 @@ use crate::{
     record::{Record, go_time},
     storage::{
         Files,
-        media::{MAX_BYTES, PendingUpload, read_drive},
+        media::{MAX_BYTES, PendingUpload},
     },
 };
 use axum::{
@@ -31,7 +31,6 @@ use serde::Deserialize;
 use serde_json::value::{RawValue, to_raw_value};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::Path as OsPath,
     time::Duration,
 };
 
@@ -136,7 +135,7 @@ struct Visible {
 }
 
 struct Blobs<'a> {
-    base: &'a OsPath,
+    inner: &'a crate::Inner,
     files: &'a Files<'a>,
     access: &'a Access,
     authorized: Option<&'a std::collections::HashMap<i64, i64>>,
@@ -157,7 +156,7 @@ impl Blobs<'_> {
             if size != Some(item.size) {
                 return Err(Error::Missing);
             }
-            read_drive(self.base, file, item.size)?
+            self.inner.read_drive(file, item.size)?
         } else {
             self.files.legacy(&item.id)?
         };
@@ -206,7 +205,7 @@ async fn download(
                 return Err(Error::InvalidRecord);
             }
             let auth = Blobs {
-                base: &inner.base,
+                inner,
                 files: &files,
                 access: &access,
                 authorized: None,
@@ -341,14 +340,14 @@ async fn upload(
 }
 
 impl Change {
-    fn candidate(&self, base: &OsPath) -> Result<Option<ChatAttachment>> {
+    fn candidate(&self, inner: &crate::Inner) -> Result<Option<ChatAttachment>> {
         match &self.draft {
             Draft::Remove(_) => Ok(None),
             Draft::Bytes(name, data) => media::inspect(name, data, 0).map(Some),
             Draft::Existing(file) => {
                 let (name, size) = self.access.existing_file(*file)?;
                 let name = media::clean(&name).unwrap_or_else(|| "attachment".into());
-                media::inspect(&name, &read_drive(base, *file, size)?, *file).map(Some)
+                media::inspect(&name, &inner.read_drive(*file, size)?, *file).map(Some)
             }
         }
     }
@@ -368,7 +367,7 @@ impl Change {
         let files = inner.files(user)?;
         files.stamp(id)?;
         cancel.check()?;
-        let mut new = self.candidate(&inner.base)?;
+        let mut new = self.candidate(inner)?;
         let _shared = account.lifecycle.read();
         let _membership = account.membership.lock();
         let slot = account.writer(id);
@@ -399,7 +398,7 @@ impl Change {
                         continue;
                     }
                     match (Blobs {
-                        base: &inner.base,
+                        inner,
                         files: &files,
                         access,
                         authorized: None,
@@ -427,7 +426,7 @@ impl Change {
         if let Some(item) = &mut new {
             if let Draft::Bytes(_, data) = draft {
                 item.drive_file_id = access.allocate_file()?;
-                pending = Some(PendingUpload::stage(&inner.base, item.drive_file_id, data)?);
+                pending = Some(inner.stage_drive(item.drive_file_id, data)?);
             }
             saved_item = to_raw_value(item)?;
             if let Some((i, _)) = removed.as_ref() {
@@ -480,7 +479,7 @@ pub(in crate::http) fn sent_file(
     hash: &str,
 ) -> Result<(ChatAttachment, Vec<u8>)> {
     let auth = Blobs {
-        base: &inner.base,
+        inner,
         files,
         access,
         authorized: None,
