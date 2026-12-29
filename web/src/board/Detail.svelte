@@ -93,7 +93,7 @@
 		closing = true
 		try {
 			if (
-				await fields.prepareDescriptionNavigation() &&
+				(await fields.prepareDescriptionNavigation()) &&
 				!lifetime.signal.aborted &&
 				!session?.signal.aborted &&
 				board.props.session === session &&
@@ -253,7 +253,8 @@
 			return
 		}
 		if (field === 'reminder' && (!canPickDate || board.props.paused)) return
-		propertyReturn = trigger ?? (document.activeElement instanceof HTMLButtonElement ? document.activeElement : undefined)
+		propertyReturn =
+			trigger ?? (document.activeElement instanceof HTMLButtonElement ? document.activeElement : undefined)
 		startAt = field
 		editingFields = task.id
 	}
@@ -271,7 +272,13 @@
 	}
 	let editing = $state<number | null>(null)
 	let writable = $derived(task && board.editableDetail(task))
-	let canPickDate = $derived(writable && !board.mask && !!board.props.session && !board.props.session.guest && board.props.detail?.id === task?.id)
+	let canPickDate = $derived(
+		writable &&
+			!board.mask &&
+			!!board.props.session &&
+			!board.props.session.guest &&
+			board.props.detail?.id === task?.id,
+	)
 	let key = $derived('task:' + task?.id)
 	let pending = $derived(board.pending.has(key))
 	let display = $derived(task && pageOrder?.display.has(task.id) ? pageOrder.display : board.index.display)
@@ -315,7 +322,7 @@
 		switching = card.id
 		try {
 			if (
-				await ready &&
+				(await ready) &&
 				!lifetime.signal.aborted &&
 				!session?.signal.aborted &&
 				!board.props.paused &&
@@ -418,7 +425,9 @@
 						<a
 							href={'/projects/' + source.id}
 							onclick={(event) => followLink(event, () => board.props.onproject?.(source.id!))}
-						>{source.title}</a>
+						>
+							{source.title}
+						</a>
 					{:else}{source?.title || '—'}{/if}
 					{#if !writable}
 						· {t(source?.is_archived ? 'archived' : 'read')}{/if}
@@ -432,7 +441,11 @@
 			{/if}
 			{#if path && parent !== undefined}
 				{#if board.index.loaded.has(parent)}
-				<button class="ba-control path" aria-disabled={closing || switching !== undefined} onclick={() => selectAdjacent(board.index.loaded.get(parent!)?.task)}>
+					<button
+						class="ba-control path"
+						aria-disabled={closing || switching !== undefined}
+						onclick={() => selectAdjacent(board.index.loaded.get(parent!)?.task)}
+					>
 						<GitBranch size={16} />
 						{path}
 					</button>
@@ -447,7 +460,10 @@
 			{/if}
 			<div class="ba-row tools">
 				{const personalSession = $derived(
-					board.props.session && !board.props.session.guest && current.id > 0 && board.props.detail?.id === current.id
+					board.props.session &&
+						!board.props.session.guest &&
+						current.id > 0 &&
+						board.props.detail?.id === current.id
 						? board.props.session
 						: undefined,
 				)}
@@ -474,7 +490,9 @@
 							onclick={(event) => openProperty(undefined, event.currentTarget)}
 						>
 							<Settings2 size={15} />
-							<span class="desktop-caption">{localize('project.list.editTask', zh ? '编辑任务' : 'Edit task')}</span>
+							<span class="desktop-caption">
+								{localize('project.list.editTask', zh ? '编辑任务' : 'Edit task')}
+							</span>
 							<span class="mobile-caption">{localize('menu.edit', zh ? '编辑' : 'Edit')}</span>
 						</button>
 						{#if canPickDate}
@@ -487,7 +505,9 @@
 								onclick={(event) => openDate('due_date', false, event.currentTarget)}
 							>
 								<CalendarDays size={15} />
-								<span class="desktop-caption">{localize('task.attributes.dueDate', zh ? '截止日期' : 'Due date')}</span>
+								<span class="desktop-caption">
+									{localize('task.attributes.dueDate', zh ? '截止日期' : 'Due date')}
+								</span>
 								<span class="mobile-caption">{localize('task.attributes.dueDate', zh ? '截止' : 'Due')}</span>
 							</button>
 							{#if pickingDate === current.id}
@@ -495,10 +515,23 @@
 									{#await openView('tasks/DueDate', () => import('../tasks/DueDate.svelte'), dateAttempt > 0)}
 										<span role="status">{t('loading')}</span>
 									{:then picker}
-										<picker.default {board} task={current} close={closeDate} confirmSelection={confirmDate} field={dateField} />
+										<picker.default
+											{board}
+											task={current}
+											close={closeDate}
+											confirmSelection={confirmDate}
+											field={dateField}
+										/>
 									{:catch}
-										<span role="alert">{zh ? '无法加载日期选择器。' : 'Could not load the date picker.'}</span>
-										<button class="ba-control" data-retry-date disabled={!online} onclick={() => dateAttempt++}>
+										<span role="alert">
+											{zh ? '无法加载日期选择器。' : 'Could not load the date picker.'}
+										</span>
+										<button
+											class="ba-control"
+											data-retry-date
+											disabled={!online}
+											onclick={() => dateAttempt++}
+										>
 											{t('retry')}
 										</button>
 										<button class="ba-control" onclick={closeDate}>{t('close')}</button>
@@ -514,7 +547,12 @@
 									<panel.default {board} {startAt} task={current} close={closeProperty} />
 								{:catch}
 									<span role="alert">{zh ? '无法加载任务设置。' : 'Could not load task settings.'}</span>
-									<button class="ba-control" data-retry-property disabled={!online} onclick={() => propertyAttempt++}>
+									<button
+										class="ba-control"
+										data-retry-property
+										disabled={!online}
+										onclick={() => propertyAttempt++}
+									>
 										{t('retry')}
 									</button>
 									<button class="ba-control" onclick={closeProperty}>{t('close')}</button>
@@ -576,7 +614,9 @@
 								{board}
 								task={current}
 								writable={!!writable}
-								editing={editing === current.id || editingFields === current.id || board.drafts.has(current.id)}
+								editing={editing === current.id ||
+									editingFields === current.id ||
+									board.drafts.has(current.id)}
 								{openProperty}
 								{revealBody}
 							/>
@@ -616,11 +656,16 @@
 					</div>
 					{#each scheduleEdges as field}
 						{const label = $derived(dateLabel(field, zh))}
-						{const civil = $derived(task.all_day && (field === 'start_date' ? task.all_day_start : lastAllDayDate(task.all_day_end)))}
+						{const civil = $derived(
+							task.all_day &&
+								(field === 'start_date' ? task.all_day_start : lastAllDayDate(task.all_day_end)),
+						)}
 						{const stamp = $derived(task.all_day ? undefined : epoch(task[field]))}
 						{#snippet dateValue()}
 							{#if civil}<time datetime={civil}>{civil}</time>
-							{:else if stamp !== undefined}<time datetime={task[field]}>{board.date.format(stamp)}</time>{/if}
+							{:else if stamp !== undefined}<time datetime={task[field]}>
+									{board.date.format(stamp)}
+								</time>{/if}
 						{/snippet}
 						{#if civil || stamp !== undefined || canPickDate}
 							<div class={['fact', { unset: !civil && stamp === undefined }]}>
@@ -671,7 +716,9 @@
 										<span class="desktop-caption">
 											{localize('task.detail.actions.reminders', zh ? '设置提醒' : 'Set reminders')}
 										</span>
-										<span class="mobile-caption">{localize('task.attributes.reminders', zh ? '提醒' : 'Alert')}</span>
+										<span class="mobile-caption">
+											{localize('task.attributes.reminders', zh ? '提醒' : 'Alert')}
+										</span>
 									</button>
 								{/if}
 								{#if task.reminders?.length}{task.reminders.length}{/if}
@@ -754,32 +801,36 @@
 					{/await}
 				{/key}
 				{#if board.props.detail?.id === current.id && !board.mask && board.props.session && !board.props.session.guest}
-					{const stamps = $derived([
-						{
-							kind: 'created',
-							label: localize('task.attributes.created', zh ? '创建时间' : 'Created'),
-							date: current.created,
-						},
-						{
-							kind: 'updated',
-							label: localize('task.attributes.updated', zh ? '更新时间' : 'Updated'),
-							date: current.updated !== current.created ? current.updated : undefined,
-						},
-						{
-							kind: 'completed',
-							label: localize('task.attributes.doneAt', zh ? '完成时间' : 'Completed'),
-							date: current.done ? current.done_at : undefined,
-						},
-					].flatMap(({ kind, label, date }) => {
-						const at = date && !date.startsWith('0001-01-01') ? Date.parse(date) : NaN
-						return Number.isFinite(at) ? [{ kind, label, date, at }] : []
-					}))}
+					{const stamps = $derived(
+						[
+							{
+								kind: 'created',
+								label: localize('task.attributes.created', zh ? '创建时间' : 'Created'),
+								date: current.created,
+							},
+							{
+								kind: 'updated',
+								label: localize('task.attributes.updated', zh ? '更新时间' : 'Updated'),
+								date: current.updated !== current.created ? current.updated : undefined,
+							},
+							{
+								kind: 'completed',
+								label: localize('task.attributes.doneAt', zh ? '完成时间' : 'Completed'),
+								date: current.done ? current.done_at : undefined,
+							},
+						].flatMap(({ kind, label, date }) => {
+							const at = date && !date.startsWith('0001-01-01') ? Date.parse(date) : NaN
+							return Number.isFinite(at) ? [{ kind, label, date, at }] : []
+						}),
+					)}
 					{#if stamps.length}
 						<dl class="timestamps" data-task-timestamps aria-label={zh ? '任务时间' : 'Task timestamps'}>
 							{#each stamps as { kind, label, date, at } (kind)}
 								<dt>{label}</dt>
 								<dd>
-									<time data-task-time={kind} datetime={date} title={board.date.exact(at)}>{board.date.timestamp(at, board.now)}</time>
+									<time data-task-time={kind} datetime={date} title={board.date.exact(at)}>
+										{board.date.timestamp(at, board.now)}
+									</time>
 									{#if kind === 'created' && (current.created_by?.name || current.created_by?.username)}
 										<span class="author">{current.created_by.name || current.created_by.username}</span>
 									{/if}

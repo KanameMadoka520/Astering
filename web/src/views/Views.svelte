@@ -947,7 +947,11 @@
 				/>
 			{/if}
 		{:else if panel === 'columns'}
-			<Drawer title={localize('project.table.columns', zh ? '显示列' : 'Columns')} closeLabel={t('close')} dismiss={close}>
+			<Drawer
+				title={localize('project.table.columns', zh ? '显示列' : 'Columns')}
+				closeLabel={t('close')}
+				dismiss={close}
+			>
 				<div class="column-list">
 					{#each columnKeys as col}
 						<label>
@@ -970,7 +974,11 @@
 				</button>
 			</Drawer>
 		{:else if panel === 'schedule'}
-			<Drawer title={localize('misc.dateRange', zh ? '时间范围' : 'Date range')} closeLabel={t('close')} dismiss={close}>
+			<Drawer
+				title={localize('misc.dateRange', zh ? '时间范围' : 'Date range')}
+				closeLabel={t('close')}
+				dismiss={close}
+			>
 				<form
 					onsubmit={(e) => {
 						e.preventDefault()
