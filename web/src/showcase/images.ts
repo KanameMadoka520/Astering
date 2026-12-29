@@ -55,10 +55,10 @@ export const imageLimit = 6
 export async function fetchImage(raw: string, signal: AbortSignal) {
 	const url = remoteImage(raw, location.hostname)
 	if (!url) throw new Error('Unsupported address')
+	signal.throwIfAborted()
 	const req = new AbortController()
 	const cancel = () => req.abort()
 	const timeout = setTimeout(cancel, 9000)
-	signal.throwIfAborted()
 	signal.addEventListener('abort', cancel, { once: true })
 	try {
 		const response = await fetch(url, {
@@ -88,15 +88,27 @@ export async function fetchImage(raw: string, signal: AbortSignal) {
 			data.set(value, length)
 			length += value.length
 		}
-		signal.throwIfAborted()
+		req.signal.throwIfAborted()
 		if (!encoding(type, data)) throw new Error('Unexpected image')
 		const blob = new Blob([data.subarray(0, length)], { type })
-		return await new Promise<string>((resolve, reject) => {
+		const src = await new Promise<string>((resolve, reject) => {
 			const reader = new FileReader()
 			reader.onload = () => resolve(String(reader.result))
 			reader.onerror = () => reject(reader.error)
 			reader.readAsDataURL(blob)
 		})
+		req.signal.throwIfAborted()
+		const image = new Image()
+		const clear = () => image.removeAttribute('src')
+		req.signal.addEventListener('abort', clear, { once: true })
+		try {
+			image.src = src
+			await image.decode()
+			req.signal.throwIfAborted()
+			return src
+		} finally {
+			req.signal.removeEventListener('abort', clear)
+		}
 	} finally {
 		cancel()
 		clearTimeout(timeout)

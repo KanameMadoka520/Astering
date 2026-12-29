@@ -13,8 +13,10 @@ const attrs =
 const csp =
 	"default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; frame-src 'none'; connect-src 'none'"
 const css = `
-body{margin:clamp(12px,4vw,36px);font:16px/1.65 system-ui,sans-serif;overflow-wrap:anywhere}
-img{max-width:100%;height:auto}img:not([src]){display:inline-block;opacity:.7;max-height:2em}
+body{margin:clamp(12px,4vw,36px);font:1rem/1.65 system-ui,sans-serif;overflow-wrap:anywhere}
+img{max-width:100%;height:auto}
+figure{margin:1rem 0}figure img{display:block}figcaption{margin-top:.35em;font-size:.9em}
+.showcase-image-note{display:inline-block;box-sizing:border-box;max-width:100%;padding:.4em .65em;border-inline-start:2px solid GrayText;color:CanvasText;background:Canvas}
 table{border-collapse:collapse}th,td{border:1px solid GrayText;padding:6px}
 pre{white-space:pre-wrap}blockquote{padding-left:12px;border-left:3px solid GrayText;margin-inline:0}
 hr{border:none;border-top:1px solid GrayText}li{margin-block:4px} h1,h2,h3{line-height:1.28}
@@ -99,11 +101,20 @@ export function prepare(page: Publication, lang: Lang) {
 		build(images: Map<string, string>, dark: boolean) {
 			const copy = root.cloneNode(true) as HTMLElement
 			let total = 0
-			for (const img of copy.querySelectorAll<HTMLImageElement>('img[data-slot]')) {
+			for (const img of copy.querySelectorAll<HTMLImageElement>('img')) {
 				const original = urls[Number(img.dataset.slot)]
 				delete img.dataset.slot
 				const src = original?.startsWith('https:') ? images.get(original) : original
-				if (!src || !embeddedImage(src) || total + src.length > 20 * 1024 * 1024) continue
+				if (!src || !embeddedImage(src) || total + src.length > 20 * 1024 * 1024) {
+					const alt = img.getAttribute('alt') ?? (lang === 'zh-CN' ? '图片不可用' : 'Image unavailable')
+					if (alt.trim()) {
+						const note = doc.createElement('span')
+						note.className = 'showcase-image-note'
+						note.textContent = alt
+						img.replaceWith(note)
+					} else img.remove()
+					continue
+				}
 				img.setAttribute('src', src)
 				total += src.length
 			}

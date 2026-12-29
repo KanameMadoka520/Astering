@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte'
+	import { onMount, tick } from 'svelte'
 	import { ImageOff, LoaderCircle } from '@lucide/svelte'
 	import type { Lang } from '../board/types'
 	import type { Publication } from './model'
@@ -20,7 +20,11 @@
 		loading = $state(false),
 		failed = $state(0)
 	let frame = $derived(source?.build(images, dark))
-	let sites = $derived([...new Set((source?.remote ?? []).map((url) => new URL(url).hostname))])
+	let sites = $derived([
+		...new Set((source?.remote ?? []).filter((url) => !images.has(url)).map((url) => new URL(url).hostname)),
+	])
+	let imageButton = $state<HTMLButtonElement>()
+	let article = $state<HTMLIFrameElement>()
 	const controller = new AbortController()
 	onMount(() => {
 		const root = document.documentElement
@@ -51,10 +55,14 @@
 			}
 		}
 		await Promise.all([next(), next()])
-		if (!controller.signal.aborted) {
-			images = result
-			loading = false
-		}
+		if (controller.signal.aborted) return
+		const returnToArticle = !failed && document.activeElement === imageButton
+		images = result
+		loading = false
+		if (!returnToArticle) return
+		await tick()
+		if (!controller.signal.aborted && document.activeElement === document.body)
+			article?.focus({ preventScroll: true })
 	}
 </script>
 
@@ -67,10 +75,10 @@
 			{:else if failed}
 				<span role="status">
 					{zh
-						? `${failed} 张图片无法加载。图片需支持跨域且每张不超过 2 MiB。`
-						: `${failed} unavailable. Images require CORS and must be ≤ 2 MiB each.`}
+						? `${failed} 张图片无法加载，仍可阅读图片说明。重试会再次连接：`
+						: `${failed} ${failed === 1 ? 'image' : 'images'} unavailable. Descriptions remain visible. Retrying reconnects to `}
+					{sites.join(' · ')}
 				</span>
-				<button class="action" onclick={load}>{zh ? '重试' : 'Retry'}</button>
 			{:else}
 				<ImageOff size={16} /><span>
 					{zh
@@ -78,8 +86,10 @@
 						: 'External images off. Loading sends requests to these sites.'}
 					{sites.join(' · ')}
 				</span>
-				<button class="action" onclick={load}>{zh ? '允许本次加载' : 'Load this time'}</button>
 			{/if}
+			<button class="action" bind:this={imageButton} aria-disabled={loading} onclick={load}>
+				{requested && !loading ? (zh ? '重试图片' : 'Retry images') : zh ? '允许本次加载' : 'Load this time'}
+			</button>
 		</div>
 	{/if}
 	{#if source.limited}<p class="notice">
@@ -89,6 +99,7 @@
 		</p>{/if}
 	<iframe
 		class={[{ custom }]}
+		bind:this={article}
 		title={zh ? '自定义公开内容' : 'Public custom content'}
 		sandbox=""
 		referrerpolicy="no-referrer"
@@ -129,5 +140,9 @@
 	}
 	.action {
 		color: var(--blue);
+	}
+	.action[aria-disabled='true'] {
+		opacity: 0.6;
+		cursor: progress;
 	}
 </style>

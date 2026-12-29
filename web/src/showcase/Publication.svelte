@@ -36,17 +36,17 @@
 	<div class="banner">
 		<div class="lead">
 			<div class="eyebrow">
-				<span class="tape"></span><Globe2 size={15} /><span>{zh ? '个人日程' : 'Personal schedule'}</span> / {page.slug}
+				<span class="tape"></span><Globe2 size={15} /><span>{zh ? '个人日程' : 'Personal schedule'}</span>
 			</div>
 			<svelte:element this={embedded ? 'h3' : 'h1'}>
 				{page.title || (zh ? '我的日程' : 'My schedule')}
 			</svelte:element>
-			{#if page.intro}<p>{page.intro}</p>{/if}
 			<div class="times">
 				<Clock3 size={15} /><span>{zh ? '北京时间' : 'Shanghai'} · UTC+8</span><strong>
 					{date.day(page.generated_at)} — {date.day(Date.parse(page.until) - 1)}
 				</strong>
 			</div>
+			{#if page.intro}<p class="intro">{page.intro}</p>{/if}
 		</div>
 		<div class="orbit"><Orbit /></div>
 	</div>
@@ -178,6 +178,10 @@
 	}
 	.times strong {
 		display: block;
+	}
+	.intro {
+		margin-top: 13px;
+		max-width: 62ch;
 	}
 	h1,
 	h3 {

@@ -12,16 +12,20 @@ const client = createClient({
 	referrerPolicy: 'no-referrer',
 	redirect: 'error',
 	cache: 'no-store',
-	throwOnError: true,
 })
+export class PublicationNetworkError extends Error {}
+
 export async function published(slug: string, lang: Lang, signal: AbortSignal) {
 	if (!slugOK(slug)) throw new Error('Unpublished')
-	const { data } = await tcyShowcasePublic({
+	const { data, response } = await tcyShowcasePublic({
 		client,
 		path: { slug },
 		headers: { 'Accept-Language': lang },
 		signal,
+		throwOnError: false,
 	})
 	signal.throwIfAborted()
+	if (!response) throw new PublicationNetworkError()
+	if (!data) throw new Error('Unpublished')
 	return page(data, slug)
 }

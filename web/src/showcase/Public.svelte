@@ -2,7 +2,7 @@
 	import { RefreshCw, Globe2 } from '@lucide/svelte'
 	import type { Lang } from '../board/types'
 	import type { Publication as Page } from './model'
-	import { published } from './public'
+	import { published, PublicationNetworkError } from './public'
 	import Publication from './Publication.svelte'
 	import Brand from '../shell/Brand.svelte'
 	let { lang, slug }: { lang: Lang; slug: string } = $props()
@@ -17,6 +17,7 @@
 			language = lang
 		value = undefined
 		failed = false
+		offline = false
 		let request: AbortController | undefined
 		let next: number | undefined
 		function hide() {
@@ -37,11 +38,8 @@
 		}
 		async function load() {
 			if (document.hidden || request) return
-			if (!navigator.onLine) {
-				disconnected()
-				return
-			}
-			offline = false
+			// Embedded browsers can report offline without losing the same-origin route.
+			// Keep the offline event's immediate clearing, but use an actual read on entry and retry.
 			clearTimeout(next)
 			const controller = new AbortController()
 			request = controller
@@ -52,18 +50,20 @@
 				if (request === controller) {
 					value = data
 					failed = false
+					offline = false
 				}
-			} catch {
+			} catch (error) {
 				if (request === controller) {
 					value = undefined
-					failed = true
+					offline = error instanceof PublicationNetworkError && !navigator.onLine
+					failed = !offline
 				}
 			} finally {
 				clearTimeout(limit)
 				if (request === controller) {
 					loading = false
 					request = undefined
-					if (!document.hidden) next = window.setTimeout(load, 60000)
+					if (!document.hidden && !offline) next = window.setTimeout(load, 60000)
 				}
 			}
 		}
@@ -113,11 +113,13 @@
 			{:else if failed}
 				<h1>{zh ? '页面未公开或暂时无法访问' : 'Not published or temporarily unavailable'}</h1>
 				<p>{zh ? '请核对网址，或稍后重试。' : 'Check the address or try again later.'}</p>
+			{:else}
+				<h1 role="status">{zh ? '正在读取公开日程…' : 'Loading public schedule…'}</h1>
+			{/if}
+			{#if offline || failed}
 				<button class="action solid" onclick={refresh} disabled={loading}>
 					<RefreshCw size={17} />{zh ? '重试' : 'Retry'}
 				</button>
-			{:else}
-				<h1 role="status">{zh ? '正在读取公开日程…' : 'Loading public schedule…'}</h1>
 			{/if}
 			<Brand />
 		</section>
