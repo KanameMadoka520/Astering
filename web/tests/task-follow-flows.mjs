@@ -1988,6 +1988,10 @@ try {
 			const { descriptionCloseGuards } = await import('./task-follow-description-close.mjs')
 			await descriptionCloseGuards({ actor, project, openPage, taskPath, legacy, version, base, expect })
 		},
+		'description-adjacent': async () => {
+			const { descriptionAdjacent } = await import('./task-follow-description-close.mjs')
+			await descriptionAdjacent({ actor, project, openPage, taskPath, legacy, version, base, expect })
+		},
 		'task-body': async () => {
 			const { taskBody } = await import('./task-follow-body.mjs')
 			await taskBody({ actor, project, openPage, taskPath, legacy, version, base, expect })

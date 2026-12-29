@@ -92,6 +92,14 @@
 
 仅当前登录、同一条工作台历史和相同任务可触发返回。导航记录只在内存与当前历史项联用。`task-home-delete-build1` 的生产构建、27 项定向单测和 Svelte 检查退出 0。复验用 `deletion-home` 双版和 `deletion-home-safety --version candidate`，分别可加 `--engine webkit`。真机历史手势未测试。
 
+## E132 · 相邻卡片保稿与回焦
+
+`task-adjacent-baseline6` 在 gate245 的旧候选 Chromium 390 合成触屏上复现。原任务描述保存收到受控 503，点「下一项」并取消离开后仍显示原稿。再次明确保存并关闭详情，焦点却去了刚才取消打开的卡片，验收退出 1。旧候选截图为 `$L/task-adjacent-baseline6/candidate/adjacent-cancel-returned-to-neighbor-390.png`。
+
+`task-adjacent-live3` 与 `task-adjacent-webkit3` 在同一 gate245、Chromium 和 WebKit 的 390／1440 均退出 0。取消切换后关闭详情回原卡。英文界面用浏览器中文组合事件验证输入中点「下一项」没有请求。正常点击时先等待原描述的一次真实保存，等待中再次点按没有写入。成功后打开目的卡，可用上一项和下一项往返，首尾方向不可用。关闭后回到确实打开过的卡片。两引擎另在 390 以同浏览器第二标签真实退出，已发出的原任务 PATCH 返回 200 但暂缓向页面交付。原详情关闭，放行后仍停在登录页，邻任务没有新增读取或修改。独立复登核对原稿只存于原任务。截图在各证据目录的 `candidate/`，包括取消回原位、保存后切卡及退出后的状态。
+
+相邻按钮为 3.0 界面，.81 的相关入口另使用 `task-adjacent-related1` 对照。双版 Chromium 390／1440 从关联任务直接切换，原描述各只真实保存一次。`task-adjacent-build1` 的产物通过 Vite、Svelte 零错误零警告。复验参数 `description-adjacent --version candidate`，WebKit 加 `--engine webkit`，关联任务用 `related-description --version both`。实体输入法和物理触屏未测。[复验脚本](../../tools/rewrite/task_follow.py)
+
 ## E129 周期累计量的并发与回执
 
 `task-routine-detail-final1` 与 `task-routine-detail-final3` 在隔离 .81 和 gate194 的 Chromium 1440 退出 0。浏览器时区为洛杉矶，账号为上海。普通任务第一次启用时只写一份每日、午夜、目标一、无单位的配置。双击提交一次，取消和 `t` 复打各提交一次，重开后仍为原任务。普通重复功能在启用期间不可用。此前候选 `task-routine-detail-before2` 已通过这些写入，缺每日只需一次的说明，也未在本期显示实际记录时刻和本人。候选现在在任务详情及本期面板显示任务时区、实际时刻与记录人。记录人沿用原有本人与账号编号规则。

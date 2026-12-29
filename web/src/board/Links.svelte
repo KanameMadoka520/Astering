@@ -15,7 +15,7 @@
 		task,
 		select,
 		prepareNavigation,
-	}: { board: BoardModel; task: Card; select: (card: Card) => void; prepareNavigation?: () => Promise<boolean> } = $props()
+	}: { board: BoardModel; task: Card; select: (card: Card) => void; prepareNavigation?: () => boolean | Promise<boolean> } = $props()
 	let zh = $derived(board.props.lang === 'zh-CN')
 	const labels = {
 		subtask: ['子任务', 'Subtasks'],

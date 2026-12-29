@@ -28,7 +28,7 @@
 	} = $props()
 	const features = instance()
 	let description = $state<ReturnType<typeof Description>>()
-	export async function prepareDescriptionNavigation() {
+	export function prepareDescriptionNavigation() {
 		return description?.prepareNavigation() ?? true
 	}
 	let t = $derived(board.t)

@@ -81,8 +81,9 @@
 	let recovering = $state(false)
 	let detailFields = $state<ReturnType<typeof DetailFields>>()
 	let closing = $state(false)
+	let switching = $state<number>()
 	async function dismissButton() {
-		if (closing) return
+		if (closing || switching !== undefined) return
 		const fields = detailFields
 		if (!fields) return board.closeDetail()
 		const { session, selection } = board.props
@@ -246,19 +247,50 @@
 	)
 	let ordered = $derived(pageOrder?.cards ?? lane?.cards)
 	let pos = $derived(ordered?.findIndex((card) => card.id === task?.id) ?? -1)
+	let previous = $derived(pos > 0 ? ordered?.[pos - 1] : undefined)
+	let next = $derived(pos >= 0 ? ordered?.[pos + 1] : undefined)
 
 	let editButton = $state<HTMLButtonElement>()
 	let error = $derived(board.errors.get(key))
 	let copyStatus = $state('')
 	function select(card?: Card) {
 		if (!card || !board.index.loaded.has(card.id)) return
-		board.rememberCard(card.id, lane?.lane.id)
+		const fromLane = lane?.lane.id
 		board.props.onselect(card.id, true)
+		if (board.props.selection !== card.id) return
+		board.rememberCard(card.id, fromLane)
 		copyStatus = ''
 		editing = null
 		editingFields = undefined
 		propertyReturn = undefined
 		pickingDate = undefined
+	}
+	async function selectAdjacent(card?: Card) {
+		if (!card || closing || switching !== undefined) return
+		const fields = detailFields
+		const { selection, session } = board.props
+		const address = location.href
+		const ready = fields?.prepareDescriptionNavigation() ?? true
+		if (typeof ready === 'boolean') {
+			if (ready) select(card)
+			return
+		}
+		switching = card.id
+		try {
+			if (
+				await ready &&
+				!lifetime.signal.aborted &&
+				!session?.signal.aborted &&
+				!board.props.paused &&
+				board.props.session === session &&
+				board.props.selection === selection &&
+				detailFields === fields &&
+				location.href === address
+			)
+				select(card)
+		} finally {
+			switching = undefined
+		}
 	}
 	async function finish() {
 		editing = null
@@ -282,7 +314,7 @@
 	closeLabel={t('close')}
 	dismiss={() => board.closeDetail()}
 	{dismissButton}
-	{closing}
+	closing={closing || switching !== undefined}
 	detail
 	endJump={task && !board.mask
 		? {
@@ -303,19 +335,21 @@
 			{#if lane && ordered && pos >= 0}
 				<button
 					class="ba-control"
-					aria-disabled={pos === 0}
+					aria-disabled={!previous || closing || switching !== undefined}
+					aria-busy={(switching !== undefined && switching === previous?.id) || undefined}
 					title={t('previousTask')}
 					aria-label={t('previousTask')}
-					onclick={() => select(ordered?.[pos - 1])}
+					onclick={() => selectAdjacent(previous)}
 				>
 					<ChevronLeft size={18} />
 				</button>
 				<button
 					class="ba-control"
-					aria-disabled={pos === ordered.length - 1}
+					aria-disabled={!next || closing || switching !== undefined}
+					aria-busy={(switching !== undefined && switching === next?.id) || undefined}
 					title={t('nextTask')}
 					aria-label={t('nextTask')}
-					onclick={() => select(ordered?.[pos + 1])}
+					onclick={() => selectAdjacent(next)}
 				>
 					<ChevronRight size={18} />
 				</button>
@@ -338,7 +372,7 @@
 			{/if}
 			{#if path && parent !== undefined}
 				{#if board.index.loaded.has(parent)}
-					<button class="ba-control path" onclick={() => select(board.index.loaded.get(parent!)?.task)}>
+				<button class="ba-control path" aria-disabled={closing || switching !== undefined} onclick={() => selectAdjacent(board.index.loaded.get(parent!)?.task)}>
 						<GitBranch size={16} />
 						{path}
 					</button>
