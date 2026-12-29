@@ -66,6 +66,8 @@
 	let ledger = $derived(board.layout === 'ledger')
 	let open = $derived(!board.mask && board.props.selection === task.id)
 	let sub = $derived(board.index.progress.get(task.id))
+	let across = $derived(board.groupProgress?.total.get(task.id))
+	let local = $derived(across ? board.groupProgress?.byLane.get(lane.id)?.get(task.id) : undefined)
 	let parent = $derived(board.scope.display.get(task.id))
 	let parentPath = $derived(
 		board.display.showParents && !board.mask && !row.depth && parent !== undefined
@@ -346,18 +348,14 @@
 				{/if}
 			</div>
 		{/if}
-		{#if row.local || sub}
+		{#if row.local || sub || across}
 			<div class="progress">
-				{#if sub && board.grouped}
-					<span title={t('allChildren')}>
-						<GitBranch size={13} />{t('allChildren')}
-						{sub.done}/{sub.total}
-					</span>
-				{:else if row.context}
-					<span>{t('unknown')}</span>
-				{/if}
-				{#if row.local}
-					<span>{t('column')} {row.local.done}/{row.local.total}</span>
+				{#if across}
+					<span><GitBranch size={13} aria-hidden="true" />{t('loadedChildren')}</span>
+					<span>{t('column')} {local?.done ?? 0}/{local?.total ?? 0}</span>
+					<span>{t('boardScope')} {across.done}/{across.total}</span>
+				{:else if board.grouped}
+					<span>{t('noLoadedChildren')}</span>
 				{/if}
 				{#if board.focus !== task.id}
 					<button

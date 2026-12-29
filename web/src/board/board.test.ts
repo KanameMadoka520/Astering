@@ -11,7 +11,7 @@ import {
 	dueTime,
 	filterCards,
 } from './cards'
-import { focusScope, groupRows, hierarchy, trail, type Card } from './hierarchy'
+import { focusScope, groupedProgress, groupRows, hierarchy, trail, type Card } from './hierarchy'
 import { clearBoardPreferences, preferences, storageKey } from './preferences'
 import type { BoardProps } from './types'
 
@@ -46,6 +46,29 @@ describe('display hierarchy', () => {
 			groupRows(firstLane, data, data.display, new Set(['8:1']), 8).rows.map((entry) => entry.key),
 		).toEqual(['c1', 't7'])
 		expect(trail(data, 2)).toBe('Task 1')
+	})
+	it('compares direct child progress in each lane and across filtered, loaded cards', () => {
+		const parent = { ...child(1), done: true, related_tasks: { subtask: [child(6)] } }
+		const first = { ...child(2, 1, 5), done: true }
+		const second = child(3, 1)
+		const nested = { ...child(4, 2), done: true }
+		const lanes = [
+			{ id: 8, tasks: [first, parent, nested] },
+			{ id: 9, tasks: [first, second] },
+		]
+		const index = hierarchy(lanes)
+		const progress = groupedProgress(
+			index,
+			lanes.map((lane) => ({ lane, cards: lane.tasks })),
+		)
+		expect(progress.byLane.get(8)?.get(1)).toEqual({ done: 1, total: 1 })
+		expect(progress.byLane.get(9)?.get(1)).toEqual({ done: 1, total: 2 })
+		expect(progress.total.get(1)).toEqual({ done: 1, total: 2 })
+		expect(progress.total.get(2)).toEqual({ done: 1, total: 1 })
+		expect(progress.total.get(5)).toEqual({ done: 1, total: 1 })
+		const filtered = groupedProgress(index, [{ lane: lanes[1], cards: [second] }])
+		expect(filtered.total.get(1)).toEqual({ done: 0, total: 1 })
+		expect(filtered.total.has(5)).toBe(false)
 	})
 	it('resolves cycles deterministically without modifying real relations or losing shared descendants', () => {
 		const cards = [child(3, 2, 1), child(1, 3), child(2, 1), child(4, 2), child(5, 5)]

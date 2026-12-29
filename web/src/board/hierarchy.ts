@@ -9,7 +9,7 @@ export type Row = {
 	task: Card
 	context: boolean
 	depth: number
-	// Visible scope of this group in the current column, before folding it.
+	// Rendered subtree in this column, including the parent when it is a task row.
 	local?: Progress
 }
 
@@ -93,6 +93,36 @@ export function hierarchy(buckets: Lane[]) {
 }
 
 export type Index = ReturnType<typeof hierarchy>
+
+/** Count authorized direct relationships among the cards matching the view, before folding. */
+export function groupedProgress(index: Index, columns: { lane: Lane; cards: Card[] }[]) {
+	const total = new Map<number, Progress>()
+	const byLane = new Map<number, Map<number, Progress>>()
+	const boardCards = new Set<number>()
+	function add(counts: Map<number, Progress>, parent: number, done: boolean | undefined) {
+		let count = counts.get(parent)
+		if (!count) counts.set(parent, (count = { done: 0, total: 0 }))
+		count.total++
+		if (done) count.done++
+	}
+	for (const { lane, cards } of columns) {
+		const counts = new Map<number, Progress>()
+		const laneCards = new Set<number>()
+		for (const card of cards) {
+			const parents = index.parents.get(card.id)
+			if (!parents || laneCards.has(card.id)) continue
+			laneCards.add(card.id)
+			const first = !boardCards.has(card.id)
+			boardCards.add(card.id)
+			for (const parent of parents) {
+				add(counts, parent, card.done)
+				if (first) add(total, parent, card.done)
+			}
+		}
+		if (counts.size) byLane.set(lane.id, counts)
+	}
+	return { total, byLane }
+}
 
 export function focusScope(index: Index, focus: number | null) {
 	if (focus === null || !index.known.has(focus)) return { family: undefined, display: index.display }

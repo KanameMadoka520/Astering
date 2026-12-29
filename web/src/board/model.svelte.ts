@@ -17,7 +17,16 @@ import {
 	writable,
 	ownsColumns,
 } from './cards'
-import { focusScope, groupRows, hasId, hierarchy, plainRow, type Card, type Lane } from './hierarchy'
+import {
+	focusScope,
+	groupedProgress,
+	groupRows,
+	hasId,
+	hierarchy,
+	plainRow,
+	type Card,
+	type Lane,
+} from './hierarchy'
 import { translator, type Label } from './i18n'
 import { preferences, storageKey, type Display } from './preferences'
 import { laneCreation } from './laneCreation.svelte'
@@ -113,7 +122,7 @@ export class BoardModel {
 	collapsed = $derived(
 		this.filtered || this.focused ? this.transient : new Set(this.groupKeys ? this.groupKeys.split('|') : []),
 	)
-	columns = $derived.by(() => {
+	private scopedColumns = $derived.by(() => {
 		const now = this.filters.status === 'overdue' ? this.now : 0
 		return this.lanes.map((lane) => {
 			const raw = (lane.tasks ?? []).filter(hasId)
@@ -122,12 +131,20 @@ export class BoardModel {
 			const family = this.scope.family
 			const visible = family ? raw.filter((task) => family.has(task.id)) : raw
 			const cards = filterCards(visible, this.filters, this.props.userId, now, this.props.lang)
-			const tree = this.grouped
-				? groupRows(cards, this.index, this.scope.display, this.collapsed, lane.id)
-				: { rows: cards.map(plainRow), groups: [] }
-			return { lane, cards, loaded, total, more: total > loaded, ...tree }
+			return { lane, cards, loaded, total, more: total > loaded }
 		})
 	})
+	columns = $derived(
+		this.scopedColumns.map((column) => ({
+			...column,
+			...(this.grouped
+				? groupRows(column.cards, this.index, this.scope.display, this.collapsed, column.lane.id)
+				: { rows: column.cards.map(plainRow), groups: [] }),
+		})),
+	)
+	groupProgress = $derived(
+		this.grouped && !this.mask ? groupedProgress(this.index, this.scopedColumns) : undefined,
+	)
 	groups = $derived(this.columns.flatMap((column) => column.groups))
 	matched = $derived(this.columns.reduce((sum, column) => sum + column.cards.length, 0))
 	detail = $derived.by(() => {
