@@ -82,6 +82,73 @@ def candidate(env):
         proc.wait(timeout=10)
 
 
+def project_operations(base, sql):
+    """Exercise CTEs used only on secondary paths, including pre-12 servers."""
+    own = session(base, 'mapper')
+    visitor = session(base, 'visitor')
+    project = own('/projects', body={'title': '沿线观测'}, code=201).json()
+    pid = project['id']
+    path = f'/projects/{pid}'
+    first = own(path + '/tasks', body={'title': '观测站'}, code=201).json()
+    task = first['id']
+    own(path + '/users', body={'username': 'visitor', 'permission': 0}, code=201)
+    assert visitor(path).json()['id'] == pid
+    assert any(u['username'] == 'visitor' for u in own(path + '/users').json()['items'])
+    own(path + '/completion', body={'completed': True}, code=201)
+    history = f"/projects/history?project={pid}&year={project['created'][:4]}"
+    assert own(history).json()['milestones'] == 1
+    own(path + '/completion', body={'completed': False}, code=201)
+    own(path + '/users/visitor', method='DELETE', code=204)
+    visitor(path, code=403)
+    print('PASS project history and permission removal', flush=True)
+
+    version = own(path + '/versions', body={'name': '基准', 'request_id': uuid4().hex}).json()
+    second = own(path + '/tasks', body={'title': '观测塔'}, code=201).json()
+    preview = own(f"{path}/versions/{version['id']}/preview").json()
+    assert preview['current_hash'] and preview['plan_hash']
+    print('PASS saved project and preview after task creation', flush=True)
+
+    copied = own(path + '/duplicate', body={}, code=201).json()['duplicated_project']
+    tasks = own(f"/projects/{copied['id']}/tasks").json()['items']
+    assert {t['title'] for t in tasks} == {first['title'], second['title']}
+    records = f"project_id IN ({int(pid)}, {int(copied['id'])}) AND deleted_at IS NULL"
+    assert sql(f"SELECT count(DISTINCT NULLIF(uid, '')) FROM tasks WHERE {records};") == '4'
+    print('PASS isolated project graph and new task UIDs', flush=True)
+
+    saved = own('/filters', code=201, body={
+        'title': '沿线', 'filters': {'filter': f'project = {pid}'},
+    }).json()
+    collection = f"/projects/{-saved['id'] - 1}"
+    view = next(v for v in own(collection).json()['views'] if v['view_kind'] == 'kanban')
+    lanes = f"{collection}/views/{view['id']}/buckets/tasks"
+    for done in (None, True, False):
+        if done is not None:
+            response = own(f'/tasks/{task}', method='PATCH', body=[
+                {'op': 'replace', 'path': '/done', 'value': done}
+            ], **{'Content-Type': 'application/json-patch+json'})
+            assert response.json()['done'] is done
+        board = own(lanes).json()['items']
+        expected = view['done_bucket_id' if done else 'default_bucket_id']
+        assert [b['id'] for b in board for t in b.get('tasks') or [] if t['id'] == task] == [expected]
+    print('PASS private board membership, completion and reopen', flush=True)
+    assert own(f"/filters/{saved['id']}").json()['title'] == saved['title']
+    assert any(p['id'] == pid for p in own('/projects').json()['items'])
+    shared = own(path + '/shares', body={'name': '只读链接', 'permission': 0}, code=201).json()
+    assert any(s['id'] == shared['id'] for s in own(path + '/shares').json()['items'])
+    team = own('/teams', body={'name': '巡检队'}, code=201).json()
+    assert own(f"/teams/{team['id']}").json()['name'] == team['name']
+    assert any(t['id'] == team['id'] for t in own('/teams').json()['items'])
+    print('PASS filter lookup, project catalogue, team and sharing', flush=True)
+
+    space = own('/compass/spaces', body={'title': '沿线笔记'}, code=201).json()['id']
+    entry = own(f'/compass/spaces/{space}/entries', code=201, body={
+        'title': '站区', 'kind': 'note', 'category': '巡检', 'quote': '沿线',
+        'content': '<p>观测塔</p>', 'tags': [], 'pinned': False,
+    }).json()
+    assert own(f"/compass/entries/{entry['id']}").json()['quote'] == '沿线'
+    print('PASS Compass note and quote', flush=True)
+
+
 def run(version):
     with database(version) as (ip,sql), tempfile.TemporaryDirectory() as work:
         files=Path(work)/'files'
@@ -129,6 +196,7 @@ def run(version):
             label=own('/labels',body={'title':'联调'},code=201).json()['id']
             own(f'/tasks/{task}/labels',body={'label_id':label},code=201)
             assert [v['id'] for v in own(f'/tasks/{task}').json()['labels']]==[label]
+            project_operations(base, sql)
         assert sql('SELECT count(*) FROM migration;')=='169'
         written=audit()
         cli('migrate','rollback-additions')
