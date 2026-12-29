@@ -12,6 +12,8 @@ use std::{
 use zip::ZipArchive;
 
 const INVALID: Problem = Problem::Request(StatusCode::BAD_REQUEST, 14010, "Invalid backup.");
+const MISSING_DATA: Problem =
+    Problem::Request(StatusCode::BAD_REQUEST, 14009, "Missing data.json.");
 const LARGE: Problem = Problem::Request(
     StatusCode::BAD_REQUEST,
     14018,
@@ -42,11 +44,9 @@ fn items<'a>(v: &'a Value, k: &str) -> Result<&'a [Value]> {
         _ => Err(INVALID),
     }
 }
-fn check_version(v: &[u8]) -> Result<()> {
-    let raw = std::str::from_utf8(v)
-        .map_err(|_| INVALID)?
-        .trim()
-        .trim_start_matches('v');
+fn check_version(v: &[u8]) -> Result<&str> {
+    let raw = std::str::from_utf8(v).map_err(|_| INVALID)?.trim();
+    let raw = raw.strip_prefix('v').unwrap_or(raw);
     let mut parts = raw.split(['+', '-']).next().ok_or(INVALID)?.split('.');
     let mut num = || {
         parts
@@ -64,7 +64,7 @@ fn check_version(v: &[u8]) -> Result<()> {
     if parts.next().is_some() {
         return Err(INVALID);
     }
-    Ok(())
+    Ok(raw.split_once('+').map_or(raw, |(release, _)| release))
 }
 impl Backup<'_> {
     fn read(&mut self, path: &str, max: usize) -> Result<Vec<u8>> {
@@ -273,26 +273,34 @@ pub(super) fn projects(
             extra.push(n.to_owned());
         }
     }
-    if !names.contains("data.json") {
-        return Err(Problem::Request(
-            StatusCode::BAD_REQUEST,
-            14009,
-            "Missing data.json.",
-        ));
+    let has_projects = names.contains("data.json");
+    let has_notes = extra.iter().any(|name| name.ends_with("/note.json"));
+    if !has_projects && (!has_notes || remaining != limits.entries) {
+        return Err(MISSING_DATA);
     }
     let mut archive = Backup {
         source,
         bytes: limits.bytes,
         count: limits.items.min(100_000),
     };
-    check_version(&archive.read("VERSION", 128)?)?;
+    let version = archive.read("VERSION", 128)?;
+    // .81 omits data.json entirely when the account can see no projects.
+    if check_version(&version)? != "2.7.1-aster.81" && !has_projects {
+        return Err(MISSING_DATA);
+    }
     let mut extras = Extras::default();
     for name in extra {
         extras.add(&name, &archive.read(&name, 16 * MIB)?)?;
     }
     extras.check_counts(limits.items)?;
-    let data = archive.read("data.json", 16 * MIB)?;
-    let records: Vec<Value> = serde_json::from_slice(&data).map_err(|_| INVALID)?;
+    let records: Vec<Value> = if has_projects {
+        let data = archive.read("data.json", 16 * MIB)?;
+        serde_json::from_slice(&data).map_err(|_| INVALID)?
+    } else if extras.complete_notes() {
+        Vec::new()
+    } else {
+        return Err(INVALID);
+    };
     if records.len() > limits.items.min(100_000) {
         return Err(LARGE);
     }
@@ -348,6 +356,35 @@ mod tests {
         assert!(check_version(b"dev").is_err());
         assert!(check_version(b"3.0.0-dev").is_ok());
         assert!(check_version(b"0.20.1+61").is_ok());
+    }
+    #[test]
+    fn legacy_notes_only_archive() {
+        let notes = |version: &str, original: Option<&str>| {
+            let mut out = ZipWriter::new(Cursor::new(vec![]));
+            for (name, data) in [
+                ("VERSION", version),
+                (
+                    "notes/9/note.json",
+                    r#"{"id":9,"title":"Title only","segment_count":0}"#,
+                ),
+                ("notes/9/transcript.jsonl", ""),
+            ] {
+                out.start_file(name, SimpleFileOptions::default()).unwrap();
+                out.write_all(data.as_bytes()).unwrap();
+            }
+            if let Some(name) = original {
+                out.start_file(name, SimpleFileOptions::default()).unwrap();
+                out.write_all(b"original").unwrap();
+            }
+            out.finish().unwrap().into_inner()
+        };
+        let (list, extras) = projects(&notes("v2.7.1-aster.81", None)).unwrap();
+        assert!(list.is_empty());
+        assert!(!extras.is_empty());
+        assert!(projects(&notes("3.0.0", None)).is_err());
+        assert!(projects(&notes("vv2.7.1-aster.81", None)).is_err());
+        assert!(projects(&notes("v2.7.1-aster.81+local", None)).is_ok());
+        assert!(projects(&notes("v2.7.1-aster.81", Some("files/4"))).is_err());
     }
     #[test]
     fn graph_and_attachments() {

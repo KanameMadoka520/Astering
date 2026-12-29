@@ -151,6 +151,15 @@ impl Extras {
         self.notes.is_empty() && self.filters.as_ref().is_none_or(Vec::is_empty)
     }
 
+    // Legacy note-only exports include a segment file even for an empty note.
+    pub(super) fn complete_notes(&self) -> bool {
+        !self.notes.is_empty()
+            && self.notes.values().all(|note| {
+                matches!((&note.article, &note.segments),
+                    (Some(article), Some(rows)) if article.segment_count == Some(rows.len()))
+            })
+    }
+
     pub(super) async fn save(
         self,
         db: &mut PgConnection,
@@ -236,6 +245,30 @@ mod tests {
             "project_id in 19,0&& title like 'project_id = 5' && labels = 832"
         );
     }
+    #[test]
+    fn notes_only_exports_need_a_complete_pair_and_a_matching_count() {
+        let mut notes = Extras::default();
+        assert!(!notes.complete_notes());
+        notes
+            .add(
+                "notes/1/note.json",
+                br#"{"id":1,"title":"Empty","segment_count":0}"#,
+            )
+            .unwrap();
+        assert!(!notes.complete_notes());
+        notes.add("notes/1/transcript.jsonl", b"").unwrap();
+        assert!(notes.complete_notes());
+        notes.add("notes/2/transcript.jsonl", b"").unwrap();
+        assert!(!notes.complete_notes());
+        notes
+            .add(
+                "notes/2/note.json",
+                br#"{"id":2,"title":"Missing","segment_count":1}"#,
+            )
+            .unwrap();
+        assert!(!notes.complete_notes());
+    }
+
     #[test]
     fn attachment_path_and_owner_fields_cannot_cross_notes() {
         let mut e = Extras::default();

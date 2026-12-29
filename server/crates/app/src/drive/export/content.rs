@@ -130,10 +130,11 @@ pub(super) async fn projects(
 
 pub(super) async fn notes(archive: &Archive, db: &mut PgConnection, uid: i64) -> Result<()> {
     let mut cursor = 0;
-    while let Some((id,note))=sqlx::query_as::<_,(i64,Value)>("SELECT id,jsonb_build_object(
-        'id',id,'title',title,'content',content,'pinned',pinned,'revision',revision,
+    // Keep .81's optional fields absent when the source has no value.
+    while let Some((id,note))=sqlx::query_as::<_,(i64,Value)>("SELECT id,jsonb_strip_nulls(jsonb_build_object(
+        'id',id,'title',title,'content',nullif(content,''),'pinned',pinned,'revision',revision,
         'content_bytes',content_bytes,'transcript_bytes',transcript_bytes,'segment_count',segment_count,
-        'excerpt',excerpt,'created',created AT TIME ZONE 'UTC','updated',updated AT TIME ZONE 'UTC')
+        'excerpt',excerpt,'created',created AT TIME ZONE 'UTC','updated',updated AT TIME ZONE 'UTC'))
         FROM aster_notes WHERE owner_id=$1 AND id>$2 ORDER BY id LIMIT 1")
         .bind(uid).bind(cursor).fetch_optional(&mut *db).await?{
         cursor=id;
@@ -144,10 +145,11 @@ pub(super) async fn notes(archive: &Archive, db: &mut PgConnection, uid: i64) ->
             use futures_util::TryStreamExt;
             let mut rows=sqlx::query_scalar::<_,Value>("SELECT jsonb_strip_nulls(jsonb_build_object(
                 'id',id,'note_id',note_id,'client_id',client_id,'text',text,'start_ms',start_ms,'end_ms',end_ms,
-                'timing_estimated',timing_estimated,'recording_id',recording_id,'recording_offset_ms',recording_offset_ms,
-                'captured_at',captured_at AT TIME ZONE 'UTC','timezone',timezone,
+                'timing_estimated',nullif(timing_estimated,false),'recording_id',nullif(recording_id,''),
+                'recording_offset_ms',nullif(recording_offset_ms,0),
+                'captured_at',captured_at AT TIME ZONE 'UTC','timezone',nullif(timezone,''),
                 'recording_started_at',recording_started_at AT TIME ZONE 'UTC','article_appended',article_appended,
-                'append_to_article',append_to_article,'created',created AT TIME ZONE 'UTC'))
+                'append_to_article',nullif(append_to_article,false),'created',created AT TIME ZONE 'UTC'))
                 FROM aster_note_segments WHERE note_id=$1 ORDER BY id").bind(id).fetch(&mut *db);
             while let Some(segment)=rows.try_next().await?{
                 archive.json(segment).await?;
@@ -156,8 +158,9 @@ pub(super) async fn notes(archive: &Archive, db: &mut PgConnection, uid: i64) ->
         }
         if let Some(job)=sqlx::query_scalar::<_,Value>("SELECT jsonb_build_object(
             'source_article',source_article,'checkpoint',work,'job',jsonb_build_object(
-            'id',id,'note_id',note_id,'source',source,'model',model,'source_revision',source_revision,
-            'source_end_id',source_end_id,'source_bytes',source_bytes,'processed_bytes',processed_bytes,
+            'id',id,'note_id',note_id,'connection_id',connection_id,'model',model,'source',source,
+            'source_revision',source_revision,'source_end_id',source_end_id,'source_bytes',source_bytes,
+            'storage_bytes',storage_bytes,'processed_bytes',processed_bytes,
             'status',status,'phase',phase,'completed_steps',completed_steps,'level',level,'attempt',attempt,
             'input_tokens',input_tokens,'output_tokens',output_tokens,'usage_partial',usage_partial,
             'result',result,'error',error,'created',created AT TIME ZONE 'UTC','updated',updated AT TIME ZONE 'UTC'))
