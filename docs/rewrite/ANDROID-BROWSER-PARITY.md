@@ -50,3 +50,20 @@ printf '%s\n' "$result" > "$L/$run.exit"
 ```
 
 设置与通知去掉 `--layout`，输出名另取。布局在 390 宽继续测同页横竖切换，几何读数在每次旋转后从页面顶端测，以免把聚焦编辑器产生的滚动误作为排版偏移。本轮仅使用已运行的隔离数据库和已有构建及浏览器，未加载 Android 调试工具或新仿真环境。[共用跑具](../../tools/rewrite/account_flow_devices.py)
+
+## 2026 年 12 月 29 日　c9d337c58 的真实 HTTPS 与模拟宿主
+
+前端为 `pw342aqa`，清单 SHA-256 `41dddc6ae1c5777dbc99664f0871dbdba9de6fea892e94008db6c2cf7302a4f8`。后端为 opt324。以下复验在封闭测试网进行，使用浏览器、实际 Rust 服务和合成账户。登录、服务端会话、任务、笔记和撤权请求均走真实协议。WebMessage 由测试桥实现，系统 WebView、实际输入法、系统通知和后台录音保留真机待验。
+
+1. `mobile-342qa-chain.log` 的 320、390、844 三组布局与 1440 桌面设置均通过。窄屏同一份文章在 390 → 844 → 390 后仍可继续编辑。390 换号原测试在新增「显示语言」选择器后同时匹配了两个下拉框。按控件名称区分主题与语言并确认两个控件都可见，`mobile-342qb-chain.log` 通过。两账号分别采用浅色、深色，切回第一账号的主题、会话和通知归属均正确，页面未重载。
+2. `webview-compat-342qa.log` 仍在拦截原版整段历史请求，当前客户端已使用分段端点。现在根据实际 `/api/v2/info` 的能力声明，等待且只等待相应请求。`compat-342qb-chain.log` 的 Chromium、Firefox、WebKit 在原生支持与模拟缺少 `AbortSignal.any` 两种情形下均通过。离开笔记时中止未返回的正文请求，另一页退出时取消正在读取的对话，只通知宿主清理一次。第二个账号仍在同一文档登录，未看到旧内容。
+3. `webview_compat.py` 新增 `--mode note-retry`。只在选用该模式的临时回环代理内，收到特定的实验标记时让笔记正文 GET 发生一次 503。浏览器记录响应是网关实际返回的 HTML。用户点击重试后由应用返回 200，另一标签页未提交的新笔记标题保持不变。换号后旧草稿不再可见，新身份访问原深链得到 404。除认证和记住账号外没有业务写入。`compat-342qc-chain.log` 的 Chromium、Firefox 和 WebKit 均退出 0。HTTP 错误恢复与系统级主文档网络故障各自验收。
+
+```bash
+# 在已载入 lab 环境和 Playwright 依赖的工作区执行。每次使用未占用的证据目录。
+export ASTERING_TEST_PROFILE=opt324
+run=webview-compat-local-$(date +%Y%m%d%H%M%S)
+tools/rewrite/lab run python3 -Bu tools/rewrite/webview_compat.py pw342aqa "$run" --mode note-retry --engine chromium
+```
+
+[真机准备与操作](ANDROID-DEVICE.md) · [浏览器脚本](../../web/tests/webview-compat.mjs)

@@ -15,7 +15,7 @@ from traffic_http import candidate
 
 
 @contextmanager
-def proxy(folder, port, upstream, *, refresh_port=None):
+def proxy(folder, port, upstream, *, refresh_port=None, note_read_fault=False):
     binary = shutil.which('nginx')
     assert binary and urlparse(upstream).hostname == '127.0.0.1'
     delayed = ''
@@ -30,6 +30,13 @@ def proxy(folder, port, upstream, *, refresh_port=None):
                     proxy_pass http://127.0.0.1:%d;
                 }
         """ % refresh_port
+    fault_map = r"""
+            map "$request_method:$uri:$http_x_astering_lab_fault" $fail_note_read {
+                default 0;
+                ~^GET:/api/v2/notes/[1-9][0-9]*:once$ 1;
+            }
+        """ if note_read_fault else ''
+    fault_response = 'if ($fail_note_read) { return 503; }' if note_read_fault else ''
     sp.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-keyout','test.key',
             '-out','test.pem','-days','1','-subj','/CN=localhost','-addext','subjectAltName=IP:127.0.0.1'],
            cwd=folder,check=True,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
@@ -48,11 +55,13 @@ def proxy(folder, port, upstream, *, refresh_port=None):
             uwsgi_temp_path uwsgi;
             scgi_temp_path scgi;
             map $http_upgrade $connection_upgrade { default upgrade; '' ''; }
+            FAULT_MAP
             server {
                 listen 127.0.0.1:PORT ssl;
                 ssl_certificate test.pem;
                 ssl_certificate_key test.key;
                 DELAY
+                FAULT_RESPONSE
                 location / {
                     proxy_set_header Host $http_host;
                     proxy_set_header X-Forwarded-Proto https;
@@ -65,7 +74,8 @@ def proxy(folder, port, upstream, *, refresh_port=None):
                 }
             }
         }
-        """.replace('PORT',str(port)).replace('UPSTREAM',upstream).replace('DELAY',delayed))
+        """.replace('PORT',str(port)).replace('UPSTREAM',upstream).replace('DELAY',delayed)
+            .replace('FAULT_MAP',fault_map).replace('FAULT_RESPONSE',fault_response))
     proc = sp.Popen([binary,'-p',str(folder)+'/', '-e','stderr','-c','test.conf'],
                     cwd=folder,env={'PATH':os.environ['PATH']})
     try:

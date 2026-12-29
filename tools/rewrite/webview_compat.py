@@ -22,7 +22,7 @@ def main():
     parser.add_argument("bundle")
     parser.add_argument("evidence")
     parser.add_argument("--engine", choices=("chromium", "firefox", "webkit"), default="chromium")
-    parser.add_argument("--mode", choices=("both", "native", "missing"), default="both")
+    parser.add_argument("--mode", choices=("both", "native", "missing", "note-retry"), default="both")
     args = parser.parse_args()
     if not re.fullmatch(r"webview-compat-[a-z0-9][a-z0-9-]{0,32}", args.evidence):
         parser.error("expected a unique webview-compat evidence directory")
@@ -48,7 +48,7 @@ def main():
             db, files, SERVICE_PUBLICURL=origin + "/", WEB_ROOT=str(web),
             SERVICE_ENABLEREGISTRATION="true", MAILER_ENABLED="false", WEBHOOKS_ENABLED="false", **LIMITS,
         ) as upstream:
-            with proxy(work, int(host.split(":")[1]), upstream):
+            with proxy(work, int(host.split(":")[1]), upstream, note_read_fault=args.mode == "note-retry"):
                 return browser_test(
                     origin, "tests/webview-compat.mjs", cwd=ROOT / "web", env=env, isolated=True,
                 )

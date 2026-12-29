@@ -13,7 +13,7 @@ const api = '/api/v2'
 const button = (parent, name) => parent.getByRole('button', { name, exact: true })
 const anchor = (parent, name) => parent.getByRole('link', { name, exact: true })
 
-async function seed(variant) {
+async function seed(variant, noteOnly = false) {
 	const client = await request.newContext({ baseURL: home, ignoreHTTPSErrors: true })
 	const username = 'webview-' + randomBytes(5).toString('hex')
 	const password = randomBytes(20).toString('hex')
@@ -38,7 +38,7 @@ async function seed(variant) {
 			201,
 			token,
 		)
-		if (variant === 'second account') return { credentials, note }
+		if (noteOnly || variant === 'second account') return { credentials, note }
 		const project = await call('/projects', { title: 'Compatibility project' }, 201, token)
 		const task = await call(`/projects/${project.id}/tasks`, { title: 'Compatibility card' }, 201, token)
 		const heldNote = await call(
@@ -230,9 +230,13 @@ async function journey(missing) {
 		await sibling.goto(home + '/notes')
 		await expect(noteCard(sibling, owner.note)).toBeVisible()
 		const previousClears = await bridgeCommands(page, 'clearSession')
+		const info = await context.request.get(home + api + '/info')
+		assert.equal(info.status(), 200)
+		const windowed = (await info.json()).conversation_history_window === true
+		console.log('Holding the real conversation read for cancellation:', windowed ? 'window' : 'full')
 		await delayedRead(
 			page,
-			`${api}/ai/conversations/${owner.heldChat.id}`,
+			`${api}/ai/conversations/${owner.heldChat.id}${windowed ? '/history-window' : ''}`,
 			() => arona(owner.heldChat).tap(),
 			async () => {
 				await button(sibling, 'Account and display').tap()
@@ -276,9 +280,143 @@ async function journey(missing) {
 	}
 }
 
+async function noteRetry() {
+	const owner = await seed('owner', true)
+	const second = await seed('second account')
+	const context = await browser.newContext({
+		ignoreHTTPSErrors: true,
+		viewport: { width: 390, height: 844 },
+		locale: 'en',
+		hasTouch: true,
+		isMobile: ENGINE !== 'firefox',
+		serviceWorkers: 'block',
+	})
+	const issues = []
+	const businessWrites = []
+	const accessChanges = []
+	const statuses = []
+	const path = `${api}/notes/${owner.note.id}`
+	const targetRead = (request) => {
+		const url = new URL(request.url())
+		return url.origin === home && url.pathname === path && request.method() === 'GET'
+	}
+	await context.route('**/*', (route) => {
+		const { origin, protocol } = new URL(route.request().url())
+		if (origin === home || ['data:', 'blob:'].includes(protocol)) return route.fallback()
+		issues.push('external request')
+		return route.abort()
+	})
+	context.on('request', (request) => {
+		const { origin, pathname } = new URL(request.url())
+		const method = request.method()
+		if (origin !== home || !pathname.startsWith(api + '/') || ['GET', 'HEAD', 'OPTIONS'].includes(method))
+			return
+		if (pathname === api + '/login' && method === 'POST') accessChanges.push('login')
+		else if (pathname === api + '/user/account-sessions/remember' && method === 'POST')
+			accessChanges.push('remember')
+		else if (pathname !== api + '/user/token/refresh' || method !== 'POST') businessWrites.push(method)
+	})
+	context.on('weberror', (event) => issues.push(event.error().name))
+	await context.addInitScript(prepare, { missing: true })
+	await context.addInitScript(install, { origin: home, legacy: false, mode: 'device' })
+	const page = await context.newPage()
+	const shot = (name, view = page) =>
+		view.screenshot({ path: join(folder, `note-retry-${name}.png`), animations: 'disabled' })
+	page.on('response', (response) => {
+		if (targetRead(response.request())) statuses.push(response.status())
+	})
+	try {
+		await page.goto(home + '/notes')
+		await signIn(page, owner.credentials)
+		await expect(noteCard(page, owner.note)).toBeVisible()
+		await expect.poll(() => bridgeCommands(page, 'session')).toBe(1)
+		await expect.poll(() => bridgeCommands(page, 'clientInfo')).toBe(1)
+		assert.deepEqual(
+			await page.evaluate(() => [window.signalCompatibility.initial, typeof AbortSignal.any]),
+			['undefined', 'function'],
+		)
+		const documentId = await page.evaluate(() => performance.timeOrigin)
+		const sibling = await context.newPage()
+		await sibling.goto(home + '/notes')
+		await expect(noteCard(sibling, owner.note)).toBeVisible()
+		await button(sibling.locator('.library header'), 'New note').tap()
+		const draft = sibling
+			.getByRole('dialog', { name: 'New note', exact: true })
+			.getByRole('textbox', { name: 'Title', exact: true })
+		const draftText = 'Unsubmitted calibration title'
+		await draft.fill(draftText)
+		await expect(draft).toHaveValue(draftText)
+
+		let failures = 0
+		await page.route(
+			(url) => url.pathname === path,
+			(route) => {
+				if (!targetRead(route.request()) || failures) return route.fallback()
+				failures++
+				return route.continue({ headers: { ...route.request().headers(), 'x-astering-lab-fault': 'once' } })
+			},
+		)
+		const rejected = page.waitForResponse((response) => targetRead(response.request()))
+		await noteCard(page, owner.note).tap()
+		const first = await rejected
+		assert.equal(first.status(), 503)
+		assert.match(first.headers()['content-type'], /^text\/html\b/)
+		await expect(page.getByRole('alert')).toHaveText('Could not load note.')
+		await expect(article(page)).toHaveCount(0)
+		await expect(draft).toHaveValue(draftText)
+		await shot('01-503')
+		assert.deepEqual(statuses, [503])
+
+		const recovered = page.waitForResponse((response) => targetRead(response.request()))
+		await button(page, 'Retry').tap()
+		assert.equal((await recovered).status(), 200)
+		await expect(article(page)).toHaveValue(owner.note.content)
+		await expect(draft).toHaveValue(draftText)
+		await shot('02-article')
+		await shot('03-kept-draft', sibling)
+		assert.equal(await page.evaluate(() => performance.timeOrigin), documentId)
+		assert.deepEqual(statuses, [503, 200])
+		assert.deepEqual(businessWrites, [])
+		console.log('PASS real HTTPS 503, explicit Retry to 200, separate unsent draft and no business writes')
+
+		await button(page, 'Account and display').tap()
+		await button(page.getByRole('dialog'), 'Remember and switch').tap()
+		await expect(page.locator('input[autocomplete=username]')).toBeVisible()
+		await signIn(page, second.credentials)
+		await expect.poll(() => bridgeCommands(page, 'session')).toBe(2)
+		await navigate(page, 'Notes')
+		await expect(noteCard(page, second.note)).toBeVisible()
+		await expect(noteCard(page, owner.note)).toHaveCount(0)
+		await expect(draft).toHaveCount(0)
+		await expect(sibling.getByText(draftText, { exact: true })).toHaveCount(0)
+		assert.equal(await page.evaluate(() => performance.timeOrigin), documentId)
+		const denied = page.waitForResponse((response) => targetRead(response.request()))
+		await page.goto(home + '/notes/' + owner.note.id)
+		assert.equal((await denied).status(), 404)
+		await expect(page.getByRole('alert')).toHaveText('This note does not exist or is unavailable.')
+		await expect(article(page)).toHaveCount(0)
+		await expect(button(page, 'Retry')).toHaveCount(0)
+		await shot('04-second-account-denied')
+		assert.equal(failures, 1)
+		assert.deepEqual(statuses, [503, 200, 404])
+		assert.deepEqual(accessChanges, ['login', 'remember', 'login'])
+		assert.deepEqual(businessWrites, [])
+		assert.deepEqual(issues, [])
+		console.log('PASS second account cannot see old note or draft, private deep link returns 404')
+	} catch (error) {
+		await shot('failure').catch(() => {})
+		throw error
+	} finally {
+		await context.close()
+	}
+}
+
 try {
-	if (mode !== 'missing') await journey(false)
-	if (mode !== 'native') await journey(true)
+	if (mode === 'note-retry') await noteRetry()
+	else {
+		if (mode !== 'missing') await journey(false)
+		if (mode !== 'native') await journey(true)
+	}
 } finally {
 	await browser.close()
 }
