@@ -97,7 +97,7 @@ flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run \
 
 | 键      | 旧步骤                                 | 已有实证                                                             | 尾项                     |
 | ------- | -------------------------------------- | -------------------------------------------------------------------- | ------------------------ |
-| E022.19 | 详情折叠，详情有错误时展开，无横向溢出 | writer-touch G/I，320 详情折叠后保存，打开并聚焦超限分类，修正后 200 | 物理设备软键盘和长按选区 |
+| E022.19 | 详情折叠，详情有错误时展开，无横向溢出 | writer-details B 用原 390 × 844 从新建页开始。双版折叠详情后保存，打开并聚焦超限分类，错误时零 POST，修正后真实 201，并独立读回。writer-touch G/I 另有 320 编辑 200 | 物理设备软键盘和长按选区 |
 
 `compass-flow-writer-focus-e` 在 1440 桌面和 390 触屏模拟用真实浏览器检查 E022.01，两个尺寸、双版本均通过。桌面新稿的标题自动获得焦点；Enter 由标题进入副标题，再进入题记，未提交。回到标题选择一段文字，Ctrl+S 只提交一次 201，服务端读回三段元信息，编辑地址和选区正确。候选移动端在按 Enter 后才展开详情，并让整个题记输入框滚至可见。候选修正前的 `compass-writer-focus-before.exit=1` 记录桌面新稿未自动聚焦标题。C 候选通过，旧版冷态显示「Reload page」，D、E 重新走完整双版流程；E 的一次旧版导航网络变化仅重试读取。截图见 `compass-flow-writer-focus-e/{legacy,candidate}/{390,1440}-writer-enter-to-epigraph.png`。实体软键盘和输入法未覆盖。
 
@@ -106,6 +106,8 @@ flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run \
 `compass-create-receipt-observe-c.log/.exit` 对照 E022.01 的新建回执边界。原候选 gate224 与 .81 都真实提交 201，浏览器随后收到 HTML 503。在同一 320 英文触屏编辑台重试后，又返回另一个 ID 的 201。读取和书库均确认两条标题、正文相同的独立条目。`compass-create-safe-final-b.log/.exit` 用 gate245、`compass-create-safe` 并在候选临时库执行该版本 `migrate up`。第一次真实创建后仍返回模拟 503，第二次显式重试遇到模拟 429，第三次携带同一请求键和完全相同的请求体，返回原 ID 的 201。书库仍为一条、修订为 1。更改草稿后 Ctrl+S 不重发。第二个账号携同键写私人空间遭拒。另一端真实改动条目后，原键返回 409，并保留服务端更新。客户端最多在首次调用后的 10 分钟内允许同键和相同内容重试。超时后点击零写入。重载可恢复文字和未核实状态，键未写入本机存储。用户明知上次可能已保存，再确认另建才提交一个新键。候选和旧版的浏览器用例均退出 0，截图见 `compass-flow-create-safe-final-b/{legacy,candidate}/`。旧版一次只读导航遇到 `ERR_NETWORK_CHANGED` 后重试成功。
 
 `creation-common-d-media.log/.exit` 用 gate245 和已迁移的独立库补验实际图片权限错误。320 触屏在网盘选择图片，另一个请求把原件放入回收站。首次保存收到真实 409/20104，界面显示图片不可用并保留正文。删除图后新请求返回 201，独立读取确认保存的文章没有图片。另一次先由代理在写入前返回 HTML 503，显式重试收到真实 409/20104，同时保留图片提示和未核实的创建请求。恢复网盘原件后，第三次显式提交相同内容和请求键并返回 201，只有一条文章，含一张图片。全部通过，截图见 `compass-flow-creation-common-d-media/candidate/320-{first-save-refused-unavailable-img,unavailable-image-retains-unverified-creation}.png`。共用的十分钟窗口和 UUID 降级有独立单测，星图和笔记的原失回执流程分别见 `creation-common-b-create-receipt.log` 和 `creation-common-b-note.log`，候选均通过。
+
+`compass-writer-details-b.log/.exit` 按原 `editor.spec.ts:1077` 在 390 × 844 英文模拟触屏使用 .81 和 gate245。旧版该环境默认打开详情，可通过原生摘要折叠；候选默认折叠，可通过「Entry details」展开。标题和前往书库的带名称控件可见。分类超出五字后折叠详情，显式点击保存会自动展开并聚焦分类，字段标为无效且未发写入。修正后双版各一次真实 POST 201，停留该条目的编辑页。独立读取核对标题、分类和正文，创建前后均无横向溢出。两版退出 0，截图见 `compass-flow-writer-details-b/{legacy,candidate}/390-new-writer-details-{invalid,saved}.png`。复验使用 `tools/rewrite/lab run python3 -Bu tools/rewrite/compass_flow.py calendar-tap-d compass-flow-writer-details-repeat chromium writer-details`，候选临时库执行该版本的迁移。
 
 ```sh
 export ASTERING_TEST_PROFILE=gate245

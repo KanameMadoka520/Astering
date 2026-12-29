@@ -558,6 +558,69 @@ export async function writerTouch(owner, { legacy, button, entry, expect, shot, 
 	)
 }
 
+export async function writerDetails(owner, { legacy, button, expect, shot, visit }) {
+	const { page } = owner
+	const space = await owner.call('/compass/spaces', { title: 'Phone notes' }, 'POST', 201)
+	const path = '/compass/spaces/' + space.id
+	const endpoint = '/api/v2' + path + '/entries'
+	const title = page.getByRole('textbox', { name: legacy ? 'Title' : 'Entry title', exact: true })
+	const category = page.getByLabel('Category', { exact: true })
+	const summary = legacy ? page.locator('details.compass-desk__aside summary') : button(page, 'Entry details')
+	const alert = page.getByText('5 characters over the limit of 80.', { exact: true })
+	const save = legacy ? page.locator('.compass-desk__save') : button(page, 'Save')
+	const body = page.locator('.ProseMirror[contenteditable="true"]').last()
+	const heading = 'Walking without headphones'
+	const text = 'Let the street be loud for a while.'
+	const writes = []
+	const creation = (message) => message.method() === 'POST' && new URL(message.url()).pathname === endpoint
+	page.on('request', (request) => {
+		if (creation(request)) writes.push(request.method())
+	})
+	const collapsed = () => expect(category).toBeHidden()
+	const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)
+	await visit(page, path + '/write')
+	await expect(title).toBeVisible()
+	const nativeDetails = page.locator('details.compass-desk__aside')
+	if (legacy && (await nativeDetails.evaluate((node) => node.open))) await summary.tap()
+	await collapsed()
+	await expect(
+		legacy
+			? page.getByRole('link', { name: 'Back to Phone notes', exact: true })
+			: button(page, 'Back to library'),
+	).toBeVisible()
+	assert.equal(await fits(), true)
+	await title.fill(heading)
+	await body.fill(text)
+	await summary.tap()
+	await category.fill('m'.repeat(85))
+	await expect(alert).toBeVisible()
+	await summary.tap()
+	await collapsed()
+	await save.tap()
+	await expect(category).toBeFocused()
+	await expect(category).toHaveAttribute('aria-invalid', 'true')
+	await expect(alert).toBeVisible()
+	assert.deepEqual(writes, [])
+	await shot(page, '390-new-writer-details-invalid')
+	await category.fill('Mornings')
+	const [reply] = await Promise.all([
+		page.waitForResponse((response) => creation(response.request())),
+		save.tap(),
+	])
+	assert.equal(reply.status(), 201)
+	const { id } = await reply.json()
+	await expect(page).toHaveURL(new RegExp('/compass/entries/' + id + '/edit$'))
+	const article = await owner.call('/compass/entries/' + id)
+	assert.equal(article.title, heading)
+	assert.equal(article.category, 'Mornings')
+	assert.ok(article.content.includes(text))
+	assert.deepEqual(writes, ['POST'])
+	assert.equal(await fits(), true)
+	assert.deepEqual(owner.errors, [])
+	await shot(page, '390-new-writer-details-saved')
+	console.log('390 phone new entry: folded details, focused correction, one real POST, independent readback')
+}
+
 export async function settingsGuard(owner, { legacy, actor, button, expect, shot, visit }) {
 	const { page } = owner
 	const bounds = { width: 1100, height: 860 }

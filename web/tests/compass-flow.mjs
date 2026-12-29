@@ -9,6 +9,7 @@ import {
 	readerContinuity,
 	settingsGuard,
 	teamContribution,
+	writerDetails,
 	writerTouch,
 } from './compass-flow-legacy-cases.mjs'
 import { writerScope } from './compass-flow-writer-scope.mjs'
@@ -1144,6 +1145,7 @@ try {
 		'library-recovery': (person) => libraryRecoveryJourney(person, journey),
 		'library-navigation': (person) => libraryNavigation(person, journey),
 		'writer-touch': (person) => writerTouch(person, journey),
+		'writer-details': (person) => writerDetails(person, journey),
 		'writer-scope': (person) => writerScope(person, journey),
 		'writer-receipt': (person) => writerReceipt(person, journey),
 		'create-receipt': (person) => createReceipt(person, journey),
