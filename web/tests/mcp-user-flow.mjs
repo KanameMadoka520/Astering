@@ -13,6 +13,7 @@ const {
 	inaccessible,
 	provider,
 	identity,
+	language,
 	chats,
 	modelMode,
 	prompts,
@@ -23,8 +24,8 @@ const browser = await { chromium, firefox, webkit }[engine].launch({
 })
 const errors = []
 
-async function newContext() {
-	const context = await browser.newContext({ viewport: { width, height: 800 }, serviceWorkers: 'block' })
+async function newContext(hasTouch = false) {
+	const context = await browser.newContext({ viewport: { width, height: 800 }, hasTouch, serviceWorkers: 'block' })
 	await context.route('**/*', (route) => {
 		if (new URL(route.request().url()).origin === base) return route.continue()
 		errors.push('external request')
@@ -257,6 +258,131 @@ async function external() {
 			width,
 		)
 	}
+}
+
+async function serverDrafts() {
+	const path = '/user/settings/ai?tab=mcp'
+	const zh = language === 'zh-CN'
+	const text = (chinese, english) => (zh ? chinese : english)
+	const edit = text('配置与测试', 'Edit & test')
+	const person = await open(await newContext(true), path, 'mapper')
+	const second = await open(person.context(), path)
+	const box = person.locator('dialog[open]')
+	const original = person.locator('article').filter({ hasText: 'Synthetic ledger' })
+	await button(original, edit).click()
+	await box.locator('[data-mcp-name]').fill('Unfinished ledger on this page')
+	await box.locator('[data-mcp-key]').fill('unused-synthetic-bearer')
+	const keep = box.locator('[data-mcp-keep]')
+	await keep.click()
+	await expect(box.getByRole('status')).toContainText(
+		text('服务密钥和含凭据或参数的地址不会暂存', 'Token and URLs containing credentials or parameters are left out'),
+	)
+	await button(box, text('继续当前编辑', 'Keep editing')).click()
+	await expect(box.locator('[data-mcp-key]')).toHaveValue('unused-synthetic-bearer')
+	await keep.click()
+	await box.locator('[data-mcp-confirm-keep]').click()
+	await expect(box).toHaveCount(0)
+	const drafts = person.locator('[data-mcp-drafts]')
+	await expect(drafts).toContainText('Unfinished ledger on this page')
+	await expect(original).toBeVisible()
+	const browserStorage = await person.evaluate(() => JSON.stringify([localStorage, sessionStorage, history.state]))
+	assert.ok(!browserStorage.includes('unused-synthetic-bearer') && !browserStorage.includes('Unfinished ledger on this page'))
+
+	await person.locator('[data-mcp-add]').click()
+	await box.getByRole('combobox', { name: text('权限预设', 'Tool policy') }).selectOption('wallos')
+	await box.locator('[data-mcp-name]').fill('Wallos on this page')
+	await expect(box.locator('[data-mcp-test]')).toBeDisabled()
+	await expect(box.getByText(text(/填写服务密钥后才能测试目录/, /Enter the service token to test tools/))).toBeVisible()
+	await box.locator('[data-mcp-save]').click()
+	await expect(box).toHaveCount(0)
+	const wallos = person.locator('article').filter({ hasText: 'Wallos on this page' })
+	await expect(wallos).toContainText(text('未填密钥', 'Missing key'))
+	await expect(drafts).toContainText('Unfinished ledger on this page')
+	await geometry(person, ['html', '[data-mcp-drafts]'])
+	await person.screenshot({ path: `${output}/wallos-with-draft-${width}.png`, animations: 'disabled' })
+
+	const resume = button(drafts, text('继续编辑', 'Resume draft'))
+	await resume.click()
+	await expect(box.locator('[data-mcp-name]')).toHaveValue('Unfinished ledger on this page')
+	await expect(box.locator('[data-mcp-url]')).toHaveValue(provider)
+	await expect(box.locator('[data-mcp-key]')).toHaveValue('')
+	await expect(box.locator('[data-mcp-reads]')).toHaveValue('first')
+	await box.locator('[data-mcp-test]').click()
+	await expect(box.locator('[data-mcp-evidence]')).toContainText('Ledger · 2')
+	await box.locator('[data-mcp-save]').click()
+	await expect(box).toHaveCount(0)
+	await expect(person.locator('article').filter({ hasText: 'Unfinished ledger on this page' })).toBeVisible()
+	await expect(drafts).toHaveCount(0)
+	const ledger = person.locator('article').filter({ hasText: 'Unfinished ledger on this page' })
+	await button(ledger, edit).click()
+	await box.locator('[data-mcp-name]').fill('Stale local edit')
+	await keep.click()
+	await box.locator('[data-mcp-confirm-keep]').click()
+	await second.reload({ waitUntil: 'domcontentloaded' })
+	await expect(second.locator('[data-mcp-drafts]')).toHaveCount(0)
+	await button(second.locator('article').filter({ hasText: 'Unfinished ledger on this page' }), edit).click()
+	await second.locator('[data-mcp-name]').fill('Ledger changed in the other tab')
+	await second.locator('[data-mcp-save]').click()
+	await expect(second.locator('dialog[open]')).toHaveCount(0)
+	await button(person, text('重新读取', 'Reload')).click()
+	const updated = person.locator('article').filter({ hasText: 'Ledger changed in the other tab' })
+	await expect(updated).toBeVisible()
+	await resume.click()
+	await expect(box.locator('[data-mcp-name]')).toHaveValue('Stale local edit')
+	await expect(box.getByRole('alert')).toContainText(
+		text('这条连接已在别处修改或移除', 'This server changed or was removed elsewhere'),
+	)
+	await expect(box.locator('[data-mcp-save]')).toBeDisabled()
+	await expect(box.locator('[data-mcp-test]')).toBeDisabled()
+	await keep.click()
+	await box.locator('[data-mcp-confirm-keep]').click()
+	await button(drafts, text('放弃草稿', 'Discard draft')).click()
+	await expect(drafts).toHaveCount(0)
+
+	await person.locator('[data-mcp-add]').click()
+	await box.locator('[data-mcp-name]').fill('Unsent private draft')
+	await box.locator('[data-mcp-url]').fill('https://draft.example.invalid/mcp?synthetic=hidden')
+	await keep.click()
+	await box.locator('[data-mcp-confirm-keep]').click()
+	await resume.click()
+	await expect(box.locator('[data-mcp-url]')).toHaveValue('')
+	await keep.click()
+	await box.locator('[data-mcp-confirm-keep]').click()
+	await expect(drafts).toContainText('Unsent private draft')
+	await person.reload({ waitUntil: 'domcontentloaded' })
+	await expect(wallos).toContainText(text('未填密钥', 'Missing key'))
+	await expect(drafts).toHaveCount(0)
+
+	await button(updated, edit).click()
+	const target = new URL('/draft-target', provider).href
+	await box.locator('[data-mcp-url]').fill(target)
+	await box.locator('[data-mcp-key]').fill('unused-replacement-bearer')
+	await keep.click()
+	await box.locator('[data-mcp-confirm-keep]').click()
+	await resume.click()
+	await expect(box.locator('[data-mcp-url]')).toHaveValue(target)
+	await expect(box.locator('[data-mcp-key]')).toHaveValue('')
+	await expect(box.locator('[data-mcp-reads]')).toHaveValue('')
+	await expect(box.locator('[data-mcp-test]')).toBeDisabled()
+	const retargeting = person.waitForResponse(
+		(response) => response.url().endsWith('/api/v2/user/settings/tcy-ai/mcp') && response.request().method() === 'PUT',
+	)
+	await box.locator('[data-mcp-save]').click()
+	const retargeted = await retargeting
+	assert.equal(retargeted.status(), 200)
+	const { connections } = await retargeted.json()
+	const row = connections.find(({ id }) => id === identity)
+	assert.equal(row.url, target)
+	assert.ok(!row.has_key && !row.enabled && !row.allow_write && !row.allow_delete)
+	assert.deepEqual(row.read_tools ?? [], [])
+	await expect(box).toHaveCount(0)
+	await expect(wallos).toContainText(text('未填密钥', 'Missing key'))
+	console.log(
+		'PASS same-page MCP drafts, independent Wallos save, unchanged credential on original target and cleared access on new target',
+		engine,
+		width,
+		language,
+	)
 }
 
 async function destination() {
@@ -546,6 +672,7 @@ async function conversation() {
 try {
 	if (suite === 'inbound') await inbound()
 	else if (suite === 'external' || suite === 'external-reproduce') await external()
+	else if (suite === 'drafts') await serverDrafts()
 	else if (suite === 'destination') await destination()
 	else if (suite === 'conversation' || suite === 'revocation') await conversation()
 	else throw new Error('Unknown suite')

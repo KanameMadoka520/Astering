@@ -17,6 +17,10 @@
 
 原构建的 `model-edit-reproduce3` 与 `mcp-ui-external-base1` 在真实接口收到 409。打开的编辑框仍有输入，无法读取最新设置继续保存。现在可以在编辑框中刷新并继续使用原草稿。刷新期间暂停提交。保存时仍使用服务端版本条件。若另一页改的是当前连接，界面保留草稿并禁用覆盖，可退出核对新设置。模型配置的比较使用服务端公开的连接选项，原地址上留空的密钥由服务端保管。MCP 使用服务端签发的单连接修订。新接口权限和目标绑定维持原约束，详见[模型与 MCP 出站](EGRESS.md)。
 
+## 同页保存独立 MCP 连接
+
+`arona-mcp-draft245-base1` 在 gate245 与 `pw247-web` 上无法暂存打开的自定义连接后再添加 Wallos，退出 1。`arona-mcp-draft245b-live1/2` 使用 Chromium 320 英文和模拟触屏 WebKit 390 中文，均退出 0。暂存前提示将移除手填密钥和含凭据或参数的地址，选择继续编辑保留当前输入。确认后同页可独立保存停用的 Wallos，并看到未填密钥时的测试说明。恢复自定义草稿后用同一已保存目标真实读取合成工具目录，只有原绑定密钥到达该服务。另一标签修改同一连接后，恢复的草稿仍可查看和另行暂存，但不可测试或写入。重载后草稿清除，独立连接仍在。再次改变目标并暂存后，留空密钥实际保存返回 200，旧密钥、启用和信任权限清空。两轮没有 Wallos 请求。`.81` 的 `arona-mcp-draft245b-legacy1/2` 分别用 Chromium 1366 英文和 WebKit 390 中文，通过真实并列卡片保存，原草稿保持且无密钥不发测试请求。使用 `mcp_ui.py` 的 `drafts`、`drafts-legacy` 和 `--language zh-CN` 复跑。
+
 ## 复验入口
 
 `tools/rewrite/lab run python3 -Bu tools/rewrite/private_models_ui.py <实验室构建目录> <证据目录> chromium 320 --suite editing` 复验模型设置。`--suite reproduce` 用于带有旧编辑器的构建，检查同一失败。`--suite grants` 复验服务重启及关闭共享策略，`--suite live-grant` 复验同一服务内的实时撤销及语音诊断。

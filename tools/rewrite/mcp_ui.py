@@ -152,16 +152,52 @@ def external(args, db, root, files):
                 connection.update(allow_write=True, allow_delete=True)
             saved = req(MCP, dict(revision=0, connections=[connection]), method="PUT")
             assert saved["connections"][0]["has_key"] is True
-            browser(args, base, identity=identity, provider=BASE)
+            browser(args, base, identity=identity, provider=BASE, language=args.language)
             result = req(MCP)
             assert key not in str(result) and not req(MCP, who=other).get("connections")
             if args.suite == "destination":
                 (changed,) = result["connections"]
                 assert changed["id"] == identity and changed["preset"] == "wallos" and changed["has_key"] is True
                 assert not any(changed.get(field) for field in ("enabled", "allow_write", "allow_delete", "read_tools"))
+            if args.suite == "drafts":
+                ledger, wallos = result["connections"]
+                assert ledger["id"] == identity and ledger["url"].endswith("/draft-target")
+                assert not any(ledger.get(field) for field in ("has_key", "enabled", "allow_write", "allow_delete", "read_tools"))
+                assert wallos["preset"] == "wallos" and not wallos["has_key"] and not wallos["enabled"]
             assert events() == ["ready", "initialize", "notifications/initialized", "tools/list", "tools/list", "close"]
             owner.close()
             other.close()
+
+
+def legacy_drafts(args, db, files):
+    from urllib.parse import urlsplit
+
+    from arona_legacy import assert_private_containers
+    from compass_flow import loopback
+    from restore import old
+
+    with old(db, files) as service:
+        assert_private_containers(files)
+        with loopback(urlsplit(service.removesuffix("/api"))) as base:
+            req, owner = clients(base + "/api", ("mapper",))
+            try:
+                connection = dict(id="ledger", url=BASE, name="Synthetic ledger", enabled=False,
+                                  transport="streamable_http", preset="custom", api_key=secrets.token_hex(32))
+                req(MCP, dict(revision=0, connections=[connection]), method="PUT")
+                env = browser_env(Path(os.environ["ASTERING_LAB_DIR"]), args.engine)
+                env.update(ARONA_LEGACY_MCP_WIDTH=str(args.width), ARONA_LEGACY_MCP_LANGUAGE=args.language)
+                users = [dict(username="mapper", password=os.environ["LAB_LOGIN"])]
+                sp.run(
+                    ["node", "tests/mcp-drafts-legacy.mjs"], cwd=ROOT / "web", env=env,
+                    input=json.dumps(dict(base=base, users=users, evidence=str(args.out), engine=args.engine)),
+                    text=True, check=True, timeout=100,
+                )
+                result = req(MCP)
+                ledger, wallos = result["connections"]
+                assert ledger["name"] == "Synthetic ledger" and ledger["has_key"] is True
+                assert wallos["preset"] == "wallos" and not wallos["has_key"] and not wallos["enabled"]
+            finally:
+                owner.close()
 
 
 def conversation(args, db, root, files):
@@ -233,7 +269,9 @@ def main():
     parser.add_argument("out", type=Path)
     parser.add_argument("engine", choices=("chromium", "webkit", "firefox"))
     parser.add_argument("width", type=int, choices=(320, 390, 1366))
-    parser.add_argument("suite", choices=("inbound", "external", "external-reproduce", "destination", "conversation", "revocation"))
+    parser.add_argument("suite", choices=("inbound", "external", "external-reproduce", "drafts", "drafts-legacy",
+                                          "destination", "conversation", "revocation"))
+    parser.add_argument("--language", choices=("en", "zh-CN"), default="en")
     args = parser.parse_args()
     os.umask(0o077)
     lab = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True)
@@ -246,9 +284,11 @@ def main():
         pg, files = root / "seed", root / "files"
         files.mkdir()
         restore(db, pg, dump("reference", pg))
-        sql(db, "UPDATE users SET language='en' WHERE username IN ('reader','mapper')")
+        sql(db, f"UPDATE users SET language='{args.language}' WHERE username IN ('reader','mapper')")
         if args.suite == "inbound":
             inbound(args, db, files)
+        elif args.suite == "drafts-legacy":
+            legacy_drafts(args, db, files)
         elif args.suite in ("conversation", "revocation"):
             conversation(args, db, root, files)
         else:

@@ -58,7 +58,7 @@ export function writable(c: Connection): Entry {
 
 export type ConnectionForm = { draft: Entry; words: string; input: string }
 
-function privateAddress(value: string) {
+export function privateAddress(value: string) {
 	if (/[?#]/.test(value)) return true
 	try {
 		const url = new URL(value)

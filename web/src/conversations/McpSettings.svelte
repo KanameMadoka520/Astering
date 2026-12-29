@@ -1,10 +1,11 @@
 <script lang="ts">
 	import { createQuery } from '@tanstack/svelte-query'
 	import { Pencil, Plus, RefreshCw, Trash2, X } from '@lucide/svelte'
+	import { SvelteMap } from 'svelte/reactivity'
 	import { Failure, type Session } from '../core/session'
 	import type { Navigation } from '../core/navigation.svelte'
 	import type { McpConnection, McpConnectionWritable, McpTestResult, McpSettings } from '@sdk/types.gen'
-	import { canDiscardConnection, connectionDraft, modal, explain } from './model-settings'
+	import { canDiscardConnection, connectionDraft, modal, explain, privateAddress } from './model-settings'
 	import { mcpQuery, writableMcp, wallos, saveMcp, testMcp } from './mcp'
 	let { session, zh, nav }: { session: Session; zh: boolean; nav: Navigation } = $props()
 	const source = createQuery(() => mcpQuery(session))
@@ -12,15 +13,22 @@
 	let prev = $state.raw<McpConnection>()
 	let form = $state<McpConnectionWritable>()
 	let removing = $state(false)
+	let keeping = $state(false)
 	let reading = $state('')
-	let initial = ''
+	let initial = $state('')
+	let dirty = $derived(!!form && !removing && connectionDraft(form, reading) !== initial)
+	const drafts = new SvelteMap<
+		string,
+		{ form: McpConnectionWritable; previous?: McpConnection; reading: string; initial: string }
+	>()
 	function leave(physical: boolean) {
-		return (
-			!busy &&
-			(!form || removing || canDiscardConnection(connectionDraft(form, reading) !== initial, zh, physical))
-		)
+		return !busy && canDiscardConnection(dirty, zh, physical)
 	}
 	function dismiss() {
+		if (keeping) {
+			keeping = false
+			return
+		}
 		if (leave(false)) close()
 	}
 	$effect(() => {
@@ -82,9 +90,31 @@
 		saved = undefined
 		prev = undefined
 		form = undefined
+		keeping = false
 		initial = ''
 		evidence = undefined
 		conflict = undefined
+	}
+	function keep() {
+		if (!form?.id || !dirty || busy) return
+		const { api_key: _key, ...fields } = $state.snapshot(form)
+		const hidesUrl = !!fields.url && privateAddress(fields.url)
+		if (hidesUrl) Object.assign(fields, { url: '', enabled: false, allow_write: false, allow_delete: false })
+		drafts.set(form.id, { form: fields, previous: prev, reading: hidesUrl ? '' : reading, initial })
+		close()
+		notice = zh ? '草稿已暂存于此 MCP 设置页。' : 'Draft kept on this MCP settings page.'
+	}
+	function resume(id: string) {
+		const draft = drafts.get(id)
+		if (!draft || busy || !source.data) return
+		const current = entries.find((entry) => entry.id === id)
+		edit(draft.previous)
+		form = draft.form
+		reading = draft.reading
+		initial = draft.initial
+		const previous = draft.previous
+		if (previous ? !previous.revision || previous.revision !== current?.revision : !!current) conflict = 'changed'
+		drafts.delete(id)
 	}
 	async function refreshDraft() {
 		if (busy || !form?.id || !stale || conflict === 'changed') return
@@ -124,6 +154,7 @@
 			} else {
 				await saveMcp(handle, saved, form.id, kind === 'remove' ? undefined : entry)
 				if (handle !== session || handle.signal.aborted) return
+				if (kind === 'remove') drafts.delete(form.id)
 				busy = ''
 				close()
 				notice = zh
@@ -151,6 +182,8 @@
 		}
 	}
 </script>
+
+<svelte:window onpagehide={() => drafts.clear()} />
 
 <div class="ar-ui-row">
 	<h2>{zh ? '个人外部工具' : 'Private MCP servers'}</h2>
@@ -183,6 +216,20 @@
 		{zh ? '无法读取，请重新加载。' : 'Could not load servers. Retry.'}
 	</p>{/if}
 {#if notice}<p class="ar-saved" role="status">{notice}</p>{/if}
+{#if drafts.size}
+	<section class="ar-unit" data-mcp-drafts aria-labelledby="mcp-drafts-title">
+		<h3 id="mcp-drafts-title">{zh ? '暂存的连接草稿' : 'Connection drafts'}</h3>
+		{#each [...drafts] as [id, draft] (id)}
+			<div class="ar-ui-row">
+				<span>{draft.form.name?.trim() || (zh ? '未命名连接' : 'Unnamed connection')}</span>
+				<div class="ar-commands">
+					<button class="action" onclick={() => resume(id)}>{zh ? '继续编辑' : 'Resume draft'}</button>
+					<button class="action" onclick={() => drafts.delete(id)}>{zh ? '放弃草稿' : 'Discard draft'}</button>
+				</div>
+			</div>
+		{/each}
+	</section>
+{/if}
 {#each entries as c (c.id)}
 	<article class="ar-unit ar-conn">
 		<div>
@@ -209,7 +256,7 @@
 			</small>
 		</div>
 		<div class="ar-commands">
-			<button class="action" onclick={() => edit(c)}>
+			<button class="action" onclick={() => (c.id && drafts.has(c.id) ? resume(c.id) : edit(c))}>
 				<Pencil size={16} />{zh ? '配置与测试' : 'Edit & test'}
 			</button>
 			<button
@@ -323,6 +370,11 @@
 							placeholder={!needsKey ? (zh ? '留空保留当前密钥' : 'Leave blank to keep key') : ''}
 						/>
 					</label>
+					{#if addressReady && !keyReady}<p class="ar-warning ar-wide">
+							{zh
+								? '填写服务密钥后才能测试目录或启用连接。可以先保存停用的连接。'
+								: 'Enter the service token to test tools or enable the server. You can save it disabled.'}
+						</p>{/if}
 					{#if changed}<p class="ar-warning ar-wide">
 							{zh
 								? '连接目标或策略已更改。保存后再核对工具权限并启用。密钥留空会清除旧密钥。'
@@ -450,18 +502,33 @@
 					? '工具连接设置已变化。刷新后可保留并继续编辑草稿。'
 					: 'Server settings changed. Refresh to keep editing this draft.'}
 			</p>{/if}
+		{#if keeping}<p class="ar-warning ar-key-replacement" role="status">
+				{zh
+					? '仅暂存在当前 MCP 设置页，离开、刷新或切换账号后会清除。服务密钥和含凭据或参数的地址不会暂存。'
+					: 'Keep this draft on this MCP settings page. Leaving, reloading or switching accounts clears it. Token and URLs containing credentials or parameters are left out.'}
+			</p>{/if}
 		<footer>
-			{#if stale && conflict !== 'changed'}
+			{#if !keeping && stale && conflict !== 'changed'}
 				<button class="action" disabled={!!busy} onclick={refreshDraft}>
 					{zh ? '刷新连接设置' : 'Refresh server settings'}
 				</button>
 			{/if}
-			{#if removing}
+			{#if keeping}
+				<button class="action" onclick={() => (keeping = false)}>{zh ? '继续当前编辑' : 'Keep editing'}</button>
+				<button class="action primary" data-mcp-confirm-keep onclick={keep}>
+					{zh ? '暂存于此页' : 'Keep on this page'}
+				</button>
+			{:else if removing}
 				<button class="action" disabled={!!busy} onclick={close}>{zh ? '取消' : 'Cancel'}</button>
 				<button class="action issue" disabled={!!busy || stale} onclick={() => submit('remove')}>
 					{zh ? '确认移除' : 'Confirm removal'}
 				</button>
 			{:else}
+				{#if dirty}
+					<button class="action" data-mcp-keep disabled={!!busy} onclick={() => (keeping = true)}>
+						{zh ? '暂存草稿' : 'Keep draft'}
+					</button>
+				{/if}
 				<button
 					class="action"
 					data-mcp-test
