@@ -14,11 +14,13 @@ def run(db, files):
     def sql(text):
         return out(*psql, db, '-c', text).strip()
 
-    def cli(*args, fail=False, password=None):
+    def cli(*args, fail=False, password=None, modules=None):
         env={'DATABASE_URL':f"postgres://lab:{os.environ['LAB_PASSWORD']}@{os.environ['LAB_PG']}:5432/{db}",
              'ASTERING_SERVICE_SECRET':os.environ['LAB_SECRET'],
              'ASTERING_SERVICE_PUBLICURL':'http://127.0.0.1:13456/',
              'ASTERING_FILES_BASEPATH':str(files)}
+        if modules is not None:
+            env['ASTERING_MODULES']=modules
         r=sp.run([ROOT/'server/target'/os.environ.get('ASTERING_TEST_PROFILE','debug')/'astering',*args],
                  capture_output=True,text=True,env=env,input=password,timeout=60)
         assert not password or password.strip() not in r.stdout+r.stderr
@@ -80,7 +82,8 @@ def run(db, files):
         assert row['username']=='bootstrap' and row['status']==0 and row['is_admin'] is False
         assert set(row)=={'id','username','name','email','status','is_admin','created','updated','is_bot'}
         uid=str(row['id'])
-        cli('user','set-admin',uid,'--admin',fail=True)
+        cli('user','set-admin',uid,'--admin',fail=True,modules='none')
+        assert json.loads(cli('user','list'))['is_admin'] is False
         cli('user','delete',uid,'--now',fail=True)
         cli('user','change-status',uid,'--enable','--disable',fail=True)
         with new(db,files) as base:
@@ -103,7 +106,9 @@ def run(db, files):
             private(base,login(base,'second',replaced))
         assert not cli('user','list','-e','sample@example.test').strip()
         assert json.loads(cli('user','list'))['email']=='second@example.test'
-        sql('UPDATE users SET is_admin=true WHERE id='+uid)
+        cli('user','set-admin',uid,'--admin')
+        assert json.loads(cli('user','list'))['is_admin'] is True
+        cli('user','set-admin',uid,'--no-admin',fail=True)
         cli('user','change-status',uid,'--disable',fail=True)
         cli('user','delete',uid,'--now','--confirm',fail=True)
         sql('UPDATE users SET is_admin=false WHERE id='+uid)
