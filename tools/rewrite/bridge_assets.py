@@ -15,6 +15,7 @@ from urllib.parse import urlparse
 
 import requests
 
+from distribution.package import ENCODED, PDF_FONT, verify_encodings, verify_pdf_font
 from restore import ROOT, verify_lab, lab, compose, out
 
 WORKER='fe50f46aed316720529eeb43106658207633a7407ebad6d8632ed71bf24ee207'
@@ -50,7 +51,27 @@ def fetch(session,base,path,formats):
 
 
 def allowed_path(name, source):
-    return name in AUXILIARY or PATTERN.fullmatch(name) or (source == '3' and EMOJIS.fullmatch(name))
+    return (
+        name in AUXILIARY or PATTERN.fullmatch(name)
+        or (source == '3' and (EMOJIS.fullmatch(name) or PDF_FONT.fullmatch('site/' + name)))
+    )
+
+
+def candidate_assets(web):
+    assets = web / 'assets'
+    assert assets.is_dir() and not assets.is_symlink()
+    files = {}
+    for path in sorted(assets.iterdir()):
+        assert not path.is_symlink() and path.is_file(), path.name
+        size = path.stat().st_size
+        assert 0 < size <= MAX_FILE, path.name
+        name = 'site/assets/' + path.name
+        assert ENCODED.fullmatch(name) or allowed_path('assets/' + path.name, '3'), path.name
+        files[name] = {'size': size}
+    verify_encodings(files)
+    # Encodings are representations served at their original URL by the live
+    # release. The bridge keeps only the public identity asset inventory.
+    return [web / name.removeprefix('site/') for name in files if not ENCODED.fullmatch(name)]
 
 
 def build(root,web,base):
@@ -65,6 +86,7 @@ def build(root,web,base):
         nonlocal size
         assert allowed_path(target,source) and 0<len(data)<=MAX_FILE
         sha=sha256(data).hexdigest()
+        verify_pdf_font('site/' + target, sha)
         if target in records:
             assert records[target][1]==sha,'Conflicting immutable path '+target
             return
@@ -103,8 +125,6 @@ def build(root,web,base):
         assert not src.is_symlink() and src.stat().st_size<=MAX_FILE
         save(path,src.read_bytes(),'81')
     assert web.is_absolute() and web.is_dir()
-    assets=web/'assets'
-    assert assets.is_dir() and not assets.is_symlink()
     manifest=web/'.vite/manifest.json'
     assert manifest.resolve(strict=True)==manifest and manifest.is_file() and manifest.stat().st_size<=MAX_FILE
     entry=json.loads(manifest.read_text()).get('../'+EMOJI_SOURCE)
@@ -112,8 +132,7 @@ def build(root,web,base):
     if entry is not None:
         emoji=entry['file']
         assert entry['src']=='../'+EMOJI_SOURCE and EMOJIS.fullmatch(emoji)
-    for path in sorted(assets.iterdir()):
-        assert not path.is_symlink() and path.is_file() and path.stat().st_size<=MAX_FILE
+    for path in candidate_assets(web):
         target='assets/'+path.name
         data=path.read_bytes()
         if EMOJIS.fullmatch(target):
@@ -142,6 +161,7 @@ def verify(root):
             assert file.resolve(strict=True)==file and file.is_file() and 0<file.stat().st_size==int(row['size'])<=MAX_FILE
             data=file.read_bytes()
             assert sha256(data).hexdigest()==row['sha256']
+            verify_pdf_font('site/' + name, row['sha256'])
             if EMOJIS.fullmatch(name):
                 assert data==(ROOT/EMOJI_SOURCE).read_bytes()
             listed.add(name)
