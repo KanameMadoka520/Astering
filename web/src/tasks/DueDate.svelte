@@ -20,6 +20,7 @@
 	const allDay = $derived(field !== 'due_date' && !!task.all_day)
 	const selected = $derived(clock.draft(task)[field])
 	const defaultTime = $derived(field === 'start_date' ? '00:00' : '23:59')
+	const calendarDueTime = '12:00'
 	const today = $derived(localDate(zone))
 	const start = $derived(board.props.session?.user.settings?.week_start ?? 1)
 	const weekdays = $derived((zh ? '日一二三四五六' : 'Sun Mon Tue Wed Thu Fri Sat').split(zh ? '' : ' '))
@@ -34,6 +35,7 @@
 	let originalTime = $state(untrack(() => selected.slice(11, 16) || defaultTime))
 	let proposedDay = $state(untrack(() => selected.slice(0, 10)))
 	let proposedTime = $state(untrack(() => originalTime))
+	let timeEdited = $state(false)
 	let highlightedDay = $derived(staged ? proposedDay : selected.slice(0, 10))
 	let timeInput = $state<HTMLInputElement>()
 	const quickDays = $derived(dueShortcuts(today, Number(clock.local(new Date().toISOString()).slice(11, 13))))
@@ -77,13 +79,14 @@
 		observedDate = observed()
 		originalTime = selected.slice(11, 16) || defaultTime
 		proposedTime = originalTime
+		timeEdited = false
 		proposedDay = selected.slice(0, 10) || cursor
 		error = ''
 		staged = true
 		await tick()
 		if (dialog.isConnected && dialog.open) timeInput?.focus()
 	}
-	async function save(day: string) {
+	async function save(day: string, fallbackTime?: string) {
 		if (!writable() || board.props.detail?.id !== task.id || (!day && (allDay || anchored))) return
 		error = ''
 		outcome = ''
@@ -94,7 +97,9 @@
 		const timeChanged = staged && proposedTime !== originalTime
 		let changes
 		if (field === 'due_date') {
-			const due_date = timeChanged && day ? clock.utc(day + 'T' + proposedTime) : dueOn(clock, day, task.due_date)
+			const due_date = timeChanged && day
+				? clock.utc(day + 'T' + proposedTime)
+				: dueOn(clock, day, task.due_date, fallbackTime)
 			if (due_date) changes = due_date === task.due_date || (!day && !selected) ? {} : { due_date }
 		} else {
 			const draft = clock.draft(task)
@@ -124,12 +129,14 @@
 		else if (result) outcome = zh ? '已保存' : 'Saved'
 		else error = board.t(board.errors.get(key) ?? 'loadFailed')
 	}
-	function pick(day: string) {
+	function pick(day: string, fromCalendar = false) {
+		const fallbackTime = field === 'due_date' && fromCalendar ? calendarDueTime : undefined
 		if (!staged) {
-			void save(day)
+			void save(day, fallbackTime)
 			return
 		}
 		if (!writable()) return
+		if (field === 'due_date' && !selected && !timeEdited) proposedTime = fallbackTime ?? defaultTime
 		error = ''
 		proposedDay = day
 		if (day) cursor = day
@@ -138,7 +145,10 @@
 		if (event.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
 		if (event.key === 'Enter') {
 			event.preventDefault()
-			if (!event.repeat) void save(day)
+			if (!event.repeat) {
+				pick(day)
+				void save(day)
+			}
 		}
 		if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
 			event.preventDefault()
@@ -204,6 +214,7 @@
 						bind:value={proposedTime}
 						disabled={busy}
 						oninput={() => {
+							timeEdited = true
 							if (!proposedDay) proposedDay = cursor
 						}}
 						onkeydown={(event) => {
@@ -212,13 +223,16 @@
 							if (!event.repeat) void save(proposedDay || cursor)
 						}}
 					/>
-				</label><small>{zone}</small>{:else}
+				</label><small>{zone}{#if field === 'due_date' && !selected && !timeEdited}
+					· {zh ? '日历日期默认为 12:00' : 'Calendar days default to 12:00'}{/if}</small>{:else}
 					<small>{zh ? '全天，包含首尾两天' : 'All day, including both dates'}</small>
 				{/if}
 			{:else}
 				<strong>{selected ? selected.replace('T', ' ').slice(0, 16) : zh ? '未设置' : 'Not set'}</strong>
 				<button class="ba-control" onclick={enterTime} disabled={busy}>{zh ? '设置时刻' : 'Set time'}</button>
-				<small>{zone} · {selected ? (zh ? '保留时间' : 'Keep time') : '23:59'}</small>
+				<small>{zone} · {selected
+					? (zh ? '保留时间' : 'Keep time')
+					: (zh ? '日历日期 12:00，快捷日期 23:59' : 'Calendar day 12:00, quick date 23:59')}</small>
 			{/if}
 		</div>
 		<div class="month">
@@ -255,7 +269,7 @@
 					aria-disabled={busy}
 					disabled={!isDay(day)}
 					onkeydown={move}
-					onclick={() => pick(day)}
+					onclick={() => pick(day, true)}
 				>
 					{Number(day.slice(-2))}
 				</button>

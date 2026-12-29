@@ -25,10 +25,10 @@ const browser = await { chromium, firefox, webkit }[engine].launch({
 })
 const external = []
 
-async function actor(width, username = 'mapper', timezoneId = 'UTC', storageState) {
+async function actor(width, username = 'mapper', timezoneId = 'UTC', storageState, language = 'en') {
 	const phone = width < 500
 	const ctx = await browser.newContext({
-		locale: 'en-US',
+		locale: language === 'zh-CN' ? 'zh-CN' : 'en-US',
 		viewport: { width, height: 900 },
 		timezoneId,
 		hasTouch: phone,
@@ -77,16 +77,16 @@ async function actor(width, username = 'mapper', timezoneId = 'UTC', storageStat
 		)
 	})
 	await p.addInitScript(
-		({ base, token, id }) => {
+		({ base, token, id, language }) => {
 			if (location.origin !== base) return
 			localStorage.setItem('API_URL', base)
 			localStorage.setItem('token', token)
 			for (const suffix of ['auto', 'zh-CN', 'en']) {
-				localStorage.setItem('astering.ui.person.' + id + '.lang.' + suffix, 'en')
+				localStorage.setItem('astering.ui.person.' + id + '.lang.' + suffix, language)
 				localStorage.setItem('astering.ui.person.' + id + '.theme.' + suffix, 'stars')
 			}
 		},
-		{ base, token: legacy ? token : '', id },
+		{ base, token: legacy ? token : '', id, language },
 	)
 	const press = (node) => (phone ? node.tap() : node.click())
 	const shot = (name) => p.screenshot({ path: join(folder, name + '-' + width + '.png') })
@@ -1987,6 +1987,18 @@ try {
 		'description-close-guards': async () => {
 			const { descriptionCloseGuards } = await import('./task-follow-description-close.mjs')
 			await descriptionCloseGuards({ actor, project, openPage, taskPath, legacy, version, base, expect })
+		},
+		'task-body': async () => {
+			const { taskBody } = await import('./task-follow-body.mjs')
+			await taskBody({ actor, project, openPage, taskPath, legacy, version, base, expect })
+		},
+		'task-date-exact': async () => {
+			const { taskDateExact } = await import('./task-follow-date-exact.mjs')
+			await taskDateExact({ actor, project, openPage, taskPath, legacy, version, base, expect })
+		},
+		'task-date-noon': async () => {
+			const { taskDateNoon } = await import('./task-follow-date-exact.mjs')
+			await taskDateNoon({ actor, project, openPage, taskPath, legacy, version, base, expect })
 		},
 		reminders: async () => {
 			const { taskReminders } = await import('./task-follow-reminders.mjs')

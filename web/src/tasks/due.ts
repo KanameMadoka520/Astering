@@ -19,12 +19,12 @@ export function otherMonth(cursor: string, direction: number) {
 	const last = dateShift(dateShift(start, 32).slice(0, 8) + '01', -1)
 	return dateShift(start, Math.min(Number(cursor.slice(-2)), Number(last.slice(-2))) - 1)
 }
-export function dueOn(clock: Clock, day: string, current?: string) {
+export function dueOn(clock: Clock, day: string, current?: string, fallbackTime = '23:59') {
 	if (!day) return EMPTY
 	if (!isDay(day)) return
 	const previous = clock.local(current)
 	if (previous.startsWith(day)) return current
-	return clock.utc(day + (previous.slice(10) || 'T23:59:00'))
+	return clock.utc(day + (previous.slice(10) || `T${fallbackTime}:00`))
 }
 
 export function dueShortcuts(today: string, hour: number) {

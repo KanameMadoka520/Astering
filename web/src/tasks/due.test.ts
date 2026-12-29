@@ -15,6 +15,8 @@ describe('task date sheet', () => {
 		expect(dueOn(clock, '2026-03-08', '2026-03-07T07:30:00Z')).toBeUndefined()
 		expect(dueOn(clock, '2026-11-01', '2026-10-31T05:30:00Z')).toBeUndefined()
 		expect(dueOn(clock, '2026-03-08', EMPTY)).toBe('2026-03-09T03:59:00.000Z')
+		expect(dueOn(clock, '2026-03-08', EMPTY, '12:00')).toBe('2026-03-08T16:00:00.000Z')
+		expect(dueOn(clock, '2026-03-08', '2026-03-07T15:02:09Z', '12:00')).toBe('2026-03-08T14:02:09.000Z')
 		expect(dueOn(clock, '')).toBe(EMPTY)
 	})
 	it('keeps one shortcut per local day, skips elapsed choices and clamps month end', () => {
