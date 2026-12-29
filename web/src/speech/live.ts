@@ -18,8 +18,8 @@ function failure(code: unknown): Fault {
 	}
 }
 
-// A stream starts only after the detector has heard speech. An explicitly
-// supported control channel can acknowledge several independent commands.
+// A stream starts only after the detector has heard speech. Both
+// the site and supported control channels can acknowledge independent turns.
 // Never change provider or replay uncertain audio after a network failure.
 export class LiveTurn {
 	private socket?: WebSocket
@@ -29,7 +29,7 @@ export class LiveTurn {
 	private stopping = false
 	private resolve!: (text: string) => void
 	private reject!: (err: Error) => void
-	private readonly commands: boolean
+	private readonly perTurn: boolean
 	private started = 0
 	private firstPCM?: number
 	private nextSend = 0
@@ -64,7 +64,7 @@ export class LiveTurn {
 	) {
 		const { speech, dictate } = opts
 		this.rate = speech.rate
-		this.commands = !dictate && opts.mode === 'continuous' && !!(speech.engine || speech.commands)
+		this.perTurn = opts.mode === 'continuous' && (!!speech.engine || (!dictate && !!speech.commands))
 		const multiple = dictate && speech.multiple && opts.mode === 'continuous' && opts.onconfirmed
 		const deliver = (ending = false) => {
 			if (!multiple) return true
@@ -88,9 +88,9 @@ export class LiveTurn {
 		void session
 			.openLiveSpeech(
 				speech.engine
-					? { action: 'control', site_engine: speech.engine, turns: this.commands }
+					? { action: 'control', site_engine: speech.engine, turns: this.perTurn }
 					: {
-							action: multiple ? 'dictate' : this.commands ? 'commands' : 'start',
+							action: multiple ? 'dictate' : this.perTurn ? 'commands' : 'start',
 							connection_id: speech.id,
 							navigation: !dictate,
 						},
@@ -110,14 +110,14 @@ export class LiveTurn {
 						const msg = JSON.parse(e.data)
 						if (msg.type === 'ready' && !this.ready && msg.sample_rate === speech.rate) {
 							if (!speech.engine && speech.model && msg.model !== speech.model) return fail()
-							if (this.commands && speech.engine && msg.turns !== true) return fail()
+							if (this.perTurn && speech.engine && msg.turns !== true) return fail()
 							this.ready = true
 							this.started = performance.now()
 							clearTimeout(this.timer)
-							this.timer = setTimeout(() => fail(), this.commands ? 50000 : multiple ? 175000 : 65000)
+							this.timer = setTimeout(() => fail(), this.perTurn ? 50000 : multiple ? 175000 : 65000)
 							this.send()
 						} else if (msg.type === 'transcript' && this.ready && typeof msg.text === 'string') {
-							if (this.commands) {
+							if (this.perTurn) {
 								const id = typeof msg.id === 'string' || typeof msg.id === 'number' ? String(msg.id) : ''
 								if (!id) return fail()
 								if (this.retired.has(id)) return
@@ -147,7 +147,7 @@ export class LiveTurn {
 							deliver()
 						} else if (
 							msg.type === 'done' &&
-							!this.commands &&
+							!this.perTurn &&
 							this.stopping &&
 							typeof msg.text === 'string'
 						) {
@@ -167,7 +167,7 @@ export class LiveTurn {
 	add(pcm: ArrayBuffer) {
 		if (this.closed || this.stopping) throw new Error('Stream closed')
 		if (!this.speaking) {
-			if (this.commands && this.ready) {
+			if (this.perTurn && this.ready) {
 				clearTimeout(this.timer)
 				this.timer = setTimeout(() => {
 					if (!this.closed) this.fault('offline')
@@ -213,7 +213,7 @@ export class LiveTurn {
 			)
 		} else if (this.stopping && !this.committed) {
 			this.committed = true
-			ws.send(JSON.stringify({ action: this.commands ? 'commit' : 'stop' }))
+			ws.send(JSON.stringify({ action: this.perTurn ? 'commit' : 'stop' }))
 		}
 	}
 	finish() {
@@ -225,7 +225,7 @@ export class LiveTurn {
 	close() {
 		if (this.closed) return
 		this.closed = true
-		if (this.commands && !this.speaking && this.socket?.readyState === 1)
+		if (this.perTurn && !this.speaking && this.socket?.readyState === 1)
 			this.socket.send(JSON.stringify({ action: 'stop' }))
 		this.socket?.close()
 		this.pending.length = 0

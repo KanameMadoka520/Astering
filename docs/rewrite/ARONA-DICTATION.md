@@ -35,3 +35,11 @@
 `arona-dictation-timeline-live5`（Chromium 320）和 `arona-dictation-timeline-live6`（触屏 WebKit 390）均使用 gate224 与 `arona-timeline241`，退出 0。较早 `arona-dictation-timeline-live2` 在定稿后再等 3.3 秒时已释放 WSS，退出 1。该差别源于相对最后一帧有声的 3.5 秒空闲释放，未延长连接保活。每次测试只传合成波形，不使用付费连接或实际麦克风。真实 DashScope 持续听写和旧版的模拟协议证据另列。
 
 在现有隔离实验配置下，设置 `A3_WEB`、新 `ARONA_EVIDENCE` 和 `ENGINE` 后运行 `tools/rewrite/lab run python3 -Bu tools/rewrite/arona_live.py dictation-timeline`。WebKit 的无实体音频设备实验使用专用 PulseAudio 套接字，复用 `dictation-boundaries` 所需同一环境。测试模型替身只输出协议、阶段和计数，音频不记录在日志中。
+
+## 本站听写逐句提交与浮窗键盘操作
+
+在无个人默认语音连接的真实浏览器账号上，浮窗显示本站均衡。Space 打开听写面板，Enter 开始采集。首句在工作器的正式识别路径确认后保留完整草稿。同一 WSS 得到下一句的临时字幕时最小化，语音面板、当前音轨和套接字都关闭。浮窗再次打开时草稿和输入节点仍在。再开始实际录音并按 Escape，关闭语音面板且取消尚未确认的一句。第三次录入时用 Enter 停止并提交音频，原已确认文字和新定稿均可读。该阶段既未发消息，也未改用上传转写或导航意图接口。
+
+全页中文 390 在同一站内 WSS 以 `control` 和三次 `commit` 接收三句中英文定稿。下一句已有临时字幕时断网，原已确认内容保留。恢复后可重新启动听写，跨对话时停止当前录音，避免未确认字句写到另一段对话。识别接入工作器容器使用 `--network none`，经私有 Unix 套接字连接真实 Rust 进程。音源取自通过固定校验的合成语音和本地 TTS，未开实际麦克风。
+
+`arona-site-dictation-before2` 退出 1。旧候选仅用单次协议，首句 `final` 使用 `command` 占位标识，浏览器发 `stop` 后关闭 WSS。`arona-site-dictation-live2` 使用 gate224 和 `arona-site242`，`dock`（英文触屏 Chromium 320）及 `sentences`（中文触屏 Chromium 390）均退出 0。构建和类型检查亦为 0。用隔离实验配置执行 `tools/rewrite/lab run python3 -Bu tools/rewrite/voice_journey.py <候选构建> dock sentences` 可复验。

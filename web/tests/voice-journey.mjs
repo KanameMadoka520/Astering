@@ -128,6 +128,7 @@ async function open(locale, width, native = false, android = false) {
 		if (new URL(socket.url()).pathname !== '/api/v2/ai/speech/live') return
 		const speech = {
 			protocol: new URL(socket.url()).protocol,
+			commands: [],
 			events: [],
 			finals: [],
 			closed: false,
@@ -135,6 +136,13 @@ async function open(locale, width, native = false, android = false) {
 			notes: false,
 		}
 		sockets.push(speech)
+		socket.on('framesent', ({ payload }) => {
+			if (typeof payload !== 'string') return
+			const { action, site_engine, turns, connection_id } = JSON.parse(payload)
+			if (action === 'control') {
+				speech.commands.push({ action, engine: site_engine, turns, personal: !!connection_id })
+			} else if (action) speech.commands.push(action)
+		})
 		socket.on('framereceived', ({ payload }) => {
 			if (typeof payload !== 'string') return
 			const { type, final, id, text } = JSON.parse(payload)
@@ -510,10 +518,21 @@ async function sentences() {
 			.toMatch(/今天下午.{4,15}材料.{2,20}计划/)
 		const confirmed = await unsent.inputValue()
 		assert.ok(confirmed.startsWith(bilingual))
+		const listening = sockets.at(-1)
+		assert.equal(sockets.length, 2)
+		assert.deepEqual(listening.finals, ['1', '2', '3'])
+		assert.deepEqual(listening.commands, [
+			{ action: 'control', engine: 'balanced', turns: true, personal: false },
+			'commit',
+			'commit',
+			'commit',
+		])
 		const beforeOffline = sockets.length
+		const beforeCaptions = listening.captions
 		await play(3)
-		await expect.poll(() => sockets.length).toBe(beforeOffline + 1)
-		await expect.poll(() => sockets.at(-1)?.events.includes('transcript')).toBe(true)
+		await expect.poll(() => listening.captions).toBeGreaterThan(beforeCaptions)
+		assert.equal(sockets.length, beforeOffline)
+		assert.deepEqual(listening.finals, ['1', '2', '3'])
 		await context.setOffline(true)
 		await expect(panel.getByRole('alert')).toContainText('请检查网络')
 		await expect.poll(trackStates).toEqual(['ended', 'ended'])
@@ -1004,15 +1023,29 @@ async function dock() {
 	try {
 		await page.goto(base + '/drive')
 		await tap(launch)
-		await tap(floating.getByRole('button', { name: 'Dictate', exact: true }))
+		await floating.getByRole('button', { name: 'Dictate', exact: true }).press('Space')
+		const settings = panel.getByRole('button', { name: 'Voice settings', exact: true })
+		await expect(settings).toBeEnabled()
+		await tap(settings)
+		const source = panel.getByLabel('Speech recognition')
+		await expect(source).toHaveValue('site/balanced')
+		await expect(source.locator('option:checked')).toHaveText('Site · Balanced · Live')
+		await tap(settings)
 		await tap(panel.locator('.v-mode button').nth(2))
-		await tap(start)
+		await start.press('Enter')
 		await expect(panel.getByRole('status')).toContainText('Ready')
 		await play(0)
 		await expect
 			.poll(async () => normalize(await draft.inputValue()), { timeout: 16000 })
 			.toMatch(new RegExp('^' + normalize(notes) + '吧?$'))
 		const confirmed = await draft.inputValue()
+		assert.equal(sockets.length, 1)
+		const [wire] = sockets
+		assert.deepEqual(wire.finals, ['1'])
+		assert.deepEqual(wire.commands, [
+			{ action: 'control', engine: 'balanced', turns: true, personal: false },
+			'commit',
+		])
 		const original = await draft.elementHandle()
 		await checkVoiceHeader(
 			page,
@@ -1024,32 +1057,58 @@ async function dock() {
 			floating.getByRole('button', { name: 'Conversation history', exact: true }),
 			'dock-history-320.png',
 		)
+		const captions = wire.captions
 		await play(3)
-		await expect.poll(() => sockets.length).toBe(2)
-		await expect.poll(() => sockets[1].events.includes('transcript')).toBe(true)
-		assert.ok(!sockets[1].events.includes('transcript:final'))
+		await expect.poll(() => wire.captions).toBeGreaterThan(captions)
+		assert.equal(sockets.length, 1)
+		assert.deepEqual(wire.finals, ['1'])
+		await expect(draft).toHaveValue(confirmed)
 		await tap(floating.getByRole('button', { name: 'Minimize', exact: true }))
 		await expect(floating).not.toBeVisible()
 		await expect(panel).not.toBeVisible()
 		await expect.poll(trackStates).toEqual(['ended'])
-		await expect.poll(() => sockets[1].closed).toBe(true)
-		assert.ok(!sockets[1].events.includes('transcript:final'))
+		await expect.poll(() => wire.closed).toBe(true)
+		assert.deepEqual(wire.finals, ['1'])
 		await tap(launch)
 		await expect(draft).toHaveValue(confirmed)
 		assert.ok(await draft.evaluate((node, before) => node === before, original))
 		await original.dispose()
 		assert.deepEqual(await trackStates(), ['ended'])
-		await tap(floating.getByRole('button', { name: 'Dictate', exact: true }))
+		await floating.getByRole('button', { name: 'Dictate', exact: true }).press('Enter')
 		await expect(start).toBeVisible()
 		assert.deepEqual(await trackStates(), ['ended'])
-		assert.equal(sockets.length, 2)
+		assert.equal(sockets.length, 1)
+		await start.press('Enter')
+		await expect(panel.getByRole('status')).toContainText('Ready')
+		await play(3)
+		await expect.poll(() => sockets[1]?.captions ?? 0).toBeGreaterThan(0)
+		assert.deepEqual(sockets[1].finals, [])
+		await page.keyboard.press('Escape')
+		await expect(panel).not.toBeVisible()
+		await expect(floating).toBeVisible()
+		await expect.poll(trackStates).toEqual(['ended', 'ended'])
+		await expect.poll(() => sockets[1].closed).toBe(true)
+		assert.deepEqual(sockets[1].finals, [])
+		await expect(draft).toHaveValue(confirmed)
+		await floating.getByRole('button', { name: 'Dictate', exact: true }).press('Space')
+		await start.press('Enter')
+		await expect(panel.getByRole('status')).toContainText('Ready')
+		await play(0)
+		await expect.poll(() => page.evaluate(() => window.voiceRig.playing)).toBe(0)
+		await panel.getByRole('button', { name: 'Stop and transcribe', exact: true }).press('Enter')
+		await expect.poll(trackStates).toEqual(['ended', 'ended', 'ended'])
+		await expect.poll(() => sockets[2]?.finals).toEqual(['1'])
+		await expect.poll(() => sockets[2].closed).toBe(true)
+		await expect
+			.poll(async () => normalize(await draft.inputValue()))
+			.toMatch(new RegExp('^' + normalize(confirmed + notes) + '吧?$'))
 		assert.ok(
 			!requests.some(([method, path]) => method === 'POST' && /messages|intent|transcribe/.test(path)),
 		)
 		assert.deepEqual(errors, [])
 		await page.screenshot({ path: join(evidence, 'dock-confirmed-draft-320.png') })
 		console.log(
-			'dock en 320 PASS actual dictation commit, floating minimize releases interim audio, original draft and editor survive',
+			'dock en 320 PASS site turns reuse one socket, keyboard start/stop and Escape/minimize preserve confirmed draft',
 		)
 	} catch (error) {
 		await page.screenshot({ path: join(evidence, 'dock-dictation-failure.png') }).catch(() => {})
