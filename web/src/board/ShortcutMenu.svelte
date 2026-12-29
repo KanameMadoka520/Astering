@@ -12,12 +12,14 @@
 		writable,
 		editing,
 		openProperty,
+		revealBody,
 	}: {
 		board: BoardModel
 		task: Card
 		writable: boolean
 		editing: boolean
 		openProperty: (field: Property) => void
+		revealBody: () => boolean
 	} = $props()
 	const mac = /Mac|iP(ad|hone|od)/.test(navigator.platform)
 	let trigger: HTMLButtonElement
@@ -134,7 +136,8 @@
 			openProperty(action)
 			return
 		}
-		const button = buttonFor(dialog, action)
+		let button = buttonFor(dialog, action)
+		if (!button && revealBody()) button = buttonFor(dialog, action)
 		if (!button) {
 			feedback = zh ? '当前任务暂不可执行此操作。' : 'Unavailable for this task right now.'
 			return

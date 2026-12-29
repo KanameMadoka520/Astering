@@ -46,7 +46,7 @@
 		RotateCcw,
 		Target,
 	} from '@lucide/svelte'
-	import { tick, onDestroy } from 'svelte'
+	import { flushSync, onDestroy, onMount, tick, untrack } from 'svelte'
 	import { completed, dueTime, safeColor } from './cards'
 	import { trail, type Card } from './hierarchy'
 	import type { BoardModel } from './model.svelte'
@@ -105,6 +105,41 @@
 			closing = false
 		}
 	}
+	// Keep the first mobile paint small. Only already loaded code
+	// can handle a shortcut synchronously. Keep edits and deep links eager.
+	let bodyReady = $state(
+		untrack(
+			() =>
+				!loaded ||
+				!shortcuts ||
+				!matchMedia('(max-width: 600px)').matches ||
+				!!location.hash ||
+				board.drafts.size > 0,
+		),
+	)
+	onMount(() => {
+		if (bodyReady) return
+		let idle: number | undefined
+		const finish = () => {
+			bodyReady = true
+		}
+		let frame = requestAnimationFrame(() => {
+			if (bodyReady) return
+			if (typeof requestIdleCallback === 'function' && typeof cancelIdleCallback === 'function')
+				idle = requestIdleCallback(finish, { timeout: 48 })
+			else frame = requestAnimationFrame(finish)
+		})
+		return () => {
+			cancelAnimationFrame(frame)
+			if (idle !== undefined) cancelIdleCallback(idle)
+		}
+	})
+	function revealBody() {
+		if (bodyReady) return false
+		flushSync(() => (bodyReady = true))
+		return true
+	}
+
 	let fieldAttempt = $state(0)
 	let issue = $state<ChunkIssue>()
 	let zh = $derived(board.props.lang === 'zh-CN')
@@ -331,7 +366,7 @@
 	{dismissButton}
 	closing={closing || switching !== undefined}
 	detail
-	endJump={task && !board.mask
+	endJump={bodyReady && task && !board.mask
 		? {
 				label: zh ? '跳到任务详情底部' : 'Jump to end of task details',
 				destination: zh ? '任务详情底部' : 'End of task details',
@@ -540,6 +575,7 @@
 								writable={!!writable}
 								editing={editing === current.id || editingFields === current.id || board.drafts.has(current.id)}
 								{openProperty}
+								{revealBody}
 							/>
 						{/if}
 					{/if}
@@ -563,174 +599,178 @@
 				<p role="status" class="read-level">{t(board.props.project.is_archived ? 'archived' : 'read')}</p>
 			{/if}
 			{#if error}<p class="ba-issue" role="alert">{t(error)}</p>{/if}
-			{#if lane && writable && board.manual && board.props.view.view_kind === 'kanban'}
-				<DetailColumn {board} task={current} lane={lane.lane} />
-			{/if}
-			{#if task.cover_image_attachment_id && board.props.getcover}
-				<Cover {task} {board} fetchCover={board.props.getcover} />
-			{/if}
-			<dl class="facts">
-				<div class="fact">
-					<dt>{t('status')}</dt>
-					<dd data-task-status>{t(task.done ? 'complete' : 'incomplete')}</dd>
-				</div>
-				{#each scheduleEdges as field}
-					{const label = $derived(dateLabel(field, zh))}
-					{const civil = $derived(task.all_day && (field === 'start_date' ? task.all_day_start : lastAllDayDate(task.all_day_end)))}
-					{const stamp = $derived(task.all_day ? undefined : epoch(task[field]))}
-					{#snippet dateValue()}
-						{#if civil}<time datetime={civil}>{civil}</time>
-						{:else if stamp !== undefined}<time datetime={task[field]}>{board.date.format(stamp)}</time>{/if}
-					{/snippet}
-					{#if civil || stamp !== undefined || canPickDate}
-						<div class={['fact', { unset: !civil && stamp === undefined }]}>
-							<dt>{label}</dt>
+			{#if bodyReady}
+				{#if lane && writable && board.manual && board.props.view.view_kind === 'kanban'}
+					<DetailColumn {board} task={current} lane={lane.lane} />
+				{/if}
+				{#if task.cover_image_attachment_id && board.props.getcover}
+					<Cover {task} {board} fetchCover={board.props.getcover} />
+				{/if}
+				<dl class="facts">
+					<div class="fact">
+						<dt>{t('status')}</dt>
+						<dd data-task-status>{t(task.done ? 'complete' : 'incomplete')}</dd>
+					</div>
+					{#each scheduleEdges as field}
+						{const label = $derived(dateLabel(field, zh))}
+						{const civil = $derived(task.all_day && (field === 'start_date' ? task.all_day_start : lastAllDayDate(task.all_day_end)))}
+						{const stamp = $derived(task.all_day ? undefined : epoch(task[field]))}
+						{#snippet dateValue()}
+							{#if civil}<time datetime={civil}>{civil}</time>
+							{:else if stamp !== undefined}<time datetime={task[field]}>{board.date.format(stamp)}</time>{/if}
+						{/snippet}
+						{#if civil || stamp !== undefined || canPickDate}
+							<div class={['fact', { unset: !civil && stamp === undefined }]}>
+								<dt>{label}</dt>
+								<dd>
+									{#if canPickDate}
+										<button
+											class="ba-control date"
+											aria-label={label}
+											aria-haspopup="dialog"
+											disabled={pending}
+											onclick={(event) => openDate(field, true, event.currentTarget)}
+										>
+											{#if civil || stamp !== undefined}
+												{@render dateValue()}
+											{:else}
+												<span class="desktop-caption">{zh ? '设置日期' : 'Set date'}</span>
+												<span class="mobile-caption">
+													{field === 'start_date' ? (zh ? '开始' : 'Start') : zh ? '结束' : 'End'}
+												</span>
+											{/if}
+										</button>
+									{:else}{@render dateValue()}{/if}
+								</dd>
+							</div>
+						{/if}
+					{/each}
+					{#if due !== undefined && Number.isFinite(due)}
+						<div class="fact">
+							<dt>{t('due')}</dt>
+							<dd><time datetime={task.due_date}>{board.date.format(due)}</time></dd>
+						</div>
+					{/if}
+					{#if canPickDate || task.reminders?.length}
+						<div class={['fact', { unset: !task.reminders?.length }]}>
+							<dt>{t('reminders')}</dt>
 							<dd>
 								{#if canPickDate}
 									<button
 										class="ba-control date"
-										aria-label={label}
+										aria-label={zh ? '设置提醒' : 'Set reminders'}
 										aria-haspopup="dialog"
-										disabled={pending}
-										onclick={(event) => openDate(field, true, event.currentTarget)}
+										disabled={pending || board.props.paused}
+										onclick={(event) => openProperty('reminder', event.currentTarget)}
 									>
-										{#if civil || stamp !== undefined}
-											{@render dateValue()}
-										{:else}
-											<span class="desktop-caption">{zh ? '设置日期' : 'Set date'}</span>
-											<span class="mobile-caption">
-												{field === 'start_date' ? (zh ? '开始' : 'Start') : zh ? '结束' : 'End'}
-											</span>
-										{/if}
+										<span class="desktop-caption">{zh ? '设置提醒' : 'Set reminders'}</span>
+										<span class="mobile-caption">{zh ? '提醒' : 'Alert'}</span>
 									</button>
-								{:else}{@render dateValue()}{/if}
+								{/if}
+								{#if task.reminders?.length}{task.reminders.length}{/if}
 							</dd>
 						</div>
 					{/if}
-				{/each}
-				{#if due !== undefined && Number.isFinite(due)}
-					<div class="fact">
-						<dt>{t('due')}</dt>
-						<dd><time datetime={task.due_date}>{board.date.format(due)}</time></dd>
-					</div>
-				{/if}
-				{#if canPickDate || task.reminders?.length}
-					<div class={['fact', { unset: !task.reminders?.length }]}>
-						<dt>{t('reminders')}</dt>
-						<dd>
-							{#if canPickDate}
-								<button
-									class="ba-control date"
-									aria-label={zh ? '设置提醒' : 'Set reminders'}
-									aria-haspopup="dialog"
-									disabled={pending || board.props.paused}
-									onclick={(event) => openProperty('reminder', event.currentTarget)}
-								>
-									<span class="desktop-caption">{zh ? '设置提醒' : 'Set reminders'}</span>
-									<span class="mobile-caption">{zh ? '提醒' : 'Alert'}</span>
-								</button>
-							{/if}
-							{#if task.reminders?.length}{task.reminders.length}{/if}
-						</dd>
-					</div>
-				{/if}
-				{#if task.priority}
-					<div class="fact">
-						<dt>{t('priority')}</dt>
-						<dd>{task.priority}</dd>
-					</div>
-				{/if}
-				{#if task.percent_done}
-					<div class="fact">
-						<dt>{t('progress')}</dt>
-						<dd>{Math.round(task.percent_done * 100)}%</dd>
-					</div>
-				{/if}
-				{#if (!board.props.session || board.props.session.guest) && task.assignees?.length}
-					<div class="fact">
-						<dt>{t('assignees')}</dt>
-						<dd>{task.assignees.map((person) => person.name || person.username).join(' · ')}</dd>
-					</div>
-				{/if}
-				{#if !board.props.session && task.labels?.length}
-					<div class="fact">
-						<dt>{t('labels')}</dt>
-						<dd>{task.labels.map((tag) => tag.title).join(' · ')}</dd>
-					</div>
-				{/if}
-			</dl>
-			{#key fieldAttempt}
-				{#await fields(fieldAttempt)}
-					<p role="status">{t('loading')}</p>
-				{:then panel}
-					<panel.default
-						bind:this={detailFields}
-						{board}
-						{current}
-						{select}
-						writable={!!writable}
-						editing={editing === current.id || editingFields === current.id}
-					/>
-				{:catch}
-					<p role="alert">
-						{board.props.lang === 'zh-CN'
-							? '无法加载任务正文、附件和讨论。可以单独重试，其他修改会保留。'
-							: 'Could not load description, attachments or discussion. Retry without leaving this page.'}
-					</p>
-					<button
-						class="ba-control"
-						data-retry-fields
-						onclick={() => {
-							issue = undefined
-							unsaved = false
-							fieldAttempt++
-						}}
-						disabled={!online || recovering}
-					>
-						{zh ? '重试加载详情' : 'Retry task details'}
-					</button>
-					{#if board.props.canReload}
-						<button class="ba-control" onclick={() => reload()} disabled={!online || recovering}>
-							{recovering ? t('loading') : board.props.lang === 'zh-CN' ? '刷新页面' : 'Reload page'}
-						</button>
-						{#if failure}
-							<p role="status">{failure}</p>
-							{#if online && issue === 'missing'}
-								<button class="ba-control" onclick={() => reload(true)} disabled={recovering}>
-									{zh ? '获取新版页面' : 'Reload latest version'}
-								</button>
-							{/if}
-						{/if}
-						{#if unsaved}<p role="status">
-								{board.props.lang === 'zh-CN'
-									? '请先保存修改或结束录音。'
-									: 'Save changes or finish recording first.'}
-							</p>{/if}
+					{#if task.priority}
+						<div class="fact">
+							<dt>{t('priority')}</dt>
+							<dd>{task.priority}</dd>
+						</div>
 					{/if}
-				{/await}
-			{/key}
-			{#if board.props.detail?.id === current.id && !board.mask && board.props.session && !board.props.session.guest}
-				{const stamps = $derived([
-					{ kind: 'created', label: zh ? '创建时间' : 'Created', date: current.created },
-					{ kind: 'updated', label: zh ? '更新时间' : 'Updated', date: current.updated !== current.created ? current.updated : undefined },
-					{ kind: 'completed', label: zh ? '完成时间' : 'Completed', date: current.done ? current.done_at : undefined },
-				].flatMap(({ kind, label, date }) => {
-					const at = date && !date.startsWith('0001-01-01') ? Date.parse(date) : NaN
-					return Number.isFinite(at) ? [{ kind, label, date, at }] : []
-				}))}
-				{#if stamps.length}
-					<dl class="timestamps" data-task-timestamps aria-label={zh ? '任务时间' : 'Task timestamps'}>
-						{#each stamps as { kind, label, date, at } (kind)}
-							<dt>{label}</dt>
-							<dd>
-								<time data-task-time={kind} datetime={date} title={board.date.exact(at)}>{board.date.timestamp(at, board.now)}</time>
-								{#if kind === 'created' && (current.created_by?.name || current.created_by?.username)}
-									<span class="author">{current.created_by.name || current.created_by.username}</span>
+					{#if task.percent_done}
+						<div class="fact">
+							<dt>{t('progress')}</dt>
+							<dd>{Math.round(task.percent_done * 100)}%</dd>
+						</div>
+					{/if}
+					{#if (!board.props.session || board.props.session.guest) && task.assignees?.length}
+						<div class="fact">
+							<dt>{t('assignees')}</dt>
+							<dd>{task.assignees.map((person) => person.name || person.username).join(' · ')}</dd>
+						</div>
+					{/if}
+					{#if !board.props.session && task.labels?.length}
+						<div class="fact">
+							<dt>{t('labels')}</dt>
+							<dd>{task.labels.map((tag) => tag.title).join(' · ')}</dd>
+						</div>
+					{/if}
+				</dl>
+				{#key fieldAttempt}
+					{#await fields(fieldAttempt)}
+						<p role="status">{t('loading')}</p>
+					{:then panel}
+						<panel.default
+							bind:this={detailFields}
+							{board}
+							{current}
+							{select}
+							writable={!!writable}
+							editing={editing === current.id || editingFields === current.id}
+						/>
+					{:catch}
+						<p role="alert">
+							{board.props.lang === 'zh-CN'
+								? '无法加载任务正文、附件和讨论。可以单独重试，其他修改会保留。'
+								: 'Could not load description, attachments or discussion. Retry without leaving this page.'}
+						</p>
+						<button
+							class="ba-control"
+							data-retry-fields
+							onclick={() => {
+								issue = undefined
+								unsaved = false
+								fieldAttempt++
+							}}
+							disabled={!online || recovering}
+						>
+							{zh ? '重试加载详情' : 'Retry task details'}
+						</button>
+						{#if board.props.canReload}
+							<button class="ba-control" onclick={() => reload()} disabled={!online || recovering}>
+								{recovering ? t('loading') : board.props.lang === 'zh-CN' ? '刷新页面' : 'Reload page'}
+							</button>
+							{#if failure}
+								<p role="status">{failure}</p>
+								{#if online && issue === 'missing'}
+									<button class="ba-control" onclick={() => reload(true)} disabled={recovering}>
+										{zh ? '获取新版页面' : 'Reload latest version'}
+									</button>
 								{/if}
-							</dd>
-						{/each}
-					</dl>
+							{/if}
+							{#if unsaved}<p role="status">
+									{board.props.lang === 'zh-CN'
+										? '请先保存修改或结束录音。'
+										: 'Save changes or finish recording first.'}
+								</p>{/if}
+						{/if}
+					{/await}
+				{/key}
+				{#if board.props.detail?.id === current.id && !board.mask && board.props.session && !board.props.session.guest}
+					{const stamps = $derived([
+						{ kind: 'created', label: zh ? '创建时间' : 'Created', date: current.created },
+						{ kind: 'updated', label: zh ? '更新时间' : 'Updated', date: current.updated !== current.created ? current.updated : undefined },
+						{ kind: 'completed', label: zh ? '完成时间' : 'Completed', date: current.done ? current.done_at : undefined },
+					].flatMap(({ kind, label, date }) => {
+						const at = date && !date.startsWith('0001-01-01') ? Date.parse(date) : NaN
+						return Number.isFinite(at) ? [{ kind, label, date, at }] : []
+					}))}
+					{#if stamps.length}
+						<dl class="timestamps" data-task-timestamps aria-label={zh ? '任务时间' : 'Task timestamps'}>
+							{#each stamps as { kind, label, date, at } (kind)}
+								<dt>{label}</dt>
+								<dd>
+									<time data-task-time={kind} datetime={date} title={board.date.exact(at)}>{board.date.timestamp(at, board.now)}</time>
+									{#if kind === 'created' && (current.created_by?.name || current.created_by?.username)}
+										<span class="author">{current.created_by.name || current.created_by.username}</span>
+									{/if}
+								</dd>
+							{/each}
+						</dl>
+					{/if}
 				{/if}
+			{:else}
+				<div class="detail-preview" aria-hidden="true"></div>
 			{/if}
 		{/key}
 	{:else}
@@ -739,6 +779,14 @@
 </Drawer>
 
 <style>
+	.detail-preview {
+		margin-top: 1rem;
+		background:
+			linear-gradient(var(--line), var(--line)) top left / 100% 1px no-repeat,
+			linear-gradient(var(--line), var(--line)) left 1.4rem / 44% 0.6rem no-repeat,
+			linear-gradient(var(--line), var(--line)) left 2.8rem / 70% 0.6rem no-repeat;
+		block-size: 4.5rem;
+	}
 	.navigation {
 		margin-bottom: 12px;
 	}

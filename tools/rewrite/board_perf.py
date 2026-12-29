@@ -52,7 +52,7 @@ def measures(args, builds, urls, output, env, db):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('mode', choices=('flow', 'trace', 'measure'))
+    parser.add_argument('mode', choices=('flow', 'trace', 'measure', 'shortcuts'))
     parser.add_argument('output', type=Path)
     parser.add_argument('before', type=Path)
     parser.add_argument('after', type=Path, nargs='?')
@@ -92,6 +92,11 @@ def main():
         builds = ['a', 'b', 'b', 'a'] if args.after else ['a']
         if args.mode == 'measure':
             measures(args, builds, urls, output, env, db)
+        elif args.mode == 'shortcuts':
+            for url in urls.values():
+                subprocess.run(['node', 'tests/board-detail-shortcuts.mjs'], cwd=ROOT / 'web', env=env,
+                               input=json.dumps(dict(base=url, password=os.environ['LAB_LOGIN'])),
+                               text=True, timeout=120, check=True)
         else:
             test = 'board-detail-cpu.mjs' if args.mode == 'trace' else 'board-parity-performance.mjs'
             options = dict(builds=list(entries) if args.mode == 'flow' else builds, urls=urls, folder=str(output),

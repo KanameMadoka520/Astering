@@ -144,3 +144,19 @@ The synthetic project contains 10,000 tasks across 30 lanes. The first mobile sc
 On the throttled mobile CPU, closing triggered one layout pass versus three. A repeated close took 80.0 ms on loopback and 77.7 ms on the limited network, down from 100.8 and 97.3 ms. First-open results varied. On the limited network, the first title appeared 8.4 ms sooner while the body and discussion took 28.5 ms longer. The first desktop close was 7.1 ms slower and the second 12.4 ms faster. Each final comparison had two independent contexts per build. These samples cannot establish a universal speedup or rule out regressions.
 
 All six pairs of settled screenshots were byte-identical across 320, 390 and 1366 pixels. Press-state previews used a forced CSS pseudo-class. Three browser engines passed network interruption, simulated access revocation and session cancellation checks. No physical phone or production data was involved.
+
+## 2026-12-29　再次打开手机详情
+
+`c2d035cc6` 同源对照，`pw330z` 为原版，`pw330e` 仅叠加 Detail、ShortcutMenu、Drawer 三处改动。仅当描述模块与快捷键已加载、宽度不超过 600 px、无定位片段且无已编辑草稿时，先呈现任务标题和主要操作。首帧之后在空闲时挂载描述与讨论，使用 48 ms 的调度超时，缺少空闲回调时使用下一帧。这是调度条件，实际绘制可能更晚。快捷键要用到尚未挂载的正文时立即同步挂载。关闭、编辑及有草稿的入口仍使用原保护。
+
+`detail-330e-local` 在 `opt324` 的参考库副本上用 10,000 张卡、30 栏、Chromium 390 × 844、4 倍 CPU 降速、禁用 Worker 做 A→B→B→A。每次 18 次打开。表格为剔除每个新上下文首次打开后各 34 个样本，中位 / P95 毫秒。弱网为独立的 `detail-329f-net`（每版 22 个重复打开样本，早期同策略构建，768 kbit/s、延迟参数 180 ms）。标题用浏览器 Element Timing，主要操作和正文由 DOM 内容与下一帧核对。
+
+| 重复打开 | 本机对照 | 本机改版 | 弱网对照 | 弱网改版 |
+|---|---:|---:|---:|---:|
+| 标题 | 184.0 / 248.5 | 135.8 / 203.4 | 191.4 / 235.0 | 140.7 / 185.8 |
+| 主要操作 | 186.6 / 249.3 | 133.1 / 198.1 | 188.2 / 231.4 | 139.5 / 186.3 |
+| 描述和讨论容器 | 200.4 / 276.2 | 222.9 / 387.0 | 203.7 / 476.5 | 247.9 / 421.2 |
+
+取舍是主要操作更早，完整正文中位稍慢，回环尾部也有回退。未达到 150 ms 的 P95 目标。两次首次打开包含代码加载，原版标题 280.1、251.9 ms，改版 240.8、334.9 ms，不推断首次提速。全 36 次回环标题 186.3 / 251.9 → 137.2 / 240.8 ms，正文 202.8 / 669.0 → 225.3 / 657.6 ms。未采用只等两次动画帧的 `detail-331g-local`，其主要操作中位从空闲调度的 139.2 增至 215.4 ms。
+
+`detail-330e-keys`、`detail-331a-keys-webkit`、`detail-331a-keys-firefox` 均退出 0。三引擎各验 320、390、600、1366 px。阻塞动画帧，按真实 E 键立即唤起描述编辑，关闭回原卡片，无延后写入。复跑时在隔离环境设置 `BOARD_SHORTCUT_ENGINE=chromium|webkit|firefox` 并运行 `tools/rewrite/lab run python3 -Bu tools/rewrite/board_perf.py shortcuts "$EVIDENCE" "$WEB"`，每次用全新的证据目录。桌面始终完整挂载。

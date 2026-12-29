@@ -176,6 +176,8 @@
 		max-height: none;
 	}
 	.detail .content {
+		flex: 1 1 0;
+		min-block-size: 0;
 		padding-inline: clamp(1.125rem, 3vw, 2rem);
 	}
 	.jump-end {
