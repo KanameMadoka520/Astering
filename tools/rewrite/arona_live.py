@@ -215,7 +215,7 @@ CHECKPOINTS = {
 }
 
 
-def verify_package(evidence):
+def verify_package(evidence, direct_pdf):
     expected = json.loads((evidence / "package-signatures.json").read_text())
     with ZipFile(evidence / "package.zip") as archive:
         record = json.loads(archive.read("conversation.json"))
@@ -228,6 +228,17 @@ def verify_package(evidence):
             assert name in markdown
             assert sha256(archive.read(name)).hexdigest() == expected[Path(name).name]
     print("PASS ZIP JSON, Markdown links and original bytes match the single sent package", flush=True)
+    if direct_pdf:
+        source = str(evidence / "package-direct.pdf")
+        text = subprocess.check_output(["pdftotext", "-layout", source, "-"], text=True)
+        start = text.index("Review the attached fixture package.")
+        end = text.index("The fixture package reached the model intact.")
+        assert all(start < text.index(name) < end for name in expected), "Attachment names are out of order"
+        assert text.index("附件已核对。") > end, "The Chinese reply is out of order"
+        figures = subprocess.check_output(["pdfimages", "-list", source], text=True).splitlines()[2:]
+        pictures = [row.split()[3:5] for row in figures if row.split()[2] == "image"]
+        assert sorted(pictures) == [["32", "32"], ["64", "64"], ["64", "64"]], pictures
+        print("PASS direct PDF has searchable Chinese, ordered attachment names and three embedded images", flush=True)
 
 
 def verify_pdf(evidence):
@@ -273,6 +284,10 @@ def main(suite):
         width = os.environ["ARONA_SPEED_WIDTH"]
         assert width in ("320", "390", "1440")
         env["ARONA_SPEED_WIDTH"] = width
+    package_width = os.environ.get("ARONA_PACKAGE_WIDTH") if suite == "files" else None
+    if package_width is not None:
+        assert package_width in ("320", "390", "1440")
+        env["ARONA_PACKAGE_WIDTH"] = package_width
     if suite == "list-order" and os.environ.get("ARONA_LIST_ORDER_SCOPED") == "1":
         env["ARONA_LIST_ORDER_SCOPED"] = "1"
     if engine == "webkit" and (lab / "wk-browser").is_file():
@@ -318,7 +333,7 @@ def main(suite):
             )
             if suite in ("background", "files", "file-access", "pdf", "landscape", "unread-overlays"):
                 connection["input_types"] = ["text", "image"]
-            if suite in ("sources", "web-background"):
+            if suite in ("sources", "web-background") or package_width is not None:
                 connection["web_search_protocol"] = "openai-chat"
             if suite == "runtime-timeline":
                 connection["auto_compact_tokens"] = 4100
@@ -418,12 +433,22 @@ def main(suite):
                         print("Isolated recognizer checkpoints:", ", ".join(speech_events()), flush=True)
                     raise
                 trace = events()
-                assert trace == CHECKPOINTS[suite], trace
+                expected = CHECKPOINTS[suite]
+                if package_width == "1440":
+                    expected = [
+                        expected[0],
+                        "verified that the isolated search only received the public query",
+                        "verified search receipt returned to the attachment turn",
+                        *expected[1:],
+                    ]
+                elif package_width is not None:
+                    expected = [expected[0], "verified web search was absent from the model catalogue", *expected[1:]]
+                assert trace == expected, trace
                 print("PASS private TLS provider checkpoints:", ", ".join(trace[1:]), flush=True)
                 if suite == "dictation-boundaries":
                     check_live_dictation(speech_events)
                 if suite == "files":
-                    verify_package(evidence)
+                    verify_package(evidence, direct_pdf=package_width is not None)
                 if suite == "pdf":
                     verify_pdf(evidence)
                 if suite == "configuration":

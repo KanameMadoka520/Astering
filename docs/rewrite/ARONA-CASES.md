@@ -90,7 +90,7 @@
 
 | 旧测试及入口 | 对应操作及候选证据 | 差异或待补条件 |
 |---|---|---|
-| E063 `arona-files:5` | 附件重载可查看，聊天可以直接下载可检索中文的实际 PDF。320 触摸 Chromium/WebKit 核验图文顺序、字体失败后重试、缺图、换号停止和资源释放。见 `arona-package-live-{chromium,webkit}1`、`arona-pdf-live{4,5}`、`pdf-204{a,b}` 和 [PDF](ARONA-PDF.md)。 | 桌面和手机的打印入口已验，设备原生保存、实体打印及同一完整套件的 390/1440 再跑分别留证。 |
+| E063 `arona-files:5` | Chromium 1440 与触屏 WebKit 390 在同一真实附件会话中重载预览、发送、直接下载含三张实际嵌入图片和可检索中文的 PDF，并逐个比对 ZIP 的四个附件字节。桌面实测本轮必须搜索，触屏关闭，发送后均恢复模板。见 `arona-package224-wide2`、`arona-package224-narrow3` 和 [附件流程](ARONA-PACKAGE.md#桌面与触屏直接下载-pdf-和-zip)。 | 已验。桌面只向私网替身发送合成公开查询，触屏模型目录无搜索工具。缺图、字体失败恢复及换号保护见 `arona-pdf-live{4,5}`、`pdf-204{a,b}` 和 [PDF](ARONA-PDF.md)。实体打印与设备宿主界面仍各需设备证据。 |
 | E064 `assistant-chat:159` | 保存、查看运行详情、压缩、用提交摘要继续，分支只带正确历史，不重放已完成消息。见 `arona-live-branch-chromium-2`、`arona-compact-diagnostic-live{4,5}`。 | 有差异。旧诊断可展开原始思考、系统提示和供应商正文。现只复制安全元数据，正常工具和公开回复仍可见。 |
 | E064 `:218` | 首次发送时选定的正文和权限保持，新稿可独立编辑并在失败后恢复，不重复准入。见 `arona-legacy-pending1`、`arona-pending-final1`、`arona-pending-webkit1`。 | 已验真实创建、故障注入和相同编号重试。 |
 | E064 `:255` | 320/390/430 多行输入、保存历史及正文宽度。见 [会话三引擎](CONVERSATIONS.md) 和 `arona-history-{320a,reopen1}`。 | 界面变化。历史入口使用侧栏或抽屉。 |

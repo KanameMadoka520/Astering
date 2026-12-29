@@ -4,11 +4,27 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { uploadJourney } from '../src/conversations/transfer-journey.mjs'
-import { api, base, browser, chats, engine, english, evidence, login, sameOrigin, users } from './arona-flow-lab.mjs'
+import {
+	api,
+	base,
+	browser,
+	chats,
+	engine,
+	english,
+	evidence,
+	login,
+	sameOrigin,
+	users,
+} from './arona-flow-lab.mjs'
 
 const drive = api + '/drive/files'
 const prompt = 'Review the attached fixture package.'
 const reply = 'The fixture package reached the model intact.'
+const chinese = '附件已核对。'
+const fullExport = process.env.ARONA_PACKAGE_WIDTH !== undefined
+const width = Number(process.env.ARONA_PACKAGE_WIDTH ?? 320)
+const mobile = width < 600
+const searchMode = width === 1440 ? 'required' : 'off'
 const image = Buffer.from(
 	'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKklEQVR4nGOQqV5GU8QwasGoBaMWjFowasGoBaMWjFowasGoBaMWDBULAOZ69D1JDQfDAAAAAElFTkSuQmCC',
 	'base64',
@@ -18,9 +34,9 @@ const pngSignature = image.subarray(0, 8)
 const signature = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const context = await browser.newContext({
 	baseURL: base,
-	viewport: { width: 320, height: 844 },
-	isMobile: true,
-	hasTouch: true,
+	viewport: { width, height: fullExport ? 900 : 844 },
+	isMobile: mobile,
+	hasTouch: mobile,
 	serviceWorkers: 'block',
 })
 const other = await browser.newContext({ baseURL: base })
@@ -32,6 +48,11 @@ const openMenu = () => page.getByRole('button', { name: 'Manage conversation' })
 const menu = page.locator('.ar-modal[open]')
 const draft = page.locator('.ar-draft .ar-file')
 const composer = page.locator('.ar-composer textarea')
+const search = page.getByRole('combobox', { name: 'Web search this turn', exact: true })
+const configuration = page.getByRole('dialog', { name: 'Profile and model', exact: true })
+const openConfiguration = () =>
+	page.getByRole('button', { name: 'Choose profile and model', exact: true }).click()
+const closeConfiguration = () => configuration.getByRole('button', { name: 'Done', exact: true }).click()
 
 async function json(response, status = 200) {
 	assert.equal(response.status(), status, new URL(response.url()).pathname)
@@ -74,8 +95,12 @@ try {
 	)
 	let sends = 0
 	let streams = 0
+	let sentSearch
 	page.on('request', (request) => {
-		if (request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/messages')) sends++
+		if (request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/messages')) {
+			sends++
+			sentSearch = request.postDataJSON().search_mode
+		}
 	})
 	page.on('response', (response) => {
 		if (response.headers()['content-type']?.startsWith('text/event-stream')) streams++
@@ -124,12 +149,30 @@ try {
 		process.env.ARONA_PRIVATE_MODE,
 		JSON.stringify({
 			images: packageFiles.filter((file) => file.mime.startsWith('image/')).map((file) => hashes[file.name]),
+			search_mode: fullExport ? searchMode : undefined,
 		}),
 	)
 	page.once('dialog', (confirmation) => confirmation.accept())
 	await page.reload()
 	await expect(draft).toHaveCount(4)
 	await expect(composer).toHaveValue('')
+	let originalSearch
+	if (fullExport) {
+		const thumbnail = draft
+			.filter({ hasText: survey.name })
+			.getByRole('button', { name: 'Preview image', exact: true })
+		await thumbnail.click()
+		const preview = page.getByRole('dialog', { name: survey.name, exact: true })
+		await expect
+			.poll(() => preview.locator('img').evaluate((node) => [node.naturalWidth, node.naturalHeight]))
+			.toEqual([32, 32])
+		await page.keyboard.press('Escape')
+		await expect(preview).toBeHidden()
+		await openConfiguration()
+		originalSearch = await search.inputValue()
+		await search.selectOption(searchMode)
+		await closeConfiguration()
+	}
 	await composer.fill(prompt)
 	await page.getByRole('button', { name: 'Send', exact: true }).click()
 	await expect(page.getByText(reply, { exact: true })).toBeVisible({ timeout: 30000 })
@@ -148,6 +191,19 @@ try {
 	assert.deepEqual(issues, [])
 	assert.equal(sends, 1)
 	assert.ok(streams > 0)
+	if (fullExport) {
+		assert.equal(sentSearch, searchMode)
+		assert.equal(sent.turns[0].result.configuration.search_mode, searchMode)
+		const searches = sent.turns[0].result.actions.filter(({ tool }) => tool === 'web_search')
+		assert.deepEqual(
+			searches.map(({ search }) => [search.verified, search.sources.length]),
+			searchMode === 'required' ? [[true, 1]] : [],
+		)
+		assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+		await openConfiguration()
+		await expect(search).toHaveValue(originalSearch)
+		await closeConfiguration()
+	}
 	assert.ok(
 		[403, 404].includes(
 			(await other.request.get(`${conversation}/export?format=zip`, { headers: others })).status(),
@@ -196,6 +252,20 @@ try {
 	await (await zip).saveAs(join(evidence, 'package.zip'))
 	await writeFile(join(evidence, 'package-signatures.json'), JSON.stringify(hashes))
 	await expect(menu).toBeHidden()
+	if (fullExport) {
+		await expect(page.getByText(chinese, { exact: true })).toBeVisible()
+		await openMenu()
+		await menu.getByRole('button', { name: 'Export', exact: true }).click()
+		const download = page.waitForEvent('download', { timeout: 45_000 })
+		await menu.getByRole('button', { name: 'Download PDF', exact: true }).click()
+		const file = await download
+		assert.equal(file.suggestedFilename(), `conversation-${id}.pdf`)
+		const path = join(evidence, 'package-direct.pdf')
+		await file.saveAs(path)
+		const bytes = await readFile(path)
+		assert.ok(bytes.subarray(0, 5).equals(Buffer.from('%PDF-')) && bytes.length > 1000)
+		await expect(menu).toBeHidden()
+	}
 	await openMenu()
 	await menu.getByRole('button', { name: 'Export', exact: true }).click()
 	await menu.getByRole('button', { name: 'Print or save as PDF' }).click()
@@ -233,8 +303,10 @@ try {
 	assert.ok((await original.body()).equals(image))
 	await library.close()
 	console.log(
-		'PASS one retried multimodal package, retained Trash reference, denied reuse, restoration, original-byte export and print document at 320px',
+		'PASS one retried multimodal package, retained Trash reference, denied reuse, restoration, original-byte export and print document',
 		engine,
+		width,
+		fullExport ? `${searchMode} search and direct PDF` : '',
 	)
 } catch (error) {
 	await shots(page, 'package-failure')

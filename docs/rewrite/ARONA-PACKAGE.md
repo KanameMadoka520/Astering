@@ -6,9 +6,17 @@
 - E063、W003。真实模型收到服务器打包的三张原图，SHA-256 与服务端附件下载内容相同，文本附件的文件名与正文随同一条提示送达。单条记录带四个附件，草稿区清空。另一帐号的附件与导出端点拒绝访问。通过界面导出的 ZIP 含 JSON、Markdown 与四个原文件，逐个核对字节及链接；应用生成的打印文档含回复和三张可解码的图，Chromium 产生实际 PDF。永久删除该会话后原聊天附件端点返回 404，网盘原件仍能原样下载。
 - E005、E063、W003。`arona-files-trash2.exit=0` 将同一组完整操作复跑于 `arona-dock-ui1` 的 Chromium 320 像素视口，并从第二标签打开网盘原件。详情显示实际会话引用链接。确认移入回收站后，已有对话仍可读取原始字节并导出 ZIP 与 PDF。网盘有引用时禁用永久删除；新会话尝试引用该回收站文件时，原帐号收到 409，另一独立帐号收到拒绝，且新草稿未写入文件。删除原会话后，刷新网盘可见引用消失、永久删除操作重新可用；选择恢复后，原帐号下载到相同字节。测试没有执行网盘永久删除。
 
-旧版 `arona-attachments.spec.ts` 与 `arona-files.spec.ts` 执行的多次添加、格式保留、发送和打包检查在一段真实会话里串行验证。Gate196 的 `arona-package-live-chromium1.exit=0` 与 `arona-package-live-webkit1.exit=0` 将完整链路复跑于两个模拟触摸的 320 像素浏览器。两者都核对三张图可解码的打印文档，Chromium 还生成 PDF。预览失败后原位置恢复见 [既有验收](ARONA-FLOWS.md)。.81 通过浏览器内生成后直接下载 PDF。上述 3.0 打印流程证据使用应用打印文档及 Chromium 打印引擎。系统打印窗口和 Android 打印宿主另需设备验收。
+旧版 `arona-attachments.spec.ts` 与 `arona-files.spec.ts` 执行的多次添加、格式保留、发送和打包检查在一段真实会话里串行验证。Gate196 的 `arona-package-live-chromium1.exit=0` 与 `arona-package-live-webkit1.exit=0` 将完整链路复跑于两个模拟触摸的 320 像素浏览器。两者都核对三张图可解码的打印文档，Chromium 还生成 PDF。预览失败后原位置恢复见 [既有验收](ARONA-FLOWS.md)。系统打印窗口和 Android 打印宿主另需设备验收。
 
-可直接下载的 PDF 另见 [阿罗娜 PDF 复验](ARONA-PDF.md)。
+## 桌面与触屏直接下载 PDF 和 ZIP
+
+按旧 `arona-files.spec.ts:5` 的尺寸，gate224 在 Chromium 1440 和触屏 WebKit 390 像素复验同一组真实附件。草稿重载后打开并解码原网盘 PNG，启用桌面本轮必须搜索，触屏明确关闭。桌面隔离搜索请求只包含合成公开查询，模型收到可核验的来源回执。触屏没有发出搜索请求，模型收到的目录不含搜索工具。发送后两端均恢复原模板的搜索选择。
+
+每端使用同一段会话直接下载 PDF 与 ZIP。ZIP 保留两个转换后的 WebP、一张引用的原 PNG、一份文本和内容索引。两份直接生成的 PDF 可检索中文，核对附件名位于提示与答复之间，并确实嵌入三张相应尺寸的图片。原检查的临时上传失败、键盘引用、已有引用移入回收站后的导出、他人拒绝和恢复原字节仍一起运行。附件和导出使用真实 Rust，模型与搜索由私网 TLS 替身提供，没有访问公网来源。
+
+`$L/arona-package224-wide2.{log,exit}` 与 `$L/arona-package224-narrow3.{log,exit}` 均退出 0。以 `ARONA_PACKAGE_WIDTH=1440 ENGINE=chromium` 或 `ARONA_PACKAGE_WIDTH=390 ENGINE=webkit` 运行 `tools/rewrite/arona_live.py files` 可复跑。直接下载、打印文档与 ZIP 分别保存，便于检查。
+
+可直接下载的 PDF 的缺图、字重和换号保护见 [阿罗娜 PDF 复验](ARONA-PDF.md)。
 
 ## 历史图片、转发链接和换号
 
