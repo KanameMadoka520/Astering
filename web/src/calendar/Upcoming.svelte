@@ -17,6 +17,7 @@
 	import { zoneFor, localDate } from '../history/dates'
 	import { safeColor } from '../board/cards'
 	import { boardSource } from '../core/projects'
+	import { Failure } from '../core/session'
 	import { boardView } from '../core/navigation.svelte'
 	import { criteria, grouped, presets, time, upcoming } from './upcoming'
 	import { addCalendarDays, calendarDateAt, calendarDateLabel, calendarTimeLabel } from './calendar'
@@ -107,13 +108,25 @@
 	async function finish(task: Task) {
 		if (!can(task) || pending || !ready || !task.id) return
 		const id = task.id
+		const location = nav.url.href
 		pending = id
 		notice = ''
 		try {
 			const p = projectMap.get(task.project_id)!
 			await boardSource(session, p, boardView(p) ?? p.views![0]).actions.onupdate(task, { done: true })
-		} catch {
-			notice = zh ? '未能确认完成，请刷新后核对。' : 'Could not confirm completion. Refresh to check.'
+		} catch (error) {
+			if (session.signal.aborted || nav.url.href !== location) return
+			const status = error instanceof Failure ? error.status : 0
+			if (!status || status === 408 || status >= 500 || [403, 404, 409, 412].includes(status)) {
+				void session.cache.invalidateQueries({ queryKey: ['upcoming'], refetchType: 'none' })
+				const result = await request.refetch({ cancelRefetch: false })
+				if (session.signal.aborted || nav.url.href !== location || !result.isSuccess) return
+				const current = result.data?.items?.find((item) => item.id === id)
+				if (!current || current.done_at !== task.done_at || current.due_date !== task.due_date) return
+			}
+			notice = zh
+				? '任务仍在待办列表。请核对后重试。'
+				: 'The task is still pending. Check it before retrying.'
 		} finally {
 			pending = undefined
 		}

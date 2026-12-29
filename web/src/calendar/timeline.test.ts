@@ -13,10 +13,16 @@ describe('First visit to an unpositioned time grid', () => {
 		layout: { events, overflow },
 		budget: { min: 50 },
 	})
-	it('shows a real morning group when the default would be an empty afternoon', () => {
-		const group = column([], [at(360, 960)])
+	it('shows a morning group when the default would be after the occupied interval', () => {
+		const group = column([], [at(360, 120)])
 		expect(initialTimelineScroll([group], 780, 1, 540, 1440)).toBe(300)
 		expect(initialTimelineScroll([group], 780, 2, 510, 1440)).toBe(600)
+	})
+
+	it('keeps the initial position inside a long group when its start is above the viewport', () => {
+		const group = column([], [at(360, 960)])
+		expect(initialTimelineScroll([group], 780, 1, 540, 1440)).toBe(780)
+		expect(initialTimelineScroll([group], 780, 2, 510, 1440)).toBe(1560)
 	})
 	it('preserves useful visible content in a neighbouring column, including ongoing events', () => {
 		const early = column([at(60)])

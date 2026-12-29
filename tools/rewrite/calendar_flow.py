@@ -20,8 +20,8 @@ def main():
     parser.add_argument("evidence")
     parser.add_argument(
         "suite", choices=(
-            "schedule", "civil", "advanced", "mixed-week", "month-keys", "connection", "upcoming", "upcoming-page", "density",
-            "workspace", "workspace-empty", "workspace-access", "continuity", "wall-time", "toolbar", "civil-create",
+            "schedule", "civil", "advanced", "mixed-week", "month-keys", "connection", "upcoming", "upcoming-page", "upcoming-receipt", "density",
+            "workspace", "workspace-empty", "workspace-access", "continuity", "wall-time", "toolbar", "civil-create", "dense-work",
         ),
     )
     parser.add_argument("--version", choices=("legacy", "candidate", "both"), default="both")

@@ -117,10 +117,9 @@ export function initialTimelineScroll(
 	let shift = Infinity
 	for (const { layout, budget } of visible) {
 		for (const blocks of [layout.events, layout.overflow]) {
-			const limit = blocks === layout.overflow ? Math.max(72, budget.min) : Infinity
 			for (const block of blocks) {
 				const start = block.visualTopMinutes * px
-				const size = Math.min(block.visualDurationMinutes * px - 2, limit)
+				const size = block.visualDurationMinutes * px - 2
 				const overlap = Math.min(top + height, start + size) - Math.max(top, start)
 				if (overlap >= Math.min(size, budget.min - 2, height)) return top
 				const offset = start < top ? start - top : start + Math.min(size, height) - (top + height)

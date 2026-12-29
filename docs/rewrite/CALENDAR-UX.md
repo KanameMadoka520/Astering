@@ -107,7 +107,7 @@ Chromium, WebKit and Firefox each passed 60 browser states using isolated synthe
 
 | 原用例 | 现有可复核证据与覆盖边界 |
 | --- | --- |
-| E105 第 177、1027 行，短安排、重叠组和缩放成本 | `calendar-flow-density-readable` 双版检查 320 中文短安排两端时刻、页内无溢出及两组重叠。[CALENDAR-CHECKS](CALENDAR-CHECKS.md) 另有候选多字号、颜色、宽度、缩放档和三引擎，以及 4,242 项合成数据的连读成本。旧用例固定 500 条的全部组合未逐项重跑。 |
+| E105 第 177、1027 行，短安排、重叠组和缩放成本 | `calendar-flow-density-c` 双版检查 320 中文短安排两端时刻、无横溢及两组重叠。`calendar-flow-dense-work-c` 双版用原范围的 500 条真实安排验证 1440 桌面时段、250% 原位缩放、80 条同日有序展开、月视图 42 格和议程全部 500 条，可展开路径全程零业务写入。候选的占用区在中段可直接打开组。 |
 | E105 第 277、463、1184 行，视图与筛选、任务入口、空白时段、向上拖选 | `calendar-flow-schedule-verified` 双版实测桌面反向拖选、手机点按和真实写入。`CALENDAR-CHECKS.md` 候选另验同窗口切换、键盘和触摸选取。项目权限包括实际撤销后保留已输入内容。 |
 | E105 第 277 行，周视图缩放、任务详情重载和月视图筛选 | `calendar-flow-continuity-e` 双版验证 1440 键盘与 390 点按，详情打开和关闭全程精确保留纵横滚动。A 重复设置已生效的周首日收到 304，B 旧版把任务链接当成按钮，D 旧版漏开窄屏筛选菜单，三次驱动合计退出均为 1。C 修正后双版桌面验证通过，E 补全触屏和正文读回，两版通过并退出 0。 |
 | E105 第 277 行末尾，手机从月视图新建定时安排 | `calendar-civil-create-h.log` 双版 390 中文一次真实创建，在账户为 `Pacific/Apia` 时将 11 月 3 日 09:00–10:00 保存为前一日 20:00–21:00 UTC，关闭详情后返回当月。刷新后在 11 月 3 日安排内仍能读到新记录。 |
@@ -116,7 +116,11 @@ Chromium, WebKit and Firefox each passed 60 browser states using isolated synthe
 | E105 第 974、995 行，日期请求离线与失败 | `calendar-flow-connection-f` 双版看到等待或错误、恢复真实数据，无通用任务列表查询。 |
 | E105 第 1127 行，保留月视图选中日、翻月和焦点 | `calendar-flow-dates-c` 的旧版完整通过，候选改前在新月数据载入时丢失焦点。`calendar-flow-month-focus-f` 的候选复验通过。同月选择不读新范围，重载仍保留选中日。390 中文按 PageDown 跳到下一月，读取实际范围、显示该日安排并将焦点放到选中的日期。故意延迟再下一个月的读取，等待时移到工具栏，数据回来时焦点留在工具栏。 |
 | E105 第 1258 行，工具栏首屏 | `calendar-toolbar-h.log` 双版覆盖原 2048、1440、1280、820、768、390、320 七种尺寸与各自语言。旧版桌面内容从 178 px 开始，820 宽时从 300 px 开始，移动端从 176 px 开始。候选桌面和移动端分别为 135 px 和 144 px。双版移动工具栏和固定操作按钮最小触摸目标为 44 px，首条安排完整位于固定操作栏上方。390 的显示设置用键盘缩至 25%，关闭再打开仍保留。项目、高优先级及包含完成三项筛选跨刷新保留，排除其他项目和普通优先级。复制的任务链接在独立的 320 × 740 标签中打开真实内容，旧版进入独立任务页，候选关闭详情返回原日期与筛选。原标签关闭任务时仍使用同一文档。全程零业务写入。 |
-| W052、E117，近期任务 | `calendar-flow-upcoming-verified` 与 `calendar-flow-upcoming-page-d` 双版证实边界、排序、未定日期、超过一页和末页完成后回到有效页。旧 `overview.spec.ts` 从工作台验证新建任务和空状态提示，已有工作台直接验证见 [DASHBOARD-CHECKS](DASHBOARD-CHECKS.md)。 |
+| W052、E117，近期任务 | `calendar-flow-upcoming-verified` 与 `calendar-flow-upcoming-page-d` 双版证实边界、排序、未定日期、超过一页和末页完成后回到有效页。`calendar-flow-upcoming-receipt-d` 在 390 英文对照服务端提交完成但浏览器收到 HTML 408，检查旧版手动刷新与候选自动只读核对、503 后人工重试、缓存页回落以及唯一 PATCH。旧 `overview.spec.ts` 从工作台验证新建任务和空状态提示，已有工作台直接验证见 [DASHBOARD-CHECKS](DASHBOARD-CHECKS.md)。 |
+
+`calendar-flow-dense-work-b/c` 使用 500 条任务，每天从 06:00 开始每 10 分钟新增一项、每项 30 分钟，前 6 天各 80 条、最后一天 20 条。B 已读到全部条目，但候选在 250% 的 13:00–17:00 显示空白，重叠组仅在起点可见。C 在全占用范围绘制一条可点击的折叠组，组名随时间轴滚动，我在 1440 截图核对其出现于可见时段。旧版缩放保留顶部的 10:00，候选保留可见区中部约 15:06，前后相差约四分钟，两者均零范围请求。候选议程先渲染 260 条，分别展开 6 天可读全 500 条，无额外请求。此轮总范围读取为旧版 23、候选 3。单次本机 Chromium 记录的长任务为旧版 5 个共 560 ms、候选 4 个共 261 ms，测试序列含导航和展开，数字仅描述该次实验。前后截图为 `calendar-flow-dense-work-{b,c}/candidate/1440-dense-week.png`。C 同组包括双版 `1440-dense-crowded-day.png` 和 `1440-dense-agenda.png`，退出 0。布局单测见 `calendar-workflow-d-unit.log`，80 项通过。
+
+`calendar-flow-upcoming-receipt-b` 核对真实 PATCH 已返回 200、任务独立读回已完成，而两版在浏览器收到 HTML 408 后仍显示旧行。C 发现候选首次核对 503 后虽能恢复末页，第一页缓存仍显示 51 条。D 从完成失败分支先标记近期查询过期，只重读列表。旧版先留旧行，手动刷新后遇到一次 503，再由旧查询自动重读；候选自动核对遇 503 后用界面重试，回到有 50 条的有效第一页。两版各一次真实完成写入，只读共享任务的更新均返回 403。D 退出 0，见 `calendar-upcoming-receipt-d.log`，对照 `calendar-flow-upcoming-receipt-d/legacy/390-upcoming-receipt-stale-after-408.png`、`candidate/390-upcoming-receipt-verification-failed.png` 和双版 `390-upcoming-last-page-after.png`。
 
 ```bash
 export ASTERING_TEST_PROFILE=gate138

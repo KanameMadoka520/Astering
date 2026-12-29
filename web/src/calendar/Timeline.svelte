@@ -460,14 +460,15 @@
 							style:--swatch={theme(group.segments[0].item)}
 							aria-label={(zh ? '展开同时段安排' : 'View overlapping events') + ' · ' + group.segments.length}
 							style:top={group.visualTopMinutes * px + 'px'}
-							style:height={Math.min(Math.max(72, budget.min), group.visualDurationMinutes * px - 2) + 'px'}
+							style:height={group.visualDurationMinutes * px - 2 + 'px'}
 							style:left={'calc(' + (group.column / group.columnCount) * 100 + '% + 2px)'}
 							style:width={'calc(' + 100 / group.columnCount + '% - 4px)'}
 							onclick={() => show(day.date, group.segments)}
 						>
-							<b>{group.segments[0].item.title}</b><small>
-								{group.segments.length}{zh ? ' 项 · 展开' : ' events'}
-							</small>
+							<span class="group-label">
+								<b dir="auto">{group.segments[0].item.title}</b>
+								<small>{group.segments.length}{zh ? ' 项 · 展开' : ' events'}</small>
+							</span>
 						</button>
 					{/each}
 					{#if line >= 0 && line < minutes}<div
@@ -848,6 +849,8 @@
 		text-decoration: line-through;
 	}
 	.overflow {
+		display: block;
+		overflow: clip;
 		background:
 			repeating-linear-gradient(
 				-45deg,
@@ -858,9 +861,14 @@
 		border: 1px solid var(--line);
 		border-inline-start: 3px solid var(--swatch);
 		font-size: 0.8rem;
-		justify-content: center;
 		font-weight: 650;
 		color: var(--blue);
+	}
+	.group-label {
+		position: sticky;
+		top: calc(var(--head) + 4px);
+		display: flex;
+		flex-direction: column;
 	}
 	.overflow b,
 	.overflow small {
@@ -876,7 +884,7 @@
 		font-size: 0.73rem;
 	}
 	.event.row,
-	.overflow.row {
+	.overflow.row .group-label {
 		flex-direction: row;
 		align-items: center;
 		gap: 6px;

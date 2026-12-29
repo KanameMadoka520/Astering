@@ -11,6 +11,7 @@ import { connection } from './calendar-flow-connection.mjs'
 import { calendarContinuity } from './calendar-flow-continuity.mjs'
 import { calendarWallTime } from './calendar-flow-wall-time.mjs'
 import { calendarCivilCreate } from './calendar-flow-civil-create.mjs'
+import { calendarDense } from './calendar-flow-dense.mjs'
 import { calendarToolbar } from './calendar-flow-toolbar.mjs'
 
 const {
@@ -651,7 +652,7 @@ try {
 				stage = name
 			},
 		})
-	} else if (suite === 'upcoming-page') {
+	} else if (suite === 'upcoming-page' || suite === 'upcoming-receipt') {
 		results.upcomingPage = await upcomingPage({
 			actor,
 			go,
@@ -662,6 +663,7 @@ try {
 			taskRoute,
 			expect,
 			legacy,
+			lostReceipt: suite === 'upcoming-receipt',
 			step: (name) => {
 				stage = name
 			},
@@ -693,11 +695,17 @@ try {
 				stage = name
 			},
 		})
-	} else if (suite === 'wall-time' || suite === 'toolbar' || suite === 'civil-create') {
+	} else if (
+		suite === 'wall-time' ||
+		suite === 'toolbar' ||
+		suite === 'civil-create' ||
+		suite === 'dense-work'
+	) {
 		const check = {
 			'wall-time': calendarWallTime,
 			toolbar: calendarToolbar,
 			'civil-create': calendarCivilCreate,
+			'dense-work': calendarDense,
 		}[suite]
 		results[suite] = await check({
 			actor,

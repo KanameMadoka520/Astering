@@ -11,6 +11,7 @@ export async function upcomingPage({
 	expect,
 	legacy,
 	step,
+	lostReceipt = false,
 }) {
 	const owner = await actor('calendar-upcoming-owner', 390, 'en', 'Asia/Shanghai')
 	const member = await actor('calendar-upcoming-member', 390, 'en', 'Asia/Shanghai')
@@ -64,14 +65,60 @@ export async function upcomingPage({
 	await shot(page, '390-upcoming-last-page-before')
 	const endpoint = '/api/v2/tasks/' + last.id
 	const touchTarget = legacy ? row(last).locator('.base-checkbox__label') : complete
+	let saved = 0
+	let rangeReads = 0
+	let rejectNextRead = lostReceipt
+	if (lostReceipt) {
+		step('a committed completion loses its PATCH receipt and the first verification read returns 503')
+		await page.route('**/api/v2/tasks?**', async (route) => {
+			if (saved && route.request().method() === 'GET') {
+				rangeReads++
+				if (rejectNextRead) {
+					rejectNextRead = false
+					await route.fulfill({ status: 503, json: { detail: 'Lab verification read unavailable' } })
+					return
+				}
+			}
+			await route.continue()
+		})
+		await page.route('**' + endpoint, async (route) => {
+			if (route.request().method() !== 'PATCH') return route.continue()
+			const upstream = await route.fetch({ maxRedirects: 0, maxRetries: 0 })
+			saved = upstream.status()
+			await route.fulfill({
+				status: 408,
+				contentType: 'text/html',
+				body: '<p>Lab gateway lost the receipt</p>',
+			})
+		})
+	}
 	const [ack] = await Promise.all([
 		page.waitForResponse(
 			(response) => response.request().method() === 'PATCH' && new URL(response.url()).pathname === endpoint,
 		),
 		touchTarget.tap(),
 	])
-	assert.equal(ack.status(), 200)
+	assert.equal(ack.status(), lostReceipt ? 408 : 200)
 	assert.equal((await member.api(taskRoute(last.id))).done, true)
+	if (lostReceipt) {
+		assert.equal(saved, 200)
+		const retry = page.getByRole('button', { name: 'Retry', exact: true })
+		if (legacy) {
+			await expect(final).toBeVisible()
+			await expect(complete).toBeEnabled()
+			assert.equal(rangeReads, 0)
+			await shot(page, '390-upcoming-receipt-stale-after-408')
+			await page.reload({ waitUntil: 'domcontentloaded' })
+		} else {
+			await expect(retry).toBeVisible()
+			await expect(complete).toHaveCount(0)
+			assert.deepEqual(member.writes, [['PATCH', endpoint]])
+			assert.equal(rangeReads, 1)
+			await shot(page, '390-upcoming-receipt-verification-failed')
+			step('retry the list only, remove the completed entry and return to page one')
+			await retry.tap()
+		}
+	}
 	await expect(first).toBeVisible()
 	await expect(page.locator(list)).toHaveCount(50)
 	await expect(final).toHaveCount(0)
@@ -81,8 +128,19 @@ export async function upcomingPage({
 	assert.equal(new URL(page.url()).searchParams.get('from'), from)
 	assert.equal(new URL(page.url()).searchParams.get('to'), to)
 	assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
+	if (lostReceipt) {
+		assert.equal(rejectNextRead, false)
+		assert.ok(rangeReads <= 3, 'one failed list read, retry and page-one recovery')
+	}
 	await shot(page, '390-upcoming-last-page-after')
 	await member.context.close()
 	await owner.context.close()
-	return { width: 390, firstPage: 50, completed: 1, writes: 1, readonlyStatus: forbidden.status() }
+	return {
+		width: 390,
+		firstPage: 50,
+		completed: 1,
+		writes: 1,
+		readonlyStatus: forbidden.status(),
+		...(lostReceipt && { saved, clientStatus: ack.status(), verificationFailures: 1, rangeReads }),
+	}
 }
