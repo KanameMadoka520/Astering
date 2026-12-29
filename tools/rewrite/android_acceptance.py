@@ -18,7 +18,7 @@ NATIVE = ROOT / "tools/rewrite/native"
 PACKAGE = "space.tcymc.astering"
 
 
-def build(work, sdk, gradle):
+def build(work, sdk, gradle, *, debug_authority=None, emulated_x86=False):
     source = ROOT / "android"
     local = work / "android"
     (local / "app").mkdir(parents=True)
@@ -28,6 +28,34 @@ def build(work, sdk, gradle):
     for name in ("app/src", ".offline/runtime-assets"):
         shutil.copytree(source / name, local / name)
     shutil.copyfile(source / ".offline/sherpa-onnx.aar", local / ".offline/sherpa-onnx.aar")
+    if emulated_x86:
+        # Automated Test Devices offer x86_64 only. Use the existing pinned
+        # AAR's native variant in the disposable debug project, never a stub.
+        if debug_authority is None:
+            raise ValueError("An emulator build requires an isolated debug project")
+        script = local / "app/build.gradle"
+        declaration = "abiFilters 'arm64-v8a'"
+        text = script.read_text()
+        if text.count(declaration) != 1:
+            raise ValueError("Unexpected client ABI filtering")
+        script.write_text(text.replace(declaration, "abiFilters 'x86_64'"))
+    if debug_authority is not None:
+        # Never change the checked-out manifest, packaged resources, user
+        # trust store or release build. Only this disposable debug variant
+        # can present the isolated emulator's short-lived CA.
+        debug = local / "app/src/debug"
+        (debug / "res/raw").mkdir(parents=True)
+        (debug / "res/xml").mkdir()
+        (debug / "AndroidManifest.xml").write_text(
+            '<manifest xmlns:android="http://schemas.android.com/apk/res/android">'
+            '<application android:networkSecurityConfig="@xml/lab_network" /></manifest>'
+        )
+        (debug / "res/xml/lab_network.xml").write_text(
+            '<network-security-config><debug-overrides><trust-anchors>'
+            '<certificates src="@raw/lab_authority"/>'
+            '</trust-anchors></debug-overrides></network-security-config>'
+        )
+        shutil.copyfile(debug_authority, debug / "res/raw/lab_authority.crt")
     # No user init scripts, local.properties, signing settings or existing key
     # stores. Gradle gets only its cached dependencies and generates a new,
     # disposable debug key inside this directory.
