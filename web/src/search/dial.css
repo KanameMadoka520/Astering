@@ -246,6 +246,7 @@
 	overflow: hidden;
 	gap: 1.1cqw;
 	cursor: pointer;
+	touch-action: none;
 }
 .wd-enter:hover,
 .wd-enter:focus-visible {

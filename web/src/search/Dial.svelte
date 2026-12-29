@@ -123,7 +123,14 @@
 	let face: HTMLDivElement
 	const keys: HTMLButtonElement[] = []
 	let angle = $state<number>(untrack(() => bearings[index]))
-	type Turn = { pointer: number; cx: number; cy: number; radius: number; original: number }
+	type Turn = {
+		pointer: number
+		cx: number
+		cy: number
+		radius: number
+		original: number
+		center?: { x: number; y: number; moved: boolean }
+	}
 	let turn = $state.raw<Turn>()
 	let suppressClick = false
 	function align(next: number) {
@@ -134,7 +141,7 @@
 		align(bearings[index])
 		if (focus) void tick().then(() => keys[index]?.focus({ preventScroll: true }))
 	}
-	function start(e: PointerEvent, i: number) {
+	function start(e: PointerEvent, i?: number) {
 		if (!e.isPrimary || e.button !== 0 || turn) return
 		const { left, top, width, height } = face.getBoundingClientRect()
 		turn = {
@@ -143,25 +150,38 @@
 			cy: top + height / 2,
 			radius: width / 2,
 			original: index,
+			center: i === undefined ? { x: e.clientX, y: e.clientY, moved: false } : undefined,
 		}
 		suppressClick = false
 		;(e.currentTarget as HTMLButtonElement).setPointerCapture(e.pointerId)
-		pointTo(i, false)
+		if (i !== undefined) pointTo(i, false)
 	}
 	function move(e: PointerEvent) {
 		if (!turn || turn.pointer !== e.pointerId) return
+		const center = turn.center
+		if (center && !center.moved) {
+			if (Math.hypot(e.clientX - center.x, e.clientY - center.y) < 7) return
+			center.moved = true
+		}
 		const x = e.clientX - turn.cx,
 			y = e.clientY - turn.cy
-		if (Math.hypot(x, y) < turn.radius * 0.35) return
+		if (Math.hypot(x, y) < turn.radius * (center ? 0.14 : 0.35)) return
 		align(direction(x, y))
 		index = closest(angle)
 	}
 	function finish(e: PointerEvent, cancelled = false) {
 		if (!turn || turn.pointer !== e.pointerId) return
+		const center = turn.center
+		if (center && !cancelled) move(e)
 		const next = cancelled ? turn.original : index
 		turn = undefined
-		suppressClick = true
-		pointTo(next)
+		suppressClick = !center || center.moved || cancelled
+		if (suppressClick) pointTo(next)
+	}
+	function confirm(e: MouseEvent) {
+		const openSelection = !suppressClick || e.detail === 0
+		suppressClick = false
+		if (openSelection) go()
 	}
 	function key(event: KeyboardEvent) {
 		if (event.altKey || event.metaKey || event.ctrlKey || event.isComposing || event.keyCode === 229) return
@@ -332,7 +352,12 @@
 					type="button"
 					class="wd-enter"
 					data-dial-enter
-					onclick={go}
+					onpointerdown={start}
+					onpointermove={move}
+					onpointerup={(e) => finish(e)}
+					onpointercancel={(e) => finish(e, true)}
+					onlostpointercapture={(e) => finish(e, true)}
+					onclick={confirm}
 					aria-label={zh ? '进入' + name : 'Open ' + name}
 				>
 					<span class="wd-index" aria-hidden="true">
@@ -386,7 +411,9 @@
 	</div>
 	<footer>
 		<span class="wd-hand">
-			{zh ? '拖动或点按外圈选择，点中央进入' : 'Drag or tap the ring to select. Tap the centre to enter.'}
+			{zh
+				? '拖动转盘或点按外圈选择，点中央进入'
+				: 'Drag the dial or tap the ring to select. Tap the centre to enter.'}
 		</span>
 		<span class="wd-key">
 			<kbd>←</kbd><kbd>→</kbd>
