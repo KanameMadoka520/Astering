@@ -48,3 +48,9 @@ The 2026-12-29 run `reverse-proxy306c` used release `12e4d2296bfe1dcdd8dbdf24b50
 | SSE | Arona's Rust event stream returned HTTP `200` via HTTPS. Chromium received data and rendered the first fragment while the local model still held the second fragment. Releasing it completed the visible answer and the persisted run |
 
 Evidence is under `$L/reverse-proxy306c/` in `static.json`, `browser.json`, and four UI screenshots. The initial runs retain the curl output-file handling failure (`306a`) and the sanitized Playwright-process certificate failure (`306b`).
+
+## Regression check for 3d3c0f13d
+
+The first run, `reverse-proxy348a`, stopped before streaming because the model fixture assumed a single private subnet. Docker can choose different private pools for new internal bridges. The fixture still requires a labelled container on the one internal rehearsal network with no published ports. The peer binds to that container's exact address inside its network namespace. The address tests exercise all three RFC 1918 ranges and reject unsuitable addresses and address families.
+
+The same archive passed `reverse-proxy348b` using an address in 172.16.0.0/12. The other pools have address checks only. The test covered 30 language packs, TLS trust, compression, revalidation, access control, live timer updates between browsers, two separately delivered SSE fragments and the stored result. The application connection rules and the production proxy are unchanged.

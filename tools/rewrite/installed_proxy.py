@@ -67,9 +67,19 @@ class ModelPeer(BaseHTTPRequestHandler):
         self.wfile.flush()
 
 
+def private_network(address):
+    """Docker may select any RFC 1918 pool for the disposable internal bridge."""
+    host = ipaddress.IPv4Address(address)
+    for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"):
+        network = ipaddress.ip_network(cidr)
+        if host in network and host not in (network.network_address, network.broadcast_address):
+            return network
+    raise ValueError("Expected the rehearsal container's private IPv4 address")
+
+
 def peer(work, address):
     assert work.parent == Path("/tmp") and work.name.startswith("a3-reverse-proxy-")
-    assert ipaddress.ip_address(address) in ipaddress.ip_network("172.16.0.0/12")
+    private_network(address)
     with HTTPServer((address, 9443), ModelPeer) as server:
         tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         tls.load_cert_chain(work / "model.crt", work / "model.key")
@@ -277,7 +287,10 @@ http {
                     user = json.loads(self.docker("exec", cli, "/runtime/astering", "user", "list", f"--email={email}"))
                     self.users.append(dict(username=name, password=password, uid=user["id"]))
             assert self.sql("SELECT count(*) FROM users WHERE NOT is_admin;") == "2"
-            self.model_ip = self.inspect(self.pg_name)["NetworkSettings"]["Networks"][self.net]["IPAddress"]
+            networks = self.inspect(self.pg_name)["NetworkSettings"]["Networks"]
+            assert set(networks) == {self.net}
+            self.model_ip = networks[self.net]["IPAddress"]
+            print("Isolated model network pool", private_network(self.model_ip), flush=True)
             with self.process("python3", "-Bu", str(Path(__file__).resolve()), "--peer", str(self.work), self.model_ip) as model:
                 for _ in range(40):
                     assert model.poll() is None
