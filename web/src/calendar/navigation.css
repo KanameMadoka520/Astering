@@ -109,6 +109,11 @@
 	margin-inline: 4px;
 	max-width: 10rem;
 }
+@media (forced-colors: none) {
+	.cal-controls .steps input[type='date'] {
+		border-color: var(--ghost);
+	}
+}
 .cal-controls .filters {
 	gap: 4px 12px;
 	margin-right: auto;

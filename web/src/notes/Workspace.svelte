@@ -926,6 +926,12 @@
 	.title:not(:focus) {
 		text-overflow: ellipsis;
 	}
+	@media (forced-colors: none) {
+		.sheet > .title:not(:focus, :disabled, [readonly]) {
+			outline: 1px solid var(--ghost);
+			outline-offset: -3px;
+		}
+	}
 	.tabs {
 		padding: 0 max(clamp(12px, 1.6cqw, 26px), (100% - 52rem) / 2);
 		gap: 2px;
