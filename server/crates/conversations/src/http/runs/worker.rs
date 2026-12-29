@@ -68,7 +68,18 @@ impl Worker {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value>> + Send>> {
         Box::pin(self.drive(true))
     }
-    async fn drive(mut self, transient: bool) -> Result<Value> {
+    async fn drive(self, transient: bool) -> Result<Value> {
+        let mut sessions = external::Sessions::default();
+        let result = self.drive_with_sessions(transient, &mut sessions).await;
+        sessions.close_all().await;
+        result
+    }
+
+    async fn drive_with_sessions(
+        mut self,
+        transient: bool,
+        sessions: &mut external::Sessions,
+    ) -> Result<Value> {
         let start = Instant::now();
         let base = self.engine.result["duration_ms"]
             .as_u64()
@@ -178,7 +189,7 @@ impl Worker {
                 // Deliberately do not interrupt a mutation once handed to the
                 // domain. The domain owns a short atomic transaction and must
                 // report ambiguous writes as Unknown, never as retryable.
-                if let Err(code) = self.execute(execution).await {
+                if let Err(code) = self.execute(execution, sessions, deadline).await {
                     failure = Some(code);
                     outcome = "failed";
                 }
@@ -188,7 +199,7 @@ impl Worker {
                 biased;
                 _=slot.cancel.cancelled()=>continue,
                 _=tokio::time::sleep_until(deadline)=>continue,
-                next=self.advance(step,base+elapsed(start))=>next
+                next=self.advance(step,base+elapsed(start),sessions)=>next
             };
             match result {
                 Ok(Some(op)) => previous = Some(op),
@@ -225,6 +236,7 @@ impl Worker {
         &mut self,
         step: Step,
         offset: u64,
+        sessions: &mut external::Sessions,
     ) -> std::result::Result<Option<Execution>, String> {
         let selection = self.authorized().await?;
         let api = &self.lease.api;
@@ -238,13 +250,13 @@ impl Worker {
         if let Step::Tool(call) = &step {
             if call.function.name == "find_mcp_tools" && !required {
                 let started = Instant::now();
-                let result = self.discover_mcp(call).await;
+                let result = self.discover_mcp(call, sessions).await;
                 self.engine.resolve(None, result, elapsed(started));
                 return Ok(None);
             }
             if call.function.name == "call_mcp_tool" && !required {
                 let started = Instant::now();
-                return match self.prepare_mcp(call).await {
+                return match self.prepare_mcp(call, sessions).await {
                     Ok(op) => Ok(op),
                     Err(e) => {
                         self.engine.resolve(None, Err(e), elapsed(started));
@@ -297,6 +309,7 @@ impl Worker {
                     .map_err(|e| e.to_string())?;
                 let api = &self.lease.api;
                 if compact::automatic(&self.lease, &mut self.engine, &selection, false).await? {
+                    sessions.close_all().await;
                     return Ok(None);
                 }
                 let visible = self.engine.definitions(&defs, selection.search.is_some());
@@ -335,6 +348,7 @@ impl Worker {
                         if compact::automatic(&self.lease, &mut self.engine, &selection, true)
                             .await? =>
                     {
+                        sessions.close_all().await;
                         return Ok(None);
                     }
                     Err(e) => return Err(e.to_string()),
@@ -473,7 +487,12 @@ impl Worker {
         }
         Ok(execution)
     }
-    async fn execute(&mut self, op: Execution) -> std::result::Result<(), String> {
+    async fn execute(
+        &mut self,
+        op: Execution,
+        sessions: &mut external::Sessions,
+        deadline: tokio::time::Instant,
+    ) -> std::result::Result<(), String> {
         let started = Instant::now();
         if let Err(code) = self.authorized().await {
             self.engine.resolve(Some(op.id), Err(ToolError::Denied), 0);
@@ -484,7 +503,7 @@ impl Worker {
             return Err("STOPPED".into());
         }
         let result = if op.call.function.name == "call_mcp_tool" {
-            self.execute_mcp(&op).await
+            self.execute_mcp(&op, sessions, deadline).await
         } else if conversation::image_write(&op.call.function.name) {
             self.execute_image(&op).await
         } else {

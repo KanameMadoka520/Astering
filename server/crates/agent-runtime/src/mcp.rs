@@ -1,6 +1,7 @@
 //! Remote MCP client. Trust, credentials, tool discovery and grants are
-//! account-owned in the host. A Peer is short-lived and scoped to one
-//! prepare, execute or test. Nothing reconnects or replays tools/call.
+//! account-owned in the host. A Peer belongs to one active run or connection
+//! test. Its transport rechecks authorization per request and never reconnects
+//! or replays tools/call.
 mod private;
 mod schema;
 mod transport;

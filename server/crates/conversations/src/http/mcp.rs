@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 mod catalog;
+pub(super) use catalog::Tool;
 
 pub(super) fn routes() -> Router<Api> {
     Router::new()
