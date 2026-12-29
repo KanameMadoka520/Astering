@@ -1,7 +1,7 @@
-"""Exercise live touch-browser drafts through an isolated .81 → 3.0 → .81 switch."""
+"""Exercise live touch-browser work through an isolated .81 → 3.0 → .81 switch."""
 
 import argparse
-from contextlib import closing
+from contextlib import closing, contextmanager, nullcontext
 import os
 from pathlib import Path
 import re
@@ -13,8 +13,10 @@ import requests
 
 from bridge_assets import build, old_endpoint, verify
 from browser_cutover import HOME, cycle, serve
+from browser_cutover_voice import recorder, voice_switch
 from browser_env import browser_env
 from restore import ROOT, database, dump, new, old, restore, verify_lab
+from traffic_http import candidate, sql
 
 
 def check_current_assets(work, web):
@@ -35,13 +37,26 @@ def check_current_assets(work, web):
             print('PASS', len(encodings), 'encoded asset paths excluded from the bridge', flush=True)
 
 
+@contextmanager
+def cutover_candidate(db, store, web, scenario):
+    if scenario == 'session':
+        # Sign ordinary short-lived access credentials with the real service.
+        with candidate(db, store, WEB_ROOT=str(web), SERVICE_JWTTTLSHORT='16') as base:
+            yield base + '/api'
+    else:
+        with new(db, store, web_root=web) as base:
+            yield base
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('web', type=Path)
     parser.add_argument('out', type=Path)
     parser.add_argument('--engine', choices=('chromium', 'webkit'), default='chromium')
-    parser.add_argument('--scenario', choices=('draft', 'upload'), default='draft')
+    parser.add_argument('--scenario', choices=('draft', 'upload', 'session', 'upload-incomplete', 'voice'), default='draft')
     args = parser.parse_args()
+    if args.scenario in {'upload-incomplete', 'voice'} and args.engine != 'chromium':
+        parser.error(f'{args.scenario} runs on the isolated Chromium build')
     os.umask(0o077)
     verify_lab()
     lab = Path(os.environ['ASTERING_LAB_DIR']).resolve(strict=True)
@@ -67,17 +82,26 @@ def main():
             port.bind(('127.0.0.1', 0))
             origin_port = port.getsockname()[1]
         assert origin_port != 13456
-        client = sp.Popen(['node', 'tests/cutover-mobile.mjs'], stdin=sp.PIPE, stdout=sp.PIPE,
+        script = dict(session='cutover-session.mjs', voice='cutover-voice.mjs').get(args.scenario, 'cutover-mobile.mjs')
+        client = sp.Popen(['node', 'tests/' + script], stdin=sp.PIPE, stdout=sp.PIPE,
                           cwd=ROOT / 'web', env=env)
         try:
-            with serve(work, f'http://127.0.0.1:{origin_port}/api'):
+            voice = recorder(db, work, lab) if args.scenario == 'voice' else nullcontext()
+            with voice as fixture, serve(work, f'http://127.0.0.1:{origin_port}/api'):
                 check_current_assets(work, web)
                 with old(db, store) as upstream, serve(work, upstream, origin_port):
                     cycle(client, 'open-81')
+                if args.scenario == 'session':
+                    # A unique, synthetic login crosses its real server-side idle limit.
+                    assert sql(db, "UPDATE sessions SET last_active=NOW()-interval '45 days' "
+                                   "WHERE device_info='AsteringCutoverIdleExpiry' RETURNING 1") == '1'
                 cycle(client, 'maintenance-1')
-                with new(db, store, web_root=web) as upstream, serve(work, upstream, origin_port):
-                    cycle(client, 'move-3')
-                cycle(client, 'maintenance-2')
+                if fixture:
+                    voice_switch(client, fixture, db, work, store, web, origin_port)
+                else:
+                    with cutover_candidate(db, store, web, args.scenario) as upstream, serve(work, upstream, origin_port):
+                        cycle(client, 'move-3')
+                    cycle(client, 'maintenance-2')
                 with old(db, store) as upstream, serve(work, upstream, origin_port):
                     cycle(client, 'back-81')
             assert client.wait(timeout=15) == 0

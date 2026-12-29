@@ -23,11 +23,17 @@ const oldDraft = 'Description typed in the old mobile tab'
 const newer = 'Concurrent description from a second login'
 const finalDraft = 'New unsaved description before rollback'
 const title = 'Mobile cutover draft fixture'
-const uploading = CUTOVER_SCENARIO === 'upload'
+const incompleteUpload = CUTOVER_SCENARIO === 'upload-incomplete'
+const uploading = CUTOVER_SCENARIO === 'upload' || incompleteUpload
 const file = {
 	name: 'confirmed-before-mobile-rollback.txt',
 	mimeType: 'text/plain',
 	buffer: Buffer.from('Synthetic attachment whose successful response is lost during rollback.'),
+}
+const pendingFile = {
+	name: 'interrupted-before-service-switch.txt',
+	mimeType: 'text/plain',
+	buffer: Buffer.alloc(384 * 1024, 'U'),
 }
 const releaseResponse = Promise.withResolvers()
 const writes = []
@@ -38,12 +44,23 @@ let actorToken = ''
 let oldPage, candidate
 let attachmentID, uploadModal
 let uploadPosts = 0
+const multipartPosts = []
+let pendingUploadResponse
 
 function edits(request) {
 	return new URL(request.url()).pathname === '/api/v2/tasks/' + task && /^(PATCH|PUT)$/.test(request.method())
 }
 context.on('response', (response) => {
 	if (edits(response.request())) writes.push([phase, response.request().method(), response.status()])
+})
+function multipart(request) {
+	return (
+		request.method() === 'POST' &&
+		new URL(request.url()).pathname === '/api/v2/tasks/' + task + '/attachments'
+	)
+}
+context.on('request', (request) => {
+	if (multipart(request)) multipartPosts.push(phase)
 })
 context.on('weberror', (error) => failures.push(error.error().name))
 await context.route('**/*', (route) => {
@@ -120,6 +137,104 @@ async function unavailable(response) {
 	)
 }
 
+async function chooseFile(page, entry, payload) {
+	const [chooser] = await Promise.all([page.waitForEvent('filechooser'), entry.tap()])
+	await chooser.setFiles(payload)
+}
+
+async function carryOutLegacyUpload() {
+	const cdp = await context.newCDPSession(oldPage)
+	await cdp.send('Network.enable')
+	await cdp.send('Network.emulateNetworkConditions', {
+		offline: false,
+		latency: 20,
+		downloadThroughput: 10 * 1024 * 1024,
+		uploadThroughput: 24 * 1024,
+	})
+	pendingUploadResponse = oldPage.waitForResponse((response) => multipart(response.request()), {
+		timeout: 28_000,
+	})
+	pendingUploadResponse.catch(() => {})
+	const entry = button(oldPage.locator('.attachments'), /^(Add Attachments|上传附件|添加附件)$/)
+	await chooseFile(oldPage, entry, pendingFile)
+	const progress = oldPage.locator(
+		'.attachment-upload-status .upload-row[data-stage=uploading] .upload-percent',
+	)
+	await expect(progress).toHaveText(/^(?:[1-9]|[1-9][0-9])%$/)
+	const percentage = await progress.innerText()
+	console.error('Legacy attachment still uploading before stop', percentage)
+	await progress.scrollIntoViewIfNeeded()
+	await shot(oldPage, 'legacy-upload-incomplete-before-stop')
+	await expect(progress).toHaveText(/^(?:[1-9]|[1-9][0-9])%$/)
+}
+
+async function readLegacyAttachment(payload) {
+	const reopened = await context.newPage()
+	await reopened.goto(home + '/tasks/' + task)
+	await startup(reopened, oldEditor(reopened))
+	await expect(
+		reopened.locator('.attachments .files .attachment .filename').filter({ hasText: payload.name }),
+	).toBeVisible()
+	const { attachments } = await actor('tasks/' + task)
+	assert.equal(attachments.length, 1)
+	assert.equal(attachments[0].id, attachmentID)
+	assert.equal(attachments[0].file.size, payload.buffer.length)
+	const download = await api.get(`tasks/${task}/attachments/${attachmentID}`, {
+		headers: { Authorization: 'Bearer ' + actorToken },
+		maxRedirects: 0,
+	})
+	assert.equal(download.status(), 200)
+	assert.deepEqual(await download.body(), payload.buffer)
+	return reopened
+}
+
+async function incompleteUploadStage(step) {
+	if (step === 'maintenance-1') {
+		const response = await pendingUploadResponse
+		assert.equal(response.status(), 503)
+		await unavailable(response)
+		await sameDocument(oldPage, 'legacy')
+		await expect(oldPage.locator('.attachment-upload-status .upload-row[data-stage=error]')).toBeVisible()
+		await shot(oldPage, 'legacy-upload-503')
+		return
+	}
+	if (step === 'move-3') {
+		assert.deepEqual((await actor('tasks/' + task)).attachments ?? [], [])
+		assert.deepEqual(multipartPosts, ['open-81'])
+		candidate = await context.newPage()
+		await candidate.goto(home + '/tasks/' + task)
+		const entry = button(candidate, /^(Upload|上传附件)$/)
+		await startup(candidate, entry)
+		await chooseFile(candidate, entry, pendingFile)
+		const modal = candidate.getByRole('dialog', { name: /^(Upload task attachments|上传任务附件)$/ })
+		const [response] = await Promise.all([
+			candidate.waitForResponse((response) => multipart(response.request())),
+			button(modal, /^(Start upload|开始上传)$/).tap(),
+		])
+		assert.equal(response.status(), 201)
+		await expect(button(modal, /^(Done|完成)$/)).toBeVisible()
+		const { attachments } = await actor('tasks/' + task)
+		assert.equal(attachments.length, 1)
+		assert.equal(attachments[0].file.name, pendingFile.name)
+		attachmentID = attachments[0].id
+		await shot(candidate, 'candidate-upload-after-explicit-reselection')
+		return
+	}
+	if (step === 'maintenance-2') {
+		const response = await api.get('info')
+		assert.equal(response.status(), 503)
+		await unavailable(response)
+		return
+	}
+	assert.equal(step, 'back-81')
+	const reopened = await readLegacyAttachment(pendingFile)
+	assert.deepEqual(multipartPosts, ['open-81', 'move-3'])
+	await shot(reopened, 'legacy-explicitly-reselected-file-verified')
+	console.error(
+		'PASS legacy active upload interrupted by 503, zero partial attachments, one explicit upload with exact bytes',
+	)
+}
+
 async function uploadStage(step) {
 	if (step === 'maintenance-1') {
 		await sameDocument(oldPage, 'legacy')
@@ -171,22 +286,7 @@ async function uploadStage(step) {
 	await sameDocument(candidate, 'candidate')
 	await button(uploadModal, /^(Check task attachments|核对任务附件)$/).tap()
 	await expect(uploadModal.getByText(new RegExp('#' + attachmentID))).toBeVisible()
-	const reopened = await context.newPage()
-	await reopened.goto(home + '/tasks/' + task)
-	await startup(reopened, oldEditor(reopened))
-	await expect(
-		reopened.locator('.attachments .files .attachment .filename').filter({ hasText: file.name }),
-	).toBeVisible()
-	const { attachments } = await actor('tasks/' + task)
-	assert.equal(attachments.length, 1)
-	assert.equal(attachments[0].id, attachmentID)
-	assert.equal(attachments[0].file.size, file.buffer.length)
-	const download = await api.get(`tasks/${task}/attachments/${attachmentID}`, {
-		headers: { Authorization: 'Bearer ' + actorToken },
-		maxRedirects: 0,
-	})
-	assert.equal(download.status(), 200)
-	assert.deepEqual(await download.body(), file.buffer)
+	const reopened = await readLegacyAttachment(file)
 	assert.equal(uploadPosts, 1)
 	await shot(reopened, 'legacy-upload-byte-identical')
 	console.error('PASS one multipart POST, one attachment, matching bytes after rollback')
@@ -223,6 +323,9 @@ try {
 				await expect(oldField(oldPage)).toBeEditable()
 			}
 			await mark(oldPage, 'legacy')
+			if (incompleteUpload) await carryOutLegacyUpload()
+		} else if (incompleteUpload) {
+			await incompleteUploadStage(step)
 		} else if (uploading) {
 			await uploadStage(step)
 		} else if (step === 'maintenance-1') {
