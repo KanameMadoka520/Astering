@@ -137,6 +137,7 @@
 		if (kind === 'run' && isRunning && !retry) return
 		const target = a.id
 		const owner = session
+		const retrying = kind === 'run' && manualRuns(owner).has(target)
 		const attempt = kind === 'run' ? beginRun(owner, target, a.revision) : undefined
 		err = message = ''
 		busy = true
@@ -169,16 +170,25 @@
 			}
 		} catch (e) {
 			if (owner !== session || owner.signal.aborted || target !== id) return
-			if (
-				attempt &&
-				e instanceof Failure &&
-				([400, 404, 422].includes(e.status) ||
-					(e.status === 409 &&
-						(e.detail === 'automation_run_receipt_expired' || e.detail === 'automation_changed')))
-			) {
-				settleRun(owner, target, attempt)
-			}
 			removing = undefined
+			if (attempt && e instanceof Failure) {
+				const invalid = e.status === 400 || e.status === 422
+				if (invalid && retrying) {
+					// A restored server can reject this replay's format without knowing the first outcome.
+					err = zh
+						? '当前服务器无法确认原执行。请查看历史记录，再重试同一次运行。'
+						: 'The current server cannot confirm the original run. Check the history before retrying.'
+					return
+				}
+				if (
+					invalid ||
+					e.status === 404 ||
+					(e.status === 409 &&
+						(e.detail === 'automation_run_receipt_expired' || e.detail === 'automation_changed'))
+				) {
+					settleRun(owner, target, attempt)
+				}
+			}
 			err = api.error(e, zh)
 		} finally {
 			busy = false
