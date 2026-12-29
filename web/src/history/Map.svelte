@@ -347,6 +347,68 @@
 	.legend b {
 		margin-inline: 9px 3px;
 	}
+	@media (forced-colors: active) {
+		.months .marked {
+			text-decoration: underline;
+			text-underline-offset: 0.18em;
+		}
+		.shade-1 {
+			--density: 2px;
+		}
+		.shade-2 {
+			--density: 3px;
+		}
+		.shade-3 {
+			--density: 4px;
+		}
+		.shade-4 {
+			--density: 5px;
+		}
+		.cell,
+		.legend i {
+			border-block-end: var(--density, 0px) solid CanvasText;
+		}
+		.legend i {
+			outline: 1px solid CanvasText;
+			outline-offset: -1px;
+		}
+		.planned {
+			border-inline-start: 2px dashed CanvasText;
+		}
+		.early {
+			border: 1px dashed CanvasText;
+		}
+		.due::after,
+		.legend b {
+			background: CanvasText;
+			border: 1px solid CanvasText;
+		}
+		.cell[aria-current] {
+			outline: 2px dashed CanvasText;
+			outline-offset: -2px;
+		}
+		.months button[aria-pressed='true'],
+		.cell[aria-pressed='true'] {
+			/* Use the system palette without an automatic text backplate over the selected fill. */
+			forced-color-adjust: none;
+			background: Highlight;
+			color: HighlightText;
+			outline: 2px solid Highlight;
+			outline-offset: -2px;
+		}
+		.cell[aria-pressed='true'] {
+			border-color: HighlightText;
+		}
+		.cell[aria-pressed='true'].due::after {
+			background: HighlightText;
+			border-color: HighlightText;
+		}
+		.months button:focus-visible,
+		.calendar button:focus-visible {
+			outline: 2px solid CanvasText;
+			outline-offset: 1px;
+		}
+	}
 	@media (pointer: coarse), (max-width: 600px) {
 		.short .cell,
 		.months button {

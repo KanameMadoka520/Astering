@@ -636,6 +636,17 @@
 		width: 5px;
 		background: var(--accent);
 	}
+	@media (forced-colors: active) {
+		nav a[aria-current] {
+			forced-color-adjust: none;
+			background: Highlight;
+			color: HighlightText;
+			text-decoration: underline;
+		}
+		nav a[aria-current]:before {
+			background: HighlightText;
+		}
+	}
 	.filters {
 		padding: 10px 0;
 	}

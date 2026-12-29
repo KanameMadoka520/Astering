@@ -456,6 +456,34 @@
 		text-underline-offset: 3px;
 		min-height: 36px;
 	}
+	@media (forced-colors: active) {
+		.scheduled {
+			background: Canvas;
+			border: 1px dashed CanvasText;
+		}
+		.elapsed {
+			background: CanvasText;
+			border: 1px solid CanvasText;
+		}
+		.track .elapsed {
+			top: calc(var(--ruler-label-height) + 13px);
+			height: 7px;
+		}
+		.chosen {
+			border-inline-start: 2px solid Highlight;
+		}
+		.mark {
+			background: CanvasText;
+			border-color: CanvasText;
+		}
+		.mark.done {
+			background: Canvas;
+		}
+		.mark.late {
+			outline: 1px solid CanvasText;
+			outline-offset: 2px;
+		}
+	}
 	@container ruler (max-width: 14rem) {
 		.annual .tick:not(:nth-child(3n + 1)) span {
 			display: none;

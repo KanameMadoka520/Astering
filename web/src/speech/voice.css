@@ -151,6 +151,14 @@
 .voice-unit .v-mode button:hover:not([aria-pressed='true']) {
 	background: var(--dim);
 }
+@media (forced-colors: active) {
+	.voice-unit .v-mode button[aria-pressed='true'] {
+		forced-color-adjust: none;
+		background: Highlight;
+		color: HighlightText;
+		text-decoration: underline;
+	}
+}
 .voice-unit label:not(.v-check),
 .voice-unit details form {
 	display: grid;

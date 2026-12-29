@@ -1808,6 +1808,14 @@
 		background: var(--accent);
 		color: var(--hot);
 	}
+	@media (forced-colors: active) {
+		nav a.current {
+			forced-color-adjust: none;
+			background: Highlight;
+			color: HighlightText;
+			text-decoration: underline;
+		}
+	}
 	nav.expanded {
 		width: min(245px, 32vw);
 		padding: 12px;

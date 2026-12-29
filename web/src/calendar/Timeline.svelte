@@ -1084,11 +1084,32 @@
 	@media (forced-colors: active) {
 		.event,
 		.overflow,
-		.pill,
-		.range-toggle[aria-pressed='true'],
-		.heading.current {
+		.pill {
 			outline: 1px solid ButtonText;
 			outline-offset: -2px;
+		}
+		.range-toggle[aria-pressed='true'],
+		.heading.current {
+			forced-color-adjust: none;
+			background: Highlight;
+			color: HighlightText;
+			text-decoration: underline;
+		}
+		.heading.current :is(b, small, em),
+		.range-toggle[aria-pressed='true'] small {
+			color: inherit;
+		}
+		.heading.current b {
+			background: transparent;
+		}
+		.heading:focus-visible,
+		.range-toggle:focus-visible {
+			outline: 2px solid CanvasText;
+			outline-offset: -3px;
+		}
+		.heading.current:focus-visible,
+		.range-toggle[aria-pressed='true']:focus-visible {
+			outline-color: HighlightText;
 		}
 	}
 </style>

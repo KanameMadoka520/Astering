@@ -93,6 +93,14 @@
 	background: var(--ink);
 	color: var(--surface);
 }
+@media (forced-colors: active) {
+	.cal-controls .switches .action[aria-pressed='true'] {
+		forced-color-adjust: none;
+		background: Highlight;
+		color: HighlightText;
+		text-decoration: underline;
+	}
+}
 .cal-controls .steps input {
 	margin-inline: 4px;
 	max-width: 10rem;
