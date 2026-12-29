@@ -22,7 +22,7 @@ FILES = Path(__file__).parent
 CONNECTION = "arona-lifecycle"
 
 
-def main(args):
+def main(args, *, run_browser=browser_test):
     verify_lab()
     lab = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True)
     web = Path(args.web).resolve(strict=True)
@@ -82,7 +82,7 @@ def main(args):
                                    for row in controls), "Missing share control in isolated settings"
                 browser["ARONA_LIFECYCLE_MODE"] = str(mode)
                 try:
-                    result = browser_test(
+                    result = run_browser(
                         base, "tests/arona-lifecycle.mjs", cwd=ROOT / "web", env=browser,
                         isolated=args.isolated, timeout=900 if args.cycles == 360 else 580,
                         payload=json.dumps(dict(base=base, users=users, evidence=str(evidence), engine="chromium")),
