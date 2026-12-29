@@ -107,12 +107,16 @@
 	} = $props()
 	const tracker = untrack(() => provideTracking(session, nav))
 	const projects = createQuery(() => ({ ...projectIndex(session), retryOnMount: false }))
+	// Opening a drawer keeps the current page and catalog subscriptions intact.
+	const { name: section, project: routeProject, view: routeView, task: routeTask } = $derived(nav.current)
+	const route = $derived({ name: section, project: routeProject, view: routeView })
+	const projectAction = $derived(nav.current.name === 'projectAction' ? nav.current.action : null)
+	const directTask = $derived(section === 'task' ? routeTask : null)
 	// The catalog may still be loading when the task resolves or fails.
 	const direct = createQuery(() => ({
-		...taskQuery(session, nav.current.name === 'task' ? nav.current.task : null),
+		...taskQuery(session, directTask),
 		notifyOnChangeProps: ['data', 'error', 'isPending', 'isFetching', 'isError'],
 	}))
-	let route = $derived(nav.current)
 	let records = $derived((projects.data ?? []).filter((p) => (p.id ?? 0) > 0))
 	let shared = $derived(!session.guest && records.some((p) => p.owner?.id !== session.user.id))
 	// No realtime support is required for a foreground access check. The
@@ -190,7 +194,7 @@
 		if (route.view === null) {
 			const { search, hash } = nav.url
 			nav.go('/projects/' + project.id + '/' + view.id + search + hash, true)
-		} else if (route.task === null) {
+		} else if (routeTask === null) {
 			rememberProjectView(session, project, view.id)
 		}
 	})
@@ -368,7 +372,7 @@
 	// per navigation. Never infer a grant from the task or a cached failure.
 	let checkedCatalog = $state.raw<URL>()
 	let taskProject = $derived(
-		route.name === 'task' && !direct.isError && direct.data?.id === route.task
+		route.name === 'task' && !direct.isError && direct.data?.id === routeTask
 			? direct.data?.project_id
 			: undefined,
 	)
@@ -381,7 +385,7 @@
 			return
 		if (taskDestination) {
 			const target = /^#comment-[1-9]\d*$/.test(nav.url.hash) ? nav.url.hash : ''
-			nav.go(projectURL(taskDestination, session.user.settings) + '?task=' + route.task + target, true)
+			nav.go(projectURL(taskDestination, session.user.settings) + '?task=' + routeTask + target, true)
 		} else if (needsCatalog && !projects.isFetching) {
 			checkedCatalog = nav.url
 			untrack(() => void projects.refetch({ cancelRefetch: false }))
@@ -1241,7 +1245,7 @@
 			{:then page}
 				<page.default {session} {lang} {nav} projects={projects.data ?? []} bind:masked />
 			{:catch}<ModuleIssue {zh} {nav} />{/await}
-		{:else if route.name === 'projectAction'}
+		{:else if projectAction}
 			{#key nav.url.pathname}
 				{#await openView('workspace/ProjectEntry', () => import('../workspace/ProjectEntry.svelte'))}
 					<div role="status" class="stage">{zh ? '正在读取项目…' : 'Loading project…'}</div>
@@ -1252,7 +1256,7 @@
 						{nav}
 						projects={records}
 						{project}
-						action={route.action}
+						action={projectAction}
 						expected={route.project}
 					/>
 				{:catch}<ModuleIssue {zh} {nav} />{/await}
@@ -1301,12 +1305,12 @@
 		{:else if route.name === 'task' && direct.isError}
 			<Issue {lang} error={direct.error} retry={() => direct.refetch({ cancelRefetch: false })} />
 		{:else if route.name === 'task' && (direct.isPending || direct.isFetching)}
-			{#key route.task}
+			{#key routeTask}
 				<PendingRead
 					{session}
 					{zh}
 					kind="task"
-					queryKey={['task', route.task]}
+					queryKey={['task', routeTask]}
 					retry={() => direct.refetch({ cancelRefetch: false })}
 				/>
 			{/key}
