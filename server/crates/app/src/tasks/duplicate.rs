@@ -93,6 +93,7 @@ pub(super) async fn copy(
     .bind(actor.id())
     .execute(&mut *tx)
     .await?;
+    crate::filters::sync_tasks(&mut tx, &app, &[id.0], &[project.0]).await?;
     let mut item = one(&mut tx, &actor, id).await?;
     item["positions"] = created["positions"].clone();
     files.commit(tx).await?;

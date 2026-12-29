@@ -68,6 +68,11 @@ pub(crate) async fn create_batch(
         .map(|raw| task_input::draft(raw, p))
         .collect::<Result<Vec<_>>>()?;
     let tasks = insert(&mut tx, &actor, p, drafts, None).await?;
+    let ids = tasks
+        .iter()
+        .map(|task| task["id"].as_i64().ok_or_else(Problem::conflict))
+        .collect::<Result<Vec<_>>>()?;
+    filters::sync_tasks(&mut tx, &app, &ids, &[p.0]).await?;
     if let Some(ticket) = ticket {
         ticket.confirm(&mut tx, &tasks).await?;
     }

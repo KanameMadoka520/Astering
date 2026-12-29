@@ -6,7 +6,7 @@ use sqlx::{Postgres, QueryBuilder};
 
 type Query = QueryBuilder<Postgres>;
 
-pub(super) fn apply(q: &mut Query, source: &Value, v: ViewId, zone: &str) -> Result<()> {
+pub(crate) fn apply(q: &mut Query, source: &Value, v: ViewId, zone: &str) -> Result<()> {
     tasks::filter::search(q, source["s"].as_str().unwrap_or_default());
     tasks::filter::add(
         q,
@@ -117,8 +117,7 @@ async fn select(
         1 => {
             let lanes = buckets(&mut tx, p, v).await?;
             if saved.is_some() {
-                // Newly matching tasks may not yet have a stored placement.
-                // Project them into the default lane without mutating on read.
+                // A new match or grant may not have a stored placement yet.
                 let first = lanes
                     .first()
                     .and_then(|r| r["id"].as_i64())
@@ -128,12 +127,17 @@ async fn select(
                 } else {
                     first
                 };
+                let done = if lanes.iter().any(|r| r["id"] == done) {
+                    done
+                } else {
+                    0
+                };
                 query
                     .push(" LEFT JOIN task_buckets tb ON tb.task_id=t.id AND tb.project_view_id=")
                     .push_bind(v)
-                    .push(" CROSS JOIN LATERAL (VALUES (coalesce(tb.bucket_id,")
-                    .push_bind(fallback)
-                    .push("))) AS b(bucket_id)");
+                    .push(" CROSS JOIN LATERAL (VALUES (");
+                saved::bucket_expression(&mut query, fallback, done);
+                query.push(")) AS b(bucket_id)");
             } else {
                 query
                     .push(" JOIN task_buckets b ON b.task_id=t.id AND b.project_view_id=")

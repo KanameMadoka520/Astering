@@ -7,7 +7,7 @@ use placement::Position;
 
 enum Change {
     Save(Option<BucketId>, board::Change, Option<usize>),
-    Move(TaskId, BucketId, Vec<targets::Target>),
+    Move(TaskId, BucketId, Vec<targets::Target>, Vec<i64>),
     Policy(TaskId),
     Links(i64, i64),
     Remove(BucketId, BucketId),
@@ -114,14 +114,17 @@ async fn locked(
         .get("task_id")
         .map(|_| number(args, "task_id").map(TaskId))
         .transpose()?;
-    let mut tx = if let Some(t) = task {
+    let (mut tx, saved_filters) = if let Some(t) = task {
         mutations::begin_move(app, actor, t, p)
             .await
             .map_err(map_error)?
     } else {
-        board::saved::write(app, actor, p)
-            .await
-            .map_err(map_error)?
+        (
+            board::saved::write(app, actor, p)
+                .await
+                .map_err(map_error)?,
+            Vec::new(),
+        )
     };
     if name == "reorder_view_tasks" {
         let request = order_request(args)?;
@@ -321,8 +324,8 @@ async fn locked(
                         .map_err(map_error)?;
                 }
             }
-            // The currently selected board may be a saved projection. Only
-            // the task's real project participates in automatic side effects.
+            // Preview the real board moves that this actor may review. A
+            // filter owner's private placement is maintained at commit.
             let others = if matches!(effect, "advance" | "complete") {
                 let real = ProjectId(number(&before["task"], "project_id")?);
                 if p.0 > 0 && real != p {
@@ -335,7 +338,7 @@ async fn locked(
                 Vec::new()
             };
             after["other_board_count"] = others.len().into();
-            Change::Move(t, b, others)
+            Change::Move(t, b, others, saved_filters)
         }
         "set_task_repeat_bucket" => {
             let target = int(args, "repeat_return_bucket_id", 0)?;
@@ -352,7 +355,7 @@ async fn locked(
     };
     let mut hash = Sha256::new();
     hash.update(json!([name, actor.id(), args, before, after]).to_string());
-    if let Change::Move(_, _, rows) = &change {
+    if let Change::Move(_, _, rows, _) = &change {
         // A reconfiguration can preserve the count while changing the
         // actual destination. Bind all identities, disclose only the count.
         hash.update(json!(rows).to_string());
@@ -521,9 +524,9 @@ pub(in crate::assistant) async fn execute(
             result["view"] = json!({"id":v,"title":title,"default_bucket_id":default,"default_bucket_title":plan.after["default_title"],"done_bucket_id":done,"done_bucket_title":plan.after["done_title"]});
             result
         }
-        Change::Move(task, b, others) => {
+        Change::Move(task, b, others, saved_filters) => {
             let req = serde_json::from_value(args).map_err(|_| ToolError::Invalid)?;
-            let moved = mutations::move_in(app, &actor, &mut tx, (p, v, b), req)
+            let moved = mutations::move_in(app, &actor, &mut tx, (p, v, b), req, &saved_filters)
                 .await
                 .map_err(map_error)?;
             let saved = mutations::inspect_policy(&mut tx, task, v)

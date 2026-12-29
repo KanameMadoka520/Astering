@@ -24,6 +24,42 @@ pub(super) async fn run(app: Application) {
     .unwrap()["id"]
         .as_i64()
         .unwrap();
+    let rule = json!({"title":"跨项目核对","filters":{"filter":format!("project = {project} || project = {target}")}});
+    let filter = api(&app.routes(), &token, "POST", "/filters", rule, 201).await["id"]
+        .as_i64()
+        .unwrap();
+    let saved = -filter - 1;
+    let views = invoke(
+        &app,
+        &owner,
+        "list_project_views",
+        json!({"project_id":saved}),
+    )
+    .await
+    .unwrap();
+    let view = views["views"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["view_kind"] == "kanban")
+        .unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let board = json!({"project_id":saved,"view_id":view});
+    let before = invoke(&app, &owner, "list_buckets", board.clone())
+        .await
+        .unwrap();
+    let doing = before["buckets"][1]["id"].as_i64().unwrap();
+    for id in [task, second] {
+        invoke(
+            &app,
+            &owner,
+            "move_task_to_bucket",
+            json!({"project_id":saved,"view_id":view,"task_id":id,"bucket_id":doing}),
+        )
+        .await
+        .unwrap();
+    }
     let a = json!({"id":task,"changes":{"project_id":target,"title":"移动后"}});
     let b = json!({"id":second,"changes":{"priority":4}});
     let both = json!({"updates":[a,b]});
@@ -65,6 +101,10 @@ pub(super) async fn run(app: Application) {
         .unwrap();
     assert_eq!(original["project_id"], project);
     assert_eq!(original["title"], "测绘");
+    let retained = invoke(&app, &owner, "list_buckets", board.clone())
+        .await
+        .unwrap();
+    assert_eq!(retained["buckets"][1]["task_count"], 2);
     let requested = chat
         .dispatch(name, both, json!({"approval":"smart"}), "awaiting_approval")
         .await;
@@ -75,6 +115,20 @@ pub(super) async fn run(app: Application) {
     assert_eq!(response["items"][0]["project_id"], target);
     assert_eq!(response["items"][0]["previous_project_id"], project);
     assert_eq!(response["items"][1]["priority"], 4);
+    let placed = invoke(&app, &owner, "list_buckets", board).await.unwrap();
+    assert_eq!(placed["buckets"][0]["task_count"], 1);
+    assert_eq!(placed["buckets"][1]["task_count"], 1);
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT bucket_id FROM task_buckets WHERE task_id=$1 AND project_view_id=$2"
+        )
+        .bind(task)
+        .bind(view)
+        .fetch_one(&app.0.pool)
+        .await
+        .unwrap(),
+        placed["buckets"][0]["id"].as_i64().unwrap()
+    );
     assert!(
         invoke(&app, &reader, "get_task", json!({"id":task}))
             .await

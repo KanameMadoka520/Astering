@@ -19,3 +19,15 @@ flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run \
   python3 -Bu tools/rewrite/filter_layout_flow.py \
   "$ASTERING_LAB_DIR/filter-layout-build274c-web" filter-layout-review --width 390
 ```
+
+## 2026 年 12 月 30 日　任务状态与多人私人看板
+
+同一任务可以出现在几个人不同的私人看板。编辑真实项目任务、批量处理、在筛选看板改变完成状态或由阿罗娜修改时，服务端在原事务中按各筛选所有者当前的可见项目、规则、时区和视图条件更新手工栏。保留源看板中的明确移动。重开任务只在原位置是完成栏时回到默认栏。跨项目移动时只清理实际移动任务在原私人视图的落栏和排序，再按新范围建立位置。旧的无效筛选不会拦下正常编辑，数据库错误仍回滚整笔操作。
+
+真实项目和任务先加锁，再按筛选 ID 排序锁定候选记录。转移时也覆盖历史位置所引用的筛选。初次并行执行保存筛选和移动任务出现数据库死锁，修复后两个请求均成功，专用库死锁计数保持为零。另一张卡仍保留在手工栏。
+
+在隔离环境执行以下回归，命令前缀为 `tools/rewrite/lab run python3 -Bu tools/rewrite/`。
+
+- `filter_layouts.py` 和 `filter_layouts.py --transfer-race` 在 `gate343d` 上通过。含正常与缺失旧位置、两张任务、满栏失败回滚、旧坏规则、撤销权限及 .81 读回。
+- `gate343e` 运行 Rust 工作区库测试，405 项通过，48 项需独立环境等条件而未在普通运行中执行。取该次测试二进制，按 `provider_http.py --domains` 的方法单独初始化 PostgreSQL 18.7 空库并运行 12 项阿罗娜数据库用例，全部通过。批量用例实际创建筛选和栏目，验证批量完成、重开与跨项目转移，不依赖外部模型。
+- `postgres_versions.py` 在 11 个独立 PostgreSQL 版本验证空项目到保存版本、复制、私人看板状态变化的往返，详情见[数据库迁移](MIGRATION.md)。

@@ -176,6 +176,7 @@ pub(super) async fn execute(
         return Err(ToolError::Conflict);
     }
     let mut rows = Vec::new();
+    let mut transferred = Vec::new();
     for (id, mut fields) in changes {
         let source = projects[&id];
         let task = TaskId(id);
@@ -192,6 +193,7 @@ pub(super) async fn execute(
             mutations::transfer_in(&mut tx, target, &[id])
                 .await
                 .map_err(map_error)?;
+            transferred.push(id);
             sqlx::query("UPDATE projects SET updated=clock_timestamp() WHERE id IN ($1,$2)")
                 .bind(source)
                 .bind(target)
@@ -210,7 +212,7 @@ pub(super) async fn execute(
                     value: v.clone(),
                 })
                 .collect();
-            mutations::apply_patch(app, &mut tx, actor, task, target, ops).await
+            mutations::apply_batch_patch(app, &mut tx, actor, task, target, ops).await
         }
         .map_err(map_error)?;
         if item["id"] != id || item["project_id"] != target.0 {
@@ -239,6 +241,15 @@ pub(super) async fn execute(
             row["previous_project_id"] = source.0.into();
         }
         rows.push(row)
+    }
+    if name != "delete_task" {
+        let ids = rows
+            .iter()
+            .filter_map(|row| row["id"].as_i64())
+            .collect::<Vec<_>>();
+        crate::filters::sync_transferred(&mut tx, app, &ids, &plan.project_ids, &transferred)
+            .await
+            .map_err(map_error)?;
     }
     actor
         .0

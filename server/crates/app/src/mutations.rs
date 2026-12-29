@@ -4,7 +4,7 @@ use crate::{
     Application, Problem, Result,
     access::{BucketId, ProjectId, SharedActor, Subject, TaskId, Tx, ViewId},
     board::{self, LaneView},
-    tasks,
+    filters, tasks,
 };
 use axum::{
     Json,
@@ -309,6 +309,8 @@ pub async fn create(
     };
     let task = task_input::draft(data, p)?;
     let item = create_in(&mut tx, &actor, p, task, uuid::Uuid::new_v4()).await?;
+    let id = item["id"].as_i64().ok_or_else(Problem::conflict)?;
+    filters::sync_tasks(&mut tx, &app, &[id], &[p.0]).await?;
     if let Some(ticket) = ticket {
         ticket.confirm(&mut tx, std::slice::from_ref(&item)).await?;
     }
@@ -440,9 +442,9 @@ pub async fn move_card(
     }
     let req: Move = serde_json::from_value(raw).map_err(|_| Problem::invalid())?;
     let id = req.task_id;
-    let mut tx = begin_move(&app, &actor, id, p).await?;
+    let (mut tx, saved_filters) = begin_move(&app, &actor, id, p).await?;
 
-    let result = move_in(&app, &actor, &mut tx, (p, v, b), req).await?;
+    let result = move_in(&app, &actor, &mut tx, (p, v, b), req, &saved_filters).await?;
     tx.commit().await?;
     if result["task"].is_object() {
         app.audit(&actor, TaskEvent::Updated(id.0));
@@ -455,15 +457,21 @@ pub(crate) async fn begin_move(
     actor: &dyn Subject,
     id: TaskId,
     p: ProjectId,
-) -> Result<Tx> {
-    if p.0 < -1 {
-        board::saved::owner(actor)?;
-    }
-    let (mut tx, _) = begin_task(app, actor, id, (p.0 >= -1).then_some(p)).await?;
-    if p.0 < -1 {
+) -> Result<(Tx, Vec<i64>)> {
+    let owner = (p.0 < -1).then(|| board::saved::owner(actor)).transpose()?;
+    let (mut tx, actual) = begin_task(app, actor, id, (p.0 >= -1).then_some(p)).await?;
+    let saved_filters = if let Some(owner) = owner {
+        // A move originating on a private filter must acquire the full set
+        // in order before it takes its source lock. Other real projects may
+        // be moving a task through another private view at the same time.
+        let locked =
+            filters::lock_for_projects(&mut tx, &[actual.0], Some((p, owner)), &[]).await?;
         board::saved::lock(&mut tx, actor, p).await?;
-    }
-    Ok(tx)
+        locked
+    } else {
+        Vec::new()
+    };
+    Ok((tx, saved_filters))
 }
 /// Caller holds project/ancestor and task locks via begin_move.
 pub(crate) async fn move_in(
@@ -472,6 +480,7 @@ pub(crate) async fn move_in(
     db: &mut PgConnection,
     (p, v, b): (ProjectId, ViewId, BucketId),
     req: Move,
+    saved_filters: &[i64],
 ) -> Result<Value> {
     let id = req.task_id;
     let lane = board::manual(db, p, v).await?;
@@ -507,9 +516,11 @@ pub(crate) async fn move_in(
         return Err(Problem::conflict());
     }
     let mut returned = None;
+    let mut updated_completion = false;
     if from != Some(b) {
         if lane.done_id.0 > 0 && b == lane.done_id && !done {
             returned = mark(app, actor, db, id, actual, true, Some(v)).await?;
+            updated_completion = true;
             // Recurring completion updates the task's real boards. The
             // optional source board is private and has a distinct policy.
             if saved.is_some() {
@@ -519,6 +530,7 @@ pub(crate) async fn move_in(
             }
         } else if from == Some(lane.done_id) && done {
             mark(app, actor, db, id, actual, false, Some(v)).await?;
+            updated_completion = true;
         }
     }
     if let Some(members) = saved.as_ref() {
@@ -539,6 +551,14 @@ pub(crate) async fn move_in(
         result["position"] = ordering::insert_before(db, p, v, b, id, before, saved.as_ref())
             .await?
             .into();
+    }
+    if updated_completion {
+        if saved.is_some() {
+            filters::sync_tasks_locked(db, app, &[id.0], &[actual.0], saved_filters, Some(v))
+                .await?;
+        } else {
+            filters::sync_tasks(db, app, &[id.0], &[actual.0]).await?;
+        }
     }
     if from != Some(b) || req.before_task_id.is_some() {
         result["task"] = tasks::one(db, actor, id).await?;
@@ -573,6 +593,9 @@ pub async fn patch(
     let updated = ops.iter().any(|op| op.op != "test");
     let mut changes = HttpChanges::default();
     let item = apply_edits(&app, &mut tx, &actor, id, p, ops, Some(&mut changes)).await?;
+    if updated {
+        filters::sync_tasks(&mut tx, &app, &[id.0], &[p.0]).await?;
+    }
     tx.commit().await?;
     for event in changes.assignments {
         app.audit(&actor, event);
@@ -584,6 +607,20 @@ pub async fn patch(
 }
 
 pub(crate) async fn apply_patch(
+    app: &Application,
+    tx: &mut PgConnection,
+    actor: &dyn Subject,
+    id: TaskId,
+    p: ProjectId,
+    ops: Vec<Op>,
+) -> Result<Value> {
+    let item = apply_batch_patch(app, tx, actor, id, p, ops).await?;
+    filters::sync_tasks(tx, app, &[id.0], &[p.0]).await?;
+    Ok(item)
+}
+
+/// A batch synchronizes saved placements once after all its field edits.
+pub(crate) async fn apply_batch_patch(
     app: &Application,
     tx: &mut PgConnection,
     actor: &dyn Subject,

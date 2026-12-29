@@ -107,9 +107,14 @@ pub(super) async fn execute(
                 return Err(ToolError::Conflict);
             }
             let task = serde_json::from_value(args).map_err(|_| ToolError::Invalid)?;
-            mutations::create_in(&mut tx, actor, p, task, op)
+            let item = mutations::create_in(&mut tx, actor, p, task, op)
                 .await
-                .map_err(map_error)?
+                .map_err(map_error)?;
+            let id = item["id"].as_i64().ok_or(ToolError::Conflict)?;
+            crate::filters::sync_tasks(&mut tx, app, &[id], &[p.0])
+                .await
+                .map_err(map_error)?;
+            item
         }
         name if periodic(name) => tasks::routine::mutate(
             app,

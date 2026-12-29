@@ -111,6 +111,14 @@ impl Members {
 
 /// Compute exactly the same membership and fallback lane as the board GET.
 /// Stored task_buckets may predate a filter edit, lost access or a new match.
+pub(super) fn bucket_expression(q: &mut QueryBuilder<sqlx::Postgres>, fallback: i64, done: i64) {
+    q.push("coalesce(tb.bucket_id,CASE WHEN t.done THEN NULLIF(")
+        .push_bind(done)
+        .push(",0) END,")
+        .push_bind(fallback)
+        .push(")");
+}
+
 pub(crate) async fn members(
     app: &Application,
     actor: &dyn Subject,
@@ -121,8 +129,10 @@ pub(crate) async fn members(
     let rule = filters::owned_rule(db, owner(actor)?, p).await?;
     let ids = Access::load(db, actor).await?.ids();
     let zone = tasks::timezone(db, app, actor, "").await?;
-    let (preset, fallback) = sqlx::query_as::<_, (Option<Value>, BucketId)>(
-        "SELECT pv.filter,b.id FROM project_views pv JOIN buckets b ON b.project_view_id=pv.id
+    let (preset, fallback, done) = sqlx::query_as::<_, (Option<Value>, i64, i64)>(
+        "SELECT pv.filter,b.id,coalesce(done.id,0) FROM project_views pv
+          JOIN buckets b ON b.project_view_id=pv.id
+          LEFT JOIN buckets done ON done.project_view_id=pv.id AND done.id=pv.done_bucket_id
           WHERE pv.project_id=$1 AND pv.id=$2 AND pv.view_kind=3 AND pv.bucket_configuration_mode=1
           ORDER BY (b.id=coalesce(pv.default_bucket_id,0)) DESC, b.position,b.id LIMIT 1",
     )
@@ -131,19 +141,18 @@ pub(crate) async fn members(
     .fetch_optional(&mut *db)
     .await?
     .ok_or_else(Problem::no_view)?;
-    let mut q =
-        QueryBuilder::new("SELECT t.id AS task,t.project_id AS project,coalesce(tb.bucket_id,");
-    q.push_bind(fallback)
-        .push(
-            ") AS bucket,pos.position FROM tasks t
+    let mut q = QueryBuilder::new("SELECT t.id AS task,t.project_id AS project,");
+    bucket_expression(&mut q, fallback, done);
+    q.push(
+        " AS bucket,pos.position FROM tasks t
         LEFT JOIN task_buckets tb ON tb.task_id=t.id AND tb.project_view_id=",
-        )
-        .push_bind(v)
-        .push(" LEFT JOIN task_positions pos ON pos.task_id=t.id AND pos.project_view_id=")
-        .push_bind(v)
-        .push(" WHERE t.deleted_at IS NULL AND t.project_id=ANY(")
-        .push_bind(ids)
-        .push(")");
+    )
+    .push_bind(v)
+    .push(" LEFT JOIN task_positions pos ON pos.task_id=t.id AND pos.project_view_id=")
+    .push_bind(v)
+    .push(" WHERE t.deleted_at IS NULL AND t.project_id=ANY(")
+    .push_bind(ids)
+    .push(")");
     rule.apply(&mut q, Some(v), &zone)?;
     if let Some(filter) = preset {
         projection::apply(&mut q, &filter, v, &zone)?;

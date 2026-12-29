@@ -178,15 +178,19 @@ async fn apply(
 ) -> Result<Vec<Value>> {
     let mut assignments = Vec::new();
     let (mut tx, projects) = lock(app, actor, ids, edits.requested_project).await?;
-    if let Some(target) = edits.destination {
-        let moving: Vec<i64> = ids
-            .iter()
-            .copied()
-            .filter(|key| projects[key] != target)
-            .collect();
-        if !moving.is_empty() {
-            transfer::move_to(&mut tx, target, &moving).await?;
-        }
+    let moving = ids
+        .iter()
+        .copied()
+        .filter(|key| {
+            edits
+                .destination
+                .is_some_and(|target| projects[key] != target)
+        })
+        .collect::<Vec<_>>();
+    if let Some(target) = edits.destination
+        && !moving.is_empty()
+    {
+        transfer::move_to(&mut tx, target, &moving).await?;
     }
     if edits.assignees.is_none() && edits.ops.len() == 1 && edits.ops[0].path == "/priority" {
         let priority = edits.ops[0].value.as_i64().ok_or_else(Problem::invalid)?;
@@ -212,7 +216,8 @@ async fn apply(
                 );
             }
             if !edits.ops.is_empty() {
-                apply_patch(app, &mut tx, actor, TaskId(key), project, edits.ops.clone()).await?;
+                apply_batch_patch(app, &mut tx, actor, TaskId(key), project, edits.ops.clone())
+                    .await?;
             }
         }
     }
@@ -224,7 +229,10 @@ async fn apply(
         .copied()
         .chain(edits.destination)
         .map(|id| id.0)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
         .collect();
+    filters::sync_transferred(&mut tx, app, ids, &affected, &moving).await?;
     sqlx::query("UPDATE projects SET updated=clock_timestamp() WHERE id=ANY($1)")
         .bind(affected)
         .execute(&mut *tx)

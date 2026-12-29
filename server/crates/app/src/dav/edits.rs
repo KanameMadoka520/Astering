@@ -112,7 +112,7 @@ pub(super) async fn store(
             })
             .collect::<Vec<_>>();
         if !ops.is_empty() {
-            mutations::apply_patch(app, &mut tx, actor, *id, p, ops).await?;
+            mutations::apply_batch_patch(app, &mut tx, actor, *id, p, ops).await?;
         }
         *id
     } else {
@@ -130,6 +130,12 @@ pub(super) async fn store(
         apply_labels(&mut tx, actor, id, selected).await?;
     }
     let events = apply_edges(&mut tx, actor, p, id, edit.edges).await?;
+    let mut placed = vec![id.0];
+    placed.extend(events.iter().filter_map(|event| match event {
+        TaskEvent::Created(task) => Some(*task),
+        _ => None,
+    }));
+    crate::filters::sync_tasks(&mut tx, app, &placed, &[p.0]).await?;
     let updated: NaiveDateTime = sqlx::query_scalar(
         "UPDATE tasks SET updated=clock_timestamp()
         WHERE id=$1 AND project_id=$2 AND deleted_at IS NULL RETURNING updated",

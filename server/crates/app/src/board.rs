@@ -18,6 +18,7 @@ use sqlx::{PgConnection, Row};
 
 mod projection;
 pub(crate) mod saved;
+pub(crate) use projection::apply as apply_filter;
 pub(crate) use projection::{inspect, legacy_groups};
 pub fn routes() -> Router<Application> {
     Router::new()

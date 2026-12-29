@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, Postgres, QueryBuilder, Row};
 mod placement;
+pub(crate) use placement::{lock_for_projects, sync_tasks, sync_tasks_locked, sync_transferred};
 
 pub fn routes() -> Router<Application> {
     Router::new().route("/filters", post(create)).route(
