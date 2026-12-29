@@ -13,6 +13,8 @@ import { calendarWallTime } from './calendar-flow-wall-time.mjs'
 import { calendarCivilCreate } from './calendar-flow-civil-create.mjs'
 import { calendarDense } from './calendar-flow-dense.mjs'
 import { calendarToolbar } from './calendar-flow-toolbar.mjs'
+import { shortEvents } from './calendar-flow-short.mjs'
+import { createReminder, openReminder } from './calendar-flow-reminder.mjs'
 
 const {
 	LAB_ORIGIN: origin,
@@ -23,7 +25,8 @@ const {
 	SYNTHETIC_LAB_LOGIN: password,
 } = process.env
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/)
-assert.match(database, /^rehearsal_[0-9a-f]{12}_b$/)
+assert.match(database, /^rehearsal_[0-9a-f]{12}_[ab]$/)
+assert.equal(database.endsWith('_b') || (version === 'legacy' && suite.startsWith('reminder-')), true)
 assert.ok(output && password && !process.env.DATABASE_URL)
 const legacy = version === 'legacy'
 const expect = baseExpect.configure({ timeout: 12_000 })
@@ -83,7 +86,7 @@ async function actor(username, width = 1440, language = 'en', timezone = 'Asia/S
 		return response
 	}
 	const api = async (...args) => (await request(...args)).json()
-	const settings = async (data) => request('/user/settings/general', data, 'PATCH', [200, 204])
+	const settings = async (data) => request('/user/settings/general', data, 'PATCH', [200, 204, 304])
 	const page = await context.newPage()
 	page.setDefaultTimeout(13_000)
 	const assets = []
@@ -604,6 +607,31 @@ try {
 			step: (name) => {
 				stage = name
 			},
+		})
+	} else if (suite === 'reminder-create' || suite === 'reminder-inbox') {
+		const check = suite === 'reminder-create' ? createReminder : openReminder
+		results[suite] = await check({
+			actor,
+			go,
+			shot,
+			newProject,
+			grant,
+			calendarRoute,
+			taskRoute,
+			expect,
+			legacy,
+			step: (name) => (stage = name),
+		})
+	} else if (suite === 'short-events') {
+		results[suite] = await shortEvents({
+			actor,
+			go,
+			shot,
+			newProject,
+			make,
+			expect,
+			legacy,
+			step: (name) => (stage = name),
 		})
 	} else if (suite === 'mixed-week' || suite === 'month-keys') {
 		const check = suite === 'mixed-week' ? calendarWeek : calendarMonth

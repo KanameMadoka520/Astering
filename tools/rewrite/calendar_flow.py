@@ -22,6 +22,7 @@ def main():
         "suite", choices=(
             "schedule", "civil", "advanced", "mixed-week", "month-keys", "connection", "upcoming", "upcoming-page", "upcoming-receipt", "density",
             "workspace", "workspace-empty", "workspace-access", "continuity", "wall-time", "toolbar", "civil-create", "dense-work",
+            "short-events",
         ),
     )
     parser.add_argument("--version", choices=("legacy", "candidate", "both"), default="both")

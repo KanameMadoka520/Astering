@@ -68,7 +68,7 @@
 	let step = $derived(px * 60 < 1.15 * rem ? 120 : 60)
 	// The parent reads zoom from the current URL. Selecting a sibling date
 	// also replaces that URL. Invalidate placement only for a scale change.
-	let dense = $derived(width >= 820 && (compact || zoom < 75))
+	let dense = $derived(zoom < 75 || (width >= 820 && compact))
 	// A zero-width mount has no usable lane budget. Wait for the first
 	// viewport measurement instead of building a narrow layout and immediately
 	// discarding every column, slot and overlap group.
