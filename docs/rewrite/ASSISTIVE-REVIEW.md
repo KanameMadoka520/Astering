@@ -58,3 +58,17 @@ ASTERING_TEST_PROFILE=gate304 flock "$L/interactive.lock" tools/rewrite/lab run 
 自动化回执三条命令均可加 `--width 390` 使用触屏分支，复跑须选用新的输出名。`--expect revision` 默认选用 `$L/board/bundles/pw304v`，启动器校验 gate304 和 pw304v 的真实构建退出码。
 
 本轮直接核对上述具名的 `.exit`，包括 `notebook-sync-{e,f}`、`automation-ux-final-{chromium,firefox,webkit}`、`notice-journey270-final-automation-{chromium,webkit}`、`cutover-mobile-voice-b`、`motion-reading-final` 及 `opt291 + pw294z` 的两组换号和三宽录像，均为 0。WebKit 真实离线样本的退出码 1 保留。独立工作区的运行地址、账户和私网连接由各启动器临时分配。此表不改变 [交付状态](STATUS.md) 或 [原用例矩阵](UI-PARITY.csv)。
+
+## 手动执行遇到断线和计划修改
+
+在真实页面点击「立即运行」，切到另一页，浏览器后退，再从历史和提示中核对。使用两位合成用户、暂停的计划和没有可用模型的服务。每次执行以预期的缺少模型错误收尾。验收检查的是回执归属与次数。没有调用模型、投送通知或启动定时任务。
+
+| 首次点击后发生的事 | 同一个请求标识重试 | 重启后执行记录数 |
+| --- | --- | --- |
+| 请求没有到达服务器，计划未改 | 201，执行原修订 | 1 |
+| 请求没有到达服务器，同账号从另一端改了计划 | 409，提示计划已变更 | 0 |
+| 服务端已接受，回执在返回途中丢失，随后同账号改了计划 | 201，取回旧修订的原始回执 | 1 |
+
+- `automation-receipt-nav-revision352a-{chromium,firefox,webkit}-320` 在 `pw351arelease` 通过。检查窄屏消息和编号不溢出，键盘可用 Tab 及 Shift+Tab 往返，回车可展开回执，触屏能进入、重试和离开。换到另一账号无法读取原计划或历史。
+- `automation-receipt-nav-revision352b-{webkit-320,firefox-390,chromium-1366}-weak` 在 `pw352c` 通过。冻结的 Rust 后端均为 `opt351`。每次独立建库、重启后按账号复核。每组 `.exit` 与 `checks.exit` 都为 0。构建摘要、截图和实际状态码分别见同名目录下的 `build.json`、PNG 和 `result.json`。
+- 上述 `--expect revision` 支持 `--engine chromium|firefox|webkit` 和 `--width 320|390|1366`。加 `--weak` 时，浏览器独立网络空间到该次实验的回环服务只有一条链路，上下行各自共享 96,000 字节/秒，单向加 90 毫秒。记录的是 TCP 数据字节，不包括 IP 包头。该管道仅用于功能验证。链路复核命令为 `cd tools/rewrite && python3 -Bu -m unittest -v test_browser_bandwidth`，`bandwidth-352b` 通过 6 项。

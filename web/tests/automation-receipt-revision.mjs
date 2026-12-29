@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect as playwrightExpect, request } from '@playwright/test'
-import { api, base, browser, evidence, sameOrigin, users } from './arona-flow-lab.mjs'
+import { api, base, browser, engine, evidence, sameOrigin, users } from './arona-flow-lab.mjs'
 
 const expect = playwrightExpect.configure({ timeout: 12_000 })
 const paths = JSON.parse(process.env.AUTOMATION_RECEIPT_PLANS)
@@ -19,16 +19,16 @@ assert.equal(new Set(Object.values(paths)).size, situations.length)
 const [owner, other] = users
 const otherId = process.env.AUTOMATION_RECEIPT_OTHER_PLAN
 const width = Number(process.env.AUTOMATION_RECEIPT_WIDTH)
-assert.ok([390, 1366].includes(width))
-const touch = width === 390
+assert.ok([320, 390, 1366].includes(width))
+const touch = width <= 390
 const context = await browser.newContext({
 	baseURL: base,
 	locale: 'en-US',
 	reducedMotion: 'reduce',
 	serviceWorkers: 'block',
 	hasTouch: touch,
-	isMobile: touch,
-	viewport: { width, height: touch ? 844 : 900 },
+	isMobile: touch && engine !== 'firefox',
+	viewport: { width, height: width === 320 ? 640 : touch ? 844 : 900 },
 })
 const observer = await request.newContext({ baseURL: base })
 const page = await context.newPage()
@@ -38,6 +38,8 @@ const documentLoads = []
 const records = {}
 const run = page.locator('[data-run]')
 const rows = page.locator('[data-history]')
+const receipt = page.locator('[data-receipt]')
+const history = page.getByRole('heading', { name: /^Run history/ })
 const warning = page.getByText('No confirmation. Check the history before retrying.', { exact: true })
 const accepted = page.getByText('Run accepted. You can leave this page.', { exact: true })
 const conflict = page.getByText('Schedule changed elsewhere. Check the latest version first.', {
@@ -45,6 +47,34 @@ const conflict = page.getByText('Schedule changed elsewhere. Check the latest ve
 })
 const activate = (loc) => (touch ? loc.tap() : loc.click())
 const button = (parent, name) => parent.getByRole('button', { name, exact: true })
+
+async function inView(locator) {
+	await expect(locator).toBeVisible()
+	await locator.scrollIntoViewIfNeeded()
+	await expect(locator).toBeInViewport({ ratio: 0.9 })
+}
+
+async function noHorizontalOverflow(stage) {
+	const { layoutWidth, overflow } = await page.evaluate(() => {
+		const nodes = [
+			document.documentElement,
+			...document.querySelectorAll('.dispatch, .dispatch .station, .dispatch .log, [data-receipt]'),
+		]
+		const overflow = nodes
+			.filter((node) => node.clientWidth > 0 && node.scrollWidth - node.clientWidth > 1)
+			.map((node) => [node.className || node.tagName, node.scrollWidth - node.clientWidth])
+		return { layoutWidth: document.documentElement.clientWidth, overflow }
+	})
+	assert.ok(layoutWidth <= width + 1, `${stage}: ${layoutWidth}px layout in a ${width}px viewport`)
+	assert.deepEqual(overflow, [], `${stage}: horizontal overflow in CSS pixels`)
+}
+
+async function readReceipt(id, revision) {
+	await expect(rows).toHaveCount(1)
+	await expect(rows).toHaveAttribute('aria-expanded', 'true')
+	await inView(receipt.getByText(id, { exact: true }))
+	await inView(receipt.getByText(`REV ${revision}`, { exact: true }))
+}
 
 async function navigation() {
 	if (!touch) return page
@@ -211,19 +241,44 @@ try {
 			page.locator('[data-schedule]').getByRole('heading', { name: plan.title, exact: true }),
 		).toBeVisible()
 		await expect(run).toHaveText('Retry same run')
-		await expect(warning).toBeVisible()
-		assert.equal(launch.length, 1)
+		await inView(warning)
+		await noHorizontalOverflow(`${name}: pending confirmation after back`)
+		await inView(history)
+		if (committed) {
+			await expect(rows).toHaveCount(1)
+			await expect(rows).toHaveAttribute('aria-expanded', 'false')
+			await page.getByRole('button', { name: 'Delete schedule', exact: true }).focus()
+			await page.keyboard.press('Tab')
+			await expect(rows).toBeFocused()
+			await inView(rows)
+			await page.keyboard.press('Enter')
+			await expect(rows).toBeFocused()
+			await readReceipt(first.receipt, initial.revision)
+			await noHorizontalOverflow(`${name}: original receipt before retry`)
+			await expect(warning).toBeVisible()
+		} else {
+			await inView(page.getByText('No runs yet. The last 50 summaries are kept here.', { exact: true }))
+			await expect(rows).toHaveCount(0)
+		}
+		await page.locator('[data-edit]').focus()
+		await page.keyboard.press('Shift+Tab')
+		await expect(run).toBeFocused()
+		await inView(run)
+		assert.equal(launch.length, 1, 'Returning, moving focus and reading history do not submit a run')
+		await capture(`${name}-before-retry`)
 		await activate(run)
 		if (rejected) {
-			await expect(conflict).toBeVisible()
+			await inView(conflict)
 			await expect(accepted).toHaveCount(0)
+			await expect(rows).toHaveCount(0)
+			await expect(receipt).toHaveCount(0)
 		} else {
-			await expect(accepted).toBeVisible()
+			await inView(accepted)
 			await expect(rows).toHaveCount(1)
 		}
 		await expect(run).toHaveText('Run now')
 		await expect(warning).toHaveCount(0)
-		assert.equal(launch.length, 2)
+		assert.equal(launch.length, 2, 'One activation sends one retry')
 		const retry = launch[1]
 		assert.deepEqual(retry.request, first.request)
 		assert.equal(retry.status, rejected ? 409 : 201)
@@ -234,7 +289,10 @@ try {
 		if (after.length) {
 			assert.equal(after[0].id, retry.receipt)
 			assert.equal(after[0].automation_revision, initial.revision)
+			await readReceipt(retry.receipt, initial.revision)
 		}
+		await noHorizontalOverflow(`${name}: after retry`)
+		assert.equal(launch.length, 2, 'Reading the confirmed receipt does not submit a run')
 		assert.equal((await call(path, ownerHeaders)).revision, plan.revision)
 		assert.equal((await call(path, ownerHeaders)).title, plan.title)
 		await call(path + '/run', otherHeaders, 'POST', first.request, 404)
@@ -274,6 +332,7 @@ try {
 	await expect(warning).toHaveCount(0)
 	await expect(conflict).toHaveCount(0)
 	await expect(page.locator('.directory')).not.toContainText('Committed receipt plan')
+	await noHorizontalOverflow('other account')
 	assert.deepEqual(documentLoads, ['/automations'])
 	assert.deepEqual(issues, [])
 	await capture('other-account')

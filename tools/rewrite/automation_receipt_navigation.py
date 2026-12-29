@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 
 from archive_http import cli
 from browser_env import browser_env
+from browser_bandwidth import Link
 from browser_loopback import browser_test
 from entry_contract import call, signup
 from private_models_ui import same_origin
@@ -95,7 +96,7 @@ def verify_revision(api, owner, other, paths, result):
     print("Fresh Rust process: unchanged 1, revised before submission 0, committed before revision 1; unrelated account denied", flush=True)
 
 
-def journey(lab, web, evidence, expectation, width):
+def journey(lab, web, evidence, expectation, width, engine, weak):
     settings = dict(WEB_ROOT=str(web), SERVICE_ENABLEREGISTRATION="true", MAILER_ENABLED="false",
                     WEBHOOKS_ENABLED="false", JOBS_AUTH_MAINTENANCE="0", JOBS_AUTOMATIONS="0",
                     JOBS_MAIL="0", JOBS_NOTIFICATION_MAIL="0", JOBS_REMINDERS="0", JOBS_BARK="0")
@@ -114,7 +115,7 @@ def journey(lab, web, evidence, expectation, width):
             token = observer(api, owner)
             other_token = observer(api, other)
             other_path = make_plan(api, other_token, "South receipt verification fixture")
-            env = browser_env(lab, "chromium")
+            env = browser_env(lab, engine)
             env.update(AUTOMATION_RECEIPT_OTHER_PLAN=other_path.split("/")[-1],
                        AUTOMATION_RECEIPT_EXPECT=expectation, AUTOMATION_RECEIPT_WIDTH=str(width))
             if expectation == "revision":
@@ -128,9 +129,9 @@ def journey(lab, web, evidence, expectation, width):
                 path = make_plan(api, token, "North receipt verification fixture")
                 env["AUTOMATION_RECEIPT_PLAN"] = path.split("/")[-1]
                 script = "tests/automation-receipt-navigation.mjs"
-            code = browser_test(base, script, cwd=ROOT / "web",
-                                env=env, isolated=True, timeout=100, payload=json.dumps(dict(
-                                    base=base, users=[owner, other], evidence=str(evidence), engine="chromium",
+            code = browser_test(base, script, cwd=ROOT / "web", link=Link() if weak else None,
+                                env=env, isolated=True, timeout=170 if weak else 100, payload=json.dumps(dict(
+                                    base=base, users=[owner, other], evidence=str(evidence), engine=engine,
                                 )))
             if code:
                 raise SystemExit(code)
@@ -153,34 +154,46 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("name")
     parser.add_argument("--expect", choices=("baseline", "fixed", "revision"), required=True)
-    parser.add_argument("--width", type=int, choices=(390, 1366), default=1366)
+    parser.add_argument("--width", type=int, choices=(320, 390, 1366), default=1366)
+    parser.add_argument("--engine", choices=("chromium", "firefox", "webkit"), default="chromium")
+    parser.add_argument("--weak", action="store_true", help="share a 768 kbit/s link with 180 ms added RTT")
     parser.add_argument("--web", type=Path, help="frozen build under the isolated lab")
     args = parser.parse_args()
+    if args.expect != "revision" and (args.engine != "chromium" or args.width == 320):
+        parser.error("--width 320 and non-Chromium engines require --expect revision")
     os.umask(0o077)
     verify_lab()
     lab = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True)
     assert re.fullmatch(r"automation-receipt-nav-[a-zA-Z0-9-]+", args.name)
     binary = candidate_binary().resolve(strict=True)
+    profile = binary.parent.name
     if args.expect == "revision":
-        assert binary.parent.name == "gate304" and (lab / "gate304-build.exit").read_text().strip() == "0"
-        assert (lab / "pw304v-bundle.exit").read_text().strip() == "0"
-        default_web = lab / "board/bundles/pw304v"
+        revision_builds = {
+            "gate304": ("gate304-build.exit", "pw304v"),
+            "opt351": ("gate351b-build.exit", "pw351arelease"),
+        }
+        assert profile in revision_builds
+        build_exit, bundle = revision_builds[profile]
+        assert (lab / build_exit).read_text().strip() == "0"
+        assert (lab / f"{bundle}-bundle.exit").read_text().strip() == "0"
+        default_web = lab / "board/bundles" / bundle
     else:
-        assert binary.parent.name == "opt291"
+        assert profile == "opt291"
         default_web = lab / "pw294z-web"
     web = (args.web or default_web).resolve(strict=True)
     manifest = web / ".vite/manifest.json"
     assert web != lab and web.is_relative_to(lab) and manifest.is_file()
     evidence = lab / args.name
     evidence.mkdir()
-    build = dict(profile=binary.parent.name, web=web.name, engine="chromium", width=args.width, expectation=args.expect)
+    build = dict(profile=profile, web=web.name, engine=args.engine, width=args.width,
+                 expectation=args.expect, weak=args.weak)
     for key, path in (("app_sha256", binary), ("manifest_sha256", manifest)):
         with path.open("rb") as source:
             build[key] = file_digest(source, "sha256").hexdigest()
     (evidence / "build.json").write_text(json.dumps(build, indent=2) + "\n")
     status = 1
     try:
-        journey(lab, web, evidence, args.expect, args.width)
+        journey(lab, web, evidence, args.expect, args.width, args.engine, args.weak)
         status = 0
     finally:
         (evidence / "checks.exit").write_text(f"{status}\n")
