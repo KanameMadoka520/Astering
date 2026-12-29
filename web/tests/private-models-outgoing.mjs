@@ -43,7 +43,7 @@ async function login(username) {
 	let delayedAuth
 	function delaySubscription() {
 		const { promise, resolve } = Promise.withResolvers()
-		const pending = { promise, arrived: false }
+		const pending = { promise, arrived: false, initial: false, changes: 0 }
 		delayedAuth = pending
 		return { pending, release: resolve }
 	}
@@ -57,13 +57,17 @@ async function login(username) {
 				pending.closed = true
 				server.close({ code, reason })
 			})
-			// Delay only delivery of the authentic handshake. The grant is committed
-			// before the browser can subscribe, and server events are never simulated.
+			// Delay delivery of the authentic handshake. Preserve WS ordering
+			// when the server already subscribes during the auth frame.
 			server.onMessage((frame) => {
-				if (JSON.parse(frame.toString()).action !== 'auth.success' || pending.arrived) {
+				const message = JSON.parse(frame.toString())
+				if (!pending.arrived && message.action !== 'auth.success') {
 					client.send(frame)
 					return
 				}
+				if (message.action === 'auth.success')
+					pending.initial = !!message.subscribed?.includes('ai.connections.changed')
+				if (message.event === 'ai.connections.changed') pending.changes++
 				pending.arrived = true
 				void pending.promise.then(() => {
 					if (!pending.closed) client.send(frame)
@@ -114,8 +118,13 @@ async function login(username) {
 		connected = false
 		listening = false
 		socket.on('framereceived', ({ payload }) => {
-			if (sockets === current && typeof payload === 'string' && payload.includes('auth.success')) connected = true
-			if (typeof payload === 'string' && JSON.parse(payload).event === 'ai.connections.changed') changes++
+			if (typeof payload !== 'string') return
+			const event = JSON.parse(payload)
+			if (sockets === current && event.action === 'auth.success') {
+				connected = true
+				if (event.subscribed?.includes('ai.connections.changed')) listening = true
+			}
+			if (event.event === 'ai.connections.changed') changes++
 		})
 		socket.on('framesent', ({ payload }) => {
 			if (typeof payload !== 'string') return
@@ -278,7 +287,13 @@ try {
 		const speech = await readRecipient(reader)
 		const shared = speech.shared_connections.find((entry) => entry.kind === 'transcription')
 		assert.ok(shared, 'The speech grant is missing from the real settings response')
-		assert.equal(reader.counters().changes, beforeSpeech.changes)
+		// DevTools observes the real peer before Playwright releases the
+		// ordered queue into the page. A new peer must already have the event.
+		if (early.pending.initial) await expect.poll(() => early.pending.changes).toBe(1)
+		else assert.equal(reader.counters().changes, beforeSpeech.changes)
+		assert.equal(reader.counters().reads, beforeSpeech.reads)
+		await expect(reader.page.locator('.ar-shared').filter({ hasText: 'Ridge Voice' })).toHaveCount(0)
+		console.log('Confirmed subscriptions at authentication', early.pending.initial, 'queued', early.pending.changes)
 		early.release()
 		await reader.page.bringToFront()
 		await expect.poll(() => reader.page.evaluate(() => document.visibilityState)).toBe('visible')

@@ -132,11 +132,39 @@ it('忽略畸形、过大、跨用户和未支持的帧', () => {
 	expect(packet(JSON.stringify(changed), 42)).toEqual({ kind: 'connections' })
 })
 
+const initial = ['notification.created', 'ai.connections.changed']
+
+it('一次认证确认两个初始订阅，立即接收变更并保留续期行为', () => {
+	const f = fixture()
+	const ws = first()
+	expect(ws.messages).toEqual([{ action: 'auth', token: 'v1', initial_events: initial }])
+	ws.notify({ ...ok, subscribed: [...initial].reverse() })
+	expect(ws.messages).toHaveLength(1)
+	ws.notify(changed)
+	vi.advanceTimersByTime(200)
+	expect(f.changed).toHaveBeenCalledOnce()
+	f.rotate?.()
+	expect(ws.messages.at(-1)).toEqual({ action: 'auth', token: 'v2' })
+	ws.notify(ok)
+	expect(ws.messages).toHaveLength(2)
+	f.stop.abort()
+})
+
+it('没有完整首帧确认时仍按旧协议订阅', () => {
+	for (const incomplete of [initial.join(','), [initial[0]], false]) {
+		const f = fixture()
+		const ws = first()
+		ws.notify({ ...ok, subscribed: incomplete })
+		expect(ws.messages.slice(1).map((m) => m.event)).toEqual(initial)
+		f.stop.abort()
+	}
+})
+
 it('订阅前不收数据，丢弃重复编号，合并刷新且不写入事件正文', () => {
 	const f = fixture()
 	const ws = first()
 	expect(ws.url).toBe('wss://events.example.test/api/v2/ws')
-	expect(ws.messages).toEqual([{ action: 'auth', token: 'v1' }])
+	expect(ws.messages).toEqual([{ action: 'auth', token: 'v1', initial_events: initial }])
 	ws.notify(changed)
 	vi.advanceTimersByTime(2000)
 	expect(f.labels()).toEqual([])
@@ -381,7 +409,7 @@ it('鉴权失败停止重连，只有新令牌触发重试', () => {
 	expect(Device.sockets).toHaveLength(1)
 	f.rotate?.()
 	const again = first(350)
-	expect(again.messages[0]).toEqual({ action: 'auth', token: 'v2' })
+	expect(again.messages[0]).toEqual({ action: 'auth', token: 'v2', initial_events: initial })
 	again.notify(ok)
 	again.close(1008)
 	vi.advanceTimersByTime(900000)

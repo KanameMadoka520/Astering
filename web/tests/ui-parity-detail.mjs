@@ -238,6 +238,8 @@ async function observeTask(actor, path) {
 				this.addEventListener('error', () => wire.errors++)
 				this.addEventListener('message', ({ data }) => {
 					const event = JSON.parse(data)
+					if (event.action === 'auth.success' && event.subscribed?.includes('notification.created'))
+						wire.subscribed = true
 					if (event.event === 'notification.created' && event.data?.name === 'task.comment')
 						wire.notices.push(event.data.notification?.task?.id)
 				})

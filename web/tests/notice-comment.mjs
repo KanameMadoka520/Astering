@@ -22,7 +22,10 @@ function socketEvents(page) {
 		})
 		socket.on('framereceived', ({ payload }) => {
 			const message = JSON.parse(payload.toString())
-			if (message.action === 'auth.success') events.auth = message.success
+			if (message.action === 'auth.success') {
+				events.auth = message.success
+				if (message.subscribed?.includes('notification.created')) events.subscribed = true
+			}
 			if (message.event === 'notification.created') {
 				const { id, created, name, notification } = message.data
 				events.notifications.push({ id, created, name, task: notification?.task?.id })

@@ -26,6 +26,7 @@ await flow('real notification replay and distinct notifications for identical co
 		})
 		actual.onMessage((frame) => {
 			const event = JSON.parse(frame.toString())
+			if (event.action === 'auth.success' && event.subscribed?.includes('notification.created')) subscribed = true
 			if (event.event === 'notification.created') {
 				ids.push(event.data.id)
 				replay ??= () => client.send(frame)

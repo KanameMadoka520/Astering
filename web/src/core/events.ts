@@ -5,6 +5,7 @@ import { modules } from './modules'
 // Don't put event payloads, notification text or connection names in caches.
 const notifications = 'notification.created'
 const connections = 'ai.connections.changed'
+const initialEvents = [notifications, connections]
 const connectionQueries = [['arona', 'settings'], ['notes', 'models'], ['notes', 'live-connections']] as const
 const timers = ['timer.created', 'timer.updated', 'timer.deleted']
 const taskNotices = new Set(['task.comment', 'task.mentioned', 'task.assigned', 'task.deleted'])
@@ -18,7 +19,8 @@ type Listen = {
 	checkDirectory: () => void
 }
 type Packet =
-	| { kind: 'ready' | 'rejected' }
+	| { kind: 'ready'; subscribed: boolean }
+	| { kind: 'rejected' }
 	| { kind: 'notifications'; id: number; task?: number; comments?: true; projects?: true }
 	| { kind: 'connections' | 'timers' }
 const id = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0
@@ -33,7 +35,12 @@ export function packet(raw: unknown, user: number): Packet | undefined {
 	if (!body || typeof body !== 'object' || Array.isArray(body)) return
 	if (body.error)
 		return ['auth_required', 'invalid_token'].includes(body.error) ? { kind: 'rejected' } : undefined
-	if (body.action === 'auth.success' && body.success === true) return { kind: 'ready' }
+	if (body.action === 'auth.success' && body.success === true)
+		return {
+			kind: 'ready',
+			subscribed:
+				Array.isArray(body.subscribed) && initialEvents.every((name) => body.subscribed.includes(name)),
+		}
 	const data = body.data
 	if (!data || typeof data !== 'object' || Array.isArray(data)) return
 	if (body.event === notifications && id(data.id)) {
@@ -145,7 +152,7 @@ export function observeChanges({ user, cache, signal, token, online, changed, ch
 		if (!linked && attempts >= 2) return
 		schedule(retryDelay(attempts++))
 	}
-	function send(value: Record<string, string>) {
+	function send(value: Record<string, string | string[]>) {
 		if (!socket || socket.readyState !== WebSocket.OPEN || !visible()) return false
 		try {
 			socket.send(JSON.stringify(value))
@@ -160,7 +167,8 @@ export function observeChanges({ user, cache, signal, token, online, changed, ch
 			dirty = true
 			return
 		}
-		if (!send({ action: 'auth', token: token() })) return
+		const auth = { action: 'auth', token: token() }
+		if (!send(authorized ? auth : { ...auth, initial_events: initialEvents })) return
 		waiting = true
 		clearTimeout(timeout)
 		timeout = window.setTimeout(() => fail(), 12000)
@@ -183,7 +191,10 @@ export function observeChanges({ user, cache, signal, token, online, changed, ch
 			clearTimeout(timeout)
 			waiting = false
 			if (!authorized) {
-				for (const event of [notifications, connections]) if (!send({ action: 'subscribe', event })) return
+				// .81 ignores initial_events. Keep the legacy handshake until
+				// the peer has explicitly confirmed the full initial set.
+				if (!value.subscribed)
+					for (const event of initialEvents) if (!send({ action: 'subscribe', event })) return
 				authorized = linked = true
 				syncTimers()
 				if (!authorized) return

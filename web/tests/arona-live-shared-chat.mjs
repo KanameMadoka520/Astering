@@ -61,6 +61,7 @@ async function actor(user, width, path, ready) {
 		socket.on('framereceived', ({ payload }) => {
 			if (typeof payload !== 'string') return
 			const event = JSON.parse(payload)
+			if (event.action === 'auth.success' && event.subscribed?.includes('ai.connections.changed')) subscriptions++
 			if (event.event === 'ai.connections.changed' && event.data?.user_id === user.uid) changes++
 		})
 	})

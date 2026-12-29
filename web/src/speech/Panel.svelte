@@ -281,6 +281,7 @@
 		if (!ondictate) persist(session, pref, current, selected)
 	}
 	let received = $state(untrack(() => session.connectionChanges))
+	let beforeFirstLink = $state(untrack(() => !session.realtime))
 	let refreshing = $state(false)
 	let deferred = $state(false)
 	let activation = untrack(() => check)
@@ -290,7 +291,15 @@
 		if (busy || loading || refreshing || signal.aborted) return
 		if (revision !== received) {
 			received = revision
+			beforeFirstLink = false
 			untrack(() => void load('refresh'))
+		} else if (beforeFirstLink && session.realtime && !failed) {
+			// This panel reads its own directory, outside the settings cache.
+			// Reconcile after registration, never during recording. Keep basic
+			// local capture lazy if a directory wasn't needed in the first place.
+			beforeFirstLink = false
+			if (show || ondictate || !current?.engine || profile) untrack(() => void load('refresh'))
+			else deferred = true
 		} else if (show && !failed && deferred) {
 			untrack(() => void load('settings'))
 		}

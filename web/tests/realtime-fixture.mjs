@@ -72,7 +72,10 @@ async function actor(browser, username, width = 1366) {
 		})
 		server.onMessage((frame) => {
 			const event = JSON.parse(frame.toString())
-			if (event.action === 'auth.success') state.authorized = true
+			if (event.action === 'auth.success') {
+				state.authorized = true
+				for (const name of event.subscribed ?? []) if (subscriptions.has(name)) state.subscribed.add(name)
+			}
 			if (subscriptions.has(event.event)) pushes.push({ event: event.event, id: event.data?.id })
 			client.send(frame)
 		})

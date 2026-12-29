@@ -39,8 +39,12 @@ async function login(username) {
 		})
 		socket.on('framereceived', ({ payload }) => {
 			if (username !== 'reader' || typeof payload !== 'string') return
-			if (payload.includes('auth.success')) liveReady = true
-			if (payload.includes('ai.connections.changed')) changes.push(username)
+			const event = JSON.parse(payload)
+			if (event.action === 'auth.success') {
+				liveReady = true
+				if (event.subscribed?.includes('ai.connections.changed')) subscribed = true
+			}
+			if (event.event === 'ai.connections.changed') changes.push(username)
 		})
 	})
 	await page.goto(base + path, { waitUntil: 'domcontentloaded' })
