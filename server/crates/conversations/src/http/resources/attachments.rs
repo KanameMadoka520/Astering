@@ -219,6 +219,13 @@ async fn download(
             );
             cancel.check()?;
             let (item, bytes) = auth.choose(all, &hash)?;
+            // A transfer can outlive a session or a restored drive membership.
+            if inner.drive.is_some() && item.drive_file_id > 0 {
+                let key = item.drive_file_id;
+                if access.drive(BTreeSet::from([key]))?.get(&key) != Some(&item.size) {
+                    return Err(Error::Missing);
+                }
+            }
             if files.stamp(id)? != stamp {
                 return Err(Error::Changed);
             }
@@ -244,6 +251,11 @@ struct Change {
     id: Uuid,
     access: Access,
     draft: Draft,
+}
+
+enum Update {
+    Applied,
+    RetrySnapshot,
 }
 
 async fn apply(api: Api, Extension((user, principal)): Actor, id: Uuid, draft: Draft) -> Response {
@@ -357,25 +369,36 @@ impl Change {
         inner: &crate::Inner,
         cancel: &crate::Cancellation,
     ) -> Result<Option<ChatAttachment>> {
-        let Self {
-            user,
-            id,
-            ref access,
-            ref draft,
-        } = self;
-        let account = inner.account(user);
-        let files = inner.files(user)?;
-        files.stamp(id)?;
+        let files = inner.files(self.user)?;
+        files.stamp(self.id)?;
         cancel.check()?;
         let mut new = self.candidate(inner)?;
-        let _shared = account.lifecycle.read();
-        let _membership = account.membership.lock();
-        let slot = account.writer(id);
-        let _write = slot.lock();
-        if inner.live.get(user, id).is_some() {
-            return Err(Error::Changed);
+        let mut pending = None;
+        // A common case is two attachments chosen together. Merge on top of
+        // the latest draft without issuing a second PUT or replaying a commit.
+        for _ in 0..3 {
+            if inner.live.get(self.user, self.id).is_some() {
+                return Err(Error::Changed);
+            }
+            cancel.check()?;
+            if let Update::Applied =
+                self.update_snapshot(inner, cancel, &files, &mut new, &mut pending)?
+            {
+                return Ok(new);
+            }
         }
-        cancel.check()?;
+        Err(Error::Changed)
+    }
+
+    fn update_snapshot(
+        &self,
+        inner: &crate::Inner,
+        cancel: &crate::Cancellation,
+        files: &Files<'_>,
+        new: &mut Option<ChatAttachment>,
+        pending: &mut Option<PendingUpload>,
+    ) -> Result<Update> {
+        let (user, id, access, draft) = (self.user, self.id, &self.access, &self.draft);
         let (stamp, raw) = files.load_record(id)?;
         let mut fields: BTreeMap<&str, &RawValue> = serde_json::from_slice(&raw)?;
         let mut drafts: Vec<&RawValue> = match fields.get("draft_attachments") {
@@ -399,13 +422,21 @@ impl Change {
                     }
                     match (Blobs {
                         inner,
-                        files: &files,
+                        files,
                         access,
                         authorized: None,
                     })
                     .read(&current)
                     {
-                        Ok(_) => return Ok(Some(current)),
+                        Ok(_) => {
+                            cancel.check()?;
+                            let _grant = access.guard()?;
+                            if inner.files(user)?.stamp(id)? != stamp {
+                                return Ok(Update::RetrySnapshot);
+                            }
+                            *new = Some(current);
+                            return Ok(Update::Applied);
+                        }
                         Err(Error::Missing) => (),
                         Err(e) => return Err(e),
                     }
@@ -420,13 +451,15 @@ impl Change {
         if removed.is_none() && drafts.len() >= 16 {
             return Err(Error::InvalidAttachment);
         }
-        let mut pending = None;
         let saved_item;
         let now = to_raw_value(&go_time(&Utc::now().fixed_offset()))?;
-        if let Some(item) = &mut new {
-            if let Draft::Bytes(_, data) = draft {
+        if let Some(item) = new.as_mut() {
+            if pending.is_none()
+                && let Draft::Bytes(_, data) = draft
+            {
+                cancel.check()?;
                 item.drive_file_id = access.allocate_file()?;
-                pending = Some(inner.stage_drive(item.drive_file_id, data)?);
+                *pending = Some(inner.stage_drive(item.drive_file_id, data)?);
             }
             saved_item = to_raw_value(item)?;
             if let Some((i, _)) = removed.as_ref() {
@@ -452,8 +485,23 @@ impl Change {
         } else {
             None
         };
-        account.replace(&files, stamp, &record, plain, cancel, || {
-            if let Some(file) = &new {
+        // No object-store I/O while holding the account-wide membership
+        // mutex. Under the existing lock order, accept only the exact record
+        // we inspected. A retry is legal only before any metadata publication.
+        cancel.check()?;
+        let account = inner.account(user);
+        let _shared = account.lifecycle.read();
+        let _membership = account.membership.lock();
+        let slot = account.writer(id);
+        let _write = slot.lock();
+        if inner.live.get(user, id).is_some() {
+            return Err(Error::Changed);
+        }
+        if inner.files(user)?.stamp(id)? != stamp {
+            return Ok(Update::RetrySnapshot);
+        }
+        account.replace(files, stamp, &record, plain, cancel, || {
+            if let Some(file) = new.as_ref() {
                 access.attach(id, file, pending.as_mut())?;
             }
             access.guard()
@@ -464,10 +512,10 @@ impl Change {
                     let _ = access.release_draft(id, old.drive_file_id);
                 }
             } else {
-                super::cleanup_legacy(&files, &BTreeSet::from([old.id]));
+                super::cleanup_legacy(files, &BTreeSet::from([old.id]));
             }
         }
-        Ok(new)
+        Ok(Update::Applied)
     }
 }
 
