@@ -22,14 +22,14 @@ def main():
         "suite", choices=(
             "schedule", "civil", "advanced", "mixed-week", "month-keys", "connection", "upcoming", "upcoming-page", "upcoming-receipt", "density",
             "workspace", "workspace-empty", "workspace-access", "continuity", "wall-time", "toolbar", "civil-create", "dense-work",
-            "short-events", "quarter-hour", "month-keys-widths", "civil-widths",
+            "short-events", "quarter-hour", "month-keys-widths", "civil-widths", "month-create",
         ),
     )
     parser.add_argument("--version", choices=("legacy", "candidate", "both"), default="both")
-    parser.add_argument("--civil-width", type=int, choices=(320, 390, 1440), help="isolate one civil date viewport")
+    parser.add_argument("--civil-width", type=int, choices=(320, 390, 1440), help="isolate one month or civil date viewport")
     args = parser.parse_args()
-    if args.civil_width and args.suite != "civil-widths":
-        parser.error("--civil-width requires civil-widths")
+    if args.civil_width and args.suite not in {"civil-widths", "month-create"}:
+        parser.error("--civil-width requires civil-widths or month-create")
     verify_lab()
     assert re.fullmatch(r"calendar-flow-[a-z0-9][a-z0-9-]{0,40}", args.evidence)
     lab = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True)

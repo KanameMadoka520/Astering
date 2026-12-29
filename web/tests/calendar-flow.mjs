@@ -11,6 +11,7 @@ import { connection } from './calendar-flow-connection.mjs'
 import { calendarContinuity } from './calendar-flow-continuity.mjs'
 import { calendarWallTime } from './calendar-flow-wall-time.mjs'
 import { calendarCivilCreate } from './calendar-flow-civil-create.mjs'
+import { calendarMonthCreate } from './calendar-flow-month-create.mjs'
 import { calendarDense } from './calendar-flow-dense.mjs'
 import { calendarToolbar } from './calendar-flow-toolbar.mjs'
 import { shortEvents } from './calendar-flow-short.mjs'
@@ -764,12 +765,14 @@ try {
 		suite === 'wall-time' ||
 		suite === 'toolbar' ||
 		suite === 'civil-create' ||
+		suite === 'month-create' ||
 		suite === 'dense-work'
 	) {
 		const check = {
 			'wall-time': calendarWallTime,
 			toolbar: calendarToolbar,
 			'civil-create': calendarCivilCreate,
+			'month-create': calendarMonthCreate,
 			'dense-work': calendarDense,
 		}[suite]
 		results[suite] = await check({
