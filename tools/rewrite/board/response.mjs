@@ -84,12 +84,12 @@ function measure() {
 			timing = { marker: 'board-perf-' + visit++, open: true, id: String(next.id), title: next.title.trim() }
 			return hit(button)
 		}
-		const options = [
-			...document.querySelectorAll(
-				open ? card : back ? 'dialog.detail[open] .tools button[aria-label="定位任务"]' : exit,
-			),
-		].filter(hit)
-		if (!options.length) throw Error('No target is hit-testable')
+		// Desktop and phone place Locate in different parts of the drawer.
+		// Only the visible control at the actual pointer position counts.
+		const selector = open ? card : back ? 'dialog.detail[open] button[aria-label="定位任务"]' : exit
+		const options = [...document.querySelectorAll(selector)].filter(hit)
+		if (!options.length || (!open && options.length !== 1))
+			throw Error(`Unexpected number of hit-testable targets (${options.length}) for ${selector}`)
 		const button = options[open ? i % Math.min(options.length, 3) : 0]
 		timing = {
 			marker: 'board-perf-' + visit++,

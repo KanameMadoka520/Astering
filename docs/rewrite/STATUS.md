@@ -483,3 +483,13 @@
 - `032c4e0d5`、`719195f75` 补上[矮屏议程](CALENDAR-SHORT-AGENDA.md)和[时间轴大字](CALENDAR-TIMELINE-TEXT.md)。`b5e87521b` 在[第 200 轮](ARONA-SCALE-LIVE.md)结束后保留同一会话另一标签的未发草稿，并修正列表状态。
 - `d659c3101` 记录了[网盘大目录基准](DRIVE-STRESS.md)。`25e4a7cb1` 验证[切换账户期间的缩略图](DRIVE-PREVIEW-SESSION.md)。`44df0dffc` 仅在服务端明确支持时合并最多四个同屏预览。gate291 构建、Clippy 和测试退出 0，pw291r 的 Svelte、Worker 和 Vite 检查通过。合成移动样本 `drive-stress-set291-smoke3` 已核对分项图片、跨账号、部分回执和缓存。优化版全量成本与多引擎待补。
 - 预览 6 在 59,103.87 秒累计 37,635 次请求，未记录失败。继续独立运行。生产仍为 .81。按用户指示，安卓真机保留待验，其余验证继续。
+
+## 2026-12-29 17:39 UTC+8
+
+- `witness289`、`witness289opt` 与各自的验证命令通过。随后 `witness291` 有 157/158 组通过，[旧版机器人同时间戳误判](BOTS-CHECKS.md)保留失败。修订对照断言后，`observe-bots-291v2` 单组通过，`witness291opt` 与 `verify-witness291opt` 均退出 0。158 组对应 369 个 SDK 方法、4,154 项要求，含另链真实应用库与本地对端核对的 7 条，报告在 `observe-witness291opt/reviewed.html`。不计为当前工作树统一签收。
+- `fee40557e` 处理 `package291host1` 回退前检测出业务库仍有连接的失败，停止后没有强行终止未知客户端。比较探针，改查维护库，保留对业务库的独占要求。同一份包 `package291host2` 和后续 `package297host1` 已通过三次交接和前后六次活动核对，包含两个本地语音模型及跨账号读写。见[交接记录](HANDOVER.md)。仅在独立合成环境执行。
+- `f9cac3ed9`、`35439a439` [历史恢复](HISTORY-VIDEO.md)兼顾原始名称和本地化展示，三宽先取消再恢复，验证新产生的评论、打卡、进度、工时和权限。网盘 `49bcc1cdc`、`2a572d956`、`608ecaac3`、`583cc7a06`、`292d115bd` 核对[引用](DRIVE-FLOWS.md)、换号、部分取消、三引擎 304 和[限速完整可见区](DRIVE-STRESS.md)。390 宽首屏 9 图由 9 次请求降到 3 次，最终队列两次完整首屏 4559、4481 ms，滚动停下后 216、418 ms。网盘入口冷启动仍需改善。
+- `cdba75073` 三引擎[看板详情](BOARD-DETAIL-LAYOUT.md)验证通过。性能对照 `detail-293b-pair` 受同时创建测试网络影响，`detail-293b-offline` 样本 2 使用旧工具栏选择器无法点中已移至移动标题旁的定位按钮，更新观测选择器后以新目录重测。`3cd39646d`、`defb139f7` 处理[重载与草稿](ARONA-VIEW-RECOVERY.md)，`6c0193c64` 实际重现 [WebKit 持续断网](RECOVERY-WEBKIT.md)，对照实验能恢复，仍需集成验证。
+- `b4e8f47a8` [三宽审批改名录像](ARONA-BOARD-VIDEO.md)核对最终答复前的原位刷新、草稿、收回权限后拒绝。`5b9f32561` [持续听写和工具执行期间换号](VOICE-ACCOUNT-ISOLATION.md)，桌面和触屏模拟均通过，设备发声用接口探针。`ee846ea5b` [换号一百次](ACCOUNT-LIFETIME.md)无整页重载、串屏或限速，对照中未保留旧 Session / QueryClient。渲染器原生映射可部分回收，仍有净增。`39b229ab7`、`f06ae8e37` 修复[跨页丢失手动回执](ASSISTIVE-REVIEW.md)，回执丢失、重试、再运行和换号在 1366、390 核对。未送达与计划改版的组合另测。
+- `12e4d2296` 构建的自用包 `dist297a` SHA-256 `dc282896dfd085e7461623d5cdbe9cb323e79382ff563479561088eecb9ba2ac`，668 份服务端源文件匹配，532 条组件记录、25 条标记补核。按用户决定保留原头像，`f96b9a4d0` 已由 `d2bca15a0` 整体撤回，打包 PNG 22,458 B 和旧客户端逐字节相同，附原来源说明。后续 `a1389ce96`、`ff5c12dcb` [补录 PDF、表情和九份 Cargo 依赖的文本](DEPENDENCIES.md)后重建。自用运维指南见[中文](OPERATOR-GUIDE.zh-CN.md)和[English](OPERATOR-GUIDE.en.md)。
+- 16:45 复核使用中镜像、文件描述符和摘要后移走 39 个旧验证程序（17,981,829,120 B）。保留当前样本和已用的对照。预览 6 在 63,064.10 秒累计 40,156 次请求，未记录失败。保持运行至完成。生产仍为 .81。安卓实体设备按用户指示保持待验。
