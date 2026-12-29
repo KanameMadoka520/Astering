@@ -32,9 +32,18 @@
 
 放任第二句之后的较长静默会释放该条 WSS，语音面板仍显示等待说话，原音轨保持。第三句无需再次启动即可自动连上。隔离 TLS 识别端在收到的 PCM 中检查合成短句低频开头和高频后半段，证明网络重接时保留开头特征。停止录音后唯一音轨及两条网络连接均关闭。真实对话服务没有新消息、整理或文件转写，已确认字句未写入浏览器存储。
 
-`arona-dictation-timeline-live5`（Chromium 320）和 `arona-dictation-timeline-live6`（触屏 WebKit 390）均使用 gate224 与 `arona-timeline241`，退出 0。较早 `arona-dictation-timeline-live2` 在定稿后再等 3.3 秒时已释放 WSS，退出 1。该差别源于相对最后一帧有声的 3.5 秒空闲释放，未延长连接保活。每次测试只传合成波形，不使用付费连接或实际麦克风。真实 DashScope 持续听写和旧版的模拟协议证据另列。
+`arona-dictation-timeline-live5`（Chromium 320）和 `arona-dictation-timeline-live6`（触屏 WebKit 390）均使用 gate224 与 `arona-timeline241`，退出 0。较早 `arona-dictation-timeline-live2` 在定稿后再等 3.3 秒时已释放 WSS，退出 1。该差别源于相对最后一帧有声的 3.5 秒空闲释放，未延长连接保活。每次测试只传合成波形，不使用付费连接或实际麦克风。DashScope 的端到端复验见下节。
 
 在现有隔离实验配置下，设置 `A3_WEB`、新 `ARONA_EVIDENCE` 和 `ENGINE` 后运行 `tools/rewrite/lab run python3 -Bu tools/rewrite/arona_live.py dictation-timeline`。WebKit 的无实体音频设备实验使用专用 PulseAudio 套接字，复用 `dictation-boundaries` 所需同一环境。测试模型替身只输出协议、阶段和计数，音频不记录在日志中。
+
+
+## DashScope 逐句识别与阿罗娜听写的意图隔离
+
+对照旧版 `:1120` 的前端协议夹具，候选浏览器采集受控 PCM，向真实 Rust 语音端点建立 WSS，再经固定证书的隔离 TLS 连接使用 DashScope 协议。识别端核对 `run-task` 的语音模式及 16 kHz 有符号 PCM。第一条连接完成两句，之后空闲释放。第二条连接自动接续并核实第三句音频开头。替身为每个句号额外发送一个重复定稿和一条迟到字幕，实际浏览器对每句只确认一次，迟到字幕未传给编辑器。
+
+额外组合在网盘上实际选择本次登录的导航理解模板并开启提前理解。用站内导航打开已有会话，检查仍是同一文档。隔离上游把能触发复杂语音预判的问句作为最后一句的临时字幕和定稿。临时字幕稳定停留，输入内容与站内路径保持。最终识别只追加到草稿，浏览器及隔离上游均无意图模型请求，实际服务端消息数为零。停止时释放音轨与两条 WSS。该组合覆盖会话听写与全局语音控制设置同开。
+
+`arona-dictation-dash-live{1,2}` 和 `arona-dictation-timeline-live{8,9}` 分别在触屏 Chromium 320、WebKit 390 上退出 0。开启预判的两次组合用 `arona-dictation-preview-dash2`（Chromium 320）与 `arona-dictation-preview-openai2`（WebKit 390），均退出 0。构建为 `arona-scopes243`，服务端为 gate224。使用上述隔离运行方法，子命令改为 `dictation-timeline-dash` 可复跑 DashScope，附加 `ARONA_VOICE_PREVIEW=1` 可组合提前理解。只核验实际浏览器、Rust 和供应商协议边界。识别文本与音频来自私网替身，识别质量和实体设备状态仍需验收。
 
 ## 本站听写逐句提交与浮窗键盘操作
 

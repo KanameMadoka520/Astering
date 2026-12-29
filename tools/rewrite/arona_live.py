@@ -81,6 +81,7 @@ CHECKPOINTS = {
     "dock-geometry": ["ready", "dock long stream started", "dock streamed all public paragraphs"],
     "dictation-boundaries": ["ready", "dock long stream started", "dock streamed all public paragraphs"],
     "dictation-timeline": ["ready"],
+    "dictation-timeline-dash": ["ready"],
     "aloud": ["ready", "open reply running", "open reply completed", "hidden reply running", "hidden reply completed"],
     "shared-chat": ["ready", "initial shared reply", "revoked stream running", "newly granted reply"],
     "background": [
@@ -273,6 +274,8 @@ def main(suite):
     evidence = Path(os.environ["ARONA_EVIDENCE"]).resolve()
     engine = os.environ.get("ENGINE", "chromium")
     assert suite in CHECKPOINTS
+    speech_provider = {"dictation-boundaries": "qwen", "dictation-timeline": "openai",
+                       "dictation-timeline-dash": "dash"}.get(suite)
     assert engine in ("chromium", "firefox", "webkit")
     assert web != lab and web.is_relative_to(lab) and (web / ".vite/manifest.json").is_file()
     assert not any(path.is_symlink() for path in web.rglob("*"))
@@ -297,9 +300,11 @@ def main(suite):
         env["ARONA_LIST_ORDER_SCOPED"] = "1"
     if suite == "compass-edit" and os.environ.get("ARONA_COMPASS_SCOPED") == "1":
         env["ARONA_COMPASS_SCOPED"] = "1"
+    if speech_provider in ("openai", "dash") and os.environ.get("ARONA_VOICE_PREVIEW") == "1":
+        env["ARONA_VOICE_PREVIEW"] = "1"
     if engine == "webkit" and (lab / "wk-browser").is_file():
         env["BROWSER_PATH"] = str(lab / "wk-browser")
-    if suite in ("recorded-dictation", "dictation-boundaries", "dictation-timeline") and "ASTERING_LAB_SOUND_DIR" in os.environ:
+    if (suite == "recorded-dictation" or speech_provider) and "ASTERING_LAB_SOUND_DIR" in os.environ:
         audio_dir = Path(os.environ["ASTERING_LAB_SOUND_DIR"]).resolve(strict=True)
         assert audio_dir.parent == lab and audio_dir.name.startswith("ps-") and (audio_dir / "only").is_socket()
         env.update(PULSE_SERVER=f"unix:{audio_dir}/only", PULSE_COOKIE=str(audio_dir / "cookie"))
@@ -370,9 +375,9 @@ def main(suite):
                              kind="transcription", protocol="openai-transcription", model="arona-audio-lab")
                 connections.append(audio)
                 model_rules.append(dict(permitted, connection_id=audio["id"], protocol=audio["protocol"]))
-            if suite in ("dictation-boundaries", "dictation-timeline"):
+            if speech_provider:
                 speech_owner, speech_guest, speech_events = configure_live_dictation(
-                    peers, lab, work, env, users, connections, model_rules, openai=suite == "dictation-timeline",
+                    peers, lab, work, env, users, connections, model_rules, provider=speech_provider,
                 )
                 runtime.update(same_origin())
             if suite == "configuration":
@@ -403,7 +408,7 @@ def main(suite):
                 options = dict(connections=connections, assistant=CONNECTION)
                 if model_suite == "voice-file":
                     options.update(transcription=audio["id"], cleanup=CONNECTION)
-                if suite in ("dictation-boundaries", "dictation-timeline"):
+                if speech_provider:
                     options["transcription"] = speech_owner["id"]
                 if suite == "dictation-boundaries":
                     who = users[1]
@@ -428,6 +433,8 @@ def main(suite):
                 elif suite == "unread-overlays":
                     script = "landscape"
                     env["ARONA_PORTRAIT_OVERLAYS"] = "1"
+                elif suite == "dictation-timeline-dash":
+                    script = "dictation-timeline"
                 try:
                     subprocess.run(
                         ["node", f"tests/arona-live-{script}.mjs"], cwd=ROOT / "web",
@@ -437,7 +444,7 @@ def main(suite):
                     )
                 except subprocess.CalledProcessError:
                     print("Isolated provider checkpoints:", ", ".join(events()), flush=True)
-                    if suite in ("dictation-boundaries", "dictation-timeline"):
+                    if speech_provider:
                         print("Isolated recognizer checkpoints:", ", ".join(speech_events()), flush=True)
                     raise
                 trace = events()
@@ -455,8 +462,8 @@ def main(suite):
                 print("PASS private TLS provider checkpoints:", ", ".join(trace[1:]), flush=True)
                 if suite == "dictation-boundaries":
                     check_live_dictation(speech_events)
-                if suite == "dictation-timeline":
-                    check_continuous_dictation(speech_events)
+                if speech_provider in ("openai", "dash"):
+                    check_continuous_dictation(speech_events, speech_provider)
                 if suite == "files":
                     verify_package(evidence, direct_pdf=package_width is not None)
                 if suite == "pdf":

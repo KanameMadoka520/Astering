@@ -32,22 +32,86 @@ PATHS = {
 }
 HOST = "models.example.invalid:8443"
 TEXT = "星图 meeting"
+INTENT_PHRASE = Path("intentphrase").read_text() if Path("intentphrase").is_file() else None
 
 
-def check_onset(pcm):
-    samples = array("h")
-    samples.frombytes(pcm)
+def samples(pcm):
+    result = array("h")
+    result.frombytes(pcm)
     if sys.byteorder != "little":
-        samples.byteswap()
+        result.byteswap()
+    return result
+
+
+def check_onset(pcm, rate=24000):
+    decoded = samples(pcm)
     # The isolated waveform begins with a 240 ms low tone before a higher
     # tone. Ignore the pre-roll silence, then verify both frequency bands.
-    start = next(index for index, value in enumerate(samples) if abs(value) > 400)
+    start = next(index for index, value in enumerate(decoded) if abs(value) > 400)
     bands = []
-    for offset in range(start, min(start + 24_000, len(samples)), 480):
-        frame = samples[offset : offset + 480]
+    window = rate // 50
+    for offset in range(start, min(start + rate, len(decoded)), window):
+        frame = decoded[offset : offset + window]
         bands.append(sum((a < 0) != (b < 0) for a, b in zip(frame, frame[1:])))
-    assert all(5 <= crossings <= 13 for crossings in bands[:8]) and len(bands) >= 20
+    # Allow a boundary window affected by resampling or a fade, while
+    # requiring most of the opening tone to arrive before the first high band.
+    opening = next((index for index, value in enumerate(bands) if value >= 21), len(bands))
+    assert sum(5 <= crossings <= 13 for crossings in bands[:opening]) >= 8 and 8 <= opening <= 13
     assert sum(crossings >= 21 for crossings in bands[8:]) >= 12
+
+
+def await_release():
+    until = time.monotonic() + 12
+    while MODE.read_text() in ("hold", "hold-onset") and time.monotonic() < until:
+        time.sleep(0.02)
+
+
+def continuous_dash(conn, task, send):
+    def caption(index, text, final):
+        sentence = {"sentence_id": index, "text": text, "sentence_end": final}
+        send({"header": {"event": "result-generated", "task_id": task},
+              "payload": {"output": {"sentence": sentence}}})
+
+    index = quiet = total = 0
+    phrase = bytearray()
+    onset = False
+    while True:
+        packet = conn.recv(timeout=15)
+        if not isinstance(packet, bytes):
+            header = json.loads(packet)["header"]
+            assert header["action"] == "finish-task" and header["task_id"] == task
+            assert not phrase
+            send({"header": {"event": "task-finished", "task_id": task}})
+            print("finished dash", total)
+            return
+        total += len(packet)
+        audible = any(abs(value) > 400 for value in samples(packet))
+        if audible:
+            quiet = 0
+            if not phrase:
+                index += 1
+                onset = MODE.read_text() == "hold-onset"
+                caption(index, INTENT_PHRASE if onset and INTENT_PHRASE else "星图", False)
+        if not phrase and not audible:
+            continue
+        phrase.extend(packet)
+        assert len(phrase) < 320000
+        if audible:
+            continue
+        quiet += len(packet)
+        if quiet < 16000:
+            continue
+        print("segment dash", len(phrase))
+        if onset:
+            check_onset(phrase, 16000)
+            print("verified onset dash")
+        await_release()
+        final = INTENT_PHRASE if onset and INTENT_PHRASE else TEXT
+        caption(index, final, True)
+        caption(index, final, True)
+        caption(index, "stale synthetic caption", False)
+        print("caption dash")
+        phrase.clear()
 
 
 def check(connection, request):
@@ -79,8 +143,9 @@ def recognize(conn):
     if kind == "dash":
         header = first["header"]
         assert header["action"] == "run-task"
-        assert first["payload"]["parameters"]["sample_rate"] == 16000
-        assert first["payload"]["model"] == "paraformer-realtime-v2"
+        params = first["payload"]["parameters"]
+        assert params["sample_rate"] == 16000
+        assert first["payload"]["model"] == ("fun-asr-realtime" if VERIFY_ONSET else "paraformer-realtime-v2")
         task = header["task_id"]
         send({"header": {"event": "task-started", "task_id": task}})
     else:
@@ -103,6 +168,9 @@ def recognize(conn):
         send({"type": "session.created"})
         send({"type": "session.updated"})
     print("configured", kind)
+    if kind == "dash" and VERIFY_ONSET:
+        assert params["heartbeat"] is True and params["multi_threshold_mode_enabled"] is True
+        return continuous_dash(conn, task, send)
 
     size = index = 0
     pcm = bytearray() if VERIFY_ONSET and kind == "openai" else None
@@ -156,7 +224,8 @@ def recognize(conn):
         uid = "turn-" + str(index)
         print("commit", kind, size)
         mode = MODE.read_text()
-        if pcm is not None and mode == "hold-onset":
+        onset = pcm is not None and mode == "hold-onset"
+        if onset:
             check_onset(pcm)
             print("verified onset", kind)
         if pcm is not None:
@@ -166,10 +235,14 @@ def recognize(conn):
             assert kind == "openai"
             answer = next(CONTROL)
             preview = "Open drive" if answer == "Open calendar" else "Open calendar"
+        elif onset and INTENT_PHRASE:
+            answer = preview = INTENT_PHRASE
+        else:
+            answer, preview = TEXT, "星图"
         prefix = "conversation.item.input_audio_transcription."
         if kind == "openai":
             send({"type": "input_audio_buffer.committed", "item_id": uid})
-            send({"type": prefix + "delta", "item_id": uid, "delta": preview if control else "星图"})
+            send({"type": prefix + "delta", "item_id": uid, "delta": preview})
         else:
             send({"type": prefix + "text", "item_id": uid, "text": "星", "stash": "图"})
         if MODE.read_text() == "disconnect":
@@ -178,12 +251,10 @@ def recognize(conn):
         if MODE.read_text() == "error":
             send({"type": "error", "error": {"message": "private fixture text"}})
             return
-        until = time.monotonic() + 12
-        while MODE.read_text() in ("hold", "hold-onset") and time.monotonic() < until:
-            time.sleep(0.02)
+        await_release()
         if control:
             time.sleep(0.65)
-        send({"type": prefix + "completed", "item_id": uid, "transcript": answer if control else TEXT})
+        send({"type": prefix + "completed", "item_id": uid, "transcript": answer})
         print("caption", kind)
         size = 0
 

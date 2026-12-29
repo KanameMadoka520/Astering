@@ -1,4 +1,4 @@
-"""Pinned Qwen and OpenAI wire fixtures for isolating the lifetime of an Arona recording."""
+"""Pinned speech wire fixtures for isolating the lifetime of an Arona recording."""
 
 from hashlib import sha256
 import secrets
@@ -17,20 +17,24 @@ def observe_dictation_closes(events, channel, stop):
                 break
 
 
-def configure_live_dictation(peers, lab, work, env, users, connections, rules, *, openai=False):
+def configure_live_dictation(peers, lab, work, env, users, connections, rules, *, provider):
     library = (lab / SPEECH_PACKAGE).read_bytes()
     assert sha256(library).hexdigest() == SPEECH_CHECKSUM
     speech_root = work / "speech"
     speech_root.mkdir()
     key = secrets.token_hex(32)
     documents = dict(token=key.encode(), library=library)
-    if openai:
+    if provider != "qwen":
         documents["verifyonset"] = b""
+        if env.get("ARONA_VOICE_PREVIEW") == "1":
+            phrase = "Where did I put that thing?"
+            documents["intentphrase"] = phrase.encode()
+            env["ARONA_VOICE_PREVIEW_PHRASE"] = phrase
     address, events, channel = peers.enter_context(private_peer(
         speech_root, DOMAIN, SPEECH_PEER.read_text(), documents,
     ))
     env["ARONA_SPEECH_MODE"] = str(channel)
-    if not openai:
+    if provider == "qwen":
         stop = Event()
         observer = Thread(target=observe_dictation_closes, args=(events, channel, stop))
         observer.start()
@@ -40,9 +44,12 @@ def configure_live_dictation(peers, lab, work, env, users, connections, rules, *
             observer.join()
 
         peers.callback(end_observation)
-    protocol, model = ("openai-realtime", "gpt-live-transcribe") if openai else (
-        "qwen-asr-realtime", "qwen3-asr-flash-realtime",
-    )
+    protocol, model = {
+        "qwen": ("qwen-asr-realtime", "qwen3-asr-flash-realtime"),
+        "openai": ("openai-realtime", "gpt-live-transcribe"),
+        "dash": ("dashscope-asr", "fun-asr-realtime"),
+    }[provider]
+    env["ARONA_SPEECH_PROVIDER"] = provider
     owner = dict(id="arona-live-primary", name="Isolated live recognizer", kind="transcription",
                  protocol=protocol, model=model, base_url=BASE, api_key=key)
     guest = dict(owner, id="arona-live-secondary", name="Independent live recognizer")
@@ -65,12 +72,15 @@ def check_live_dictation(events):
           f"{commits} provider commits and {trace.count('caption qwen')} upstream finals", flush=True)
 
 
-def check_continuous_dictation(events):
+def check_continuous_dictation(events, provider):
     trace = events()
-    assert [row if not row.startswith("commit ") else "commit openai" for row in trace] == [
-        "ready", "handshake openai", "configured openai", "commit openai", "caption openai",
-        "commit openai", "caption openai", "closed", "handshake openai", "configured openai",
-        "commit openai", "verified onset openai", "caption openai", "closed",
+    segment = f"{'commit' if provider == 'openai' else 'segment'} {provider}"
+    opening = [f"handshake {provider}", f"configured {provider}"]
+    caption = f"caption {provider}"
+    closing = ["finished dash", "closed"] if provider == "dash" else ["closed"]
+    assert [row.rsplit(" ", 1)[0] if row.rsplit(" ", 1)[-1].isdigit() else row for row in trace] == [
+        "ready", *opening, segment, caption, segment, caption, *closing,
+        *opening, segment, f"verified onset {provider}", caption, *closing,
     ], trace
-    assert all(int(row.split()[2]) >= 8000 for row in trace if row.startswith("commit ")), trace
-    print("PASS isolated OpenAI WSS: two finals before idle release, one after reconnect, onset verified", flush=True)
+    assert all(int(row.split()[2]) >= 8000 for row in trace if row.startswith(segment + " ")), trace
+    print(f"PASS isolated {provider} WSS: two finals before idle release, one after reconnect, onset verified", flush=True)
