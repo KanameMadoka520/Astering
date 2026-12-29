@@ -64,3 +64,12 @@ flock "$L/heavy.lock" tools/rewrite/lab run nice -n15 python3 -Bu tools/rewrite/
   --bundle pw325aw --engine webkit --width 390 --evidence arona-history-window-verify-wk \
   --webkit-runtime "$HOME/.cache/ms-playwright/webkit-2359/minibrowser-wpe"
 ```
+
+## 加载转录脚本和保留阅读位置
+
+首次进入无最近回复的目录仅加载框架。直接访问有效会话地址时，身份就绪后并行准备转录模块。最近三条已有回复的普通目录会准备排版和转录代码，仍不读正文。[首次查看对照](CONVERSATION-SCALE.md#同一优化后端的窗口脚本与格式化复测)说明了取舍。
+
+- `pw327d` 中重复加载第 501 轮的前一段时，有一帧显示上一条目，原节点也可能短暂移出文档。最初四次诊断只有一次完全通过。新逻辑只在相同版本、前后窗口有交集且起点变化时，让虚拟列表用原条目的键保留可见范围。在内容高度更新后再应用变化量。定位到不相邻片段、记录版本变化仍按原有目标处理。
+- `pw328a` 中前插已稳定。但 Firefox 和 WebKit 的离线重试均复现程序跳至第 81 轮后立即误读第 65 轮起始的上一片段，可能让真正的目标离开视口。程序滚动后同步记录新的比较位置，随后按真实上滚方向载入。测试显式要求重试前后各请求一次起点 80，无额外请求。再先下滚后上滚一次，起点 64 恰好一次，原行仍可见。桌面测试先等历史按钮挂载，避免误把尚在加载的历史目录当作已关闭而反向操作。
+- `opt324 + pw328b` 的 `arona-history-window-328h-*` 通过。Chromium 390、Firefox 1366、WebKit 390 的相邻前插分别跟踪 10、15、14 帧，原条目未卸载，帧间最大偏移全为 0。后两种引擎覆盖了真实浏览器切断网络、重接和主动滚动，三种均测了 503、记录变化的 409、完整导出、分支、压缩和另一账号拒绝。
+- 在 Chromium 历史用例增加 `--transcript-lazy-regression` 可检查脚本未到时点击第 150 轮回执，释放后原目标可读且焦点正确。首访用例 `ARONA_TRANSCRIPT_LAZY_REGRESSION=1 ENGINE=chromium tools/rewrite/lab run python3 -B tools/rewrite/arona_live.py first-visit` 另设 `A3_WEB` 和空的 `ARONA_EVIDENCE`。320 的首条真实 SSE 已完成、设置转录模块返回 503，键盘重试后仅一次实际发送，后续草稿不变，英文单数正确。`arona-first-visit-327d` 退出 0。
