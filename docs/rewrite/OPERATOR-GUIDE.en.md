@@ -16,16 +16,24 @@ Match the archive's commit and digest to the [package records](DISTRIBUTION.md),
 
 **Start with a new, empty database.** Reopen an existing `STATE` with its original kit. To keep the data while changing builds, back up first and use a separate copy for the [upgrade rehearsal](PRIVATE-INSTALL.md). Never run `init` against an existing installation. The example uses PostgreSQL port `5432`. Leave local web port `13458` free.
 
-Run the following commands in the extracted kit as an ordinary Linux x86-64 user. First check that the host provides glibc 2.34 or later and `libgcc_s.so.1`. You will also need Python 3.11+, Bash, GNU tar, coreutils, cmp, flock, OpenSSL and an empty local PostgreSQL database owned by a dedicated role. See the [SQL example](PRIVATE-INSTALL.md). Keep this test role's password in a protected file. Replace the port, database, role and password path with your local values.
+Run the following commands in the extracted kit as an ordinary Linux x86-64 user. First check that the host provides glibc 2.34 or later and `libgcc_s.so.1`. You will also need Python 3.11+, Bash, GNU tar, coreutils, cmp, flock, OpenSSL and an empty local PostgreSQL database owned by a dedicated role. See the SQL in the kit’s 开始使用.md or adjust every name in the [installation example](PRIVATE-INSTALL.md). If a database or role of the same name already exists, choose unique names for this trial. Keep the existing credentials unchanged. Keep this test role's password in a protected file. Replace the port, database, role and password path with your local values.
 
 ```bash
 bash start-local.sh verify
-bash start-local.sh init 5432 astering_lab astering_lab "$HOME/.astering-lab-db-password"
+bash start-local.sh init 5432 astering_trial_796b astering_trial_796b "$HOME/.astering-trial-796b-db-password"
 ```
 
 Set separate passwords for `lab-operator` and `lab-peer`. The quick launcher disables registration, email, webhooks, automations, reminders and Bark delivery. It clears inherited environment variables. Network access remains available. Manually using a configured external service can still send data to it. You can save a reminder here. For actual delivery use the manual launch in section 2 with the settings from section 4. After the server starts listening, open <http://127.0.0.1:13458/> on this machine and follow section 3. Press Ctrl+C to stop. Use the absolute `STATE` path printed during setup to reopen the trial, for example `bash start-local.sh open "/home/me/astering-lab.ABC12345"`. Keep that directory private. Retain the database, password file and extracted kit.
 
 The launcher verifies both the archive and installed files. It rejects an instance locked by another process, a busy web port or a nonempty database during initialization. The preflight does not reserve the port. If a port conflict occurs after migration, keep the state directory, free the port and use the original kit to run `open`. It keeps the state directory once migration begins. If account creation was interrupted after migration, `open` prompts for pending accounts. See section 6 for diagnostics. Sections 1 and 2 provide the manual alternative. Initialize each database only once.
+
+## Move personal content from the previous trial kit
+
+1. From the previous kit’s extracted directory, run `bash start-local.sh open "/absolute/path/to/old-state"`. Sign in to the old account whose content you want to move. Go to **Account and display → Account settings → Export personal data**, then choose **Request export** or **Request fresh export**. Enter that account’s password when prompted. Wait until the page says a new archive is ready, then choose **Download ZIP**. Keep the ZIP intact. You can download it directly from the page without waiting for email.
+2. After the download completes, close the old kit’s browser tabs and press Ctrl+C in its terminal to stop it. Both kits use `http://127.0.0.1:13458/`, so the old kit must release the port before you start the new one. Follow the new kit’s startup instructions with a separate empty database, dedicated database role, password file and state directory. Keep the previous kit, state directory, database and password file together. To reopen the previous trial, use its original kit and `STATE`.
+3. Open the new kit in a different browser profile to keep the two same-origin sites’ caches, site data and sign-in sessions separate. Sign in to the new trial account, then go to **Account and display → Account settings → Import data → Astering / Vikunja**. Choose **Select file**, **Review import** and **Start import**. When the page says **Import complete**, choose **View projects** and check projects, task descriptions, views and attachments. Check the result before importing again, since another import can create duplicates.
+
+The personal ZIP carries personal content. Preserve account identities, existing sharing permissions, service secrets and external connection settings through a separate instance backup. Export Compass content and Arona conversations separately, and download Drive files that you saved outside task attachments. To move the whole instance, use a consistent backup of its database, file directory, original secrets and configuration, and verify restoration on an isolated copy.
 
 ## 1. Verify the archive
 

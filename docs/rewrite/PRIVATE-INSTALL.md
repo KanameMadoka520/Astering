@@ -4,13 +4,14 @@
 
 ## 1. 从空库安装
 
-让系统账户 `astering` 拥有 `/srv/astering`，限制其他账户访问。准备专用 PostgreSQL 库和能在该库 `public` 下迁移的所有者角色。若尚无这两个对象，在所选的 PostgreSQL 服务器上用数据库维护账户打开 `psql`，执行下列首次创建操作。`\password` 交互输入，不在命令行写口令。示例角色名和库名均为 `astering`。
+让系统账户 `astering` 拥有 `/srv/astering`，限制其他账户访问。准备专用 PostgreSQL 库和能在该库 `public` 下迁移的所有者角色。若尚无这两个对象，在所选的 PostgreSQL 服务器上用数据库维护账户将下面的几行作为一份脚本执行，例如在终端运行 `env -i PATH="$PATH" HOME="$HOME" psql -X -W --host=127.0.0.1 --port=5432 --username=postgres --dbname=postgres --file=create-astering.sql`。运行前确认 127.0.0.1 的 5432 端口确实指向独立空实例，并按实际情况替换端口与维护角色 postgres。首次提示输入维护角色口令，后两次输入新角色的同一个新口令，应用只使用后者。重复使用同名库或角色时请停止并换名。`\password` 交互输入，不在命令行写口令。示例角色名和库名均为 `astering`。
 
 ```sql
+\set ON_ERROR_STOP on
 CREATE ROLE astering LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
-\password astering
 CREATE DATABASE astering OWNER astering;
 REVOKE ALL ON DATABASE astering FROM PUBLIC;
+\password astering
 ```
 
 在与交付包对应的源码检出根目录设置 `ARCHIVE`（本地绝对路径）、`REVISION`（完整提交）和 `ARCHIVE_SHA256`（独立留存的预期值）。以下首次安装操作使用系统账户 `astering`。先验证归档，再将同一文件解压到新目录。运行包自带网页和静态资源。
