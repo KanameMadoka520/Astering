@@ -22,7 +22,7 @@ export function edit(profile: AssistantProfile): Scenario {
 			connection_id: o?.connection_id ?? '',
 			project_id: o?.project_id ?? 0,
 			tool_modules: {
-				project_tasks: o?.tool_modules?.project_tasks ?? 'write',
+				project_tasks: o?.tool_modules?.project_tasks ?? (o?.mode === 'write' ? 'write' : 'read'),
 				compass: o?.tool_modules?.compass ?? 'off',
 				notes: o?.tool_modules?.notes ?? 'off',
 			},

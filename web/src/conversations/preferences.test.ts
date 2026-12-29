@@ -45,6 +45,16 @@ describe('scenario edits', () => {
 		draft.restrict = false
 		expect(normalize(draft)?.write_project_ids).toEqual([])
 	})
+	it('keeps unspecified project tools read-only when enabling writes for a different module', () => {
+		const legacy = edit({ id: 'custom-legacy', options: { mode: 'read' } })
+		legacy.options.mode = 'write'
+		legacy.options.tool_modules.compass = 'write'
+		expect(normalize(legacy)?.tool_modules).toEqual({ project_tasks: 'read', compass: 'write', notes: 'off' })
+		expect(
+			edit({ options: { mode: 'read', tool_modules: { project_tasks: 'write' } } }).options.tool_modules
+				.project_tasks,
+		).toBe('write')
+	})
 	it('prevents new empty, malformed and excess profiles', () => {
 		const draft = edit(templateList(initial, true)[0]!)
 		expect(replace(initial, 'custom-new', draft)).toBeUndefined()

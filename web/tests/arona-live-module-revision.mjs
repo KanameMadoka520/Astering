@@ -62,6 +62,7 @@ try {
 		content: 'An unchanged synthetic route survey.',
 	})
 	const space = await call(`${api}/compass/spaces`, { title: 'Module scope library' })
+	if (!direct) await verifyDefaultControls()
 	const original = {
 		id: scenario,
 		name: 'Project and Compass changes',
@@ -93,6 +94,77 @@ try {
 			await page.locator('button[type=submit]').click()
 		}
 		await expect(field(page)).toBeVisible()
+	}
+	async function verifyDefaultControls() {
+		const probe = await context.newPage()
+		probe.on('pageerror', (error) => issues.push(error.name))
+		try {
+			const label = (en, zh) => (mobile ? zh : en)
+			await probe.addInitScript(
+				({ uid, language }) => {
+					for (const suffix of ['auto', 'zh-CN', 'en']) {
+						localStorage.setItem(`astering.ui.person.${uid}.lang.${suffix}`, language)
+					}
+				},
+				{ uid: users[0].uid, language: label('en', 'zh-CN') },
+			)
+			const chat = await call(chats, { title: 'Initial tool controls' })
+			await enter(probe, chat)
+			const draft = label('Keep this draft when testing the tool controls.', '试选工具时保留这段草稿。')
+			await field(probe).fill(draft)
+			const trigger = button(probe, label('Choose profile and model', '选择模板和模型'))
+			const configuration = probe.getByRole('dialog', {
+				name: label('Profile and model', '模板与模型'),
+				exact: true,
+			})
+			const openTools = configuration.locator('[data-scenarios]')
+			const scenarioPanel = probe.getByRole('dialog', {
+				name: label('Scenarios and preferences', '场景与偏好'),
+				exact: true,
+			})
+			const selection = (en, zh) => scenarioPanel.getByRole('combobox', { name: label(en, zh), exact: true })
+			const project = selection('Projects & tasks', '项目与任务')
+			const compass = selection('Compass', '星图')
+			const notes = selection('Notes', '个人笔记')
+			await trigger.press('Enter')
+			await openTools.press('Enter')
+			await expect(project).toHaveValue('read')
+			await expect(compass).toHaveValue('off')
+			await expect(notes).toHaveValue('off')
+			await probe.keyboard.press('Escape')
+			await expect(scenarioPanel).toBeHidden()
+			await expect(openTools).toBeFocused()
+			await openTools.press('Enter')
+			await button(scenarioPanel, label('Allow changes', '允许修改')).click()
+			await compass.selectOption('write')
+			await expect(project).toHaveValue('read')
+			await expect(notes).toHaveValue('off')
+			await project.selectOption('off')
+			await notes.selectOption('read')
+			await expect(project).toHaveValue('off')
+			await expect(compass).toHaveValue('write')
+			await expect(notes).toHaveValue('read')
+			assert.ok(await scenarioPanel.evaluate((node) => node.scrollWidth <= node.clientWidth + 1))
+			await probe.screenshot({ path: join(evidence, 'independent-tool-controls.png') })
+
+			probe.once('dialog', (confirmation) => confirmation.dismiss())
+			await probe.keyboard.press('Escape')
+			await expect(compass).toHaveValue('write')
+			await expect(scenarioPanel).toBeVisible()
+			probe.once('dialog', (confirmation) => confirmation.accept())
+			await probe.keyboard.press('Escape')
+			await expect(scenarioPanel).toBeHidden()
+			await expect(openTools).toBeFocused()
+			await probe.keyboard.press('Escape')
+			await expect(trigger).toBeFocused()
+			await expect(field(probe)).toHaveValue(draft)
+			console.log(
+				'PASS default read/off/off, independent localized tool changes, Escape and draft retention',
+				label('en', 'zh-CN'),
+			)
+		} finally {
+			await probe.close()
+		}
 	}
 	async function showScenarios(page) {
 		await button(page, 'Choose profile and model').click()
