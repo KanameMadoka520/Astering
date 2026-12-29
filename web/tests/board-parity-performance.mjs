@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { chromium, expect as playwrightExpect } from '@playwright/test'
 
-const { builds, urls, password, widths, folder } = JSON.parse(readFileSync(0, 'utf8'))
+const { builds, urls, password, widths, folder, sharedObserver } = JSON.parse(readFileSync(0, 'utf8'))
 const expect = playwrightExpect.configure({ timeout: 15000 })
 const browser = await chromium.launch()
 const toolAsset = /\/assets\/Tool-[\w-]{8}\.js(?:[?].*)?$/
@@ -95,7 +95,7 @@ async function check(name, width) {
 		await expect(stations).toHaveCount(30)
 		await expect(card).toBeInViewport()
 		const { observers } = await page.evaluate(() => globalThis.boardPerf)
-		assert.equal(observers, name === 'b' ? 1 : 30)
+		assert.equal(observers, name === 'b' || sharedObserver ? 1 : 30)
 		assert.equal(assets, 0)
 		await shot('first')
 
@@ -122,7 +122,7 @@ async function check(name, width) {
 		await expect(track.locator('[data-lane]')).toHaveCount(30)
 		await page.keyboard.press('Escape')
 		await expect(tools).toHaveCount(0)
-		if (name === 'b') await expect(display).toBeFocused()
+		if (name === 'b' || sharedObserver) await expect(display).toBeFocused()
 		const toolsRefocused = await display.evaluate((node) => document.activeElement === node)
 		if (name === 'b') assert.ok(assets >= (mobile ? 2 : 1))
 
@@ -176,7 +176,7 @@ async function check(name, width) {
 				}),
 			)
 			await shot('last-station-offscreen')
-			if (name === 'b') throw error
+			if (name === 'b' || sharedObserver) throw error
 			lastStationHit = false
 			await press(station(29))
 			await expect(card).toBeInViewport()

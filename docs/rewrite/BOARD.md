@@ -622,3 +622,44 @@ tools/rewrite/lab run flock "$L/heavy.lock" nice -n15 \
   --slow --passes 2 --stations 0
 python3 -B tools/rewrite/board/response.py "$L/board-perf-measure-review"/{1-a,2-b,4-a,3-b}.log
 ```
+
+## 2026-12-29 窄屏延后绘制远处栏对照
+
+从同一个前端快照构建 A `workspace-compact1` 和 B `board-lane-window1`。B 只对宽不超过 600 CSS px 且为粗指针的 `.ba-track > .lane` 添加 `content-visibility: auto`。栏尺寸、DOM、数据请求和焦点逻辑相同。两者都用 gate245 还原同一个 30 栏、10,000 张卡的 ATLAS 合成项目。构建清单和样式差异见 `board-lane-window-build.hash`、`board-lane-window-experiment.diff` 和各测试日志头。
+
+`board-lane-window-flow1.exit=0`。两版各在 390 触屏、1366 鼠标实际切换栏目、打开末栏任务并关详情回焦。390 用一次真实横滑并按 Home 回第一栏，工具内切换单列和全部列后 Escape 正常还焦。浏览器记录各一个栏目观察器，390 单次横滑各读取 26 次栏目位置。B 另遇一次模拟工具分块失败，明确重试后继续。`board-lane-window-flow1/{a,b}-390-{first,last-detail,last-return}.png` 三对逐字节相同。1366 的详情截图也逐字节相同。
+
+`board-lane-window-bench1-local-retry` 和 `board-lane-window-bench1-slow` 都按 A→B→B→A 退出 0。Chromium 153.0.8010.12，禁用 Service Worker，每版每种网络在 390 × 844 下用四倍 CPU 降速，24 次点击与关闭，16 次选栏。桌面 1366 × 720 原速另作回环对照。弱网为上下行各 768 kbit/s、延迟参数 180 ms。同机 CPU 等待压力 `some avg10` 为 2.64%–4.06%（回环）与 2.08%–3.67%（弱网）。以下时间均为毫秒。每次打开从释放指针计，标题、正文和讨论区以可见容器进入绘制帧为终点。正文附近的评论、附件仍可能在读。开关详情 P95 为每版 24 次排序的第 23 项。首次启动和同标签重载各报两次原值。
+
+| 操作 | 390 回环 A→B | 390 弱网 A→B | 1366 回环 A→B |
+| --- | ---: | ---: | ---: |
+| 冷启动首卡 | 1788／1860 → 1791／1666 | 5703／5681 → 5762／5664 | 849／855 → 917／745 |
+| 重载首卡 | 1080／1264 → 1227／1065 | 1888／2149 → 1865／1854 | 444／467 → 430／441 |
+| 冷启动首次详情标题 | 213.0／288.2 → 247.7／274.2 | 243.3／237.1 → 296.6／222.0 | 105.7／91.0 → 122.2／98.5 |
+| 重载后首次详情标题 | 189.3／228.1 → 190.1／176.4 | 147.2／172.5 → 173.9／161.2 | 82.1／91.6 → 85.1／79.9 |
+| 详情标题，中位／P95 | 196.9／250.7 → 197.6／247.7 | 210.6／273.1 → 199.6／279.4 | 84.4／100.8 → 84.8／100.6 |
+| 正文和讨论容器，P95 | 652.7 → 701.1 | 1069.7 → 1065.9 | 180.7 → 191.9 |
+| 关闭并复原看板，P95 | 153.1 → 138.3 | 166.5 → 152.7 | 67.2 → 64.4 |
+| 选栏后卡片对齐并可点击，中位 | 154.6 → 185.1 | 132.6 → 165.1 | — |
+
+独立 CDP 诊断 `board-lane-window-bench1-trace.exit=0` 也按 A→B→B→A，每轮打开两次，监测自身额外耗时不纳入上表。首次打开的标题在 B 较早出现，立即重开时两次都较慢，布局耗时没有一致下降。点击前两版都只挂载 5 张卡、603 个 DOM 节点。B 的关闭尾部约减少 14–15 ms，远距切栏中位增加 31–33 ms，移动详情标题尾部仍超过 150 ms。本轮保留 A 的样式。真实低端手机的调度和生产网络未测。
+
+首轮回环 `board-lane-window-bench1-local.exit=1` 在 390 完成单轮后，桌面测量脚本将新增的页末跳转作关闭按钮。修正定位后按完整 A→B→B→A 重测，表中只使用 `local-retry`。同一设备上可比较两个冻结构建，脚本保留每轮原始 JSON、CPU 压力和退出值。
+
+```bash
+source ../tools/env.sh
+export L=/opt/astering/worklogs/a3
+export ASTERING_LAB_DIR="$L" ASTERING_TEST_PROFILE=gate245
+source "$L/pw-env"
+BEFORE="$L/board/bundles/workspace-compact1"
+AFTER="$L/board/bundles/board-lane-window1"
+tools/rewrite/lab run flock "$L/interactive.lock" nice -n15 \
+  python3 -Bu tools/rewrite/board_perf.py flow "$L/board-lane-flow-review" "$BEFORE" "$AFTER" \
+  --shared-observer
+tools/rewrite/lab run flock "$L/heavy.lock" flock "$L/interactive.lock" nice -n15 \
+  python3 -Bu tools/rewrite/board_perf.py measure "$L/board-lane-local-review" "$BEFORE" "$AFTER" \
+  --widths 390,1366 --passes 12 --stations 8 --round-trip --reenter
+tools/rewrite/lab run flock "$L/heavy.lock" flock "$L/interactive.lock" nice -n15 \
+  python3 -Bu tools/rewrite/board_perf.py measure "$L/board-lane-slow-review" "$BEFORE" "$AFTER" \
+  --widths 390 --passes 12 --stations 8 --round-trip --slow
+```

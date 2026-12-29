@@ -29,7 +29,7 @@ def measures(args, builds, urls, output, env, db):
         prefix = output / f'{turn}-{name}'
         options = dict(env, LAB_ORIGIN=urls[name], LAB_LOGIN=os.environ['LAB_LOGIN'], BOARD_ISOLATED_CLONE=db,
                        FOCUS='slow' if args.slow else 'all', WIDTHS=args.widths, PASSES=str(args.passes),
-                       BOARD_PHASES='1', BOARD_REENTER='1' if args.slow else '0',
+                       BOARD_PHASES='1', BOARD_REENTER='1' if args.slow or args.reenter else '0',
                        MEASURE_WITHOUT_SERVICE_WORKER='1',
                        STATION_TAPS=str(args.stations), NEXT_TASKS='2' if args.round_trip else '0',
                        ROUND_TRIP='1' if args.round_trip else '0')
@@ -57,6 +57,8 @@ def main():
     parser.add_argument('before', type=Path)
     parser.add_argument('after', type=Path, nargs='?')
     parser.add_argument('--slow', action='store_true')
+    parser.add_argument('--reenter', action='store_true', help='include a measured reload and first detail without network throttling')
+    parser.add_argument('--shared-observer', action='store_true', help='require both flow builds to use one lane observer')
     parser.add_argument('--round-trip', action='store_true')
     parser.add_argument('--stations', type=int, default=20)
     parser.add_argument('--passes', type=int, default=10)
@@ -94,7 +96,7 @@ def main():
             test = 'board-detail-cpu.mjs' if args.mode == 'trace' else 'board-parity-performance.mjs'
             options = dict(builds=list(entries) if args.mode == 'flow' else builds, urls=urls, folder=str(output),
                            password=os.environ['LAB_LOGIN'], trace=True, slow=args.slow, worker=False, rounds=2,
-                           widths=[int(width) for width in args.widths.split(',')])
+                           widths=[int(width) for width in args.widths.split(',')], sharedObserver=args.shared_observer)
             subprocess.run(['node', 'tests/' + test], cwd=ROOT / 'web', env=env, input=json.dumps(options),
                            text=True, timeout=360, check=True)
 

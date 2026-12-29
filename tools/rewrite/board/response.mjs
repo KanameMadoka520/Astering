@@ -11,7 +11,7 @@ assert.ok(
 		/^http:\/\/127\.0\.0\.1:\d+$/.test(base),
 )
 const reenter = process.env.BOARD_REENTER === '1'
-if (reenter) assert.ok(FOCUS === 'slow' && process.env.BOARD_PHASES === '1')
+if (reenter) assert.ok(process.env.BOARD_PHASES === '1')
 const passes = Number(PASSES)
 const roundTrip = process.env.ROUND_TRIP === '1'
 const stationTaps = Number(process.env.STATION_TAPS ?? 0)
@@ -66,7 +66,7 @@ function measure() {
 		afterFrame(() => (globalThis.loadMs = Math.round(performance.now())))
 	})
 	first.observe(document, { subtree: true, childList: true })
-	const exit = 'dialog.detail[open] header button'
+	const exit = 'dialog.detail[open] > .inside > header > button[aria-label="关闭"]'
 	const hit = (button) => {
 		const r = button.getBoundingClientRect()
 		const x = Math.round(r.left + r.width / 2),
@@ -424,7 +424,7 @@ async function trial(width) {
 	const phases = process.env.BOARD_PHASES === '1' ? { cold: await p.evaluate(journey) } : undefined
 	if (reenter) phases.firstDetail = await p.evaluate(journey, 'detail')
 	let warm
-	if (slow) {
+	if (slow || reenter) {
 		await p.reload({ waitUntil: 'domcontentloaded' })
 		await waitForCard('warm')
 		if (phases) phases.warm = await p.evaluate(journey)
