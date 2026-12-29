@@ -1,5 +1,6 @@
 /** Real private recognizer and database; drop one browser-side WebSocket receipt at a time. */
 import assert from 'node:assert/strict'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { join } from 'node:path'
 import { chromium, expect as baseExpect, request } from '@playwright/test'
@@ -18,6 +19,7 @@ assert.ok(LAB_LOGIN && CAPTION_OUT && /^shared-[a-f0-9-]+$/.test(CAPTION_CONNECT
 const width = Number(CAPTION_WIDTH)
 assert.ok(width === 320 || width === 390)
 const zh = CAPTION_LANGUAGE === 'zh-CN'
+const expectLoss = process.env.CAPTION_EXPECT_LOSS === '1'
 const expect = baseExpect.configure({ timeout: 15_000 })
 const browser = await chromium.launch({ executablePath: BROWSER_PATH })
 const context = await browser.newContext({
@@ -33,6 +35,8 @@ const episode = 'Existing article before recognition'
 const finalized = '星图 meeting'
 const interim = '星图'
 const faults = []
+const dialogs = []
+const resultFile = join(CAPTION_OUT, 'leaving.json')
 let token, note, scenario, interrupted, lastSegment, browserSID
 
 async function call(path, method = 'GET', data, status = 200) {
@@ -73,7 +77,7 @@ await context.routeWebSocket('**/api/v2/notes/live', (socket) => {
 		const drop =
 			interrupted &&
 			((scenario === 'receipt' && event.type === 'segment') ||
-				(scenario === 'unknown' && event.type === 'partial' && event.text === interim))
+				(['unknown', 'leave'].includes(scenario) && event.type === 'partial' && event.text === interim))
 		if (!(drop && scenario === 'receipt')) socket.send(message)
 		if (!drop) return
 		const pending = interrupted
@@ -140,6 +144,10 @@ async function opening() {
 	assert.equal(response.status(), 200)
 	browserSID = JSON.parse(Buffer.from((await response.json()).token.split('.')[1], 'base64url')).sid
 	assert.ok(browserSID)
+	await chooseShare()
+}
+
+async function chooseShare() {
 	const settingsName = zh ? '录音选项与连接详情' : 'Recording settings and diagnostics'
 	await panel.getByRole('button', { name: settingsName, exact: true }).tap()
 	const settings = page.getByRole('dialog', { name: settingsName })
@@ -292,6 +300,153 @@ async function changedAccount() {
 	await screenshot('old-session-and-note-unavailable')
 }
 
+async function leaveUnconfirmed() {
+	const path = new URL(page.url()).pathname
+	const source = page.url()
+	const milestones = {}
+	page.on('dialog', async (dialog) => {
+		dialogs.push({ type: dialog.type(), caption: /unconfirmed captions/i.test(dialog.message()) })
+		await dialog.dismiss()
+	})
+	const reload = async () => {
+		const before = dialogs.length
+		await page.reload({ waitUntil: 'commit', timeout: 5000 }).catch((error) => {
+			const blocked = dialogs.slice(before).some(({ type }) => type === 'beforeunload')
+			if (!blocked || !(error.name === 'TimeoutError' || String(error.message).includes('ERR_ABORTED')))
+				throw error
+		})
+		return dialogs.slice(before)
+	}
+	try {
+		await captureAndDisconnect()
+		await expect(field).toHaveValue(interim)
+		await verifyArticle()
+		await screenshot('unsaved-caption-before-leaving')
+		const checkDeletion = async (blocked) => {
+			await page.getByRole('button', { name: 'More actions', exact: true }).tap()
+			const information = page.getByRole('dialog', { name: 'Note information' })
+			const hint = information.getByText('Unconfirmed captions are excluded', { exact: false })
+			const remove = information.getByRole('button', { name: 'Delete note', exact: true })
+			if (blocked) {
+				await expect(remove).toBeDisabled()
+				await expect(hint).toBeVisible()
+				await screenshot('caption-before-delete')
+			} else {
+				await expect(hint).toHaveCount(0)
+				await expect(remove).toBeEnabled()
+			}
+			await information.getByRole('button', { name: 'Close', exact: true }).tap()
+			await expect(information).toHaveCount(0)
+		}
+		if (!expectLoss) await checkDeletion(true)
+		const before = dialogs.length
+		await page.getByRole('button', { name: 'Open navigation', exact: true }).tap()
+		await page.getByRole('link', { name: 'Drive', exact: true }).tap()
+		await expect.poll(() => dialogs.length > before || new URL(page.url()).pathname === '/drive').toBe(true)
+		const navigated = new URL(page.url()).pathname === '/drive'
+		milestones.spa = { navigated, prompts: dialogs.slice(before) }
+		if (navigated) {
+			await expect(review).toHaveCount(0)
+			await page.goto(source)
+			await expect(start).toBeVisible()
+			await expect(review).toHaveCount(0)
+			milestones.spa.draftLost = true
+			await chooseShare()
+		} else {
+			assert.equal(new URL(page.url()).pathname, path)
+			await expect(field).toHaveValue(interim)
+			await review.getByRole('button', { name: 'Discard caption draft' }).tap()
+			if (!expectLoss) {
+				await checkDeletion(false)
+				milestones.deletionRequiresReview = true
+			}
+		}
+		await verifyArticle()
+
+		await captureAndDisconnect()
+		await expect(field).toHaveValue(interim)
+		const prompts = await reload()
+		milestones.reload = { prompts }
+		await expect(start).toBeVisible()
+		if (prompts.length) {
+			await expect(field).toHaveValue(interim)
+			await review.getByRole('button', { name: 'Discard caption draft' }).tap()
+		} else {
+			await expect(review).toHaveCount(0)
+			milestones.reload.draftLost = true
+		}
+		await verifyArticle()
+
+		await page.getByRole('button', { name: 'Add segment manually', exact: true }).tap()
+		const manual = page.getByRole('dialog', { name: 'Add segment manually' })
+		const draft = manual.getByRole('textbox', { name: 'Segment text' })
+		await draft.fill('Synthetic manual control')
+		const positive = await reload()
+		assert.deepEqual(
+			positive.map(({ type }) => type),
+			['beforeunload'],
+		)
+		await expect(draft).toHaveValue('Synthetic manual control')
+		await draft.fill('')
+		await manual.getByRole('button', { name: 'Cancel' }).tap()
+		await expect(manual).toBeHidden()
+		await verifyArticle()
+		milestones.manual = { prompts: positive, draftRetained: true }
+		milestones.segmentCount = (await call('notes/' + note + '/segments')).items.length
+		milestones.articleRevision = (await call('notes/' + note)).revision
+		if (!expectLoss) {
+			assert.deepEqual(milestones.spa, { navigated: false, prompts: [{ type: 'confirm', caption: true }] })
+			assert.deepEqual(
+				milestones.reload.prompts.map(({ type }) => type),
+				['beforeunload'],
+			)
+			await chooseShare()
+			await captureAndDisconnect()
+			const beforeSwitch = dialogs.length
+			await page.getByRole('button', { name: 'Account and display', exact: true }).tap()
+			const account = page.getByRole('dialog', { name: 'Account and display' })
+			await account.getByRole('button', { name: 'Remember and switch', exact: true }).tap()
+			assert.deepEqual(dialogs.slice(beforeSwitch), [{ type: 'confirm', caption: true }])
+			await account.getByRole('button', { name: 'Close', exact: true }).tap()
+			await expect(field).toHaveValue(interim)
+			milestones.switchCancelled = { prompts: dialogs.slice(beforeSwitch), draftRetained: true }
+		} else {
+			assert.equal(milestones.spa.draftLost, true)
+			assert.equal(milestones.reload.draftLost, true)
+		}
+	} finally {
+		writeFileSync(resultFile, JSON.stringify(milestones, null, 2))
+	}
+}
+
+async function revokedAndSwitched() {
+	await revoked()
+	const record = JSON.parse(readFileSync(resultFile, 'utf8'))
+	const before = dialogs.length
+	const originalNote = page.url()
+	await page.getByRole('button', { name: 'Account and display', exact: true }).tap()
+	await page
+		.getByRole('dialog', { name: 'Account and display' })
+		.getByRole('button', { name: 'Remember and switch', exact: true })
+		.tap()
+	const username = page.locator('input[autocomplete=username]')
+	await expect(username).toBeVisible()
+	await username.fill('visitor')
+	await page.locator('#password').fill(LAB_LOGIN)
+	await page.locator('button[type=submit]').tap()
+	await expect(username).toBeHidden()
+	const denied = page.waitForResponse(
+		(response) => new URL(response.url()).pathname === '/api/v2/notes/' + note && response.status() === 404,
+	)
+	await page.goto(originalNote)
+	await denied
+	await expect(review).toHaveCount(0)
+	await expect(page.getByRole('heading', { name: 'Private caption fixture ' + width })).toHaveCount(0)
+	assert.deepEqual(dialogs.slice(before), [])
+	await verifyArticle()
+	record.revokedAndSwitched = { remainingDrafts: 0, privateNoteStatus: 404, extraPrompts: 0 }
+	writeFileSync(resultFile, JSON.stringify(record, null, 2))
+}
 const lines = createInterface({ input: process.stdin, terminal: false })
 try {
 	for await (const step of lines) {
@@ -300,13 +455,21 @@ try {
 		if (step === 'receipt') await known()
 		else if (step === 'unknown') await unknown()
 		else if (step === 'changed-account') await changedAccount()
+		else if (step === 'leave') await leaveUnconfirmed()
+		else if (step === 'revoked-after-leave') await revokedAndSwitched()
 		else {
 			assert.equal(step, 'revoked')
 			await revoked()
 		}
 		assert.deepEqual(faults, [])
 		console.log('ok')
-		if (step === 'revoked' || step === 'changed-account') break
+		if (
+			step === 'revoked' ||
+			step === 'changed-account' ||
+			step === 'revoked-after-leave' ||
+			(step === 'leave' && expectLoss)
+		)
+			break
 	}
 } catch (error) {
 	console.error('Failed recovery phase', width, scenario, faults)

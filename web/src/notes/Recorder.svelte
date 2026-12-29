@@ -28,6 +28,7 @@
 		visible,
 		segmentCount,
 		recording = $bindable(false),
+		pendingCaption = $bindable(false),
 		blocked,
 	}: Context & {
 		id: number
@@ -38,6 +39,7 @@
 		visible: boolean
 		segmentCount: number
 		recording: boolean
+		pendingCaption: boolean
 		blocked: boolean
 	} = $props()
 	let zh = $derived(lang === 'zh-CN')
@@ -227,6 +229,7 @@
 	let priorFrame = 0
 	$effect(() => {
 		recording = active
+		pendingCaption = unconfirmedCount > 0
 	})
 	$effect(() => {
 		if (!movingSignal && !movingPaper) {

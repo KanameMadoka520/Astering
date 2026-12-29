@@ -70,6 +70,7 @@
 		deleting = $state(false),
 		loading = $state(false),
 		recording = $state(false),
+		pendingCaption = $state(false),
 		segmentDraft = $state(false),
 		applying = $state(false)
 	let latest = $state.raw<Article>()
@@ -198,7 +199,8 @@
 		pointer.addEventListener('change', updatePointer)
 		const unguard = nav.guard((leaving) => {
 			if (bypass || life.signal.aborted || session.signal.aborted) return true
-			if (missing ? !deleted || !keptDraft : !dirty && !recording && !segmentDraft && !lock) return true
+			const pending = dirty || recording || segmentDraft || pendingCaption || lock
+			if (missing ? !deleted || !keptDraft : !pending) return true
 			if (leaving) return false
 			if (lock && !missing) return false
 			return window.confirm(
@@ -206,9 +208,13 @@
 					? zh
 						? '录音尚未结束，离开可能丢失未确认的片段或未保存的编辑。仍要离开吗？'
 						: 'Recording in progress. Unconfirmed audio and unsaved edits may be lost. Leave?'
-					: zh
-						? '仍有未保存的内容，确认离开并放弃草稿吗？'
-						: 'Leave and discard unsaved changes?',
+					: pendingCaption && !missing
+						? zh
+							? '仍有未确认的字幕。你可以留下核对或复制，或离开并舍弃草稿。仍要离开吗？'
+							: 'There are unconfirmed captions. Stay to check or copy them, or leave and discard the drafts. Leave?'
+						: zh
+							? '仍有未保存的内容，确认离开并放弃草稿吗？'
+							: 'Leave and discard unsaved changes?',
 			)
 		})
 		return () => {
@@ -324,20 +330,18 @@
 		closeMore()
 	}
 	let removal = $state.raw<Article>()
+	const removalBlocked = $derived(
+		lock || recording || dirty || conflict || segmentDraft || pendingCaption || removalCheck === 'pending',
+	)
 	function ask() {
-		if (lock || recording || dirty || conflict || segmentDraft || removalCheck === 'pending') return
+		if (removalBlocked) return
 		more = false
 		removal = note
 		confirming = true
 	}
 	async function erase() {
 		if (
-			lock ||
-			recording ||
-			dirty ||
-			conflict ||
-			segmentDraft ||
-			removalCheck === 'pending' ||
+			removalBlocked ||
 			!removal ||
 			removal?.revision !== note.revision ||
 			removal?.segment_count !== note.segment_count
@@ -661,6 +665,7 @@
 									{note}
 									{append}
 									bind:recording
+									bind:pendingCaption
 									bind:segmentDraft
 									active={tab === 'transcript'}
 									locked={lock || conflict}
@@ -693,9 +698,16 @@
 		<p class="hint">
 			{zh ? '导出编辑器中的当前正文，包含尚未保存的更改。' : 'Exports current text including unsaved edits.'}
 		</p>
+		{#if pendingCaption}
+			<p class="hint" role="status">
+				{zh
+					? '未确认的字幕不在导出正文里。删除笔记前，请先到「转录」核对字幕，保留需要的文字后再清除草稿。'
+					: 'Unconfirmed captions are excluded from the export. Before deleting this note, review them in Transcript, keep the text you need and clear the drafts.'}
+			</p>
+		{/if}
 		{#snippet footer()}<button
 				class="action danger"
-				disabled={lock || recording || dirty || conflict || segmentDraft || removalCheck === 'pending'}
+				disabled={removalBlocked}
 				onclick={ask}
 			>
 				<Trash2 size={16} />{zh ? '删除笔记' : 'Delete note'}
@@ -732,7 +744,7 @@
 			</button>
 			<button
 				class="action danger"
-				disabled={deleting ||
+				disabled={removalBlocked ||
 					removal?.revision !== note.revision ||
 					removal?.segment_count !== note.segment_count}
 				onclick={erase}

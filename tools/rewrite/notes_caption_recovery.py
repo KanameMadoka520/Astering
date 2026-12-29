@@ -17,7 +17,7 @@ from roundtrip import clients
 from traffic_http import candidate, sql
 
 
-def run(db, work, web, lab, out):
+def run(db, work, web, lab, out, *, departure=False, expect_loss=False):
     files = work / 'files'
     files.mkdir()
     reader = int(sql(db, "SELECT id FROM users WHERE username='reader'"))
@@ -28,7 +28,9 @@ def run(db, work, web, lab, out):
                        SUPERADMIN_IDS=str(rule['user_id']), **same_origin()) as site:
             call, _, guest = clients(site + '/api', ('mapper', 'reader'))
             call(SETTINGS, dict(connections=[dict(connection, api_key=token)], transcription=connection['id']))
-            for width, language in ((320, 'zh-CN'), (390, 'en')):
+            screens = ((390, 'en'),) if departure else ((320, 'zh-CN'), (390, 'en'))
+            script = Path(__file__).resolve().parents[2] / 'web/tests/notes-caption-recovery.mjs'
+            for width, language in screens:
                 preferences = guest.patch(
                     site + '/api/v2/user/settings/general',
                     json=dict(language=language, frontend_settings=dict(live_notes_auto_append=True)),
@@ -44,21 +46,28 @@ def run(db, work, web, lab, out):
                 assert choice['id'].startswith('shared-')
                 env = browser_env(lab, 'chromium')
                 env.update(LAB_ORIGIN=site, LAB_LOGIN=os.environ['LAB_LOGIN'], CAPTION_OUT=str(out),
-                           CAPTION_WIDTH=str(width), CAPTION_LANGUAGE=language, CAPTION_CONNECTION=choice['id'])
-                with sp.Popen(['node', 'tests/notes-caption-recovery.mjs'], stdin=sp.PIPE, stdout=sp.PIPE,
+                           CAPTION_WIDTH=str(width), CAPTION_LANGUAGE=language, CAPTION_CONNECTION=choice['id'],
+                           CAPTION_EXPECT_LOSS='1' if expect_loss else '0')
+                with sp.Popen(['node', str(script)], stdin=sp.PIPE, stdout=sp.PIPE,
                               env=env, cwd=ROOT / 'web') as browser:
                     try:
                         mode.write_text('normal')
                         cycle(browser, 'receipt')
                         mode.write_text('hold')
-                        cycle(browser, 'unknown')
                         share = SHARES + '/' + choice['id'].removeprefix('shared-')
-                        if width == 320:
+                        if departure:
+                            cycle(browser, 'leave')
                             call(share, method='DELETE', status=204)
-                            cycle(browser, 'revoked')
+                            if not expect_loss:
+                                cycle(browser, 'revoked-after-leave')
                         else:
-                            cycle(browser, 'changed-account')
-                            call(share, method='DELETE', status=204)
+                            cycle(browser, 'unknown')
+                            if width == 320:
+                                call(share, method='DELETE', status=204)
+                                cycle(browser, 'revoked')
+                            else:
+                                cycle(browser, 'changed-account')
+                                call(share, method='DELETE', status=204)
                         assert browser.wait(timeout=12) == 0
                     finally:
                         if browser.poll() is None:
@@ -69,7 +78,7 @@ def run(db, work, web, lab, out):
                                 browser.kill()
                                 browser.wait(timeout=4)
                     print('PASS', width, language, flush=True)
-            assert events().count('caption openai') == 2, events()
+            assert events().count('caption openai') == (1 if departure else 2), events()
             assert not any(line.startswith('unexpected') for line in events()), events()
 
 
@@ -77,7 +86,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('web', type=Path)
     parser.add_argument('out', type=Path)
+    parser.add_argument('--departure', action='store_true', help='check the unconfirmed caption leave guard')
+    parser.add_argument('--expect-caption-loss', action='store_true', help='assert the old behavior for comparison')
     args = parser.parse_args()
+    if args.expect_caption_loss and not args.departure:
+        parser.error('--expect-caption-loss requires --departure')
     os.umask(0o077)
     verify_lab()
     lab = Path(os.environ['ASTERING_LAB_DIR']).resolve(strict=True)
@@ -88,7 +101,7 @@ def main():
         work = Path(temp)
         archive = work / 'base'
         restore(db, archive, dump('reference', archive))
-        run(db, work, web, lab, out)
+        run(db, work, web, lab, out, departure=args.departure, expect_loss=args.expect_caption_loss)
 
 
 if __name__ == '__main__':

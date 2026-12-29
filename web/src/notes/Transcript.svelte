@@ -42,6 +42,7 @@
 		match,
 		locked,
 		recording = $bindable(false),
+		pendingCaption = $bindable(false),
 		segmentDraft = $bindable(false),
 	}: Context & {
 		note: Article
@@ -50,6 +51,7 @@
 		active: boolean
 		locked: boolean
 		recording: boolean
+		pendingCaption: boolean
 		segmentDraft: boolean
 	} = $props()
 	const id = untrack(() => note.id)
@@ -372,6 +374,7 @@
 	visible={active}
 	segmentCount={note.segment_count}
 	bind:recording
+	bind:pendingCaption
 	blocked={locked || manualOpen}
 />
 <div class="tools">
