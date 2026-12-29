@@ -30,6 +30,8 @@
 
 按旧版 `bark.spec.ts` 的三个宽度补查。1440 像素中两版向各自实际服务保存一次合成密钥，响应和后续 GET 只确认存在密钥，刷新后输入框保持空白。改成另一个未保存的回环地址后，两版在 1440、390、320 像素都禁用试发并显示保存提示。复验零测试发送请求，窄屏文档无横向溢出。3.0 截图在 `account-flow-bark-form-a/candidate/`，.81 截图在 `account-flow-bark-form-b/legacy/`，分别对应 `account-bark-legacy-a.log` 的候选通过与 `account-bark-legacy-b.log` 的旧版通过。旧版内层设置容器在桌面缩窄到 390 时仍多出 40 像素，最终按原断言核对文档宽度，候选同时核对内层容器。
 
+`account-views-a-bark-form.log/.exit` 在 .81 和 gate245 各以三个独立合成账户实际保存，分别使用原 1440、390、320 × 950 视口。每个账户起初没有密钥，只发送一次保存 POST。独立读取精确匹配该账户的回环地址，响应不回显密钥。新页重载后输入框为空、试发可用；修改为未保存的目标，试发重新禁用并显示保存提示。全程零试发请求，三宽文档无横向溢出。双版退出 0。截图在 `account-flow-views-a-bark-form/{legacy,candidate}/{1440,390,320}-bark-{key-saved,key-reloaded,pending-server}.png`。复验用 `tools/rewrite/lab run python3 -Bu tools/rewrite/account_flow.py calendar-tap-d account-flow-bark-widths-repeat chromium bark-form`。
+
 `settings-receipts-bark-reread-final.log` 双版验证 320 初次保存实际成功、浏览器仅收到 HTML 408。新版清除输入中的密钥并锁住保存和试发。第一次重新读取遇到 503 时只保留一个设置重试入口，再点后读回当前目标，旧版刷新读回。之后 1440 的另一会话保存改址，仍持旧版本的 320 再提交，两个服务都返回真实 409。读回最新值后，密钥框保持空白。两版全过程零试发请求、零投递记录。候选改前 `settings-receipts-bark-base.log` 证实有失回执提示但页面没有重新读取入口，保存仍可再点。只配置了合成回环地址，没有联系第三方或设备。
 
 `settings-receipts-bark-gateway-final.log` 将实际成功的初次 POST 回执替换为 HTML 503。两版仍只发出原已提交的那一次保存，候选读回后才能继续。后续的两端真实 409、零试发、零投递和密钥不回显一并通过。

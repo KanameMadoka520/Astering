@@ -401,6 +401,11 @@ async function general(owner) {
 	assert.equal(stored.frontend_settings.color_schema, 'starlight')
 	assert.equal(stored.frontend_settings.sidebar_width, 422)
 	await page.setViewportSize(plan(1200))
+	const accountName = legacy
+		? page.locator('.username-dropdown-trigger .username')
+		: button(page, 'Account and display')
+	await expect(accountName).toContainText('Field settings operator')
+	await shot(page, 'general-display-name-same-page-1200', !legacy)
 	await name.fill('Unsaved account settings witness')
 	const sessions = page.getByRole('link', { name: 'Sessions', exact: true })
 	const warnings = []
@@ -455,6 +460,7 @@ async function general(owner) {
 	if (legacy) await expect(page.locator('html')).toHaveClass(/theme-starlight/)
 	else await expect(page.locator('html')).toHaveAttribute('data-tone', 'stars')
 	await page.setViewportSize(plan(1440))
+	await expect(accountName).toContainText('Field settings operator')
 	await shot(page, 'general-starlight-1440', !legacy)
 	const language = page.getByRole('combobox', { name: 'Language', exact: true })
 	await language.selectOption('zh-CN')
@@ -561,7 +567,7 @@ async function generalRetry(owner) {
 	)
 }
 
-async function barkForm(owner) {
+async function barkFormAt(owner, width, port) {
 	const { page, request, token } = owner
 	const endpoint = '/user/push/bark'
 	const changedNotice = legacy ? 'Save your changes before testing.' : 'Save these changes before testing.'
@@ -577,13 +583,16 @@ async function barkForm(owner) {
 		if (req.method() === 'POST' && url === '/api/v2' + endpoint) writes++
 		if (url === '/api/v2' + endpoint + '/test') dispatches++
 	})
-	await page.setViewportSize(plan(1440))
+	await page.route('**/api/v2' + endpoint + '/test', (route) => route.abort())
+	await page.setViewportSize({ width, height: 950 })
 	await visit(page, settings('push'))
 	await expect(
 		page.getByRole('heading', { name: legacy ? 'Mobile push · Bark' : 'Mobile push' }),
 	).toBeVisible()
 	await expect(test).toBeDisabled()
-	await server.fill('https://127.0.0.1:1')
+	assert.equal((await (await request(endpoint, { token })).json()).settings.has_key, false)
+	const target = 'https://127.0.0.1:' + port
+	await server.fill(target)
 	await key.fill(value)
 	await page.getByLabel(legacy ? 'Enable background push' : 'Enable push delivery', { exact: true }).check()
 	const saved = mutation(page, endpoint, 'POST')
@@ -594,28 +603,46 @@ async function barkForm(owner) {
 	const push = await request(endpoint, { token })
 	const stored = await push.text()
 	assert.ok(!stored.includes(value))
-	assert.equal(JSON.parse(stored).settings.has_key, true)
+	const settingsAfterSave = JSON.parse(stored).settings
+	assert.equal(settingsAfterSave.has_key, true)
+	assert.equal(settingsAfterSave.server_url, target)
 	await expect(key).toHaveValue('')
 	await expect(test).toBeEnabled()
-	await shot(page, '1440-bark-key-saved')
+	await shot(page, `${width}-bark-key-saved`, !legacy)
 	await page.reload()
 	await expect(test).toBeEnabled()
 	await expect(key).toHaveValue('')
-	await server.fill('https://127.0.0.1:2')
+	await expect(server).toHaveValue(target)
+	await shot(page, `${width}-bark-key-reloaded`, !legacy)
+	await server.fill('https://127.0.0.1:9')
 	await expect(test).toBeDisabled()
 	await expect(page.getByText(changedNotice, { exact: true })).toBeVisible()
-	for (const width of [1440, 390, 320]) {
-		await page.setViewportSize(plan(width))
-		const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
-		assert.ok(overflow <= 1, `${width}px document overflow: ${overflow}px`)
-		await shot(page, `${width}-bark-pending-server`, !legacy)
-	}
+	const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
+	assert.ok(overflow <= 1, `${width}px document overflow: ${overflow}px`)
+	await shot(page, `${width}-bark-pending-server`, !legacy)
 	assert.equal(writes, 1)
 	assert.equal(dispatches, 0)
 	console.log(
 		version,
+		width,
 		'Bark saves one private device key, hides it after reload, and leaves pending targets unsent',
 	)
+}
+
+async function barkForm(owner) {
+	await barkFormAt(owner, 1440, 1)
+	for (const [user, width, port] of [
+		['editor', 390, 2],
+		['reader', 320, 3],
+	]) {
+		const narrow = await actor(user, { width })
+		try {
+			await barkFormAt(narrow, width, port)
+			assert.deepEqual(narrow.errors, [])
+		} finally {
+			await narrow.context.close()
+		}
+	}
 }
 
 async function factor(owner) {
@@ -921,6 +948,90 @@ async function storedAvatar({ request, token }) {
 	return (await request(`/drive/files/${id}/download`, { token })).body()
 }
 
+async function avatarModes(owner) {
+	const { page } = owner
+	const photo = page.locator(legacy ? '.username-dropdown-trigger img.avatar' : '.mast .identity .avatar img')
+	const crop = page.getByRole('checkbox', { name: legacy ? /^Crop to a square/ : 'Crop to square' })
+	const file = legacy
+		? page.getByRole('main').locator('input[type=file]')
+		: page.getByLabel(/^(Choose|Replace) image$/)
+	const format = page.getByRole('dialog', { name: 'Choose how to upload images' })
+	const webp = field(page, 'Compress as WebP')
+	const path = '/user/settings/avatar'
+	let writes = 0
+	page.on('request', (req) => {
+		if (req.method() === 'PUT' && new URL(req.url()).pathname === '/api/v2' + path) writes++
+	})
+	await visit(page, settings('avatar'))
+	if (legacy) await page.locator('input[name=avatarProvider][value=upload]').click()
+	else await page.getByRole('combobox', { name: 'Source' }).selectOption('upload')
+	let prior
+	for (const [width, cropped] of [
+		[390, false],
+		[320, true],
+	]) {
+		await page.setViewportSize(plan(width))
+		if (legacy) await expect(crop).not.toBeChecked()
+		if (legacy && cropped) await crop.check()
+		const source = await picture(page, 350, 210, 'survey-uncropped.png')
+		await file.setInputFiles(source)
+		const receipt = mutation(page, path, 'PUT')
+		if (legacy) {
+			if (cropped) {
+				await expect(page.locator('.vue-advanced-cropper')).toBeVisible()
+				await button(page.getByRole('main'), /^Upload Avatar$/i).click()
+				await expect(format.getByRole('listitem')).toContainText('avatar.png')
+				await expect(format.getByRole('radio', { name: 'Upload original' })).toBeChecked()
+			} else {
+				await expect(page.locator('.vue-advanced-cropper')).toHaveCount(0)
+				await expect(format.getByRole('listitem')).toContainText(source.name)
+				await format.getByRole('radio', { name: 'Compress to WebP before uploading' }).check()
+			}
+			await shot(page, `${width}-avatar-${cropped ? 'cropped-png' : 'uncropped-webp'}`, false)
+			await button(format, 'Upload images').click()
+		} else {
+			await expect(crop).not.toBeChecked()
+			if (cropped) {
+				await crop.check()
+				await expect(field(page, 'Zoom')).toBeVisible()
+				await webp.uncheck()
+			} else {
+				await expect(field(page, 'Zoom')).toHaveCount(0)
+				await webp.check()
+			}
+			await shot(page, `${width}-avatar-${cropped ? 'cropped-png' : 'uncropped-webp'}`)
+			await button(page, 'Save avatar').click()
+		}
+		const response = await receipt
+		assert.ok(response.ok())
+		assert.equal(response.request().headers()['x-vikunja-image-mode'], cropped ? 'original' : 'webp')
+		const stored = await storedAvatar(owner)
+		if (cropped) assert.equal(stored.subarray(1, 4).toString(), 'PNG')
+		else assert.equal(stored.subarray(8, 12).toString(), 'WEBP')
+		if (engine !== 'webkit') assert.ok(response.request().postDataBuffer()?.includes(stored))
+		const size = await page.evaluate(
+			async ({ bytes, type }) => {
+				const image = new Image()
+				image.src = 'data:image/' + type + ';base64,' + bytes
+				await image.decode()
+				return [image.naturalWidth, image.naturalHeight]
+			},
+			{ bytes: stored.toString('base64'), type: cropped ? 'png' : 'webp' },
+		)
+		if (cropped) {
+			assert.ok(size[0] > 30 && size[0] <= 210)
+			assert.equal(size[0], size[1])
+		} else assert.deepEqual(size, [350, 210])
+		await expect(photo).toHaveAttribute('src', /^blob:|^data:/)
+		if (prior) await expect(photo).not.toHaveAttribute('src', prior)
+		prior = await photo.getAttribute('src')
+		console.log(version, width, cropped ? 'explicit crop and original PNG' : 'default uncropped WebP', size)
+	}
+	assert.equal(writes, 2)
+	await page.reload()
+	await expect(photo).toHaveAttribute('src', /^blob:|^data:/)
+}
+
 async function avatar(owner) {
 	const { page, request, token } = owner
 	const header = page.locator(legacy ? '.username-dropdown-trigger' : '.mast .identity .avatar')
@@ -1042,6 +1153,7 @@ try {
 	const owner = await actor('mapper')
 	await {
 		avatar,
+		'avatar-modes': avatarModes,
 		email,
 		password: changePassword,
 		recovery,
