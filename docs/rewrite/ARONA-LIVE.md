@@ -159,6 +159,14 @@ flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu
 
 将 `tools` 换为 `branch` 可复跑手动压缩、分支与长回复。使用 gate138 与 `runtime-timeline` 复跑自动压缩、并行调查以及用量归档。使用 `steer` 可复跑插话，`steer-recover` 可复跑停止后取回草稿，`compass` 可复跑星图库，`background` 可复跑项目背景审批，`automation` 可复跑后台写工具。`tasks` 可复跑看板新增、完成及详情删除，`board` 可复跑看板排序，`board-background` 可复跑全页离开后的后台改名。`tasks` 须使用包含已核验删除提示的前端构建。使用 gate138 与 `compass-edit` 复跑星图编辑。该套件的 `ENGINE=webkit` 走中文触屏窄屏。使用 gate138 与 `web-background` 复跑网页来源审批界面和真实来源拒绝，使用 `project-grant` 复跑项目共享权限审核。用 `parallel-compact` 复跑会话并发压缩和草稿编辑，Chromium 走英文桌面，WebKit 走中文触屏窄屏。旧版对照使用 `tools/rewrite/lab run python3 -Bu tools/rewrite/arona_legacy.py arona-legacy-compass-recheck compass-edit`。
 
+## E013 任务图片审批与原件保留
+
+`arona-task-images245h` 在英文 Chromium 1440 和 390 以候选网页 `arona-speech-diagnostic245b-web` 和 Rust `gate245` 复验 `arona-timeline.spec.ts:113`。合成私网模型实际读取任务布局和已发送图片，轮流提议插入、移除、再次移除。写入在批准前未发生，拒绝时保持任务正文，批准后只移除正文内引用。两种宽度都从可信回执打开任务并看到图片，随后返回同一对话。第二个真实隔离账号只有获得项目读取权限后才可读取任务附件，会话和网盘原件始终私有。取消删除保留回执，确认删除只能清掉本会话及聊天内文件，任务附件和网盘文件的字节仍一致。撤销项目权限后观察者再次无法打开附件。
+
+浏览器的输入法组合 Enter 不触发发送。390 像素页面从网盘同时选择两张图。两次真实写入完成后，测试延迟第二项确认响应，在网盘模态框里使用浏览器后退，再前进并继续编辑。两个草稿各自保留，图片仅存在于原目标会话。期望失败和错误 ID 回执不会产生链接，另见受控浏览器夹具 `arona-timeline-chromium-3`。
+
+用 `tools/rewrite/lab run python3 -Bu tools/rewrite/arona_live.py task-images` 复跑。日志为 `arona-task-images245h.log`，退出码为 0。
+
 ## .81 浏览器用例覆盖核对
 
 对照 `frontend/tests/e2e` 中 18 个阿罗娜相关用例文件。下表的新专项日志位于 `${ASTERING_LAB_DIR}`。历史浏览器日志在 `server/target`。受控模型验证普通服务的集成。由浏览器替换执行回执的流程只验证界面和真实资源接口的联动。
@@ -173,7 +181,7 @@ flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu
 | E010 | `arona-note-off-live{2,3}.log` 核对新草稿真实只读、笔记默认关闭、提示词目录排除六个笔记工具、直接读写被拒，随后实际拒绝与批准 `create_note`，空库实时出一条，未重载。`arona-note-update-after-delete1.log` 真实执行 `update_note` 并保护草稿。`arona-note-delete-live{3,4}.log` 两引擎真实执行 `delete_note`，验证禁用工具、审核、干净与有未提交文字的编辑器、延迟回执、邻笔记及换号。 | 旧版浏览器原用例的模型审批为夹具。新版验收使用真实工具及隔离的私网 TLS 模型。 |
 | E011 | `arona-column-delete-base1.log`、`arona-column-delete-live-webkit1.log` 验证实际拒绝、另一账号批准被拒、预览期间新增任务触发重新审批，以及批准后保留并移动全部任务。`arona-live-background-chromium-3.log` 验证实际附件在 1440 审批写入并核对网盘字节，320 拒绝后背景仍为空。`arona-web-background-live{3,4}.log` 验证 Chromium/WebKit 1440/320 的网页图片快照、来源域名、批准或拒绝及零外部请求，并在普通模型链路真实拒绝回环来源和未知来源 ID。`arona-project-grant-live4.log`、`arona-project-grant-live7.out` 验证真实项目权限预览修订、旧 ID 拒绝、同页换号和登录回来、批准后继承及运行中撤权拦截。 | 普通网页成功取回由 Rust 应用级网络替身覆盖。隔离浏览器中的实际图片写入使用上传原件。 |
 | E012 | `arona-board-chromium-2.log` 在 1440/390 确认标题排序不跳变，点手动顺序后保留搜索词，并核对真实排序旧版本 409。`arona-board-narrow-live1.log`（中文 WebKit 390，模拟触屏）和 `arona-board-narrow-live2.log`（Chromium 1440）通过 gate138 真审批，60 项末项移到首位，保留原栏目、两页和滚动位置，只读取目标栏第二页一次，重载仍用新顺序且独立列表顺序不变。 | 旧版浏览器的排序写入走真实资源接口，对话回执为夹具。新版两宽使用普通服务真实工具和私网合成模型。 |
-| E013 | `arona-timeline-chromium-3.log` 验证图片回执正反例、活动与最终外链、浮窗站内跳转及真实删除后原件保留。`conversations-tape-{chromium,webkit}-new2.log` 验证长回复节点、选区和横滚。`arona-runtime-timeline-live{6,7}.log` 验证真实自动压缩、只读并行调查、失败回执、用量各计一次和重载留存，同时展开的详情无遮挡。 | 自动压缩的图片引用计数另验。新版呈现常规资料来源链接。提供方搜索卡片的原始 SVG、HTML 与私有推理保持不可见。 |
+| E013 | `arona-task-images245h.log` 验证两宽真实任务图片审批、受权回执、撤权、删除会话及原件保留。`arona-timeline-chromium-3.log` 验证图片回执正反例、活动与最终外链、浮窗站内跳转及真实删除后原件保留。`conversations-tape-{chromium,webkit}-new2.log` 验证长回复节点、选区和横滚。`arona-runtime-timeline-live{6,7}.log` 验证真实自动压缩、只读并行调查、失败回执、用量各计一次和重载留存，同时展开的详情无遮挡。 | 自动压缩的图片引用计数另验。新版呈现常规资料来源链接。提供方搜索卡片的原始 SVG、HTML 与私有推理保持不可见。 |
 | E014 | `arona-legacy-ui2.log` 在 .81 保存并重开三个独立工具模块的选择。`arona-profiles-chromium-1.log` 在 1440/390 验证新版读取相应目录及实际发出的请求。`arona-live-tools-chromium-5.log` 在仅授权笔记时真正写入一条修订。`arona-compass-edit-live{3,4}.log` 在中文 390 和 1440 验证星图只读、只读情况下拒绝直接写入、切到写入模板并经过审核，以及对另一帐号私有记录的读写拒绝。 | 其他目录权限的普通模型调用没有逐一组合。 |
 | E015 | `arona-legacy-unread1.log` 实测 .81 的后台未读与持久回执。`arona-reading-chromium-6.log` 在 1440/390 实测后台未读、过期回执 409、一次回执故障后恢复。`arona-live-tools-chromium-5.log` 在 390 确认正常回复后台到达、返回后阅读才清除。Chromium 与 WebKit 也复验了弹窗遮挡及另一标签已读后的历史角标。 | .81 切回原标签时角标保持未读，重载后更新。双版可见性由测试驱动。见 [横屏、未读与遮挡](ARONA-LANDSCAPE.md)。 |
 | E016 | `conversations-browser-chromium-speech-review2.log`、`conversations-browser-webkit-switch9.log` 与 [语音复验](VOICE.md) 含合成录音、实际 AudioWorklet、套接字、草稿、后台释放及换号组合。 | .81 的手势取消、权限拒绝、自动清理与编辑竞争、朗读和蓝牙设备组合未逐项重演。当前未测实体设备与真实模型。 |

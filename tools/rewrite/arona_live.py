@@ -92,6 +92,10 @@ CHECKPOINTS = {
         "ready", "read sent background image", "proposed the actual image source", "verified project background",
         "read sent background image", "proposed the actual image source", "background approval declined",
     ],
+    "task-images": [
+        "ready", *["approved insert returned a verified task attachment", "review declined before removing the image",
+                   "approved removal kept the original attachment"] * 2,
+    ],
     "tasks": [
         "ready", "reviewed fixture card creation", "verified fixture card creation",
         "reviewed fixture card completion", "verified fixture card completion",
@@ -354,7 +358,7 @@ def main(suite):
             "compass-edit", "note-create", "note-delete", "parallel", "web-background",
             "parallel-compact", "board-background", "task-dialog", "automation-clock", "steer-recover", "runtime-timeline", "configuration",
             "project-grant", "segment-profile", "unread-race", "list-order", "column-delete", "chat-navigation",
-            "output-speed", "voice-file", "write-retry", "long-unread", "visible-timeline",
+            "output-speed", "voice-file", "write-retry", "long-unread", "visible-timeline", "task-images",
         ):
             documents["common"] = program.encode()
             program = Path(__file__).with_name(f"arona_{model_suite.replace('-', '_')}_peer.py").read_text()
@@ -364,7 +368,7 @@ def main(suite):
                 id=CONNECTION, name="Isolated model", model="arona-lab", kind="chat",
                 protocol="openai-chat", base_url=BASE, api_key=secret,
             )
-            if suite in ("background", "files", "file-access", "pdf", "landscape", "unread-overlays"):
+            if suite in ("background", "files", "file-access", "pdf", "landscape", "unread-overlays", "task-images"):
                 connection["input_types"] = ["text", "image"]
             if suite in ("sources", "web-background") or package_width is not None:
                 connection["web_search_protocol"] = "openai-chat"
