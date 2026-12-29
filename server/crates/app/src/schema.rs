@@ -1,5 +1,6 @@
 //! Explicit and transactional PostgreSQL schema management. The normal HTTP
 //! entrypoint never runs DDL. Only an empty public schema can be initialized.
+mod activity;
 mod audit;
 mod compat;
 use crate::Config;
@@ -334,10 +335,17 @@ impl Config {
     pub async fn migrate(&self, action: &str) -> Check<()> {
         if !matches!(
             action,
-            "init" | "status" | "list" | "audit" | "audit-objects" | "up" | "rollback-additions"
+            "init"
+                | "status"
+                | "list"
+                | "activity"
+                | "audit"
+                | "audit-objects"
+                | "up"
+                | "rollback-additions"
         ) {
             return Err(
-                "Usage: astering migrate init|status|list|audit|audit-objects|up|rollback-additions",
+                "Usage: astering migrate init|status|list|activity|audit|audit-objects|up|rollback-additions",
             );
         }
         crate::config::database::require_public(&self.database)?;
@@ -346,7 +354,7 @@ impl Config {
             .map_err(|_| "Cannot connect to PostgreSQL")?;
         let mut tx = db.begin().await.map_err(|_| READ)?;
         let auditing = matches!(action, "audit" | "audit-objects");
-        if auditing {
+        if auditing || action == "activity" {
             execute(
                 &mut tx,
                 "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY",
@@ -354,6 +362,10 @@ impl Config {
             .await?;
         }
         execute(&mut tx,"SET LOCAL search_path=public,pg_temp; SET LOCAL lock_timeout='5s'; SET LOCAL statement_timeout='5min'; SET LOCAL TIME ZONE 'UTC';").await?;
+        if action == "activity" {
+            // Refuse a partial, row-filtered view. Bound the impact on a live source.
+            execute(&mut tx, "SET LOCAL row_security=off; SET LOCAL statement_timeout='5s'; SET LOCAL lock_timeout='1s';").await?;
+        }
         let locked: bool =
             sqlx::query_scalar("SELECT pg_catalog.pg_try_advisory_xact_lock(18311991,301)")
                 .fetch_one(&mut *tx)
@@ -379,6 +391,12 @@ impl Config {
             return Err("Empty database. Use migrate init first");
         }
         let was = inspect(&mut tx).await?;
+        if action == "activity" {
+            let report = activity::read(&mut tx, was).await?;
+            tx.rollback().await.map_err(|_| READ)?;
+            println!("{report}");
+            return Ok(());
+        }
         if auditing {
             let result = audit::run(self, &mut tx, was, action == "audit-objects").await;
             tx.rollback().await.map_err(|_| READ)?;
