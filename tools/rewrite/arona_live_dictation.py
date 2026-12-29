@@ -17,7 +17,7 @@ def observe_dictation_closes(events, channel, stop):
                 break
 
 
-def configure_live_dictation(peers, lab, work, env, users, connections, rules, *, provider):
+def configure_live_dictation(peers, lab, work, env, users, connections, rules, *, provider, overlap=False):
     library = (lab / SPEECH_PACKAGE).read_bytes()
     assert sha256(library).hexdigest() == SPEECH_CHECKSUM
     speech_root = work / "speech"
@@ -26,8 +26,8 @@ def configure_live_dictation(peers, lab, work, env, users, connections, rules, *
     documents = dict(token=key.encode(), library=library)
     if provider != "qwen":
         documents["verifyonset"] = b""
-        if env.get("ARONA_VOICE_PREVIEW") == "1":
-            phrase = "Where did I put that thing?"
+        if overlap or env.get("ARONA_VOICE_PREVIEW") == "1":
+            phrase = "打开日历，不对，打开网盘。" if overlap else "Where did I put that thing?"
             documents["intentphrase"] = phrase.encode()
             env["ARONA_VOICE_PREVIEW_PHRASE"] = phrase
     address, events, channel = peers.enter_context(private_peer(
@@ -84,3 +84,15 @@ def check_continuous_dictation(events, provider):
     ], trace
     assert all(int(row.split()[2]) >= 8000 for row in trace if row.startswith(segment + " ")), trace
     print(f"PASS isolated {provider} WSS: two finals before idle release, one after reconnect, onset verified", flush=True)
+
+
+def check_overlap(events):
+    trace = events()
+    stages = [row.rsplit(" ", 1)[0] if row.rsplit(" ", 1)[-1].isdigit() else row for row in trace]
+    assert stages == [
+        "ready", "handshake openai", "configured openai", "commit openai", "caption openai",
+        "commit openai", "verified onset openai", "caption openai", "closed",
+    ], trace
+    assert all(int(row.split()[2]) >= 8000 for row in trace if row.startswith("commit openai ")), trace
+    print("PASS isolated OpenAI WSS: one connection and two ordered finals with the queued second onset intact",
+          flush=True)

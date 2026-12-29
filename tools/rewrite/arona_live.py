@@ -12,7 +12,8 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 from archive_http import cli
-from arona_live_dictation import check_continuous_dictation, check_live_dictation, configure_live_dictation
+from arona_live_dictation import (check_continuous_dictation, check_live_dictation, check_overlap,
+                                  configure_live_dictation)
 from entry_contract import call, signup
 from private_fixture import private_peer
 from private_mcp import BASE as MCP_BASE
@@ -82,6 +83,7 @@ CHECKPOINTS = {
     "dictation-boundaries": ["ready", "dock long stream started", "dock streamed all public paragraphs"],
     "dictation-timeline": ["ready"],
     "dictation-timeline-dash": ["ready"],
+    "dictation-overlap": ["ready"],
     "dictation-site-unavailable": ["ready"],
     "profile-model": ["ready"],
     "aloud": ["ready", "open reply running", "open reply completed", "hidden reply running", "hidden reply completed"],
@@ -282,8 +284,10 @@ def main(suite):
     engine = os.environ.get("ENGINE", "chromium")
     assert suite in CHECKPOINTS
     site_unavailable = suite == "dictation-site-unavailable"
+    overlap = suite == "dictation-overlap"
     speech_provider = {"dictation-boundaries": "qwen", "dictation-timeline": "openai",
-                       "dictation-timeline-dash": "dash", "dictation-site-unavailable": "openai"}.get(suite)
+                       "dictation-overlap": "openai", "dictation-timeline-dash": "dash",
+                       "dictation-site-unavailable": "openai"}.get(suite)
     assert engine in ("chromium", "firefox", "webkit")
     assert web != lab and web.is_relative_to(lab) and (web / ".vite/manifest.json").is_file()
     assert not any(path.is_symlink() for path in web.rglob("*"))
@@ -310,6 +314,11 @@ def main(suite):
     assert language in ("en", "zh-CN")
     if suite == "list-order":
         env["ARONA_LIST_ORDER_LANGUAGE"] = language
+    if overlap:
+        width = os.environ.get("ARONA_DICTATION_WIDTH", "320")
+        assert width in ("320", "1440")
+        language = "zh-CN" if width == "320" else "en"
+        env["ARONA_DICTATION_WIDTH"] = width
     if suite == "compass-edit" and os.environ.get("ARONA_COMPASS_SCOPED") == "1":
         env["ARONA_COMPASS_SCOPED"] = "1"
     if not site_unavailable and speech_provider in ("openai", "dash") and os.environ.get("ARONA_VOICE_PREVIEW") == "1":
@@ -390,9 +399,10 @@ def main(suite):
             if speech_provider:
                 speech_owner, speech_guest, speech_events = configure_live_dictation(
                     peers, lab, work, env, users, connections, model_rules, provider=speech_provider,
+                    overlap=overlap,
                 )
                 runtime.update(same_origin())
-            if site_unavailable:
+            if site_unavailable or overlap:
                 from voice_corpus import worker
 
                 socket = peers.enter_context(worker(work / "site"))
@@ -494,6 +504,8 @@ def main(suite):
                 if site_unavailable:
                     assert speech_events() == ["ready"], speech_events()
                     print("PASS exposed cloud connection received no authentication, PCM or recognition calls", flush=True)
+                elif overlap:
+                    check_overlap(speech_events)
                 elif speech_provider in ("openai", "dash"):
                     check_continuous_dictation(speech_events, speech_provider)
                 if suite == "files":
