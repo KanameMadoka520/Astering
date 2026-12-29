@@ -556,8 +556,9 @@
 					last.focus({ preventScroll: true })
 				return
 			}
-			// The welcome prompt disappears on first use and the mobile rail unmounts on close.
-			if (wasGuide || wasDial || (last && !last.isConnected)) {
+			// The welcome prompt can disappear. A cached phone shortcut stays
+			// connected inside a closed drawer but cannot receive focus there.
+			if (wasGuide || wasDial || last) {
 				const trigger = wasGuide ? 'guide' : wasDial ? 'dial' : 'search'
 				const choices = document.querySelectorAll<HTMLElement>(
 					'[data-global-' + trigger + '], [data-open-navigation]',

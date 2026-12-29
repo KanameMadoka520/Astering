@@ -118,3 +118,7 @@ A3_WEB="$ASTERING_LAB_DIR/pw185-web" ENGINE=firefox A3_RECOVERY_CASE=all tools/r
 桌面日历 P95 从 36/38 到 45/47，网盘从 34/36 到 34/34，时间线从 42/38 到 40/38，四轮均无超过 50 ms 的长任务。桌面日历有所回退。另用 dual-nav278u-chromium 对照 .81 和候选，768 Kbit/s、180 ms 的 390 单次样本，三页首次到达分别为 1275/692/1080 和 1479/786/805，回访为 176/143/202 和 119/116/155。回访均无新增业务 GET，首次日历和网盘仍有下载代价。单次数据不作为 P95。
 
 复验入口是 `tools/rewrite/browser_apps.py page-timing pw278u <独立输出名> chromium --version candidate --isolated`。若需归因，在私有副本 Vite 构建时使用 `--sourcemap hidden`，先将 assets 的 map 全部移出分发目录至实验根下同级的 `<构建名>-maps`，再加 `--profile`。脚本仅在本地把采样归到各源文件并汇总。带采样的时间不混入以上结果。三引擎页面加载失败后恢复、Chromium 弱网草稿、WebKit 改变窗口宽度和 390 双主题 21 个视图、Firefox 窄屏中文字号和横向表格均有独立通过记录。
+
+## 手机转盘转到搜索后的焦点
+
+缓存手机静态链接后，收起菜单中的按钮还连接在页面上，已经无法接收焦点。原有工作区转盘的手机专项在 pw278 通过，pw278u 在 390 中文星辰主题的「转盘→搜索→Esc」失败，原断言保留在 `web/tests/workspace-dial.mjs`。改为检查触发按钮当前可见且允许聚焦。如果原入口藏在已关闭的抽屉里，退回当前布局可见的导航入口。pw282s 的 `dial-restore282s` 在 390 中文星辰和 320 英文浅色均通过。
