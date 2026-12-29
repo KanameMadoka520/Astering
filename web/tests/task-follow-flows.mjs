@@ -1753,6 +1753,10 @@ try {
 		'assignee-persistence': () => assigneePersistence({ actor, project, openPage, taskPath, taskChange, legacy, version, base, expect }),
 		'legacy-checklist': () => legacyChecklist({ actor, project, openPage, taskPath, taskChange, legacy, version, base, expect }),
 		'leave-deleted-draft': () => leaveDeletedDraft({ actor, project, openPage, taskPath, legacy, version, base, expect }),
+		reminders: async () => {
+			const { taskReminders } = await import('./task-follow-reminders.mjs')
+			await taskReminders({ actor, project, openPage, taskPath, taskChange, legacy, version, base, expect })
+		},
 		'duplicate-recovery': duplicateRecovery,
 		'date-shortcut': async () => { await dateShortcut(); await dateTouch() },
 		'schedule-dates': async () => {

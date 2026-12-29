@@ -175,12 +175,22 @@
 		if (trigger?.isConnected) trigger.focus({ preventScroll: true })
 	}
 	let startAt = $state<Property>()
-	function openProperty(field?: Property) {
+	let propertyReturn: HTMLButtonElement | undefined
+	async function closeProperty() {
+		editingFields = undefined
+		const trigger = propertyReturn
+		propertyReturn = undefined
+		await tick()
+		if (trigger?.isConnected && !trigger.disabled) trigger.focus({ preventScroll: true })
+	}
+	function openProperty(field?: Property, trigger?: HTMLButtonElement) {
 		if (!task || !writable || pending) return
 		if (field === 'due') {
 			openDate('due_date', true, dateTrigger)
 			return
 		}
+		if (field === 'reminder' && (!canPickDate || board.props.paused)) return
+		propertyReturn = trigger ?? (document.activeElement instanceof HTMLButtonElement ? document.activeElement : undefined)
 		startAt = field
 		editingFields = task.id
 	}
@@ -222,6 +232,7 @@
 		copyStatus = ''
 		editing = null
 		editingFields = undefined
+		propertyReturn = undefined
 		pickingDate = undefined
 	}
 	async function finish() {
@@ -335,7 +346,7 @@
 						<button class="ba-control" onclick={() => board.revertCheckIn()}>{t('undo')}</button>
 					{/if}
 					{#if board.props.session}
-						<button class="ba-control" disabled={pending} onclick={() => openProperty()}>
+						<button class="ba-control" disabled={pending} onclick={(event) => openProperty(undefined, event.currentTarget)}>
 							<Settings2 size={15} />{board.props.lang === 'zh-CN' ? '编辑任务' : 'Edit task'}
 						</button>
 						{#if canPickDate}
@@ -369,13 +380,13 @@
 								{#await openView('tasks/Properties', () => import('../tasks/Properties.svelte'), propertyAttempt > 0)}
 									<span role="status">{t('loading')}</span>
 								{:then panel}
-									<panel.default {board} {startAt} task={current} close={() => (editingFields = undefined)} />
+									<panel.default {board} {startAt} task={current} close={closeProperty} />
 								{:catch}
 									<span role="alert">{zh ? '无法加载任务设置。' : 'Could not load task settings.'}</span>
 									<button class="ba-control" data-retry-property disabled={!online} onclick={() => propertyAttempt++}>
 										{t('retry')}
 									</button>
-									<button class="ba-control" onclick={() => (editingFields = undefined)}>{t('close')}</button>
+									<button class="ba-control" onclick={closeProperty}>{t('close')}</button>
 								{/await}
 							{/key}
 						{/if}
@@ -489,6 +500,18 @@
 				{#if due !== undefined && Number.isFinite(due)}
 					<dt>{t('due')}</dt>
 					<dd><time datetime={task.due_date}>{board.date.format(due)}</time></dd>
+				{/if}
+				{#if canPickDate || task.reminders?.length}
+					<dt>{t('reminders')}</dt>
+					<dd>
+						{#if canPickDate}
+							<button class="ba-control date" aria-haspopup="dialog" disabled={pending || board.props.paused}
+								onclick={(event) => openProperty('reminder', event.currentTarget)}>
+								{zh ? '设置提醒' : 'Set reminders'}
+							</button>
+						{/if}
+						{#if task.reminders?.length}{task.reminders.length}{/if}
+					</dd>
 				{/if}
 				{#if task.priority}<dt>{t('priority')}</dt>
 					<dd>{task.priority}</dd>{/if}

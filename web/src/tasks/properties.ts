@@ -37,6 +37,11 @@ export function initialize(task: Task, clock: Clock) {
 	}
 }
 export type Form = ReturnType<typeof initialize>
+export function newReminder(form: Form, clock: Clock) {
+	const order = form.allDay ? (['due_date'] as const) : (['due_date', 'start_date', 'end_date'] as const)
+	const anchor = order.find((key) => form.dates[key]) ?? ''
+	return reminder(clock, { relative_to: anchor, relative_period: anchor ? -86400 : 0 })
+}
 export type Issue = 'range' | 'delay' | 'reminder' | 'duplicate' | 'missing' | 'progress'
 export function switchDay(f: Form, day: boolean, clock: Clock) {
 	const dates = f.dates

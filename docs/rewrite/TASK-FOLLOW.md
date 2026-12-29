@@ -74,6 +74,14 @@
 
 三组日志和截图在同名验收目录内。候选冻结构建 `task-checklist-build1` 的 Vite、21 项定向测试与 Svelte 检查成功，Svelte 零错误零警告。复验分别使用 `assignee-persistence`、`legacy-checklist` 和 `leave-deleted-draft`。
 
+## E131 · 任务详情提醒
+
+`task-reminders-baseline1` 在 .81 Chromium 1440／320 执行原选日、相对与自定义提醒。早期 gate217 候选只有编辑任务表单中的提醒设置，未找到任务详情的直接入口。候选在详情增加「设置提醒」，键盘快捷键走同一个提醒面板，仍可从「编辑任务」一起保存。手机打开提醒时无需装载描述编辑器。已有截止、开始或结束日期时优先使用相应日期，新的相对提醒先预置提前一天。没有排期时打开固定时间输入，并可选明天。保留手填间隔、固定时间和日常打卡周期提醒的原校验。
+
+`task-reminders-final2` 在实际 .81 与 gate217 的 Chromium 1440 和 320 均退出 0。五个任务分别测试无排期的固定时间、截止日期前一天、开始日期前一天、截止日期前自定义十天及既有截止日期时改选固定时间。旧版在日历选日后明确 Confirm，候选使用本地日期与时间输入，选日、预置和放弃草稿均零写入。候选明确保存后焦点回原按钮。两版各组合一条真实 PATCH，独立读取固定提醒的日期或相对提醒的秒偏移，原排期保持。真实只读成员可读任务、直接写入返回 403，候选无提醒写入口。320 的点按经浏览器触屏模拟，提醒送达未测。[原七项用例](../../frontend/tests/e2e/task/task.spec.ts#L1274)
+
+复验参数 `reminders`。截图 `task-reminders-final2/{legacy,candidate}/fixed-reminder-before-save-{1440,320}.png`。同一候选构建在 1440／320 的 WebKit `task-reminders-webkit1` 复验相同断言，退出 0。冻结构建 `task-reminders-build2` 的生产构建、21 项定向单测和 Svelte 零错误零警告均通过。
+
 ## E129 周期累计量的并发与回执
 
 `task-routine-detail-final1` 与 `task-routine-detail-final3` 在隔离 .81 和 gate194 的 Chromium 1440 退出 0。浏览器时区为洛杉矶，账号为上海。普通任务第一次启用时只写一份每日、午夜、目标一、无单位的配置。双击提交一次，取消和 `t` 复打各提交一次，重开后仍为原任务。普通重复功能在启用期间不可用。此前候选 `task-routine-detail-before2` 已通过这些写入，缺每日只需一次的说明，也未在本期显示实际记录时刻和本人。候选现在在任务详情及本期面板显示任务时区、实际时刻与记录人。记录人沿用原有本人与账号编号规则。
