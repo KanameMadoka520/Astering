@@ -4,6 +4,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 import credits
+from upstream_credits import pdf_instances
 
 
 class CreditTests(unittest.TestCase):
@@ -117,16 +118,50 @@ packages:
             credits.add_web(credits.Inventory(self.root / "site"), self.root, self.root / "site", sidecar)
 
     def test_embedded_versions_require_all_sources_and_ignore_wrong_versions(self):
-        files = {"index.js": "const a = 1", "other.js": "export default 2"}
+        files = {"index.js": b"const a = 1", "other.js": b"export default 2"}
         for version in ("1", "2"):
             base = f"web/node_modules/.pnpm/example@{version}/node_modules/example"
             self.put(base + "/package.json", json.dumps({"name": "example", "version": version}))
-            self.put(base + "/index.js", files["index.js"])
-            self.put(base + "/other.js", files["other.js"] if version == "1" else "export default 3")
+            self.put(base + "/index.js", files["index.js"].decode())
+            self.put(base + "/other.js", files["other.js"].decode() if version == "1" else "export default 3")
         self.assertEqual(set(credits.embedded_candidates(self.root / "web", "example", files)), {"1"})
         self.assertEqual(credits.embedded_candidates(
-            self.root / "web", "example", {**files, "missing.js": "a"}
+            self.root / "web", "example", {**files, "missing.js": b"a"}
         ), {})
+
+    def test_pdf_source_map_tracks_nested_copies_and_excludes_virtual_empty_stream(self):
+        source_map = json.dumps({
+            "sources": [
+                "webpack://pdfmake/./node_modules/base64-js/index.js",
+                "webpack://pdfmake/./node_modules/linebreak/node_modules/base64-js/lib/b64.js",
+                "webpack://pdfmake/ignored|/runner/pdfmake/node_modules/sax/lib|stream",
+            ],
+            "sourcesContent": ["top-level", "legacy nested copy", "/* (ignored) */"],
+        })
+        self.assertEqual(pdf_instances(source_map), {
+            "base64-js": {"index.js": b"top-level"},
+            "linebreak/node_modules/base64-js": {"lib/b64.js": b"legacy nested copy"},
+        })
+
+    def test_verified_emoji_credit_uses_both_licenses_and_rejects_tampering(self):
+        path = self.put("emojis.json", "verified index\n")
+        notice = self.put("site/credits/emoji-data-NOTICE.txt", "Apache notice\nMIT notice\n")
+        proof = {
+            "archive": {"package": "emoji-picker-element-data", "version": "1.6.0", "integrity": "sha512-test"},
+            "upstream_archive": {"package": "emojibase-data", "version": "15.3.0", "integrity": "sha512-base"},
+            "local_sha256": credits.file_hash(path),
+            "notice_sha256": credits.file_hash(notice),
+            "index_sha256": credits.sha256(b"verified index"),
+            "upstream_inputs": {},
+        }
+        inventory = credits.Inventory(self.root / "site")
+        credits.add_emoji(inventory, path, ["assets/emojis-AbCdEf01.json"], proof)
+        self.assertEqual([row["license"] for row in inventory.entries], ["Apache-2.0", "MIT"])
+        self.assertEqual([row["issues"] for row in inventory.entries], [[], []])
+        self.assertTrue(all(row["texts"][0]["path"] == notice.name for row in inventory.entries))
+        notice.write_bytes(b"tampered")
+        with self.assertRaisesRegex(ValueError, "attribution bytes differ"):
+            credits.add_emoji(inventory, path, ["assets/emojis-AbCdEf01.json"], proof)
 
     def test_artwork_byte_mismatch_is_rejected(self):
         source = self.put("web/font.woff2", "source")

@@ -6,7 +6,7 @@
 | --- | --- |
 | Cargo 离线锁定解析图 | 从实际服务二进制所在 crate 开始，选定 Linux 平台后追踪普通、构建和过程宏依赖。普通路径标为 `rust-runtime`，构建和宏路径标为 `rust-build`。一项可以同时具有两种范围。开发依赖以及仅在其他平台可达的依赖不纳入。这里的范围按解析图的可达性确定。 |
 | Vite 交付后 JS 和 Rollup 模块记录 | 检查每一个 JS 文件及 SHA-256，依据实际保留的模块识别直接和传递 npm 依赖。单独识别 Vite 和 Rolldown 生成的浏览器辅助片段。PDF worker 的 npm 解析、原样复制的 AudioWorklet 与应用生成的 Service Worker 均在范围内。 |
-| 上游独立脚本和嵌入包 | 对照服务端内置 ReDoc 和 Scalar 的已核验上游脚本。PDF worker 内的 pdfmake 自带上游预打包代码，本地 source map 显示的模块在其下单列。只有该包所有映射源码与唯一一个本地安装版本逐字节一致时才填入版本。 |
+| 上游独立脚本和嵌入包 | 对照服务端内置 ReDoc 和 Scalar 的已核验上游脚本。PDF worker 中的 pdfmake 包含独立发布的预打包代码，按官方 source map 列出实际包实例。映射源码、上游发布归档的完整性值和已知打包变换共同支撑版本归属。保留无法区分的版本。 |
 | 独立静态素材 | 对照冻结的字体、WebP 插画、地形、安装图标、站点品牌、头像和表情索引原文件。保留 YHMX 代码、渲染图和字体的各自署名。自用部署沿用阿罗娜原有 PNG，核对旧版图片字节并保留原来源说明。 |
 
 `COMPONENTS.json` 的格式记为 `astering.components.1`。应用自己的根许可随包放在顶层 `LICENSE`。构建器、测试应用以及仅用于工作台和录音仪渲染的工具没有作为运行时组件写入。Debian 基础镜像、宿主动态库、移动端 APK 和操作系统服务的供货清单按其各自交付物核对。例如 AMD64 隔离二进制 opt289 的 ELF 动态依赖是宿主的 `libgcc_s.so.1`、`libm.so.6`、`libc.so.6` 和动态加载器。Rust 工具链极简安装缺标准库文档时，生成器保留该组件及 `license-text-unavailable`。
@@ -45,11 +45,27 @@ Python 接入点是 `cargo_metadata(src / "server", target, env=env)` 和 `gener
 
 AMD64 增量为 4,184,719 B 原字节，其中组件清单 424,149 B、合并署名 1,160,968 B、Rust 标准库版权文档 2,599,602 B。分别以固定时间戳 gzip 后合计 267,665 B。这是三个新增文件的压缩量，最终 tar 的增量按发行验证结果计算。
 
+## PDF 和表情数据的上游复验
+
+官方 pdfmake 0.3.13 的 npm 归档经过 SHA-512 SRI 校验。官方 source map 的 SHA-256 为 `c652f2d1cb1a1c0b4aa673012187c80ac7eef897b7afcd1ddfe6f437a7192096`，和本地锁定补丁安装后的 map 完全相同。官方发布动作从标签源码执行 `npm install` 后构建。对应源码树和 npm 归档均没有依赖锁定清单，也没有汇总预打包依赖的上游 NOTICE。Npm tar 的主 MIT 和 SVG-to-PDFKit 的独立许可均已保留。[npm 发布元数据](https://registry.npmjs.org/pdfmake/0.3.13) · [上游发布流程](https://github.com/bpampuch/pdfmake/blob/e412891dcb09516fc2536a0f02186bdfa2525784/.github/workflows/npm-publish.yml)
+
+补查 15 个 PDF 包实例，其中 14 个确定版本。顶层 `base64-js@1.5.1` 与 `linebreak` 下的 `base64-js@0.0.8` 均逐字节匹配。SAX 下的忽略项是 Webpack 为 Node stream 生成的空占位。PDFKit 0.20.2 的已发布浏览器代码应用上游配置中明确记录的一处 ICC 路径替换后完全匹配。DFA 1.2.0 通过该版本 npm 包内的 `index.js.map` 交叉核对。Brotli 1.3.3 的 11 个源码文件全部匹配，保留其内嵌 Google Apache-2.0 版权标注与 ASF 官方许可全文。[上游 Webpack 配置](https://github.com/bpampuch/pdfmake/blob/e412891dcb09516fc2536a0f02186bdfa2525784/webpack.config.js) · [Apache 2.0 官方文本](https://www.apache.org/licenses/LICENSE-2.0.txt)
+
+冻结站点表情数据是 `emoji-picker-element-data@1.6.0` 的 `en/emojibase/data.json`，源码中仅追加一个 LF。独立复验根据固定版本的公开变换，用 `emojibase-data@15.3.0` 的英文数据和 Emojibase shortcodes 重放后，1,907 条记录的全部字段相等。清单分别记录输入 MIT 和外层 Apache-2.0，原署名并列收录。[外层 npm 发布元数据](https://registry.npmjs.org/emoji-picker-element-data/1.6.0) · [Emojibase npm 发布元数据](https://registry.npmjs.org/emojibase-data/15.3.0) · [上游数据变换](https://github.com/nolanlawson/emoji-picker-element-data/blob/faa4e500cb3e8a2e0e95433ce3176740ad5072ef/build.js)
+
+冻结输入 `web/credits-provenance.json` 记录归档的 SRI、文件指纹、证据来源及所比对的包路径。归档可从对应 npm 官方版本的 `dist.tarball` 地址取得，复验所需的原样文件按清单中的名称存入专用缓存。Scoped npm 包的本地归档名把斜杠替换为两个连字符，例如 `@swc--helpers-0.5.23.tgz`。源码树外的归档缓存可完全离线复验。生成站点清单时，只需要冻结输入和已存在的构建材料。
+
+~~~bash
+python3 -B tools/rewrite/distribution/upstream_credits.py "$SOURCE" "$UPSTREAM_CACHE"
+~~~
+
+`credits-web-build-d.log` 和 `credits-generation-d.log` 记录真实 Vite 构建和两次独立 AMD64 暂存复验。159 个 JS 文件逐一核对，表情来源行及两个 base64 实例均进入清单，原 PNG 仍保留原来源标记。站点多出两份纯文本署名，未交付原始取证 JSON 和上游归档。两份新署名共 70,185 B，分别 gzip 后合计 14,295 B。连同组件清单、合并署名、Rust 标准库版权文档，五份文件逐字节一致。11 项 Python 单测全通过。
+
 ## 待补的上游证据
 
 - AMD64 冻结图中有九个 Rust 包有许可声明，包内未找到独立许可全文，包括 MPL-2.0 的 `selectors` 以及 `asn1-rs-impl`、`base64-simd`、`jsonschema-graph`、`jsonschema-regex`、`jsonschema-value`、`qrcodegen`、`uuid-simd`、`vsimd`。清单保留锁定版本，对上游文件需另核对。
-- pdfmake 内嵌依赖有 13 项未确认精确版本，13 项缺可与该交付代码绑定的许可全文。pdfkit 的现有单独署名仍保留，并保留版本未确认标记。ReDoc 2.5.2 有 MIT 和其附带的独立 JS notices，Scalar 1.44.20 有源码头指向的 MIT。两份完整独立包的逐模块版本清单没有随其上游脚本取得。
-- 表情数据可复核本地输入摘要 `1bbaaf9c84d64c7ca3b27890fc79bf85d08db4c2a35bedf72dd272e52654553f`。字段与旧 picker 指向的 `emoji-picker-element-data` 相符，精确数据版本、生成步骤和许可文本仍缺可核对来源。
-- 既有 Arona PNG 的本地说明标注来源和权属。旧构建中若出现同字节 PNG，清单会附该说明并标记缺单独可分发授权文本。C 构建验证实际产物及其清单只有原创 SVG。YHMX 程序几何和视觉素材分别按归档的原通知记录，来源和使用说明见 [ARTWORK.md](ARTWORK.md) 与 [NOTES.md](NOTES.md)。
+- `@swc/helpers` 的十个可匹配发布版包含相同的已交付函数，精确版本仍未知。各候选版的两种真实许可文本均已收录。DFA 和 Brotli 的包清单明确声明 MIT，在各自发布归档和对应源码提交未找到单独的项目 MIT 全文。Brotli 的嵌入源文件另含已附的 Apache-2.0 版权头与全文。
+- ReDoc 2.5.2 有 MIT 和其附带的独立 JS notices，Scalar 1.44.20 有源码头指向的 MIT。两份完整独立包的逐模块版本清单没有随其上游脚本取得。
+- 自用构建所含 Arona PNG 的本地说明标注来源和权属。发现同字节 PNG 时，清单附该说明并标记缺单独可分发授权文本。YHMX 程序几何和视觉素材分别按归档的原通知记录，来源和使用说明见 [ARTWORK.md](ARTWORK.md) 与 [NOTES.md](NOTES.md)。
 
 发行包的归档、复验和系统范围见 [DISTRIBUTION.md](DISTRIBUTION.md)。

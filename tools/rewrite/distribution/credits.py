@@ -10,6 +10,8 @@ import re
 import subprocess
 import tomllib
 
+from upstream_credits import EMOJI_NOTICE, PDF_NOTICE, PROVENANCE, checked_json, pdf_instances
+
 
 MODULES_SCHEMA = "astering.web-modules.1"
 SCHEMA = "astering.components.1"
@@ -316,7 +318,7 @@ def web_modules(web, site, sidecar):
     return installed, in_tree
 
 
-def add_web(inventory, source, site, sidecar):
+def add_web(inventory, source, site, sidecar, provenance=None):
     web = source / "web"
     locked = npm_lock(web / "pnpm-lock.yaml")
     installed, in_tree = web_modules(web, site, sidecar)
@@ -349,7 +351,7 @@ def add_web(inventory, source, site, sidecar):
             "artifacts": sorted(artifacts),
         }, ((key[0], path) for key, path in texts.items()), issues)
         if name == "pdfmake":
-            add_pdf(inventory, web, root, artifacts)
+            add_pdf(inventory, web, root, artifacts, provenance)
     for name in ("vite", "rolldown"):
         helpers = sorted(module for module in in_tree if module.startswith(name + "/"))
         if not helpers:
@@ -376,29 +378,9 @@ def add_web(inventory, source, site, sidecar):
     return in_tree
 
 
-def embedded_map(path):
-    source_map = json.loads(path.read_text())
-    paths = source_map["sources"]
-    content = source_map.get("sourcesContent", [])
-    packages = defaultdict(dict)
-    if len(paths) != len(content):
-        fail("The local PDF package does not include complete source-map evidence")
-    for location, source in zip(paths, content):
-        partial = location.rsplit("node_modules/", 1)
-        if len(partial) != 2:
-            continue
-        match = re.fullmatch(rf"({NPM_NAME})/(.+)", partial[1])
-        if not match or ".." in PurePosixPath(match[2]).parts:
-            fail("Invalid package path in the PDF source map")
-        packages[match[1]][match[2]] = source
-    return packages, paths
-
-
 def embedded_candidates(web, name, files):
     roots = (web / "node_modules" / ".pnpm").glob("*/node_modules/" + name)
     matches = {}
-    if not files or any(not isinstance(content, str) for content in files.values()):
-        return matches
     directory = (web / "node_modules").resolve()
     for path in roots:
         root = path.resolve()
@@ -409,32 +391,75 @@ def embedded_candidates(web, name, files):
             continue
         if all(
             (root / file).is_file()
-            and contained(root, root / file).read_bytes() == text.encode()
-            for file, text in files.items()
+            and contained(root, root / file).read_bytes() == content
+            for file, content in files.items()
         ):
             matches[data["version"]] = (root, data)
     return matches
 
 
-def add_pdf(inventory, web, root, artifacts):
+def origin_notice(inventory, filename, provenance):
+    location = contained(inventory.credits, inventory.credits / filename)
+    if file_hash(location) != provenance["notice_sha256"]:
+        fail(f"Upstream attribution bytes differ for {filename}")
+    return location
+
+
+def add_pdf(inventory, web, root, artifacts, provenance):
     distribution = root / "build/pdfmake.js"
     evidence = root / "build/pdfmake.js.map"
     if not evidence.is_file():
+        if provenance:
+            fail("Missing pdfmake source map for the verified release")
         inventory.add({
             "id": "embedded:pdfmake",
             "scopes": ["web-runtime"],
             "artifacts": sorted(artifacts),
         }, issues=["embedded-source-inventory-unavailable"])
         return
-    packages, sources = embedded_map(contained(root, evidence))
-    for name, files in sorted(packages.items()):
-        verified = embedded_candidates(web, name, files)
+    map_data = contained(root, evidence).read_bytes()
+    map_hash = sha256(map_data)
+    script_hash = file_hash(contained(root, distribution))
+    sources = json.loads(map_data)["sources"]
+    packages = pdf_instances(map_data)
+    verified_rows = provenance["instances"] if provenance else {}
+    if provenance:
+        if (
+            provenance["map_sha256"] != map_hash
+            or provenance["patched_script_sha256"] != script_hash
+            or len(packages) != provenance["package_instances"]
+            or not verified_rows.keys() <= packages.keys()
+        ):
+            fail("PDF bundle has changed since the verified upstream review")
+        notice = origin_notice(inventory, PDF_NOTICE, provenance)
+    for instance, files in sorted(packages.items()):
+        name = instance.rsplit("/node_modules/", 1)[-1]
+        row = verified_rows.get(instance)
         version, metadata, texts = None, {}, {}
         issues = []
-        if len(verified) == 1:
-            version, (directory, metadata) = next(iter(verified.items()))
-            texts = license_files(directory)
+        details = {}
+        if row:
+            if {path: sha256(content) for path, content in files.items()} != row["sources"]:
+                fail(f"PDF source set has changed since the verified upstream review: {instance}")
+            version, metadata = row["version"], {"license": row["license"]}
+            details = {
+                "comparison": row["method"],
+                "upstream_archive_candidates": [
+                    {"version": record["version"], "integrity": record["integrity"]}
+                    for record in row["archives"]
+                ],
+            }
+            if any(record["texts"] for record in row["archives"]) or row.get("copyright_headers"):
+                texts[f"{instance} upstream notices"] = notice
+            if row.get("notice_gap"):
+                issues.append("license-text-unavailable")
+                details["notice_gap"] = row["notice_gap"]
         else:
+            verified = embedded_candidates(web, name, files)
+            if len(verified) == 1:
+                version, (directory, metadata) = next(iter(verified.items()))
+                texts = license_files(directory)
+        if version is None:
             issues.append("embedded-version-unverified")
         if not texts:
             credit = inventory.credits / f"{name}-LICENSE.txt"
@@ -443,13 +468,14 @@ def add_pdf(inventory, web, root, artifacts):
             else:
                 issues.append("license-text-unavailable")
         inventory.add({
-            "id": f"embedded:pdfmake:{name}",
+            "id": f"embedded:pdfmake:{instance}",
             "version": version,
             "license": declaration(metadata),
             "scopes": ["web-runtime"],
             "source": "pdfmake/build/pdfmake.js.map",
-            "source_map_sha256": file_hash(evidence),
+            "source_map_sha256": map_hash,
             "artifacts": sorted(artifacts),
+            **details,
         }, texts.items(), issues)
     if any("/src/3rd-party/svg-to-pdfkit/source.js" in path for path in sources):
         license_path = root / "src/3rd-party/svg-to-pdfkit/LICENSE"
@@ -468,8 +494,9 @@ def add_pdf(inventory, web, root, artifacts):
         "id": "asset:pdfmake-browser-bundle",
         "scopes": ["web-runtime"],
         "source": "web/patches/pdfmake-0.3.13.patch",
-        "source_sha256": file_hash(contained(root, distribution)),
-        "source_map_sha256": file_hash(evidence),
+        "source_sha256": script_hash,
+        "source_map_sha256": map_hash,
+        **({"published_source_sha256": provenance["script_sha256"]} if provenance else {}),
         "artifacts": sorted(artifacts),
     })
 
@@ -482,7 +509,7 @@ def copied_asset(site, pattern, source):
     return [path.relative_to(site).as_posix() for path in artifacts]
 
 
-def add_assets(inventory, source, site, in_tree):
+def add_assets(inventory, source, site, in_tree, emoji_proof=None):
     rows = (
         ("anybody", "assets/anybody-*.woff2", "web/src/art/anybody.woff2",
          "OFL-1.1", ("anybody-LICENSE.txt",), ()),
@@ -508,6 +535,9 @@ def add_assets(inventory, source, site, in_tree):
         path = contained(source, source / reference)
         matched = copied_asset(site, pattern, path)
         attributed.update(matched)
+        if name == "emoji-index" and emoji_proof:
+            add_emoji(inventory, path, matched, emoji_proof)
+            continue
         texts, issues = [], list(initial_issues)
         for credit in credit_names:
             local = inventory.credits / credit
@@ -592,6 +622,37 @@ def add_assets(inventory, source, site, in_tree):
             }, issues=["asset-provenance-unavailable", "license-text-unavailable"])
 
 
+def add_emoji(inventory, path, artifacts, proof):
+    digest = file_hash(path)
+    if digest != proof["local_sha256"]:
+        fail("Frozen emoji index has changed since the verified upstream review")
+    notice = origin_notice(inventory, EMOJI_NOTICE, proof)
+    wrapper, base = proof["archive"], proof["upstream_archive"]
+    inventory.add({
+        "id": "asset:emoji-index",
+        "version": wrapper["version"],
+        "license": "Apache-2.0",
+        "scopes": ["web-runtime"],
+        "source": "frontend/public/emojis.json",
+        "source_sha256": digest,
+        "upstream_package": wrapper["package"],
+        "upstream_integrity": wrapper["integrity"],
+        "upstream_sha256": proof["index_sha256"],
+        "upstream_change": "one final LF",
+        "artifacts": artifacts,
+    }, [(f"{wrapper['package']} upstream LICENSE", notice)])
+    inventory.add({
+        "id": f"embedded:emoji:{base['package']}",
+        "version": base["version"],
+        "license": "MIT",
+        "scopes": ["web-runtime"],
+        "source": "emojibase-data en/data.json and en/shortcodes/emojibase.json",
+        "upstream_inputs": proof["upstream_inputs"],
+        "upstream_integrity": base["integrity"],
+        "artifacts": artifacts,
+    }, [(f"{base['package']} upstream LICENSE", notice)])
+
+
 def add_viewers(inventory, source):
     api = source / "pkg/routes/api"
     # The frozen JS matched byte-for-byte against these versioned upstream archives.
@@ -628,16 +689,19 @@ def generate(source, site, web_modules_path, cargo):
     if not credits.is_dir() or credits.is_symlink() or cargo.get("target") not in TARGETS:
         fail("Expected the built site credits directory and a supported Cargo target")
     module_data = json.loads(web_modules_path.read_bytes())
+    proof_path = source / PROVENANCE
+    provenance = checked_json(contained(source, proof_path)) if proof_path.is_file() else {}
     inventory = Inventory(site)
     add_rust(inventory, source, cargo)
     copyright = add_standard_library(inventory, cargo.get("std", {}))
-    in_tree = add_web(inventory, source, site, module_data)
-    add_assets(inventory, source, site, in_tree)
+    in_tree = add_web(inventory, source, site, module_data, provenance.get("pdfmake"))
+    add_assets(inventory, source, site, in_tree, provenance.get("emoji"))
     add_viewers(inventory, source)
     return inventory.output({
         "server/Cargo.lock": file_hash(source / "server/Cargo.lock"),
         "web/pnpm-lock.yaml": file_hash(source / "web/pnpm-lock.yaml"),
         "vite_chunk_inventory_sha256": file_hash(web_modules_path),
+        **({PROVENANCE: file_hash(proof_path)} if provenance else {}),
     }, cargo["target"], copyright)
 
 

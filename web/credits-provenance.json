@@ -1,0 +1,579 @@
+{
+  "emoji": {
+    "archive": {
+      "integrity": "sha512-ktd7aW5yP8CDmdY4VDo7u1fWDfoSIunVNLBqCCK6wo0E2nxMaPlXG5CzXezCc1LhZIUWisF6OwHhveUCsmzJYQ==",
+      "package": "emoji-picker-element-data",
+      "version": "1.6.0"
+    },
+    "entries": 1907,
+    "index_sha256": "4789e68e3607dc02ecf1135a805cf16efd282e271c56a75b4f79a094e434a9d8",
+    "local_sha256": "1bbaaf9c84d64c7ca3b27890fc79bf85d08db4c2a35bedf72dd272e52654553f",
+    "member": "en/emojibase/data.json",
+    "notice_sha256": "d8766c9d7a538e1ad9c21c88a520dc0fda3da760f2be3fd5e224ef934319d4b7",
+    "upstream_archive": {
+      "integrity": "sha512-cYsGq57W8wOd1CqQCjmtP1DpmlTVvJY+Um5UobWUQuTnqb8cO2cuqrxJxSIqxLcYZ3rtialT5kivoWigszdslg==",
+      "package": "emojibase-data",
+      "version": "15.3.0"
+    },
+    "upstream_inputs": {
+      "LICENSE": "5c4e1582dcae9429a5d00ec0a64185c3a711f9757b2308fdf275d90b120f6149",
+      "en/data.json": "0ffdb6cf4e076d2a45c7e5ea826af7d05b284c82836154bb4b54f0b56cfe899b",
+      "en/shortcodes/emojibase.json": "e7e3afaf4449ed7c4667ecf45bf6bb88ac37ff6597671e99a9852cb1bb8c0e20"
+    },
+    "wrapper_license_sha256": "1ae5884a8cfb63056069ff547f4d1494504402e19536198e67242e1c82cd52c7"
+  },
+  "pdfmake": {
+    "archive": {
+      "integrity": "sha512-Am2dbb5SuDwnpx1oNlCgZou91p9SMsyUs7Dws+yF6MmZbycfItt53MbyqdVUhFg6fWL3sWwu2acsJV7lzoRLlg==",
+      "package": "pdfmake",
+      "version": "0.3.13"
+    },
+    "dependencies": [
+      {
+        "archive": {
+          "integrity": "sha512-Am2dbb5SuDwnpx1oNlCgZou91p9SMsyUs7Dws+yF6MmZbycfItt53MbyqdVUhFg6fWL3sWwu2acsJV7lzoRLlg==",
+          "package": "pdfmake",
+          "version": "0.3.13"
+        },
+        "constraints": {
+          "buffer": "^6.0.3",
+          "core-js": "^3.49.0",
+          "expose-loader": "^5.0.1",
+          "file-saver": "^2.0.5",
+          "process": "^0.11.10"
+        },
+        "field": "devDependencies"
+      },
+      {
+        "archive": {
+          "integrity": "sha512-Am2dbb5SuDwnpx1oNlCgZou91p9SMsyUs7Dws+yF6MmZbycfItt53MbyqdVUhFg6fWL3sWwu2acsJV7lzoRLlg==",
+          "package": "pdfmake",
+          "version": "0.3.13"
+        },
+        "constraints": {
+          "linebreak": "^1.1.0",
+          "pdfkit": "^0.20.2",
+          "xmldoc": "^2.0.3"
+        },
+        "field": "dependencies"
+      },
+      {
+        "archive": {
+          "integrity": "sha512-Q/w03ICAQyXfHNfTsg1udp0ADerdBN0s7a6XSPL7J7Ro6ABnafoBOCDBstIO9U02mvzHEV8HrvFIw5iV5ejIRA==",
+          "package": "pdfkit",
+          "version": "0.20.2"
+        },
+        "constraints": {
+          "@noble/hashes": "^1.8.0",
+          "fontkit": "^2.0.4"
+        },
+        "field": "dependencies"
+      },
+      {
+        "archive": {
+          "integrity": "sha512-syetQadaUEDNdxdugga9CpEYVaQIxOwk7GlwZWWZ19//qW4zE5bknOKeMBDYAASwnpaSHKJITRLMF9m1fp3s6g==",
+          "package": "fontkit",
+          "version": "2.0.4"
+        },
+        "constraints": {
+          "@swc/helpers": "^0.5.12",
+          "brotli": "^1.3.2",
+          "dfa": "^1.2.0"
+        },
+        "field": "dependencies"
+      },
+      {
+        "archive": {
+          "integrity": "sha512-MHp03UImeVhB7XZtjd0E4n6+3xr5Dq/9xI/5FptGk5FrbDR3zagPa2DS6U8ks/3HjbKWG9Q1M2ufOzxV2qLYSQ==",
+          "package": "linebreak",
+          "version": "1.1.0"
+        },
+        "constraints": {
+          "base64-js": "0.0.8"
+        },
+        "field": "dependencies"
+      },
+      {
+        "archive": {
+          "integrity": "sha512-6gRk4NY/Jvg67xn7OzJuxLRsGgiXBaPUQplVJ/9l99uIugxh4FTOewYz5ic8WScj7Xx/2WvhENiQKwkK9RpE4w==",
+          "package": "xmldoc",
+          "version": "2.0.3"
+        },
+        "constraints": {
+          "sax": "^1.4.3"
+        },
+        "field": "dependencies"
+      },
+      {
+        "archive": {
+          "integrity": "sha512-FTiCpNxtwiZZHEZbcbTIcZjERVICn9yq/pDFkTl95/AxzD1naBctN7YO68riM/gLSDY7sdrMby8hofADYuuqOA==",
+          "package": "buffer",
+          "version": "6.0.3"
+        },
+        "constraints": {
+          "base64-js": "^1.3.1",
+          "ieee754": "^1.2.1"
+        },
+        "field": "dependencies"
+      }
+    ],
+    "instances": {
+      "@noble/hashes": {
+        "archives": [
+          {
+            "integrity": "sha512-jCs9ldd7NwzpgXDIf6P3+NrHh9/sD6CQdxHyjQI+h/6rDNo88ypBxxz45UDuZHz9r3tNz7N/VInSVoVdtXEI4A==",
+            "package": "@noble/hashes",
+            "texts": {
+              "LICENSE": "4f221aee6e072336700c408c68ab3b96a3fc09f6aebe6f48f1bd99e5ef13faec"
+            },
+            "version": "1.8.0"
+          }
+        ],
+        "identification": "PDFKit 0.20.2 declares ^1.8.0; 1.8.1 and 1.8.2 were published after this PDF bundle",
+        "license": "MIT",
+        "method": "exact",
+        "sources": {
+          "src/utils.ts": "26b54059ac612785827a9b57f1532ed1efdf2ded82b5c7db62f8e8aedbb7738c"
+        },
+        "version": "1.8.0"
+      },
+      "@swc/helpers": {
+        "archives": [
+          {
+            "integrity": "sha512-KMZNXiGibsW9kvZAO1Pam2JPTDBm+KSHMMHWdsyI/1DbIZjT2A6Gy3hblVXUMEDvUAKq+e0vL0X0o54owWji7g==",
+            "package": "@swc/helpers",
+            "texts": {
+              "LICENSE": "769f80b5bcb42ed0af4e4d2fd74e1ac9bf843cb80c5a29219d1ef3544428a6bb"
+            },
+            "version": "0.5.12"
+          },
+          {
+            "integrity": "sha512-UoKGxQ3r5kYI9dALKJapMmuK+1zWM/H17Z1+iwnNmzcJRnfFuevZs375TA5rW31pu4BS4NoSy1fRsexDXfWn5w==",
+            "package": "@swc/helpers",
+            "texts": {
+              "LICENSE": "d96eba1f1881334d50ffc144276dfa98e147a415e7c591ecdfcb81680361dc91"
+            },
+            "version": "0.5.13"
+          },
+          {
+            "integrity": "sha512-JQ5TuMi45Owi4/BIMAJBoSQoOJu12oOk/gADqlcUL9JEdHB8vyjUSsxqeNXnmXHjYKMi2WcYtezGEEhqUI/E2g==",
+            "package": "@swc/helpers",
+            "texts": {
+              "LICENSE": "d96eba1f1881334d50ffc144276dfa98e147a415e7c591ecdfcb81680361dc91"
+            },
+            "version": "0.5.15"
+          },
+          {
+            "integrity": "sha512-5IKx/Y13RsYd+sauPb2x+U/xZikHjolzfuDgTAl/Tdf3Q8rslRvC19NKDLgAJQ6wsqADk10ntlv08nPFw/gO/A==",
+            "package": "@swc/helpers",
+            "texts": {
+              "LICENSE": "d96eba1f1881334d50ffc144276dfa98e147a415e7c591ecdfcb81680361dc91"
+            },
+            "version": "0.5.17"
+          },
+          {
+            "integrity": "sha512-TXTnIcNJQEKwThMMqBXsZ4VGAza6bvN4pa41Rkqoio6QBKMvo+5lexeTMScGCIxtzgQJzElcvIltani+adC5PQ==",
+            "package": "@swc/helpers",
+            "texts": {
+              "LICENSE": "d96eba1f1881334d50ffc144276dfa98e147a415e7c591ecdfcb81680361dc91"
+            },
+            "version": "0.5.18"
+          },
+          {
+            "integrity": "sha512-QamiFeIK3txNjgUTNppE6MiG3p7TdninpZu0E0PbqVh1a9FNLT2FRhisaa4NcaX52XVhA5l7Pk58Ft7Sqi/2sA==",
+            "package": "@swc/helpers",
+            "texts": {
+              "LICENSE": "d96eba1f1881334d50ffc144276dfa98e147a415e7c591ecdfcb81680361dc91"
+            },
+            "version": "0.5.19"
+          },
+          {
+            "integrity": "sha512-2egEBHUMasdypIzrprsu8g+OEVd7Vp2MM3a2eVlM/cyFYto0nGz5BX5BTgh/ShZZI9ed+ozEq+Ngt+rgmUs8tw==",
+            "package": "@swc/helpers",
+            "texts": {
+              "LICENSE": "d96eba1f1881334d50ffc144276dfa98e147a415e7c591ecdfcb81680361dc91"
+            },
+            "version": "0.5.20"
+          },
+          {
+            "integrity": "sha512-jI/VAmtdjB/RnI8GTnokyX7Ug8c+g+ffD6QRLa6XQewtnGyukKkKSk3wLTM3b5cjt1jNh9x0jfVlagdN2gDKQg==",
+            "package": "@swc/helpers",
+            "texts": {
+              "LICENSE": "d96eba1f1881334d50ffc144276dfa98e147a415e7c591ecdfcb81680361dc91"
+            },
+            "version": "0.5.21"
+          },
+          {
+            "integrity": "sha512-/e2Ly3Docn9kYByap6TV4oquJ3wQuz3c+kC74riqtkwU9CwTMeuj6t2rW+bRr4pyOx/CYQM4wr0RgaKQwGEz0A==",
+            "package": "@swc/helpers",
+            "texts": {
+              "LICENSE": "d96eba1f1881334d50ffc144276dfa98e147a415e7c591ecdfcb81680361dc91"
+            },
+            "version": "0.5.22"
+          },
+          {
+            "integrity": "sha512-5lSsMOTXURePglDfvuAQUqkGek9Hg2kksOYay2m0+XR++b2NWYL/4sWyuvVBIs8oKnJaxkdi9whaL/sqN13afw==",
+            "package": "@swc/helpers",
+            "texts": {
+              "LICENSE": "d96eba1f1881334d50ffc144276dfa98e147a415e7c591ecdfcb81680361dc91"
+            },
+            "version": "0.5.23"
+          }
+        ],
+        "identification": "fontkit 2.0.4 declares ^0.5.12; candidates have identical emitted code",
+        "license": "Apache-2.0",
+        "method": "exact",
+        "sources": {
+          "esm/_define_property.js": "8a1b51b07d0f45dcebfb93d1010f0b824ffea124cefa84efc3a15c1479dc6a93"
+        },
+        "version": null
+      },
+      "base64-js": {
+        "archives": [
+          {
+            "integrity": "sha512-AKpaYlHn8t4SVbOHCy+b5+KKgvR4vrsD8vbvrbiQJps7fKDTkjkDry6ji0rUJjC0kzbNePLwzxq8iypo41qeWA==",
+            "package": "base64-js",
+            "texts": {
+              "LICENSE": "5b37224c080cdcc97c871ada971c224e9926370fe74f11b539aa1cf9f3b1aca1"
+            },
+            "version": "1.5.1"
+          }
+        ],
+        "license": "MIT",
+        "method": "exact",
+        "sources": {
+          "index.js": "829eadd8a1a441d25be0cb93b00e16a0d0c20fd294db95d8f2ed87e6954b7182"
+        },
+        "version": "1.5.1"
+      },
+      "brotli": {
+        "archives": [
+          {
+            "integrity": "sha512-oTKjJdShmDuGW94SyyaoQvAjf30dZaHnjJ8uAF+u2/vGJkJbJPJAT1gDiOJP5v1Zb6f9KEyW/1HpuaWIXtGHPg==",
+            "package": "brotli",
+            "texts": {},
+            "version": "1.3.3"
+          }
+        ],
+        "copyright_headers": [
+          "dec/bit_reader.js",
+          "dec/context.js",
+          "dec/decode.js",
+          "dec/dictionary.js",
+          "dec/prefix.js",
+          "dec/transform.js"
+        ],
+        "license": "MIT",
+        "method": "exact",
+        "notice_gap": "npm MIT declaration; Apache-2.0 notices in delivered source; no distinct MIT text in published archive or pinned commit",
+        "sources": {
+          "dec/bit_reader.js": "1c7488ebdbcb2dba8a61965f5458452fe8cac38c06c3db0cc5184408a5aacf77",
+          "dec/context.js": "5cd72c7ce643693ff902cd9c1ada003b45f70b4daec1bfb1a6a4a842efca811e",
+          "dec/decode.js": "f66d1fd1ea9e54c843b7f5f4bc02cf028f28fed69404f279f86869b097dace5e",
+          "dec/dictionary-browser.js": "97ed5f277433f6888753ee5ed6c7a091ac66b68a7d09088f6fa4d1960dedf7fc",
+          "dec/dictionary.bin.js": "ac06c0a4b369ac16cb604b3dbacf0d5c739579e9324fffbb4388a7478a03c06c",
+          "dec/dictionary.js": "f7bd7462acad204047edc609009dfeb28239f14fe6f06ca42661f1d751382946",
+          "dec/huffman.js": "69cb67902c20896c89ae679d7c71b1f2274b34c51d4b235865396187f6d7e572",
+          "dec/prefix.js": "e65fb2183d6fc1058020ba55939ea08334d39ae33bf4832d952d9acab5db2d8a",
+          "dec/streams.js": "90e23fca221adbfafd4cda38934920648781f4bb65d993fd6187fb7b270513ea",
+          "dec/transform.js": "56c0ebea0ce70b4d7afa7225eca2e5c9e0046dbdc9a4d6b568c5d5f4b47f170b",
+          "decompress.js": "a8aa73fda6d64d69ddc097d75b309322c190d1c733a2d4321c053b79c4a9cc9b"
+        },
+        "version": "1.3.3"
+      },
+      "buffer": {
+        "archives": [
+          {
+            "integrity": "sha512-FTiCpNxtwiZZHEZbcbTIcZjERVICn9yq/pDFkTl95/AxzD1naBctN7YO68riM/gLSDY7sdrMby8hofADYuuqOA==",
+            "package": "buffer",
+            "texts": {
+              "LICENSE": "06bafa45fdad2579ba0e43b0c9b2c6290287c99c4203c300254a462b38a307f6"
+            },
+            "version": "6.0.3"
+          }
+        ],
+        "identification": "pdfmake 0.3.13 declares ^6.0.3; releases 6.0.1 and 6.0.2 with the same code do not satisfy it",
+        "license": "MIT",
+        "method": "exact",
+        "sources": {
+          "index.js": "c25853fd31addfce188b01061fe85bfe667d5fb6c7a7bbb1c83d0ddfd8627acc"
+        },
+        "version": "6.0.3"
+      },
+      "core-js": {
+        "archives": [
+          {
+            "integrity": "sha512-7bDKx/5jm5MxzsXxc93g6Z2+4ZsuT/MddrfRmTDJNAkWsYWHU8EVNEsBiIEWnMAMCHMmRfUEjkuo3jeNBOIHRw==",
+            "package": "core-js",
+            "texts": {
+              "LICENSE": "b87653fff2d44426ab5cd4723cee3b1364dc8d35a0acdf098c54689543123bf8"
+            },
+            "version": "3.51.0"
+          }
+        ],
+        "identification": "The bundled shared-store.js also declares this exact version",
+        "license": "MIT",
+        "method": "exact",
+        "sources": {
+          "configurator.js": "8f84653ad8c15db8e87513492a01d788afd8e50a1d14252014011ccd22a81eec",
+          "internals/a-callable.js": "7271ae2895236796ca02aee62f3371cdba088a0b081b56abcbba618ba5c9ae28",
+          "internals/add-to-unscopables.js": "571a9276ffcf45f862070939fd1dbe946f0b8307281191426a2e213073a444a1",
+          "internals/an-object.js": "af8e757769de5cca85d0e753211f60b1b3efe20762bd0dbd9b6ddfe147556858",
+          "internals/array-includes.js": "36c8508d9c97402ad96ef718734482849d7496bd3c579fc9610766e19cb93baf",
+          "internals/classof-raw.js": "dfd2770b89482e9f0e4fc439a290df157761f0cf8a77ce5399123fc8da3cdbaa",
+          "internals/copy-constructor-properties.js": "cdc3add20999a7d6fb35c8376bc9b50f2feeaf61796a397fa464f9c90e975c5b",
+          "internals/create-non-enumerable-property.js": "bfa936797ed8669560dbe02fa17de9458c9cf0ff6ec96ebbf579250b88299d64",
+          "internals/create-property-descriptor.js": "9493c088938de273c9749d76d0eed99dead6efa1044613a79871894889435200",
+          "internals/define-built-in.js": "7df70928211c33e1c56b7169fcf1c01afa809839fe19e8bf7d4159cc81c03745",
+          "internals/define-global-property.js": "96a3dbb7a1b8632fc2ce37be5bcd49a604b8a374938313ebaaa2a19c0bd79891",
+          "internals/descriptors.js": "a9172a2bd245ef9dee088d5215fc21cd826e9a129e86346f6fa146f6e244db58",
+          "internals/document-create-element.js": "4c5d4bf8bb5b737c64b2a961b1c4ec2e04a386d5cfa76f817e9e1a9567a405a6",
+          "internals/enum-bug-keys.js": "57c521cd58c0463a4d739cc14f6ea0401b6a8582cd26300fe6d60db94c072680",
+          "internals/environment-user-agent.js": "70dcc8e8a9387d2df1fe23d627d235e2fca2ab90f58d4a4df808810e7de2f0bf",
+          "internals/environment-v8-version.js": "43c4681d2d2557e564c86677f23c02b1157759d503c0531a689615c227f0eb55",
+          "internals/export.js": "2fac79d06aaf80b753f304240c9f16a929dcae54ef80c871a3e5ebcc7e683fa9",
+          "internals/fails.js": "33e4e0204cf4d283f4075c847fc8c6ecad9329a7c320ffec5121741b3bba60b5",
+          "internals/function-bind-native.js": "9da74872cbd4cf220c610dd74ec5de6580773696af1ad0bddb795c8ec022e7b9",
+          "internals/function-call.js": "1626b284e74c4bbceea32d1befd00f6e3dd41c829154f7320686ba8af66b31a2",
+          "internals/function-name.js": "5427ad58144f4db6397e10b683b064c1e05c940deb49416b718129318e0265cf",
+          "internals/function-uncurry-this.js": "7f6a26e6e3fcbe2e0b15eba902735acf5a3f818e1adb7bc7e10a640301c6240a",
+          "internals/get-built-in.js": "45cfa392f287d6424058e3f997a3916098e7fe8f12cfa025d079277f2b64fbee",
+          "internals/get-method.js": "867e914854ff853099cd6ba95f5eb3fc49a1390cec1c1a6367f4cf965c26f6b2",
+          "internals/global-this.js": "48246f2542635417cf3f8c6bcf99d7a991668ea1284d869671fcb5b63a4af8c8",
+          "internals/has-own-property.js": "58082c7f8750c0a4c74912a54560ea375831a101dc43e05bbe61079503ea689b",
+          "internals/hidden-keys.js": "322ee46d71101bed25f260f2e78a419b5472e28d1ba02831ced05c73b44e5bb8",
+          "internals/html.js": "2b9fba4e9c0e5592c49f79a50bb4189f7bf8bd3d077836cb3bfa70e99dd30baa",
+          "internals/ie8-dom-define.js": "1dc5dfcf67501ede76f99ab12826b99f19f6b94e97734eb58a86631e911442c6",
+          "internals/indexed-object.js": "8ef9ef6fcba2544f290c3c6a1118d1f4e6beac63cfa583d1cfe2ac88911f4169",
+          "internals/inspect-source.js": "ef4075497622a3c1475b3041a50fb39f8c4eeddc26c14aea2db66ea03663dec8",
+          "internals/internal-state.js": "72bd626c79e840676152fbd2652e546ae5605da8542b2df0e28756d9e99fef20",
+          "internals/is-array.js": "cc3cf461375e89e11772b49b132a7feb056b8b9d6cd6df72458a4ce8268c23be",
+          "internals/is-callable.js": "baaf60da97a06f82d3f00c88838b7c3aea33eca7309b65c5f8bf2d8710244529",
+          "internals/is-forced.js": "aeee987f667f1f9176dd010576661e4676b767eacda1fb3767b9bd7c72c67bfb",
+          "internals/is-null-or-undefined.js": "720ca187c6cd75515d7192f35d4b7e05d0ae696464f62a11dcd333d1f0072ca0",
+          "internals/is-object.js": "44fc02801b6f4daa362322f364a9807c4006f1bd7100dbf1f2d0fe7b752c0e5c",
+          "internals/is-pure.js": "aaa3a1e7c859215256dd78798126f59a3aa38e4d539187119587000e38ec8936",
+          "internals/is-symbol.js": "c70f1861bf96f11a7cd8c3fc636f75499802e4cdee4ac803e08922087fce58f2",
+          "internals/length-of-array-like.js": "a258366c44ddd90f808bc00cc593a02b6deca15304fba02cf6c709b14449efb9",
+          "internals/make-built-in.js": "3f1c4d03781515d2d796f89e3608e2a6bacf0e26859ca57442a662cde680d111",
+          "internals/math-trunc.js": "8d294fa265f5b7569798c7350104a1d6e6d53154636b316bc85d7cfbd346d230",
+          "internals/object-create.js": "d953e1f674fd17fbc5c2f71dd196f12c0d225c583dcfad22ace48b2855509b74",
+          "internals/object-define-properties.js": "59698fcc506e1712cb91f214df895ae7e3b7d55c977a9e64ff2c5bbcc93dd2d0",
+          "internals/object-define-property.js": "34d42091801b7405547a5fc8210997eaefea065b2b257b64460b1c0432fe16dc",
+          "internals/object-get-own-property-descriptor.js": "9af72699268ce4085c52da765612ee2581ed78a54520ec8ba18e5341dbef6971",
+          "internals/object-get-own-property-names.js": "d3727a7c390fc9afda62b5f71f4ad7259434b2dc1e5a3189713150abe74529aa",
+          "internals/object-get-own-property-symbols.js": "f0f09a16006e03ef040d0db4a6a4e48fc02b312588f8bbc6c0b9d407c6cf304f",
+          "internals/object-is-prototype-of.js": "c13158baae02d5eaa9224c172e6a03622276200eb66b170f8845d8be5ba9f66a",
+          "internals/object-keys-internal.js": "e4dbacb776a44e2867c757d992158b80db68b8d7c4c48ec02c8dc79dc89c7816",
+          "internals/object-keys.js": "b3d000df0c0797b0a023c5f75d7949ca4e961cfedcc91167b36a9ec23b609bc2",
+          "internals/object-property-is-enumerable.js": "731f8738050dbd0f0294b8409982c780d01beb9c6b5f4ad2e1b975c6a8f3b9d4",
+          "internals/ordinary-to-primitive.js": "b91df043d15b9eb57fdca07f83704022a601aafb128cfbf33cebd66e1183f3f8",
+          "internals/own-keys.js": "5e702480f39dc7e967ae1a94a7e6b143af3aa8bd83f6c6f95d42c08d92a61490",
+          "internals/require-object-coercible.js": "9d0e31f19c657e1620b4ca2af22725b53155c6ffd21676b3bd8af9c86d537fb8",
+          "internals/shared-key.js": "96e28befc4487e8245241a117222d73fda3d56ad898023b35e51201fa10ccac7",
+          "internals/shared-store.js": "09d6bc7defbe70363becdbddb66b9e78521f43d7d9b309332e0338f00c3f5e8c",
+          "internals/shared.js": "dd68ccb29f28e1c1580d229e431a485aee1de3623c51a08a84535b3f1afcb4ea",
+          "internals/symbol-constructor-detection.js": "c501646872abcf61cfeace6bd277959b157722ee19fd1d1a1fd5f210bbf7e0e1",
+          "internals/to-absolute-index.js": "2f6d7201c1b6296b2fc6e87130e2ca0784639c5f04297bea1e9aaee1329c6ede",
+          "internals/to-indexed-object.js": "4621dcfb3e81880504393fa03dacb730c91319f7d64367264c7a1abbeae87caf",
+          "internals/to-integer-or-infinity.js": "e8490288942e4f6ae3d5831a027f19415d1e6c100183c1971413f4a61c4041ea",
+          "internals/to-length.js": "a52f76a5e0157eacf581e4d23b053e354ba4611af8052e0a4fa3ed3904e37f8f",
+          "internals/to-object.js": "9b40b1b6d56f46ad3f09b6a9fffb4a168ac6dcb2840d9d43f71adaf8ea2b7eb3",
+          "internals/to-primitive.js": "f4315838edece309fcb9caff7321d2e2eaef8ec9dcd7421b9e642b824a4f92b5",
+          "internals/to-property-key.js": "3967f43a082a39738c3140744236f7ad54179bf1712f7d14b1601625e68a1624",
+          "internals/try-to-string.js": "4996594ddd158235f24f1e7d7c8aa2ae243df473feaa2e8718e704ba09aaf095",
+          "internals/uid.js": "70cc7f00c0b3f45975157f98ff604fc035496ff3a4858effdc6f46d5794b930d",
+          "internals/use-symbol-as-uid.js": "f4ca88a45a1882eabf48b807f5f660e8fd4d81d4a32c024b247e130afd540006",
+          "internals/v8-prototype-define-bug.js": "e70645e33e4d09ba21d23ff5fe7bc2a0da1cbb7a23311cb88b59110f43fefdcd",
+          "internals/weak-map-basic-detection.js": "47c6766c5ac2d5302d41dd52d6a258e6dd2a70402990fea212bbb3859138853e",
+          "internals/well-known-symbol.js": "828b7ed9bd1f844e653ee97c5cff0158a2bae9ea412a5807b813c37116744971",
+          "modules/es.array.includes.js": "921540069e8712be05ae2ebde7cb55fa33ed68bc650133ab1e133b8f93232154"
+        },
+        "version": "3.51.0"
+      },
+      "dfa": {
+        "archives": [
+          {
+            "integrity": "sha512-ED3jP8saaweFTjeGX8HQPjeC1YYyZs98jGNZx6IiBvxW7JG5v492kamAQB3m2wop07CvU/RQmzcKr6bgcC5D/Q==",
+            "package": "dfa",
+            "texts": {},
+            "version": "1.2.0"
+          }
+        ],
+        "license": "MIT",
+        "method": "dfa-index-source-map",
+        "notice_gap": "npm MIT declaration; no distinct MIT text in published archive or pinned commit",
+        "sources": {
+          "src/StateMachine.js": "0049905c38d580f471c5eabddfc7599c8b414d6dbc0c643c6ea918f1e1cac8f4"
+        },
+        "version": "1.2.0"
+      },
+      "events": {
+        "archives": [
+          {
+            "integrity": "sha512-mQw+2fkQbALzQ7V0MY0IqdnXNOeTtP4r0lN9z7AAawCXgqea7bDii20AYrIBrFd/Hx0M2Ocz6S111CaFkUcb0Q==",
+            "package": "events",
+            "texts": {
+              "LICENSE": "631987b7616a325a5b97566c232418481ddf7dbb5ecadefb991e791876cc2599"
+            },
+            "version": "3.3.0"
+          }
+        ],
+        "license": "MIT",
+        "method": "exact",
+        "sources": {
+          "events.js": "b6d7d26a2395a94dd1b9dc0d06e699bb50b4ec664589fd477ce7cc344e20e172"
+        },
+        "version": "3.3.0"
+      },
+      "expose-loader": {
+        "archives": [
+          {
+            "integrity": "sha512-5YPZuszN/eWND/B+xuq5nIpb/l5TV1HYmdO6SubYtHv+HenVw9/6bn33Mm5reY8DNid7AVtbARvyUD34edfCtg==",
+            "package": "expose-loader",
+            "texts": {
+              "LICENSE": "9068a8782d2fb4c6e432cfa25334efa56f722822180570802bf86e71b6003b1e"
+            },
+            "version": "5.0.1"
+          }
+        ],
+        "license": "MIT",
+        "method": "exact",
+        "sources": {
+          "dist/runtime/getGlobalThis.js": "6ec8f66635da79576f41ac3dd9c1e5248ef6c704e0513de92168a64ed478a32b"
+        },
+        "version": "5.0.1"
+      },
+      "file-saver": {
+        "archives": [
+          {
+            "integrity": "sha512-P9bmyZ3h/PRG+Nzga+rbdI4OEpNDzAVyy74uVO9ATgzLK6VtAsYybF/+TOCvrc0MO793d6+42lLyZTw7/ArVzA==",
+            "package": "file-saver",
+            "texts": {
+              "LICENSE.md": "2d1d7a93b46e4274355ac2904428707c4ee47ee8c6029fa394ebf405648d3f63"
+            },
+            "version": "2.0.5"
+          }
+        ],
+        "license": "MIT",
+        "method": "exact",
+        "sources": {
+          "src/FileSaver.js": "d759ba55403a8ba527cbd68ab924b8e83d9e118a97a2a489c0b256cbdcc45c58"
+        },
+        "version": "2.0.5"
+      },
+      "ieee754": {
+        "archives": [
+          {
+            "integrity": "sha512-dcyqhDvX1C46lXZcVqCpK+FtMRQVdIMN6/Df5js2zouUsqG7I6sFxitIC+7KYK29KdXOLHdu9zL4sFnoVQnqaA==",
+            "package": "ieee754",
+            "texts": {
+              "LICENSE": "18d45466ba3253deae04667e267a91ea8de8548f18c1125264d1c9db28194cc1"
+            },
+            "version": "1.2.1"
+          }
+        ],
+        "identification": "buffer 6.0.3 declares ^1.2.1; release 1.2.0 with the same code does not satisfy it",
+        "license": "BSD-3-Clause",
+        "method": "exact",
+        "sources": {
+          "index.js": "fe3e2b20c1ebb57c3b390c8f685ad1e04e6f493517fa7e432f4351bb77a1a4d0"
+        },
+        "version": "1.2.1"
+      },
+      "linebreak/node_modules/base64-js": {
+        "archives": [
+          {
+            "integrity": "sha512-3XSA2cR/h/73EzlXXdU6YNycmYI7+kicTxks4eJg2g39biHR84slg2+des+p7iHYhbRg/udIS4TD53WabcOUkw==",
+            "package": "base64-js",
+            "texts": {
+              "LICENSE.MIT": "136239d1783a151cdbf6fd7935dd945082b9d0ee2cbb8497cc0ae49e8a743a47"
+            },
+            "version": "0.0.8"
+          }
+        ],
+        "identification": "linebreak 1.1.0 declares the exact version 0.0.8",
+        "license": "MIT",
+        "method": "exact",
+        "sources": {
+          "lib/b64.js": "4965d2f7e04e7986eacd077bb7398c14364375bfccc67e8a599fd29ac10c96d8"
+        },
+        "version": "0.0.8"
+      },
+      "pdfkit": {
+        "archives": [
+          {
+            "integrity": "sha512-Q/w03ICAQyXfHNfTsg1udp0ADerdBN0s7a6XSPL7J7Ro6ABnafoBOCDBstIO9U02mvzHEV8HrvFIw5iV5ejIRA==",
+            "package": "pdfkit",
+            "texts": {
+              "LICENSE": "5f0d5197d2b5d91f41de43143b0be42fb55515bc2b894f2a9b62de9f7056c0f8"
+            },
+            "version": "0.20.2"
+          }
+        ],
+        "identification": "pdfmake 0.3.13 declares ^0.20.2 and its pinned webpack config documents the sole ICC rewrite",
+        "license": "MIT",
+        "method": "pdfkit-icc-webpack",
+        "sources": {
+          "js/pdfkit.browser.mjs": "34520134d272959a2ff029e7b352a4775105dd7436d96eeca5941322b05cb3c4"
+        },
+        "version": "0.20.2"
+      },
+      "process": {
+        "archives": [
+          {
+            "integrity": "sha512-cdGef/drWFoydD1JsMzuFf8100nZl+GT+yacc2bEced5f9Rjk4z+WtFUTBu9PhOi9j/jfmBPu0mMEY4wIdAF8A==",
+            "package": "process",
+            "texts": {
+              "LICENSE": "59a400d04c5078579acc27ddd6452c1bdf763f9506e01364700935fbb1a7c91b"
+            },
+            "version": "0.11.10"
+          }
+        ],
+        "license": "MIT",
+        "method": "exact",
+        "sources": {
+          "browser.js": "a199f9fdd8f0f94be4bfe5407c4969d261aa6f080c372c1a359815dc6187f32c"
+        },
+        "version": "0.11.10"
+      },
+      "sax": {
+        "archives": [
+          {
+            "integrity": "sha512-42tBVwLWnaQvW5zc4HbZrTuWccECCZfBi92FDuwtqxasH+JbPB3/FOKb1m222K42R4WxuxzzMsTswfzgtSu64Q==",
+            "package": "sax",
+            "texts": {
+              "LICENSE.md": "8a1af140fdfbf5afd3df27f7e662f989c5b963a300020dfafce42033cae9e004"
+            },
+            "version": "1.6.1"
+          }
+        ],
+        "identification": "xmldoc 2.0.3 declares ^1.4.3; Webpack ignored stream is a separate empty placeholder",
+        "license": "BlueOak-1.0.0",
+        "method": "exact",
+        "sources": {
+          "lib/sax.js": "1cdc1270d987cb0f6ee66dd8efb01c50511aa14d17b6163bbbffb21df8cf1c06"
+        },
+        "version": "1.6.1"
+      }
+    },
+    "map_sha256": "c652f2d1cb1a1c0b4aa673012187c80ac7eef897b7afcd1ddfe6f437a7192096",
+    "notice_sha256": "8ec3b97f5cbd260650eedab72c99bf3f5c05120ad70f0a24e52e0bcf6124e723",
+    "package_instances": 27,
+    "patched_script_sha256": "20d646c675c2f5e710fbfcdf396cf8edea2c6a0028e826d8911db6fda5db3f2b",
+    "release_commit": "e412891dcb09516fc2536a0f02186bdfa2525784",
+    "release_files": {
+      "pdfmake-npm-publish.yml": "ef0a535e33a5e34bcd7fa32d343cfe8e6431f551b483f344160ad3cba0dbfe14",
+      "pdfmake-webpack.config.js": "3c743b12d963863b1a5b27693942a126cc91f11d919a83deb76691045a67e689"
+    },
+    "release_published": "2026-10-25T10:12:54.350Z",
+    "release_workflow": "https://github.com/bpampuch/pdfmake/blob/e412891dcb09516fc2536a0f02186bdfa2525784/.github/workflows/npm-publish.yml",
+    "script_sha256": "3accf415ced26156d9806781711b723826ca0a91e8b9eafc93d7a5b46e81117c",
+    "standalone_texts": {
+      "Apache-2.0.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    "webpack_config": "https://github.com/bpampuch/pdfmake/blob/e412891dcb09516fc2536a0f02186bdfa2525784/webpack.config.js",
+    "webpack_config_sha256": "3c743b12d963863b1a5b27693942a126cc91f11d919a83deb76691045a67e689"
+  },
+  "schema": "astering.web-credits-provenance.1"
+}
