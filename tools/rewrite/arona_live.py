@@ -14,6 +14,7 @@ from zipfile import ZipFile
 from archive_http import cli
 from arona_live_dictation import (check_continuous_dictation, check_live_dictation, check_overlap,
                                   configure_live_dictation)
+from browser_loopback import browser_test
 from entry_contract import call, signup
 from private_fixture import private_peer
 from private_mcp import BASE as MCP_BASE
@@ -315,6 +316,9 @@ def main(suite):
         "GIO_USE_PROXY_RESOLVER", "GSETTINGS_BACKEND",
     )
     env = {name: os.environ[name] for name in allowed if name in os.environ}
+    transcript_lazy = suite == "first-visit" and os.environ.get("ARONA_TRANSCRIPT_LAZY_REGRESSION") == "1"
+    if transcript_lazy:
+        env["ARONA_TRANSCRIPT_LAZY_REGRESSION"] = "1"
     if suite == "aloud" and os.environ.get("ARONA_REOPEN_STREAM") == "1":
         env["ARONA_REOPEN_STREAM"] = "1"
     revoked_checkpoint = suite == "compact-write" and os.environ.get("ARONA_COMPACT_WRITE_REVOKE") == "1"
@@ -515,13 +519,19 @@ def main(suite):
                     env["ARONA_PORTRAIT_OVERLAYS"] = "1"
                 elif suite == "dictation-timeline-dash":
                     script = "dictation-timeline"
+                scenario = f"tests/arona-live-{script}.mjs"
+                payload = json.dumps(dict(base=base, users=users, evidence=str(evidence), engine=engine))
                 try:
-                    subprocess.run(
-                        ["node", f"tests/arona-live-{script}.mjs"], cwd=ROOT / "web",
-                        input=json.dumps(dict(base=base, users=users, evidence=str(evidence),
-                                              engine=engine)),
-                        env=env, text=True, timeout=160, check=True,
-                    )
+                    if transcript_lazy:
+                        status = browser_test(base, scenario, cwd=ROOT / "web", env=env,
+                                              isolated=True, timeout=160, payload=payload)
+                        if status:
+                            raise subprocess.CalledProcessError(status, ["node", scenario])
+                    else:
+                        subprocess.run(
+                            ["node", scenario], cwd=ROOT / "web",
+                            input=payload, env=env, text=True, timeout=160, check=True,
+                        )
                 except subprocess.CalledProcessError:
                     print("Isolated provider checkpoints:", ", ".join(events()), flush=True)
                     if speech_provider:

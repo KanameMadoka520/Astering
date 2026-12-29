@@ -34,6 +34,8 @@ const reader = page.locator('.ar-reader')
 const composer = page.locator('.ar-composer textarea')
 const dialog = page.locator('dialog[open]').last()
 const cap = page.locator('.ar-waiting').filter({ hasText: 'reached its turn limit' })
+const transcriptLazy = process.env.ARONA_TRANSCRIPT_LAZY_REGRESSION === '1'
+let releaseTranscript = () => {}
 const detail = (look, index, ending) => {
 	const url = new URL(look.url())
 	return url.pathname === path(index, ending)
@@ -79,6 +81,7 @@ async function signIn(user) {
 }
 async function select(index) {
 	const directory = page.getByRole('complementary', { name: 'Conversations', exact: true })
+	await expect(btn('Conversation history')).toBeVisible()
 	if (!(await directory.isVisible())) await btn('Conversation history').click()
 	await directory.locator('a[title="' + title(index) + '"]').click()
 	await expect(page).toHaveURL(base + landing(index))
@@ -196,14 +199,41 @@ try {
 		await expect(btn('Jump to turn')).toContainText('/ 1000')
 		await stage('absolute jump into the middle')
 
-		// Freeze the visible anchor and require that prepending an adjacent
-		// fragment does not move it down to the next screen.
-		const topBefore = await turn(501).evaluate((row) => row.getBoundingClientRect().top)
+		// Track the original article through the first prepend. A final sample
+		// alone misses a row being discarded and then restored a frame later.
+		const older = waitJSON((response) =>
+			detail(response, 1, '/history-window') && new URL(response.url()).searchParams.get('start') === '480',
+		)
+		const anchor = await turn(501).evaluateHandle((row) => {
+			const viewport = row.closest('.ar-viewport')
+			const top = () => row.getBoundingClientRect().top - viewport.getBoundingClientRect().top
+			const initial = top()
+			const observation = { frames: 0, detached: false, drift: 0 }
+			let frame
+			function sample() {
+				observation.frames++
+				if (!row.isConnected) observation.detached = true
+				else observation.drift = Math.max(observation.drift, Math.abs(top() - initial))
+				frame = requestAnimationFrame(sample)
+			}
+			sample()
+			return () => {
+				cancelAnimationFrame(frame)
+				return observation
+			}
+		})
 		await btn('Older').click()
+		assert.equal((await older).start, 480)
+		await expect(turn(501)).toHaveAttribute('data-window-index', '20')
 		await visible(501)
-		const topAfter = await turn(501).evaluate((row) => row.getBoundingClientRect().top)
-		assert.ok(Math.abs(topBefore - topAfter) <= 10, 'older fragment shifted the visible anchor')
-		await stage('adjacent page kept the visible position', { anchorDrift: Math.abs(topAfter - topBefore) })
+		const position = await anchor.evaluate(async (stop) => {
+			await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+			return stop()
+		})
+		await anchor.dispose()
+		assert.equal(position.detached, false, 'older fragment discarded the reading row')
+		assert.ok(position.drift <= 10, 'older fragment shifted the visible anchor by ' + position.drift)
+		await stage('adjacent page kept the visible position', { anchorDrift: position.drift, frames: position.frames })
 
 		// One deliberately rejected GET must leave the published copy in
 		// place and offer the same range for a manual retry.
@@ -248,12 +278,36 @@ try {
 			const regained = waitResponse((response) => target(response) && response.ok())
 			await btn('Retry', reader).click()
 			await regained
-			await visible(81)
+			try {
+				await visible(81)
+			} catch (error) {
+				console.error('Offline retry windows', reads.slice(readStart).map(([, , start]) => start),
+					await viewport.evaluate((view) => ({
+						top: view.scrollTop,
+						rows: [...view.querySelectorAll('article[data-index]')].map((row) =>
+							[row.dataset.index, row.getBoundingClientRect().top]),
+					})))
+				throw error
+			}
 			assert.equal(attempts(), 2)
 			assert.equal(count(1, 'full'), 0)
+			const previous = () => reads.slice(readStart)
+				.filter(([id, kind, start]) => id === chat(1) && kind === 'window' && start === '64').length
+			await expect(turn(81)).toHaveAttribute('data-window-index', '0')
+			assert.equal(previous(), 0, 'a successful jump must not request the preceding fragment')
 			await stage('the browser went offline; the original window stayed visible and one manual retry reached the server', {
 				windowStarts: reads.slice(readStart).filter(([id, kind]) => id === chat(1) && kind === 'window').map(([, , start]) => start),
 			})
+			await viewport.evaluate((view) => view.scrollTo({ top: 154, behavior: 'instant' }))
+			await expect.poll(() => viewport.evaluate((view) => view.scrollTop)).toBeGreaterThan(100)
+			const earlier = waitResponse((r) => detail(r, 1, '/history-window')
+				&& new URL(r.url()).searchParams.get('start') === '64')
+			await viewport.evaluate((view) => view.scrollTo({ top: 41, behavior: 'instant' }))
+			assert.equal((await earlier).status(), 200)
+			await expect(turn(81)).toHaveAttribute('data-window-index', '16')
+			await visible(81)
+			assert.equal(previous(), 1)
+			await stage('scrolling up from inside the segment requests the preceding fragment just once')
 		}
 
 		// A real edit by the same authorized account changes the generation,
@@ -404,16 +458,39 @@ try {
 		await expect(progress).toBeHidden()
 		await onscreen(summaryAnchor)
 		assert.equal(compactPosts, 1)
+		let transcriptRequests = 0
+		if (transcriptLazy) {
+			const held = Promise.withResolvers()
+			releaseTranscript = held.resolve
+			await page.route((url) => /^\/assets\/Transcript-[\w-]{8}\.js$/.test(url.pathname), async (route) => {
+				transcriptRequests++
+				await held.promise
+				await route.continue()
+			}, { times: 1 })
+		}
 		const reopened = waitJSON((response) => detail(response, 6, '/history-window') && response.ok())
 		await reloadReader()
 		const afterCompact = await reopened
-		await expect(turn(200)).toContainText('window compact checkpoint')
+		if (transcriptLazy) {
+			await expect.poll(() => transcriptRequests).toBe(1)
+			await expect(turn(200)).toHaveCount(0)
+		} else {
+			await expect(turn(200)).toContainText('window compact checkpoint')
+		}
 		await btn('Manage conversation').click()
 		await btn('Details', dialog).click()
 		if (afterCompact.mode === 'window') await btn('Load all original receipts', dialog).click()
 		await dialog.locator('[data-compaction] summary').click()
 		await expect(dialog.locator('[data-compaction-outcome]')).toContainText('Through turn 200')
 		await expect(dialog).toContainText('The 200 synthetic checkpoints remain available')
+		if (transcriptLazy) {
+			await dialog.getByRole('button', { name: /Check turn 150/ }).click()
+			await expect(dialog).toHaveCount(0)
+			releaseTranscript()
+			await onscreen(150)
+			await expect(viewport).toBeFocused()
+			await stage('receipt chosen before the transcript module arrived still opens its original turn and restores focus')
+		}
 		await stage('200-turn cap preserved; real compaction uses one write, active reopening is complete, receipts remain readable', {
 			afterCompaction: afterCompact.mode, retainedTurn: summaryAnchor,
 		})
@@ -439,6 +516,7 @@ try {
 	await page.screenshot({ path: join(evidence, 'failure.png') }).catch(() => undefined)
 	throw error
 } finally {
+	releaseTranscript()
 	await writeFile(join(evidence, 'web-assets.json'), JSON.stringify(assetFailures, null, 2) + '\n')
 	await browser.close()
 }

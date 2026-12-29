@@ -180,6 +180,9 @@
 					if (!list.items?.slice(0, 3).some((item) => item.latest_reply_id)) return
 				}
 				if (!valid() || document.hidden) return
+				// For a recent reply, prepare code alongside Markdown so the first
+				// selection only needs the history window. Never prefetch its body.
+				if (!id) void loadTranscript()
 				const renderer = await import('./conversations/Message.svelte')
 				if (valid()) renderer.anticipateFormatting()
 			}

@@ -175,9 +175,12 @@
 	async function place(screen: HTMLDivElement, anchor: Anchor | undefined, target: number, intent: number) {
 		await tick()
 		if (intent !== navigation || !screen.isConnected || view !== screen) return
+		// Commit the pending offset only after the tape has its new height.
+		virtual._willUpdate()
 		const local = anchor ? turns.findIndex((turn) => turn.id === anchor.turn) : -1
 		const offset = Math.min(count - 1, Math.max(0, target - start))
-		virtual.scrollToIndex(local < 0 ? offset : local, { align: 'start' })
+		const found = anchor && local >= 0 && screen.querySelector(`article[data-turn="${CSS.escape(anchor.turn)}"]`)
+		if (!found) virtual.scrollToIndex(local < 0 ? offset : local, { align: 'start' })
 		if (anchor && local >= 0) {
 			await new Promise<void>((done) => requestAnimationFrame(() => done()))
 			if (intent !== navigation || !screen.isConnected) return
@@ -255,11 +258,20 @@
 					if (intent === navigation) restoring = false
 				})
 			}
+			// Keep the same keyed articles in the first paint after prepending.
+			// Unrelated jumps and generation changes need their own target.
+			const overlaps =
+				revision &&
+				revision === installedRevision &&
+				installedStart !== origin &&
+				installedStart < origin + size &&
+				origin < installedStart + virtual.options.count
 			installedStart = origin
 			installedRevision = revision
 			virtual.setOptions({
 				...virtual.options,
 				count: size,
+				anchorTo: overlaps ? 'end' : 'start',
 				getItemKey: (i) => untrack(() => turns[i]?.id ?? i),
 			})
 			paint(virtual)
@@ -295,6 +307,9 @@
 			const target = Math.min(index, turnCount - 1)
 			following = target === turnCount - 1
 			virtual.scrollToIndex(target - start, { align: following ? 'end' : 'start' })
+			// A programmatic jump to the beginning of a window is not a request
+			// to prepend an adjacent one. Compare the next scroll with the new position.
+			previousScroll = current.scrollTop
 			history?.position(target)
 			jump = false
 			current.focus({ preventScroll: true })

@@ -13,6 +13,7 @@ from tempfile import TemporaryDirectory
 
 from archive_http import cli
 from browser_env import browser_env
+from browser_loopback import browser_test
 from conversation_scale import digest, turn
 from entry_contract import call, signup
 from preview import preview_root
@@ -24,7 +25,7 @@ from storage_conversations import Corpus, chat
 from traffic_http import candidate
 
 
-def fill(files, owner):
+def fill(files, owner, *, transcript_lazy=False):
     corpus = Corpus(files, owner)
     instant = datetime(2026, 12, 27, tzinfo=timezone.utc)
     for index, count in ((1, 1000), (2, 1000), (3, 3), (4, 0), (5, 200), (6, 200), (7, 199)):
@@ -37,6 +38,11 @@ def fill(files, owner):
             for step in turns:
                 step["prompt"] = "window compact checkpoint"
                 step["result"] = {"reply": "synthetic history remains available"}
+            if transcript_lazy:
+                turns[149]["result"]["actions"] = [dict(
+                    round=1, tool="local_fixture_read", arguments="{}",
+                    result="Synthetic unavailable reference", success=False,
+                )]
         data = {
             "id": chat(index), "title": f"Atlas {index}", "created": stamp.isoformat(),
             "updated": stamp.isoformat(), "turns": turns,
@@ -62,6 +68,10 @@ def main(args):
     web = preview_root(args.bundle)
     assert (lab / f"{args.bundle}-bundle.exit").read_text().strip() == "0"
     env = browser_env(lab, args.engine)
+    if args.transcript_lazy_regression:
+        if args.mode != "window":
+            raise ValueError("--transcript-lazy-regression requires --mode window")
+        env["ARONA_TRANSCRIPT_LAZY_REGRESSION"] = "1"
     runtime = {}
     if args.webkit_runtime:
         assert args.engine == "webkit", "--webkit-runtime requires --engine webkit"
@@ -88,6 +98,7 @@ def main(args):
         "profile": binary.parent.name, "binary_sha256": digest(binary), "bundle": web.name,
         "manifest_sha256": digest(web / ".vite/manifest.json"),
         "width": args.width, "mode": args.mode, "engine": args.engine,
+        "transcript_lazy_regression": args.transcript_lazy_regression,
         "runner_sha256": digest(Path(__file__)),
         "browser_sha256": digest(ROOT / "web/tests/arona-history-window.mjs"),
         **runtime,
@@ -108,7 +119,7 @@ def main(args):
         with candidate(db, files, **settings, **same_origin()) as origin:
             for user in users:
                 user["uid"] = call(origin + "/api", "/register", 201, data=user)["id"]
-        fill(files, users[0]["uid"])
+        fill(files, users[0]["uid"], transcript_lazy=args.transcript_lazy_regression)
         with ExitStack() as peers:
             if args.mode == "window":
                 model = "arona-window-lab"
@@ -136,12 +147,17 @@ def main(args):
                             context_window=256000, auto_compact_tokens=180000,
                         )],
                     ))
-                result = subprocess.run(
-                    ["node", "tests/arona-history-window.mjs"], cwd=ROOT / "web", env=env,
-                    input=json.dumps(dict(base=origin, users=users, evidence=str(evidence),
-                                          engine=args.engine, width=args.width, mode=args.mode)),
-                    text=True, timeout=160,
-                )
+                script = "tests/arona-history-window.mjs"
+                payload = json.dumps(dict(base=origin, users=users, evidence=str(evidence),
+                                          engine=args.engine, width=args.width, mode=args.mode))
+                if args.transcript_lazy_regression:
+                    status = browser_test(origin, script, cwd=ROOT / "web", env=env,
+                                          isolated=True, timeout=160, payload=payload)
+                else:
+                    status = subprocess.run(
+                        ["node", script], cwd=ROOT / "web", env=env,
+                        input=payload, text=True, timeout=160,
+                    ).returncode
                 if args.mode == "window":
                     checkpoints = events()
                     (evidence / "peer.json").write_text(json.dumps({
@@ -149,10 +165,11 @@ def main(args):
                         "summary_held": checkpoints.count("summary held"),
                         "actual_new_reply": checkpoints.count("ordinary reply"),
                     }) + "\n")
-                    if not result.returncode:
+                    if not status:
                         assert checkpoints == ["ready", "ordinary reply", "summary held"]
-    (evidence / "checks.exit").write_text(f"{result.returncode}\n")
-    result.check_returncode()
+    (evidence / "checks.exit").write_text(f"{status}\n")
+    if status:
+        raise subprocess.CalledProcessError(status, ["node", script])
     print("PASS", args.mode, args.engine, args.width, evidence)
 
 
@@ -164,4 +181,6 @@ if __name__ == "__main__":
     parser.add_argument("--engine", choices=("chromium", "firefox", "webkit"), default="chromium")
     parser.add_argument("--webkit-runtime", type=Path, help="Local Playwright minibrowser-wpe directory")
     parser.add_argument("--width", type=int, choices=(390, 1366), default=390)
+    parser.add_argument("--transcript-lazy-regression", action="store_true",
+                        help="Delay a lazy transcript module until the user picks a saved receipt")
     main(parser.parse_args())

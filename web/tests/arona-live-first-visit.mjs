@@ -34,6 +34,11 @@ const username = page.locator('input[autocomplete=username]')
 const prompt = 'First visit draft.'
 let sends = 0
 let navigations = 0
+const transcriptLazy = process.env.ARONA_TRANSCRIPT_LAZY_REGRESSION === '1'
+let transcriptRequests = 0
+let allowTranscript = false
+let successfulStream = false
+const held = Promise.withResolvers()
 page.setDefaultTimeout(13_000)
 page.on('pageerror', (error) => issues.push(error.name))
 page.on('request', (request) => {
@@ -54,6 +59,26 @@ page.on('websocket', (socket) => {
 
 try {
 	await sameOrigin(context, issues)
+	if (transcriptLazy) {
+		page.on('response', (response) => {
+			const path = new URL(response.url()).pathname
+			if (
+				response.ok() &&
+				path.startsWith(chats + '/') &&
+				response.headers()['content-type']?.startsWith('text/event-stream')
+			)
+				successfulStream = true
+		})
+		await page.route(
+			(url) => /^\/assets\/Transcript-[\w-]{8}\.js$/.test(url.pathname),
+			async (route) => {
+				transcriptRequests++
+				if (transcriptRequests === 1) await held.promise
+				if (allowTranscript) return route.continue()
+				return route.fulfill({ status: 503, contentType: 'text/plain', body: 'Synthetic transcript outage' })
+			},
+		)
+	}
 	await context.routeWebSocket(
 		(address) => address.host !== new URL(base).host,
 		(ws) => {
@@ -82,6 +107,7 @@ try {
 	await expect(page).toHaveURL(base + '/ai')
 	await expect(input).toBeVisible()
 	await expect(tip).toHaveCount(0)
+	if (transcriptLazy) assert.equal(transcriptRequests, 0)
 	await input.fill(prompt)
 	assert.equal(sends, 0)
 	const at = await page.locator('.ar-composer').boundingBox()
@@ -112,15 +138,44 @@ try {
 	await expect(input).toHaveValue(prompt + '\n')
 	assert.equal(sends, 0)
 	await input.press('Control+Enter')
-	await expect(page.getByText('The first chat reply is ready.', { exact: true })).toBeVisible()
+	const reply = page.getByText('The first chat reply is ready.', { exact: true })
+	if (transcriptLazy) {
+		await expect.poll(() => transcriptRequests).toBe(1)
+		await expect.poll(() => new URL(page.url()).searchParams.has('chat')).toBe(true)
+	} else {
+		await expect(reply).toBeVisible()
+	}
 	const id = new URL(page.url()).searchParams.get('chat')
 	assert.ok(id)
+	if (transcriptLazy) {
+		await expect
+			.poll(async () => {
+				const answer = await context.request.get(`${chats}/${id}`, { headers })
+				return answer.ok() ? (await answer.json()).turns[0]?.status : null
+			})
+			.toBe('completed')
+		assert.equal(successfulStream, true)
+		await expect(reply).toHaveCount(0)
+		held.resolve()
+		const retry = page.getByRole('button', { name: 'Retry loading transcript', exact: true })
+		await expect(retry).toBeVisible()
+		await input.fill('Retain this follow-up draft')
+		allowTranscript = true
+		await retry.press('Enter')
+		await expect(reply).toBeVisible()
+		await expect(input).toHaveValue('Retain this follow-up draft')
+		assert.ok(transcriptRequests > 1 && transcriptRequests < 6)
+		console.log(
+			'PASS the first real SSE finished while transcript JS was held, then one keyboard retry preserved the new draft',
+		)
+	}
 	const record = await context.request.get(`${chats}/${id}`, { headers })
 	assert.equal(record.status(), 200)
 	const { turns } = await record.json()
 	assert.equal(turns.length, 1)
 	assert.equal(turns[0].prompt, prompt)
 	assert.equal(turns[0].status, 'completed')
+	if (transcriptLazy) await expect(page.locator('button.ar-title small')).toHaveText(/^1 turn · /)
 	await expect(tip).toHaveCount(0)
 	assert.equal(sends, 1)
 	assert.equal(navigations, initial)
@@ -134,5 +189,6 @@ try {
 	await page.screenshot({ path: join(evidence, 'first-visit-failure.png') }).catch(() => {})
 	throw error
 } finally {
+	held.resolve()
 	await browser.close()
 }
