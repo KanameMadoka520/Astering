@@ -1,6 +1,6 @@
 const items = 'li[data-type="taskItem"]'
 const lists = 'ul[data-type="taskList"],ol[data-type="taskList"]'
-export const validTaskId = (id: string | undefined) => !!id && /^[a-zA-Z0-9_-]{1,64}$/.test(id)
+export const validTaskId = (id: string | undefined): id is string => !!id && /^[a-zA-Z0-9_-]{1,64}$/.test(id)
 export function itemId() {
 	return Array.from(crypto.getRandomValues(new Uint32Array(3)))
 		.map((i) => i.toString(36))
@@ -47,8 +47,23 @@ function parse(html: string) {
 }
 export function toggleItem(html: string, index: number, checked: boolean) {
 	const template = parse(html)
-	const row = template.content.querySelectorAll<HTMLElement>(items)[index]
+	const rows = Array.from(template.content.querySelectorAll<HTMLElement>(items))
+	const row = rows[index]
 	if (!row || row.dataset.checked !== String(!checked)) return
+	// Give older rows persistent IDs during the user's explicit update.
+	// Keep the first use of an existing ID even if a copied row repeats it.
+	const assigned = new Set(rows.map(({ dataset }) => dataset.taskId).filter(validTaskId))
+	const seen = new Set<string>()
+	for (const item of rows) {
+		let id = item.dataset.taskId
+		if (!validTaskId(id) || seen.has(id)) {
+			id = itemId()
+			while (assigned.has(id)) id = itemId()
+			assigned.add(id)
+			item.dataset.taskId = id
+		}
+		seen.add(id)
+	}
 	row.dataset.checked = String(checked)
 	for (const box of row.querySelectorAll(':scope>label>input[type=checkbox]'))
 		box.toggleAttribute('checked', checked)

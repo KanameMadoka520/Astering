@@ -64,6 +64,16 @@
 
 `task-scroll-details-c4` 用实际 .81 与 gate217 双版退出 0。长正文和长讨论由实际任务与评论 API 保存和读取。长正文通过鼠标跳到可见底部，长评论在候选通过 Shift+Tab 和 Enter 跳转，焦点落在底部标记。到达底部后入口收起，短任务在底部没有入口。375×667 没有额外按钮，Chromium 以真实触屏事件在详情内滚动超过 100 像素。桌面浏览全程没有任务或评论写入。候选将跳转置于详情顶栏，通过局部可见性判断，无需监听页面的每次滚动。截图为 `$L/task-scroll-details-c4/{legacy,candidate}/task-long-{description,discussion}-{before,end}-1280.png` 与 `task-phone-long-description-375.png`。浏览器模拟触屏，未测实体手机、其他引擎或读屏器。[原四项用例](../../frontend/tests/e2e/task/task.spec.ts#L1835) · [隔离启动器](../../tools/rewrite/task_follow.py)
 
+## E131 · 负责人、旧清单编号与已不可读任务
+
+`task-assignees-integrity-final1` 在 .81 与 gate217 的 Chromium 390 均退出 0。项目授权两个成员后，从任务详情搜索并真实添加一人，移除另一人，再保存紧急优先级，浏览器依次只有一次 POST、DELETE 与 PATCH。独立读取及冷重载后，移除者仍未指派，原有保留者的编号及优先级正确。[原负责人用例](../../frontend/tests/e2e/task/task.spec.ts#L602)
+
+`task-legacy-checklist-a2` 的 .81 通过 1440 和 390。早期候选真实保存勾选并冷读回，但独立读取正文时，三项旧格式清单仍无 `data-task-id`，未通过迁移断言。`task-legacy-checklist-final1` 双版均通过 1440 和 390。新版在用户明确勾选的同一次更新补齐编号，未改动的有效编号继续使用。首次打开零写入，两次明确勾选各保存一次，冷重载后 ID 与每项勾选状态准确。[原旧清单用例](../../frontend/tests/e2e/task/task.spec.ts#L1695) · [清单更新](../../web/src/tasks/checklist.ts)
+
+`task-leave-deleted-final3` 在两版 Chromium 1440 退出 0。另一授权成员真实删除任务，当前页保有未保存描述。旧版点侧栏项目返回，候选以合成前台事件触发浏览器真实详情读取，读到 404 后页面清除旧详情并提供返回看板。两版各有一次已发出的自动保存被服务拒绝为 404，未复活任务或保存草稿。候选在获知拒绝后零写入，两版都无确认弹窗，原项目中相邻任务仍在。[原删除后离开用例](../../frontend/tests/e2e/task/task.spec.ts#L577)
+
+三组日志和截图在同名验收目录内。候选冻结构建 `task-checklist-build1` 的 Vite、21 项定向测试与 Svelte 检查成功，Svelte 零错误零警告。复验分别使用 `assignee-persistence`、`legacy-checklist` 和 `leave-deleted-draft`。
+
 ## E129 周期累计量的并发与回执
 
 `task-routine-detail-final1` 与 `task-routine-detail-final3` 在隔离 .81 和 gate194 的 Chromium 1440 退出 0。浏览器时区为洛杉矶，账号为上海。普通任务第一次启用时只写一份每日、午夜、目标一、无单位的配置。双击提交一次，取消和 `t` 复打各提交一次，重开后仍为原任务。普通重复功能在启用期间不可用。此前候选 `task-routine-detail-before2` 已通过这些写入，缺每日只需一次的说明，也未在本期显示实际记录时刻和本人。候选现在在任务详情及本期面板显示任务时区、实际时刻与记录人。记录人沿用原有本人与账号编号规则。

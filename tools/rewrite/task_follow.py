@@ -19,7 +19,8 @@ def main():
                                            'routine-eligibility', 'routine-detail', 'routine-schedule',
                                            'related-description',
                                            'related-description-recovery', 'duplicate-recovery', 'date-shortcut',
-                                           'schedule-dates', 'description-transitions', 'scroll-details'))
+                                           'schedule-dates', 'description-transitions', 'scroll-details',
+                                           'assignee-persistence', 'legacy-checklist', 'leave-deleted-draft'))
     options.add_argument('output', type=Path)
     options.add_argument('web', type=Path)
     options.add_argument('--version', choices=('both', 'legacy', 'candidate'), default='both')
@@ -38,6 +39,9 @@ def main():
     if args.suite == 'description-transitions':
         helper = script.with_name('task-description-flows.mjs')
         print('Description steps', sha256(helper.read_bytes()).hexdigest(), flush=True)
+    if args.suite in ('assignee-persistence', 'legacy-checklist', 'leave-deleted-draft'):
+        helper = script.with_name('task-follow-integrity.mjs')
+        print('Task integrity steps', sha256(helper.read_bytes()).hexdigest(), flush=True)
     output.mkdir(mode=0o700, exist_ok=False)
     versions = ('legacy', 'candidate') if args.version == 'both' else (args.version,)
     widths = (1440, 390) if args.suite == 'description-transitions' else (None,)

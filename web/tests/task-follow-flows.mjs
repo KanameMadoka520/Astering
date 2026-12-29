@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { chromium, firefox, webkit, expect as baseExpect } from '@playwright/test'
 import { descriptionFlows } from './task-description-flows.mjs'
+import { assigneePersistence, legacyChecklist, leaveDeletedDraft } from './task-follow-integrity.mjs'
 
 const {
 	LAB_ORIGIN: base,
@@ -1749,6 +1750,9 @@ try {
 		'description-transitions': () =>
 			descriptionFlows({ actor, project, openPage, taskPath, taskChange, legacy, version, base, api, expect }),
 		'scroll-details': scrollDetails,
+		'assignee-persistence': () => assigneePersistence({ actor, project, openPage, taskPath, taskChange, legacy, version, base, expect }),
+		'legacy-checklist': () => legacyChecklist({ actor, project, openPage, taskPath, taskChange, legacy, version, base, expect }),
+		'leave-deleted-draft': () => leaveDeletedDraft({ actor, project, openPage, taskPath, legacy, version, base, expect }),
 		'duplicate-recovery': duplicateRecovery,
 		'date-shortcut': async () => { await dateShortcut(); await dateTouch() },
 		'schedule-dates': async () => {
