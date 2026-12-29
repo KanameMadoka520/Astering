@@ -17,7 +17,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle")
     parser.add_argument("evidence")
-    parser.add_argument("suite", choices=("general", "bark"))
+    parser.add_argument("suite", choices=("general", "general-gateway", "bark", "bark-gateway"))
     parser.add_argument("--version", choices=("both", "legacy", "candidate"), default="both")
     parser.add_argument("--observe-baseline", action="store_true")
     args = parser.parse_args()

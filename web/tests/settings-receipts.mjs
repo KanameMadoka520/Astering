@@ -16,6 +16,7 @@ assert.match(base, /^http:\/\/127\.0\.0\.1:[1-9]\d+$/)
 assert.match(database, /^rehearsal_[0-9a-f]{12}_b$/)
 assert.ok(password && !process.env.DATABASE_URL)
 const legacy = version === 'legacy'
+const gatewayStatus = suite.endsWith('-gateway') ? 503 : 408
 const expect = baseExpect.configure({ timeout: 12_000 })
 const browser = await chromium.launch()
 const api = base + '/api/v2'
@@ -96,7 +97,7 @@ async function loseFirstReceipt(actor, endpoint, method) {
 		upstream.push(response.status())
 		assert.ok(response.ok())
 		return route.fulfill({
-			status: 408,
+			status: gatewayStatus,
 			contentType: 'text/html',
 			body: '<p>Receipt expired at the gateway</p>',
 		})
@@ -129,7 +130,7 @@ async function general() {
 	const { forwarded, upstream } = await loseFirstReceipt(owner, path, 'PATCH')
 	await owner.open(path, one.name)
 	await one.name.fill('Synthetic harbor clerk')
-	assert.equal((await mutate(owner, path, 'PATCH', one.save)).status(), 408)
+	assert.equal((await mutate(owner, path, 'PATCH', one.save)).status(), gatewayStatus)
 	assert.equal((await owner.request('/user')).settings.name, 'Synthetic harbor clerk')
 	await other.open(path, two.name)
 	await two.name.fill('Synthetic survey clerk')
@@ -171,7 +172,9 @@ async function general() {
 	assert.deepEqual([...owner.errors, ...other.errors], [])
 	console.log(
 		version,
-		'actual PATCH, HTML 408 after commit, newer name and week start, read only and one original PATCH',
+		'actual PATCH, HTML ' +
+			gatewayStatus +
+			' after commit, newer name and week start, read only and one original PATCH',
 	)
 }
 
@@ -208,7 +211,7 @@ async function bark() {
 	await owner.open(path, one.server)
 	await one.server.fill(addresses[0])
 	await one.key.fill(secrets[0])
-	assert.equal((await mutate(owner, endpoint, 'POST', one.save)).status(), 408)
+	assert.equal((await mutate(owner, endpoint, 'POST', one.save)).status(), gatewayStatus)
 	const stored = await status(owner)
 	assert.equal(stored.server_url, addresses[0])
 	assert.equal(stored.has_key, true)
@@ -269,12 +272,14 @@ async function bark() {
 	await owner.shot('bark-latest-confirmed', [one.key])
 	console.log(
 		version,
-		'real save then HTML 408, another session updates, stale revision 409, read only and zero sends',
+		'real save then HTML ' +
+			gatewayStatus +
+			', another session updates, stale revision 409, read only and zero sends',
 	)
 }
 
 try {
-	if (suite === 'general') await general()
+	if (suite.startsWith('general')) await general()
 	else await bark()
 } catch (error) {
 	console.error(version, 'FAIL', error.name, error.message.replace(/https?:\/\/[^\s'"]+/g, '[address]'))

@@ -509,9 +509,18 @@ async function generalRetry(owner) {
 	await save.click()
 	assert.equal((await withheld).status(), 503)
 	await expect(name).toHaveValue(firstValue)
-	await expect(save).toBeEnabled()
 	assert.equal((await profile(owner)).settings.name ?? '', before)
 	if (legacy) await page.locator('.global-notification .error').getByRole('button', { name: 'Close' }).click()
+	else {
+		await expect(name).toBeDisabled()
+		await button(page, 'Reload settings').click()
+		await expect(
+			page.getByText('Settings reloaded. Review your remaining edits before saving.'),
+		).toBeVisible()
+		await expect(name).toHaveValue(firstValue)
+		assert.equal(writes, 1)
+	}
+	await expect(save).toBeEnabled()
 
 	outage = 'read'
 	const applied = mutation(page, path, 'PATCH')

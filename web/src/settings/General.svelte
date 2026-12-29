@@ -160,7 +160,8 @@
 			if (!life.signal.aborted) {
 				if (
 					!receipt &&
-					(e instanceof TypeError || (e instanceof Failure && [0, 408, 502, 504].includes(e.status)))
+					(e instanceof TypeError ||
+						(e instanceof Failure && (e.status === 0 || e.status === 408 || e.status >= 500)))
 				)
 					receipt = 'uncertain'
 				if (receipt === 'saved')
