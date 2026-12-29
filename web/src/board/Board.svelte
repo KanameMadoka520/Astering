@@ -16,6 +16,8 @@
 		Star,
 		X,
 	} from '@lucide/svelte'
+	import { direction } from '../i18n/locales'
+	import { messages } from '../i18n/messages.svelte'
 	import type { BoardProps } from './types'
 	import { BoardModel } from './model.svelte'
 	import { BoardDrag } from './drag.svelte'
@@ -29,6 +31,7 @@
 	import Profile from './Profile.svelte'
 	import ScreenshotPreview from './ScreenshotPreview.svelte'
 	import { writable } from './cards'
+	import { scrolledStation } from './stations'
 	import './board.css'
 
 	let props: BoardProps = $props()
@@ -47,6 +50,7 @@
 	})
 	const drag = new BoardDrag(board)
 	let t = $derived(board.t)
+	let rtl = $derived(direction(messages.active) === 'rtl')
 	let root = $state<HTMLElement>()
 	let track = $state<HTMLDivElement>()
 	let rail = $state<HTMLElement>()
@@ -194,15 +198,15 @@
 		const box = track.getBoundingClientRect()
 		const lane = target.getBoundingClientRect()
 		if (lane.left < box.left || lane.right > box.right || box.width < 630) {
+			const offset = rtl ? lane.right - box.right : lane.left - box.left
 			// A narrow board is a pager. A station tap should land immediately,
 			// leaving momentum scrolling to touch swipes. On a wide board only
 			// animate short hops so we do not mount every intermediate lane.
 			const motion =
 				animate &&
 				box.width >= 630 &&
-				Math.abs(lane.left - box.left) <= box.width * 1.5 &&
+				Math.abs(offset) <= box.width * 1.5 &&
 				!matchMedia('(prefers-reduced-motion: reduce)').matches
-			const offset = lane.left - box.left
 			const interrupted = pointerScroll && box.width < 630 && Math.abs(offset) > 1
 			pointerScroll = false
 			if (Math.abs(offset) > 0.5)
@@ -274,31 +278,7 @@
 		frame = requestAnimationFrame(() => {
 			frame = 0
 			if (!track || board.closed || !pointerScroll) return
-			const items = track.children
-			const { scrollWidth, clientWidth, scrollLeft } = track
-			let low = 0
-			let high = items.length
-			if (scrollWidth > clientWidth + 2 && scrollLeft + clientWidth >= scrollWidth - 2) low = high - 1
-			else {
-				const { left } = track.getBoundingClientRect()
-				function afterEdge(item: Element) {
-					const { right, left: start } = item.getBoundingClientRect()
-					return (right + start) / 2 > left
-				}
-				// Column centers stay in order even when some columns have folded.
-				// Start at the current column to keep nearby scrolls cheap as well.
-				if (position >= 0 && position < high) {
-					if (!afterEdge(items[position])) low = position + 1
-					else if (position === 0 || !afterEdge(items[position - 1])) high = low = position
-					else high = position - 1
-				}
-				while (low < high) {
-					const mid = Math.floor((low + high) / 2)
-					if (afterEdge(items[mid])) high = mid
-					else low = mid + 1
-				}
-			}
-			const nearest = items[low]
+			const nearest = track.children[scrolledStation(track, position, rtl)]
 			if (nearest instanceof HTMLElement) board.targetLane = Number(nearest.dataset.lane)
 		})
 	}
@@ -335,9 +315,10 @@
 		untrack(() => go(index))
 	})
 	function stationKey(event: KeyboardEvent, index: number) {
+		const step = rtl ? -1 : 1
 		const targets: Record<string, number> = {
-			ArrowRight: index + 1,
-			ArrowLeft: index - 1,
+			ArrowRight: index + step,
+			ArrowLeft: index - step,
 			Home: 0,
 			End: board.lanes.length - 1,
 		}
@@ -622,7 +603,7 @@
 					aria-disabled={position <= 0}
 					onclick={() => go(position - 1)}
 				>
-					<ChevronLeft size={17} />
+					{#if rtl}<ChevronRight size={17} />{:else}<ChevronLeft size={17} />{/if}
 				</button>
 				<nav
 					bind:this={rail}
@@ -659,7 +640,7 @@
 					aria-disabled={position >= board.lanes.length - 1}
 					onclick={() => go(position + 1)}
 				>
-					<ChevronRight size={17} />
+					{#if rtl}<ChevronLeft size={17} />{:else}<ChevronRight size={17} />{/if}
 				</button>
 				{#if addTo && board.manual && props.oncreatebucket}
 					<button

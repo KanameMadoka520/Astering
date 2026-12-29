@@ -13,3 +13,9 @@
 3. 同一环境运行 `tools/rewrite/lab run python3 -Bu tools/rewrite/locale_flow.py <bundle-directory> <evidence-directory> <engine>`。使用本地 HTTPS 及合成账号，在德语设备上读取三种账户偏好，实际保存法语至意大利语、刷新、切换账户和查看分享。WebKit 的 TLS 运行库仅在测试进程加载。
 
 2026-12-29 的原始网页 pw336b 将词表打包成按需模块，Chromium 记住了失败的导入。复验 `pw336e` 采用数据请求，`lang-login-336e-*` 和 `lang-flow-336e-*` 在 Chromium、Firefox、WebKit 均通过。第一组 320px，第二组 390px，均为临时数据库。浏览器引擎测试与 Android 实机分列。
+
+## 横向看板与键盘
+
+在从右到左的界面，滚动距离根据逻辑起点计算，栏目中心继续用二分定位。左右箭头沿屏幕视觉方向移动，Home 和 End 指向首末栏。拖动沿原物理坐标，不交换业务列顺序。
+
+`rtl-board-336.d` 内保存 Chromium 复验。阿拉伯语 pw336b 桌面横滚至 -1594、手机滑至 -361 都仍高亮首栏。pw336g 的 1366px、390px 分别正确选中末栏和第二栏。英语 1366px 滚至 1554 时末栏高亮。覆盖键盘与焦点、末栏 F2 编辑并回读、详情、导航、真实鼠标及模拟触屏拖动。旧失败记录 `candidate.exit` 保留，`fixed-rtl` 与 `fixed-ltr` 均退出 0。
