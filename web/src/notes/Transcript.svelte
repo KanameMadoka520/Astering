@@ -228,14 +228,18 @@
 		manualOpen = true
 	}
 	function dismiss() {
-		if (
-			!saving &&
-			(!sentence.trim() || confirm(zh ? '放弃尚未提交的分段吗？' : 'Discard the unsaved segment?'))
-		) {
-			manualOpen = false
-			raw = undefined
-			sentence = ''
-		}
+		if (saving) return
+		const warning = raw
+			? zh
+				? '这条分段可能已保存。关闭后，请先在转录中核对，再决定是否重新添加。关闭表单吗？'
+				: 'This segment may already be saved. Check the transcript before adding it again. Close the form?'
+			: zh
+				? '放弃尚未保存的分段吗？'
+				: 'Discard the unsaved segment?'
+		if (sentence.trim() && !confirm(warning)) return
+		manualOpen = false
+		raw = undefined
+		sentence = ''
 	}
 	let valid = $derived(
 		!!sentence.trim() &&
@@ -575,15 +579,26 @@
 						? '检查文字、时区和起止位置。每段最多 64 KiB，时间不能落在重复或跳过的时刻。'
 						: 'Check text, zone and offsets. Use up to 64 KiB and avoid ambiguous or skipped times.'}
 				</p>{/if}
-			{#if failed}<p class="issue" role="alert">
-					{zh ? '未能确认保存，重试将沿用原分段编号。' : 'Save unconfirmed. Retry reuses the segment ID.'}
-				</p>{/if}
 		</div>
-		{#snippet footer()}<button class="action" disabled={saving} onclick={dismiss}>
-				{localize('misc.cancel', zh ? '取消' : 'Cancel')}
-			</button><button class="action solid" disabled={saving || locked || !valid} onclick={submit}>
-				{failed ? (localize('sharing.retry', zh ? '重试' : 'Retry')) : zh ? '保存分段' : 'Save segment'}
-			</button>{/snippet}
+		{#snippet footer()}
+			<div class="segment-footer">
+				{#if failed}<p class="issue" role="alert">
+						{#if raw}
+							{zh ? '未能确认保存，重试将沿用原分段编号。' : 'Save unconfirmed. Retry reuses the segment ID.'}
+						{:else}
+							{zh
+								? '服务器未接受这次提交。请检查内容后重试。'
+								: 'The server rejected this submission. Check the fields and retry.'}
+						{/if}
+					</p>{/if}
+				<button class="action" disabled={saving} onclick={dismiss}>
+					{raw ? (zh ? '关闭表单' : 'Close form') : localize('misc.cancel', zh ? '取消' : 'Cancel')}
+				</button>
+				<button class="action solid" disabled={saving || locked || !valid} onclick={submit}>
+					{failed ? localize('sharing.retry', zh ? '重试' : 'Retry') : zh ? '保存分段' : 'Save segment'}
+				</button>
+			</div>
+		{/snippet}
 	</Modal>
 {/if}
 {#if sending}
@@ -701,6 +716,20 @@
 		padding: 4px 12px;
 		margin: 0;
 		font-size: 0.81rem;
+	}
+	.segment-footer {
+		display: flex;
+		justify-content: flex-end;
+		flex-wrap: wrap;
+		gap: 8px;
+		width: 100%;
+		min-width: 0;
+	}
+	.segment-footer .issue {
+		flex: 0 0 100%;
+		min-width: 0;
+		padding: 0;
+		overflow-wrap: anywhere;
 	}
 	@container notes (max-width:426px) {
 		.row {
