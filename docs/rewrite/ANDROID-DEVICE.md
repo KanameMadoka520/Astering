@@ -68,3 +68,26 @@ flock "$L/heavy.lock" tools/rewrite/lab run nice -n15 python3 -Bu tools/rewrite/
 ## 仍需真机
 
 本机没有 `/dev/kvm`，已有 SDK 缺少模拟器程序及可启动的系统镜像。未启用 ADB、连接设备、创建或发布 APK。桌面 JVM 没有实例化 Android Activity、前台服务、Keystore 或系统 CookieManager。桌面 Chromium 没有执行系统权限弹窗、真实 WebView、锁屏录音、音频采集和中断、模型下载或推理、硬件省电与 Doze、后台任务、真实重启、通知栏及角标。上述设备行为仍须按[安卓客户端](../android-client.md)和[安卓通知](../android-notifications.md)在受支持设备上验证。
+
+## 独占设备的登录和返回验收
+
+[设备命令](../../tools/rewrite/android_device.py)沿用[隔离 HTTPS 站点](../../tools/rewrite/android_lab_site.py)和[临时调试 APK 构建](../../tools/rewrite/android_lab_apk.py)。`.78` 的 `BuildConfig.DEBUG` 分支会启用 WebView 调试，但此前仿真即使出现调试端点仍未可靠渲染。这条验收采用 Android 公开的 UI 层级、系统返回和隔离站点响应；若设备的 WebView 没有提供所需的可读节点，结果会停在对应阶段，留待验证。[原生调试开关](../../android/app/src/main/java/space/tcymc/astering/MainActivity.java#L439)
+
+现场运行须已有明确授权的独占 Android 14 或 15 实验设备，单独的 ADB 服务已监听原隔离网络命名空间的 `127.0.0.1:5037`，并仅连接该设备。设备须已完成启动、仅有所有者用户、已开飞行模式且 Wi-Fi 关闭、没有非回环网络地址、没有现成转发或 Astering 安装和保留数据。用本机所有者可读写、其他用户无权限的常规文件保存获准的设备序号。只向命令传递该文件的路径。`space.pid`、`space.id`、临时根证书、匹配原生 ABI 的临时调试 APK、冻结 Web 构建和合成服务 profile 须已备妥。现场按既有隔离锁规独占运行。
+
+```bash
+export A3_WEB="$ASTERING_LAB_DIR/board/bundles/$LAB_APPROVED_WEB_BUNDLE"
+tools/rewrite/lab run python3 -Bu tools/rewrite/android_device.py \
+  --authorized-clean-device --serial-file "$LAB_APPROVED_DEVICE_FILE" \
+  --variant arm64 --apk-sha256 "$LAB_APPROVED_APK_SHA256"
+```
+
+`--variant x86_64` 对应 `ephemeral-x86_64-debug.apk`，`arm64` 对应 `ephemeral-debug.apk`。命令校验 APK 指纹、签名、调试标记、精确版本和嵌入的实验根证书，确认设备 ABI。安装参数使用 Android 14 和 15 的 `-R` 禁止替换，转发仅添加带 `--no-rebind` 的 `tcp:8443 → tcp:8443` 回环映射。发出 ADB 命令前先核对现存服务协议版本及独占传输。转发和安装状态不明确时需现场审查。成功或已确认的失败清理只删除本轮取证可核对的转发和临时 APK。[ADB 命令](https://android.googlesource.com/platform/packages/modules/adb/+/refs/heads/main/docs/user/adb.1.md) · [ADB 服务版本检查](https://android.googlesource.com/platform/packages/modules/adb/+/refs/heads/main/client/adb_client.cpp) · [Android 14 安装参数](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android14-release/services/core/java/com/android/server/pm/PackageManagerShellCommand.java) · [Android 15 安装参数](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android15-release/services/core/java/com/android/server/pm/PackageManagerShellCommand.java)
+
+验收先从原生空地址进入回环 HTTPS 站，确认连接并等待无脚本诊断页标记。然后同一地址切换到一次性合成站，由临时身份创建项目和专用任务，核对登录后站点身份及任务项目归属。设备经 UI 登录、从账户菜单打开原生设置并确认版本、回环地址和离线模型入口。随后打开专用任务、确认描述可读，按 Android 系统返回，核对描述消失、项目与任务恢复可见且进程相同。输入坐标由唯一控件当时的边界计算。输出为单行 JSON，包含系统 API、ABI、WebView 包及版本、阶段和清理状态。生成的合成口令仅在运行内读取，通过 ADB 标准输入交给已聚焦的密码栏；主机进程参数、日志及结果均不包含口令。设备序号和原始 UI 层级也不进入结果。
+
+本轮只运行本地夹具，覆盖英文、中文 UI、错误站点、歧义控件、返回时进程重启、传输更换、已有包、清理归属和真实站点请求契约。复跑不需要设备、ADB、模拟器或服务。现场仍须验证设备上 UI 层级、TLS 页面、原生设置和系统返回，以及临时资源实际释放。
+
+```bash
+python3 -B tools/rewrite/android_device_test.py -v
+```
