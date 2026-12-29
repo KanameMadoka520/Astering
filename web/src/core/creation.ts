@@ -1,3 +1,26 @@
+import type {
+	AutomationCreateData,
+	CompassEntriesCreateData,
+	NotesCreateData,
+	TasksBulkCreateData,
+	TasksCreateData,
+} from '@sdk/types.gen'
+
+type CreationPath = (
+	| AutomationCreateData
+	| CompassEntriesCreateData
+	| NotesCreateData
+	| TasksBulkCreateData
+	| TasksCreateData
+)['url']
+
+// Keep the generated operation's serialization, path parameters and auth.
+// Only the protected alias may receive a confirmed creation. If a rollback
+// occurs mid-flight an old server cannot accept it as an ordinary POST.
+export function receiptRoute(path: CreationPath, key: string) {
+	return { url: `${path}/with-receipt`, headers: { 'Idempotency-Key': key } }
+}
+
 const retryWindow = 10 * 60_000
 
 export type CreationWindow = { clock: number; elapsed: number }

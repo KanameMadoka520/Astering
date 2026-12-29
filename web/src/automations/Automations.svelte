@@ -27,6 +27,7 @@
 	import Scope from './Scope.svelte'
 	import { templates, describe, status, stamp, runFailure, toggleSpec } from './model'
 	import * as api from './api'
+	import { scheduleCreation } from './creation'
 	import { beginRun, manualRuns, settleRun } from './manualRuns'
 	import './control.css'
 	let {
@@ -49,6 +50,7 @@
 		message = $state(''),
 		selected = $state('')
 	const pending = $derived(manualRuns(session))
+	const creation = $derived(scheduleCreation(session))
 	const retry = $derived(pending.get(id))
 	let hidden = $state(false)
 	let dispatch = $state<HTMLElement>()
@@ -110,14 +112,25 @@
 		return () => clearInterval(timer)
 	})
 	async function saved(result: Automation) {
+		const owner = session
 		editing = undefined
 		q = term = ''
 		page = 1
 		await tick()
+		if (owner !== session || owner.signal.aborted) return
 		nav.go('/automations/' + result.id)
 		await tick()
+		if (owner !== session || owner.signal.aborted) return
 		message = zh ? '计划已保存' : 'Schedule saved'
-		await api.refresh(session)
+		await api.refresh(owner)
+	}
+	function openExisting(result: Automation) {
+		if (!result.id || session.signal.aborted) return
+		const owner = session
+		editing = undefined
+		void tick().then(() => {
+			if (owner === session && !owner.signal.aborted) nav.go('/automations/' + result.id)
+		})
 	}
 	async function act(a: Automation, kind: 'run' | 'toggle' | 'remove') {
 		if (!a.id || busy || a.id !== id || session.signal.aborted) return
@@ -215,7 +228,13 @@
 				editing = {}
 			}}
 		>
-			<Plus size={18} />{zh ? '新建计划' : 'New schedule'}
+			<Plus size={18} />{creation.has('pending')
+				? zh
+					? '核对待确认的计划'
+					: 'Review pending schedule'
+				: zh
+					? '新建计划'
+					: 'New schedule'}
 		</button>
 	</div>
 	<div class="station">
@@ -557,6 +576,7 @@
 		{nav}
 		{projects}
 		cancel={() => (editing = undefined)}
+		{openExisting}
 		{saved}
 	/>{/if}
 {#if removing}

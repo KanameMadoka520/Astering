@@ -3,9 +3,10 @@
 	import { openView } from '../core/viewLoader'
 	import { onMount, untrack } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
-	import type { Automation, Project } from '@sdk/types.gen'
+	import type { Automation, AutomationSpecWritable, Project } from '@sdk/types.gen'
 	import type { Lang } from '../board/types'
-	import type { Session } from '../core/session'
+	import { Failure, type Session } from '../core/session'
+	import { creationKey, creationTimeRemaining, startCreationWindow } from '../core/creation'
 	import type { Navigation } from '../core/navigation.svelte'
 	import { settings } from '../conversations/api'
 	import { edit } from '../conversations/preferences'
@@ -29,6 +30,7 @@
 	} from './model'
 	import Scope from './Scope.svelte'
 	import * as api from './api'
+	import { scheduleCreation, type UnconfirmedCreation } from './creation'
 	let {
 		row,
 		lang,
@@ -36,6 +38,7 @@
 		nav,
 		projects,
 		cancel,
+		openExisting,
 		saved,
 	}: {
 		row: Automation
@@ -44,12 +47,18 @@
 		nav: Navigation
 		projects: Project[]
 		cancel: () => void
+		openExisting: (r: Automation) => void
 		saved: (r: Automation) => void
 	} = $props()
 	let zh = $derived(lang === 'zh-CN')
-	const start = untrack(() => draft(row, session.user.settings?.timezone))
+	const owner = untrack(() => session)
+	const life = new AbortController()
+	const recoveries = scheduleCreation(owner)
+	const start = untrack(() => draft(row, owner.user.settings?.timezone))
 	const original = JSON.stringify(start)
-	let d = $state(start)
+	const previous = untrack(() => (row.id ? undefined : recoveries.get('pending')))
+	let recovery = $derived(row.id ? undefined : recoveries.get('pending'))
+	let d = $state(previous ? structuredClone(previous.draft) : start)
 	let pending = $state(false),
 		profiles = $state(false),
 		message = $state('')
@@ -57,6 +66,11 @@
 	let o = $derived(d.scenario.options)
 	let agent = $derived(d.kind === 'agent')
 	let body = $derived(spec(d, row))
+	let review = $state.raw<{ rows: Automation[]; total: number }>()
+	let separate = $state(false)
+	let retryExpired = $state(false)
+	let sameSubmission = $derived(!!body && JSON.stringify(body) === recovery?.payload)
+	let canRetry = $derived(!!recovery?.key && !recovery.stop && !retryExpired && sameSubmission)
 	let now = $state(Date.now())
 	let rule = $derived(makeRule(d, row))
 	let next = $derived(d.enabled && rule ? estimate(rule, d.zone, now) : undefined)
@@ -89,7 +103,25 @@
 		typeof Intl.supportedValuesOf === 'function'
 			? Intl.supportedValuesOf('timeZone')
 			: ['Asia/Shanghai', 'Europe/London', 'America/New_York']
+	$effect(() => {
+		if (recovery) recovery.draft = $state.snapshot(d)
+	})
+	$effect(() => {
+		const attempt = recovery
+		if (!attempt?.key) return
+		const remaining = creationTimeRemaining(attempt.window)
+		retryExpired = remaining <= 0
+		if (remaining > 0) {
+			const timer = setTimeout(() => (retryExpired = true), remaining)
+			return () => clearTimeout(timer)
+		}
+	})
+	function active() {
+		return owner === session && !owner.signal.aborted && !life.signal.aborted
+	}
 	function leave(doc = false) {
+		if (!active()) return true
+		if (recovery) return !pending && !doc
 		return (
 			!pending &&
 			(!changed ||
@@ -100,23 +132,110 @@
 		const release = nav.guard(leave)
 		const timer = setInterval(() => (now = Date.now()), 30000)
 		return () => {
+			life.abort()
 			release()
 			clearInterval(timer)
 		}
 	})
 	async function submit() {
 		now = Date.now()
-		if (!body || blocked || pending || expired) return
+		if (!body || blocked || pending || !active()) return
+		const old = recovery
+		const replay = old && !separate
+		if (replay ? !canRetry : expired) return
+		const payload = JSON.stringify(body)
+		let sent: UnconfirmedCreation | undefined
 		pending = true
 		message = ''
 		try {
-			const item = await api.save(session, body, row)
+			if (!row.id) {
+				if (replay) {
+					const supported = await api.creationReceipts(owner, true)
+					if (!active() || recoveries.get('pending') !== old) return
+					if (!supported) {
+						recoveries.set('pending', { ...old, stop: 'unsupported' })
+						return
+					}
+					if (creationTimeRemaining(old.window) <= 0) {
+						retryExpired = true
+						return
+					}
+					sent = old
+				} else {
+					const supported = await api.creationReceipts(owner, false).catch(() => false)
+					now = Date.now()
+					if (!active() || expired || blocked) return
+					sent = {
+						key: supported ? creationKey() : undefined,
+						window: startCreationWindow(),
+						payload,
+						title: body.title ?? d.title.trim(),
+						draft: $state.snapshot(d),
+					}
+				}
+			}
+			const submitted = sent ? (JSON.parse(sent.payload) as AutomationSpecWritable) : body
+			const item = sent?.key
+				? await api.createWithReceipt(owner, submitted, sent.key)
+				: await api.save(owner, submitted, row)
+			if (!active()) return
+			if (sent) recoveries.delete('pending')
 			pending = false
 			saved(item)
 		} catch (e) {
+			if (!active()) return
+			const status = e instanceof Failure ? e.status : 0
+			const changed = e instanceof Failure && status === 409 && e.detail === 'automation_creation_changed'
+			const ambiguous = !status || status === 408 || status === 429 || status >= 500
+			if (sent?.key && (status === 404 || status === 405)) {
+				void api.refreshCreationCapabilities(owner)
+				if (replay) recoveries.set('pending', { ...sent, stop: 'unsupported' })
+				else {
+					message = zh
+						? '当前服务未接受保存请求，草稿已保留。请重新保存。'
+						: 'This server did not accept the save. Your draft is still here. Save again to continue.'
+				}
+			} else if (sent && (ambiguous || changed)) {
+				recoveries.set('pending', changed ? { ...sent, stop: 'changed' } : sent)
+				review = undefined
+				separate = false
+			} else message = api.error(e, zh)
+		} finally {
 			pending = false
-			message = api.error(e, zh)
 		}
+	}
+	async function checkSchedules() {
+		const attempt = recovery
+		if (!attempt || pending || !active()) return
+		pending = true
+		message = ''
+		review = undefined
+		separate = false
+		try {
+			const signal = AbortSignal.any([owner.signal, life.signal])
+			const result = await api.list(owner, 1, attempt.title).queryFn({ signal })
+			if (active() && recoveries.get('pending') === attempt)
+				review = { rows: result.items ?? [], total: result.total ?? 0 }
+		} catch {
+			if (active())
+				message = zh ? '未能读取计划列表，草稿已保留。' : 'Could not load schedules. Your draft is still here.'
+		} finally {
+			pending = false
+		}
+	}
+	function prepareSeparate() {
+		if (!recovery || !review || pending) return
+		separate = window.confirm(
+			zh
+				? '原计划可能已保存。确认准备另建一份计划？'
+				: 'The original may have been saved. Prepare a separate schedule?',
+		)
+	}
+	function closeReviewed() {
+		if (!review || pending || !active()) return
+		if (!window.confirm(zh ? '确认关闭并丢弃这份草稿？' : 'Close and discard this draft?')) return
+		recoveries.delete('pending')
+		cancel()
 	}
 </script>
 
@@ -358,6 +477,63 @@
 				: 'Enable scheduled runs'}
 		</label>
 	</fieldset>
+	{#if recovery}
+		<section class="creation-check" aria-label={zh ? '计划保存核对' : 'Schedule save check'}>
+			<p class="notice critical" role="status">
+				{#if separate}
+					{zh
+						? '将另建一份计划。原计划仍可能已保存。'
+						: 'You are preparing a separate schedule. The original may already exist.'}
+				{:else if recovery.stop === 'changed'}
+					{zh
+						? '原计划可能已修改或删除。请先核对计划列表。'
+						: 'The original schedule may have changed or been deleted. Check the schedules first.'}
+				{:else if retryExpired || !recovery.key || recovery.stop === 'unsupported'}
+					{zh
+						? '无法安全重试原计划。请先核对计划列表。'
+						: 'A safe retry is unavailable. Check the schedules first.'}
+				{:else if !sameSubmission}
+					{zh
+						? '草稿已改动。请核对原计划，或还原原提交的内容后再重试。'
+						: 'The draft has changed. Check the schedules or restore the submitted values to retry.'}
+				{:else}
+					{zh
+						? '没有收到保存确认。可重试同一计划，草稿会保留。'
+						: 'No save confirmation. You can retry the same schedule. Your draft is still here.'}
+				{/if}
+			</p>
+			<button class="action frame" disabled={pending} onclick={checkSchedules}>
+				{zh ? '核对计划列表' : 'Check schedules'}
+			</button>
+			{#if review}
+				<p class="hint">
+					{zh ? '按原计划名称查询' : 'Search for the original schedule name'}
+					<strong>{recovery.title}</strong>
+					<span class="digits">{review.rows.length}/{review.total}</span>
+				</p>
+				{#each review.rows as item (item.id)}
+					<button class="action frame" disabled={pending} onclick={() => openExisting(item)}>
+						{zh ? '打开' : 'Open'} {item.title} · {describe(item, zh)}
+					</button>
+				{/each}
+				{#if !review.rows.length}
+					<p class="hint">
+						{zh
+							? '当前没有匹配项，原提交仍可能在处理。'
+							: 'There are no current matches. The original request may still be processing.'}
+					</p>
+				{/if}
+				<div class="pair">
+					<button class="action frame" disabled={pending || separate} onclick={prepareSeparate}>
+						{zh ? '准备另建一份' : 'Prepare a separate schedule'}
+					</button>
+					<button class="action frame" disabled={pending} onclick={closeReviewed}>
+						{zh ? '关闭并丢弃草稿' : 'Close and discard draft'}
+					</button>
+				</div>
+			{/if}
+		</section>
+	{/if}
 	{#snippet footer()}
 		{#if message}<p role="alert" class="critical">{message}</p>
 		{:else if d.title.trim() && d.prompt.trim() && !body}<p class="hint critical">
@@ -370,15 +546,29 @@
 				if (leave()) cancel()
 			}}
 		>
-			{zh ? '取消' : 'Cancel'}
+			{recovery ? (zh ? '关闭并保留草稿' : 'Close and keep draft') : zh ? '取消' : 'Cancel'}
 		</button>
 		<button
 			class="action highlight"
 			data-save
-			disabled={pending || !body || blocked || expired}
+			disabled={pending || !body || blocked || (recovery && !separate ? !canRetry : expired)}
 			onclick={submit}
 		>
-			{pending ? (zh ? '保存中…' : 'Saving…') : zh ? '保存计划' : 'Save schedule'}
+			{pending
+				? zh
+					? '正在处理…'
+					: 'Working…'
+				: separate
+					? zh
+						? '另建一份计划'
+						: 'Create a separate schedule'
+					: recovery
+						? zh
+							? '重试同一计划'
+							: 'Retry same schedule'
+						: zh
+							? '保存计划'
+							: 'Save schedule'}
 		</button>
 	{/snippet}
 </Modal>
@@ -438,6 +628,15 @@
 		align-items: center;
 		gap: 8px;
 		flex-wrap: wrap;
+	}
+	.creation-check {
+		display: grid;
+		gap: 8px;
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+	.creation-check button {
+		white-space: normal;
 	}
 	.preview {
 		display: grid;

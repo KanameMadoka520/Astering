@@ -1,5 +1,6 @@
 import * as sdk from '@sdk/sdk.gen'
 import type { Automation, AutomationSpecWritable } from '@sdk/types.gen'
+import { receiptRoute } from '../core/creation'
 import { Failure, type Session } from '../core/session'
 const root = ['automations']
 export function list(session: Session, page: number, q: string) {
@@ -62,6 +63,41 @@ export function receipt(session: Session, id: string, run: string) {
 	}
 }
 const account = (s: Session) => ({ client: s.client, signal: s.signal })
+const capabilities = ['settings', 'capabilities']
+export async function creationReceipts(s: Session, fresh: boolean) {
+	const load = async (signal: AbortSignal) => (await sdk.info({ client: s.client, signal, cache: 'no-store' })).data
+	// An in-flight instance query may have started before the first submission.
+	const info = fresh
+		? await load(s.signal)
+		: await s.cache.fetchQuery({
+				queryKey: capabilities,
+				queryFn: ({ signal }) => load(signal),
+				staleTime: 60000,
+				retry: false,
+			})
+	s.check()
+	return (
+		'creation_receipt_paths' in info &&
+		info.creation_receipt_paths === true &&
+		'automation_creation_receipts' in info &&
+		info.automation_creation_receipts === true
+	)
+}
+export function refreshCreationCapabilities(s: Session) {
+	return s.cache.invalidateQueries({ queryKey: capabilities })
+}
+export async function createWithReceipt(s: Session, body: AutomationSpecWritable, key: string) {
+	// An older server must reject this path if it receives the POST after the
+	// capabilities check reached a newer server.
+	const { data } = await sdk.automationCreate({
+		...account(s),
+		...receiptRoute('/ai/automations', key),
+		body,
+	})
+	s.check()
+	if (!data?.id) throw new Error('Missing schedule receipt')
+	return data
+}
 export async function save(s: Session, body: AutomationSpecWritable, row?: Automation) {
 	const { data } = row?.id
 		? await sdk.automationUpdate({
@@ -71,6 +107,7 @@ export async function save(s: Session, body: AutomationSpecWritable, row?: Autom
 			})
 		: await sdk.automationCreate({ ...account(s), body })
 	s.check()
+	if (!row?.id && !data?.id) throw new Error('Missing schedule receipt')
 	return data
 }
 export async function erase(s: Session, row: Automation) {
