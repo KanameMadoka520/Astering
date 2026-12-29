@@ -116,6 +116,8 @@ struct Start {
     action: String,
     token: String,
     connection_id: String,
+    connection_version: Option<String>,
+    follow_default: bool,
     note_id: i64,
     offset_ms: i64,
     #[serde(rename = "language")]
@@ -131,7 +133,13 @@ struct Start {
 }
 impl Start {
     fn valid(&self, note: bool) -> bool {
-        if self.connection_id.len() > 80 {
+        if self.connection_id.len() > 80
+            || self
+                .connection_version
+                .as_ref()
+                .is_some_and(|version| version.len() != 64)
+            || self.follow_default && self.connection_version.is_none()
+        {
             return false;
         }
         if note {
@@ -140,6 +148,7 @@ impl Start {
                 && (0..=31536000000).contains(&self.offset_ms)
                 && !self.navigation
                 && !self.turns
+                && !self.follow_default
                 && self.site_engine.is_empty();
         }
         if self.note_id != 0
@@ -149,7 +158,8 @@ impl Start {
         }
         if self.action == "control" {
             return matches!(self.site_engine.as_str(), "balanced" | "clear")
-                && self.connection_id.is_empty();
+                && self.connection_id.is_empty()
+                && self.connection_version.is_none();
         }
         !self.turns
             && self.site_engine.is_empty()
@@ -206,7 +216,11 @@ impl Source {
             return Ok(Self::Site(start.site_engine.clone()));
         }
         let model = audio::session(app, actor)
-            .speech(&start.connection_id)
+            .speech_bound(
+                &start.connection_id,
+                start.connection_version.as_deref(),
+                start.follow_default,
+            )
             .await
             .map_err(|_| "connection")?;
         if start.mode() == SpeechMode::Command && model.protocol() != "openai-realtime" {

@@ -1,5 +1,5 @@
 import { recognize } from './file'
-import type { Session } from '../core/session'
+import { Failure, type Session } from '../core/session'
 import pcmURL from '../notes/livePcmCapture.js?url&no-inline'
 import { LiveTurn } from './live'
 import { Utterance, isEmptyTranscript, type CaptureFrame } from './language/utterance'
@@ -8,6 +8,9 @@ export type Recognizer = {
 	id: string
 	name: string
 	model?: string
+	version?: string
+	expiresAt?: number
+	followsDefault?: boolean
 	stream: boolean
 	multiple?: boolean
 	commands?: boolean
@@ -240,8 +243,8 @@ export class VoiceCapture {
 			this.queue = []
 			for (const data of next) this.append(data)
 			if (this.closing && !this.waiting && !this.node) void this.finish()
-		} catch {
-			if (!signal.aborted) this.fail('offline')
+		} catch (error) {
+			if (!signal.aborted) this.fail(error instanceof Failure && error.status === 409 ? 'connection' : 'offline')
 		} finally {
 			if (this.transcription === transcription) this.transcription = undefined
 		}

@@ -3,7 +3,7 @@ use crate::object::NamedJson;
 use astering_conversations::{ModelSession, SpeechModel, TextModel, Transcript};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 
-const CHANGED: Problem = Problem::Request(StatusCode::CONFLICT, 0, "ai_share_changed");
+pub(super) const CHANGED: Problem = Problem::Request(StatusCode::CONFLICT, 0, "ai_share_changed");
 const CONNECTION: Problem =
     Problem::Request(StatusCode::BAD_REQUEST, 0, "ai_connection_unavailable");
 const PROVIDER: Problem = Problem::Request(StatusCode::BAD_REQUEST, 0, "ai_provider_unavailable");
@@ -29,6 +29,9 @@ pub(super) async fn connections(
 pub(super) struct Transcribe {
     #[serde(default)]
     connection_id: String,
+    connection_version: Option<String>,
+    #[serde(default)]
+    follow_default: bool,
     filename: String,
     audio: String,
     cleanup: bool,
@@ -100,7 +103,17 @@ pub(super) async fn transcribe(
         return Err(Problem::invalid());
     }
     let s = session(&app, &actor);
-    let voice = s.speech(&q.connection_id).await.map_err(|_| CONNECTION)?;
+    let voice = s
+        .speech_bound(
+            &q.connection_id,
+            q.connection_version.as_deref(),
+            q.follow_default,
+        )
+        .await
+        .map_err(|error| match error {
+            astering_conversations::Error::Changed => CHANGED,
+            _ => CONNECTION,
+        })?;
     let cleanup = if q.cleanup {
         s.cleanup_id().await.map_err(|_| CONNECTION)?
     } else {

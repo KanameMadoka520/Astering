@@ -186,6 +186,8 @@ struct Inner {
     base: PathBuf,
     key: Key,
     #[cfg(feature = "http")]
+    speech_binding_key: ring::hmac::Key,
+    #[cfg(feature = "http")]
     push_key: Key,
     max_page: usize,
     accounts: Mutex<VecDeque<(Owner, Arc<Account>)>>,
@@ -263,6 +265,11 @@ impl Directory {
             jobs: Default::default(),
             base: base.to_owned(),
             key: Key::from_secret(service_secret)?,
+            #[cfg(feature = "http")]
+            speech_binding_key: ring::hmac::Key::new(
+                ring::hmac::HMAC_SHA256,
+                service_secret.as_bytes(),
+            ),
             #[cfg(feature = "http")]
             push_key: Key::domain(b"tcymc-bark-v1:", service_secret)?,
             max_page: max_items_per_page,

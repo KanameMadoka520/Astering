@@ -588,6 +588,7 @@ export class Session {
 			[
 				'note_id',
 				'connection_id',
+				'connection_version',
 				'offset_ms',
 				'language',
 				'recording_id',
@@ -604,13 +605,15 @@ export class Session {
 		start: {
 			action: 'start' | 'dictate' | 'commands' | 'control'
 			connection_id?: string
+			connection_version?: string
+			follow_default?: boolean
 			site_engine?: 'balanced' | 'clear'
 			navigation?: boolean
 			turns?: boolean
 		},
 		cancel: AbortSignal,
 	): Promise<WebSocket> {
-		const { action, connection_id, site_engine, navigation, turns } = start
+		const { action, connection_id, connection_version, follow_default, site_engine, navigation, turns } = start
 		if (
 			(action === 'control' && (!site_engine || connection_id)) ||
 			(action !== 'control' && (site_engine || !connection_id))
@@ -619,7 +622,7 @@ export class Session {
 		}
 		return this.openSpeechSocket(
 			'assistant',
-			{ action, connection_id, site_engine, navigation, turns },
+			{ action, connection_id, connection_version, follow_default, site_engine, navigation, turns },
 			cancel,
 		)
 	}

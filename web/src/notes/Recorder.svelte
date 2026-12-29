@@ -66,8 +66,13 @@
 	})
 	// undefined is first load. An explicitly empty selection (including a
 	// revoked grant) must never be replaced by a different default provider.
-	let picked = $state<string>()
-	let selection = $derived(connections.data?.find((c) => c.id === picked))
+	let picked = $state<{ id: string; version?: string }>()
+	let expired = $state(false)
+	let selection = $derived(
+		expired
+			? undefined
+			: connections.data?.find((c) => c.id === picked?.id && c.connection_version === picked?.version),
+	)
 	let language = $state(untrack(() => lang))
 	let zones = $derived([
 		...new Set([
@@ -80,11 +85,28 @@
 	$effect(() => {
 		const list = connections.data
 		if (!list || picked !== undefined) return
-		picked = (list.find((c) => c.default) || list.find((c) => !c.shared_by))?.id
+		const first = list.find((c) => c.default) || list.find((c) => !c.shared_by)
+		picked = first ? { id: first.id, version: first.connection_version } : { id: '' }
+	})
+	$effect(() => {
+		const row = connections.data?.find((c) => c.id === picked?.id && c.connection_version === picked?.version)
+		expired = false
+		if (!row?.expires_at) return
+		const expiresAt = Date.parse(row.expires_at)
+		if (!Number.isFinite(expiresAt)) return
+		let timer: ReturnType<typeof setTimeout>
+		function update() {
+			const remaining = expiresAt - Date.now()
+			if (remaining > 0) timer = setTimeout(update, Math.min(remaining, 2147483647))
+			else expired = true
+		}
+		update()
+		return () => clearTimeout(timer)
 	})
 	const requested: Parameters<typeof capture>[1] = {
 		noteID: () => id,
-		connectionID: () => picked ?? '',
+		connectionID: () => selection?.id ?? '',
+		connectionVersion: () => selection?.connection_version,
 		sampleRate: () => selection?.sample_rate ?? 16000,
 		language: () => language,
 		timezone: () => current.live_notes_timezone,
@@ -120,10 +142,15 @@
 			!blocked,
 	)
 	let meter = $derived(rec.display)
+	let restoredSpeech = $derived(
+		meter.endpoint.startsWith('shared:')
+			? connections.data?.find((row) => row.id === 'shared-' + meter.endpoint.slice(7))?.name
+			: meter.endpoint,
+	)
 	let lostAccess = $derived(['authentication', 'connection', 'permission_changed'].includes(meter.error))
 	$effect(() => {
 		if (!lostAccess || local) return
-		picked = ''
+		picked = { id: '' }
 		// The separate account change event can arrive late or be offline.
 		// Recheck immediately, sharing any read already in flight.
 		untrack(() => void connections.refetch({ cancelRefetch: false }))
@@ -235,7 +262,8 @@
 		target?.focus({ preventScroll: true })
 	}
 	$effect(() => {
-		if (active && !device && !connections.isFetching && !connections.isError && !selection) rec.revoke()
+		if (active && !local && !device?.extra.restored && !connections.isFetching && !connections.isError && !selection)
+			rec.revoke()
 	})
 	$effect(() => {
 		if (!captionAccessLost) return
@@ -589,31 +617,40 @@
 						: 'Language detection runs locally. Audio stays in memory. Encrypted text on this device syncs to your notes when online. The system can interrupt capture.'}
 				</p>
 			{:else}
-				<label class="field">
-					{zh ? '实时识别连接' : 'Live speech connection'}
-					<select
-						value={picked ?? ''}
-						disabled={active || connections.isPending}
-						onchange={(e) => {
-							picked = e.currentTarget.value
-							if (picked && lostAccess) meter.error = ''
-						}}
-					>
-						<option value="">{zh ? '请选择' : 'Choose'}</option>
-						{#each connections.data ?? [] as c (c.id)}<option value={c.id}>
-								{c.name} · {c.model}{c.shared_by ? ' / ' + c.shared_by : ''}
-							</option>{/each}
-					</select>
-				</label>
-				{#if !selection && !active}<button
-						class="action frame"
-						onclick={() => nav.go('/user/settings/ai?tab=transcription')}
-					>
-						{zh ? '配置模型' : 'Configure models'}
-					</button>{/if}
-				{#if selection}<p class="hint">
-						{selection.protocol} · {selection.sample_rate} Hz · {selection.endpoint}
-					</p>{/if}
+				{#if active && device?.extra.restored}
+					<p class="hint" role="status">
+						{zh ? '当前录音来源' : 'Current recording source'} ·
+						{[restoredSpeech, meter.model].filter(Boolean).join(' · ') ||
+							(zh ? '等待连接确认' : 'Waiting for connection confirmation')}
+					</p>
+				{:else}
+					<label class="field">
+						{zh ? '实时识别连接' : 'Live speech connection'}
+						<select
+							value={selection?.id ?? ''}
+							disabled={active || connections.isPending}
+							onchange={(e) => {
+								const row = connections.data?.find((item) => item.id === e.currentTarget.value)
+								picked = row ? { id: row.id, version: row.connection_version } : { id: '' }
+								if (row && lostAccess) meter.error = ''
+							}}
+						>
+							<option value="">{zh ? '请选择' : 'Choose'}</option>
+							{#each connections.data ?? [] as c (c.id)}<option value={c.id}>
+									{c.name} · {c.model}{c.shared_by ? ' / ' + c.shared_by : ''}
+								</option>{/each}
+						</select>
+					</label>
+					{#if !selection && !active}<button
+							class="action frame"
+							onclick={() => nav.go('/user/settings/ai?tab=transcription')}
+						>
+							{zh ? '配置模型' : 'Configure models'}
+						</button>{/if}
+					{#if selection}<p class="hint">
+							{selection.protocol} · {selection.sample_rate} Hz · {selection.endpoint}
+						</p>{/if}
+				{/if}
 				<p class="notice">
 					{zh
 						? '开始后，音频会发给所选服务商。本站保存确认后的文字，不保留录音。切换标签页和锁屏能否持续采音取决于设备。'

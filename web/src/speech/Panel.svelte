@@ -91,6 +91,10 @@
 		profile = $state(''),
 		local = $state(false)
 	let current = $derived(recognizers.find((row) => key(row) === source))
+	let accountDefault = $state('')
+	let sourceChanged = $state(false)
+	let sourceExpired = $state(false)
+	let armed = $derived(!!current && !sourceChanged && !sourceExpired)
 	let selected = $derived(profiles.find((row) => profileKey(row) === profile))
 	const profileNotice = $props.id()
 	let missingProfile = $derived(!!profile && !selected)
@@ -293,20 +297,47 @@
 	let activation = untrack(() => check)
 	let capabilities: NavigationCapabilities | undefined
 	$effect(() => {
+		const expiresAt = current?.expiresAt ?? 0
+		sourceExpired = false
+		if (!expiresAt || !Number.isFinite(expiresAt)) return
+		let timer: ReturnType<typeof setTimeout>
+		function checkExpiry() {
+			const remaining = expiresAt - Date.now()
+			if (remaining > 0) {
+				timer = setTimeout(checkExpiry, Math.min(remaining, 2147483647))
+				return
+			}
+			sourceExpired = true
+			sourceChanged = true
+			show = true
+			small = false
+			untrack(() => {
+				capture?.close()
+				operation?.abort()
+				if (!loading && !refreshing && !signal.aborted) void load('refresh')
+			})
+		}
+		checkExpiry()
+		return () => clearTimeout(timer)
+	})
+	$effect(() => {
 		const revision = session.connectionChanges
-		if (busy || loading || refreshing || signal.aborted) return
+		if (loading || refreshing || signal.aborted) return
 		if (revision !== received) {
+			// A bound stream stays with its original destination. Recheck the
+			// selected connection without stopping for an unrelated account change.
+			if (busy && (!capture || !current?.version || profile || working)) return
 			received = revision
 			beforeFirstLink = false
 			untrack(() => void load('refresh'))
-		} else if (beforeFirstLink && session.realtime && !failed) {
+		} else if (!busy && beforeFirstLink && session.realtime && !failed) {
 			// This panel reads its own directory, outside the settings cache.
 			// Reconcile after registration, never during recording. Keep basic
 			// local capture lazy if a directory wasn't needed in the first place.
 			beforeFirstLink = false
 			if (show || ondictate || !current?.engine || profile) untrack(() => void load('refresh'))
 			else deferred = true
-		} else if (show && !failed && deferred) {
+		} else if (!busy && show && !failed && deferred) {
 			untrack(() => void load('settings'))
 		}
 	})
@@ -341,7 +372,9 @@
 			local = !!caps.local
 			deferred = !directory && offered
 			profiles = choices?.profiles ?? []
-			const list = [...siteRecognizers(caps, zh), ...(choices?.list ?? [])]
+			const list = [...siteRecognizers(caps, zh), ...(choices?.list ?? [])].filter(
+				(row) => !row.expiresAt || row.expiresAt > Date.now(),
+			)
 			recognizers = list
 			// A dictation default must never opt voice control into a remote
 			// service, even on a site that has no local recognition worker.
@@ -349,9 +382,17 @@
 			// A grant appearing, expiring, or being renamed must never
 			// redirect audio, change the assistant or discard an alias draft.
 			const saved = ondictate || refresh ? undefined : restoreChoice(session, list, profiles)
-			source = ondictate
-				? dictationSource(pref, list, choices?.defaultSpeech)
-				: source || (pref.source ?? saved?.source ?? preferred)
+			if (ondictate) {
+				const nextDefault = list.find((row) => row.id && row.id === choices?.defaultSpeech)
+				const previousDefault = accountDefault
+				accountDefault = nextDefault ? key(nextDefault) : ''
+				if (!refresh) source = dictationSource(pref, list, choices?.defaultSpeech)
+				else if ((!pref.dictationOverride && previousDefault !== accountDefault) || (source && !current)) {
+					sourceChanged = true
+					show = true
+					small = false
+				}
+			} else source ||= pref.source ?? saved?.source ?? preferred
 			profile = profile || (pref.profile ?? saved?.profile ?? '')
 			pref.source = source
 			pref.profile = profile
@@ -364,6 +405,22 @@
 		} finally {
 			loading = refreshing = false
 		}
+	}
+	function useAccountDefault() {
+		if (refreshing) return
+		pref.dictationOverride = false
+		const choice = recognizers.find(
+			(row) => key(row) === accountDefault && (!row.expiresAt || row.expiresAt > Date.now()),
+		)
+		source = choice ? key(choice) : ''
+		sourceChanged = false
+		problem = ''
+		save()
+	}
+	function destination(row: Recognizer): Recognizer {
+		return ondictate && !pref.dictationOverride && row.version && key(row) === accountDefault
+			? { ...row, followsDefault: true }
+			: row
 	}
 	function speak(label: string) {
 		if (!narrate || !label || signal.aborted || !availableVoice || (capture && mode === 'continuous')) return
@@ -407,7 +464,9 @@
 		const page = nav?.url.href
 		const switching = !!nav?.preparingPage
 		const active = capture
-		const changedConnection = received !== session.connectionChanges && (!current?.engine || !!profile)
+		const changedConnection =
+			(!armed && (!!source || sourceChanged)) ||
+			(received !== session.connectionChanges && ((!current?.engine && !current?.version) || !!profile))
 		if (!active) {
 			// A typed model request started on the previous page must not
 			// outrun the user's navigation while its module is loading.
@@ -618,7 +677,7 @@
 	let files = $state<HTMLInputElement>()
 	let selection: { key: string; revision: number } | undefined
 	function pickAudio() {
-		if (!current || !ondictate || busy || refreshing) return
+		if (!current || !armed || !ondictate || busy || refreshing) return
 		selection = { key: key(current), revision: session.connectionChanges }
 		files?.click()
 	}
@@ -627,10 +686,10 @@
 		input.value = ''
 		const selectionAtOpen = selection
 		selection = undefined
-		if (!file || !selectionAtOpen || !current || !ondictate || busy || signal.aborted) return
-		const destination = current
+		if (!file || !selectionAtOpen || !current || !armed || !ondictate || busy || signal.aborted) return
+		const target = destination(current)
 		if (
-			selectionAtOpen.key !== key(destination) ||
+			selectionAtOpen.key !== key(target) ||
 			selectionAtOpen.revision !== session.connectionChanges ||
 			refreshing
 		) {
@@ -648,7 +707,7 @@
 		phase = 'convert'
 		tidy?.begin()
 		try {
-			const words = await upload(session, active, destination, tidy?.protocol(destination.id), file, () => {
+			const words = await upload(session, active, target, tidy?.protocol(target.id), file, () => {
 				phase = 'upload'
 			})
 			if (active.aborted) return
@@ -666,7 +725,12 @@
 			void tidy?.finish()
 		} catch (e) {
 			if (active.aborted) return
-			const issue = e instanceof AudioIssue ? e.kind : 'failed'
+			const issue = e instanceof AudioIssue ? e.kind : e instanceof Failure && e.status === 409 ? 'connection' : 'failed'
+			if (issue === 'connection') {
+				sourceChanged = true
+				show = true
+				void load('refresh')
+			}
 			problem = {
 				empty: ['没有识别到声音。', 'No speech detected.'],
 				size: ['文件或转换后的录音太大，请截短再试。', 'The recording is too large. Try a shorter clip.'],
@@ -741,6 +805,8 @@
 		typingAgain = false
 		if (
 			!current ||
+			!armed ||
+			(current.expiresAt !== undefined && current.expiresAt <= Date.now()) ||
 			busy ||
 			reviewing ||
 			loading ||
@@ -786,7 +852,7 @@
 		const engine = current.engine
 		let accepted = false
 		const recorder = new VoiceCapture(session, {
-			speech: current,
+			speech: destination(current),
 			mode: press ? 'manual' : mode,
 			delay,
 			dictate: !!ondictate,
@@ -1069,7 +1135,7 @@
 		{:else if (small || compact) && current}
 			<button
 				class="icon-key"
-				disabled={!current || busy || loading || refreshing || failed || missingProfile}
+				disabled={!armed || busy || loading || refreshing || failed || missingProfile}
 				title={zh ? '开始录音' : 'Start recording'}
 				aria-label={zh ? '开始录音' : 'Start recording'}
 				onclick={() => start()}
@@ -1338,17 +1404,18 @@
 						{zh ? '语音识别' : 'Speech recognition'}
 						<select
 							bind:this={sourceSelect}
-							value={source}
+							value={sourceChanged ? '' : source}
 							disabled={refreshing}
 							onchange={(e) => {
 								source = e.currentTarget.value
+								sourceChanged = false
 								if (ondictate) pref.dictationOverride = true
 								rememberSpeech = false
 								problem = ''
 								save()
 							}}
 						>
-							{#if !current}<option value={source}>
+							{#if !current || sourceChanged}<option value={sourceChanged ? '' : source}>
 									{zh ? '请选择可用连接' : 'Select a connection'}
 								</option>{/if}
 							{#each recognizers as row}<option value={key(row)}>
@@ -1356,7 +1423,19 @@
 								</option>{/each}
 						</select>
 					</label>
-					{#if !ondictate && current && !current.engine}
+					{#if sourceChanged}
+						<small role="status" data-dictation-source-changed>
+							{zh
+								? '语音识别连接已变更，请确认接收录音的连接后重试。'
+								: 'Speech recognition changed. Confirm which connection should receive your recording.'}
+						</small>
+					{/if}
+					{#if ondictate && (pref.dictationOverride || sourceChanged || (source && source !== accountDefault))}
+						<button class="action" data-dictation-default disabled={refreshing} onclick={useAccountDefault}>
+							{zh ? '使用账号默认连接' : 'Use account default'}
+						</button>
+					{/if}
+					{#if !ondictate && armed && current && !current.engine}
 						<label class="v-check">
 							<input
 								type="checkbox"
@@ -1386,7 +1465,7 @@
 									: 'Site recognition is unavailable. Choose a connection or type a command.'}
 						</small>
 					{/if}
-					{#if ondictate && current}
+					{#if ondictate && armed && current}
 						<small class="v-hold-hint">
 							{zh
 								? '也可以在输入框长按麦克风说话。松开输入，上滑取消。'
@@ -1582,7 +1661,7 @@
 						</button>
 					{/each}
 				</div>
-				{#if current}
+				{#if armed && current}
 					<button
 						class="action primary v-start"
 						disabled={refreshing || missingProfile}

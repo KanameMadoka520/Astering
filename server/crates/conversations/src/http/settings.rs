@@ -655,6 +655,24 @@ fn renamed_sources(old: &Value, next: &Value) -> Vec<String> {
         .collect()
 }
 
+fn personal_speech(v: &Value) -> BTreeMap<&str, BTreeMap<&str, &Value>> {
+    connections(v)
+        .iter()
+        .filter(|connection| connection["kind"] == "transcription")
+        .filter_map(|connection| {
+            Some((
+                text(connection, "id"),
+                connection
+                    .as_object()?
+                    .iter()
+                    .filter(|(name, _)| name.as_str() != "name")
+                    .map(|(name, value)| (name.as_str(), value))
+                    .collect(),
+            ))
+        })
+        .collect()
+}
+
 async fn catalog(api: Api, Extension((owner, principal)): Actor, input: Edit) -> Response {
     let trusted = api.operators.clone();
     let access = api.access(principal);
@@ -674,6 +692,7 @@ async fn catalog(api: Api, Extension((owner, principal)): Actor, input: Edit) ->
             let mut catalog = load(inner, owner, &access, &trusted, None)?;
             let mut detached = vec![];
             let mut renamed = Vec::new();
+            let mut speech_changed = false;
             match input {
                 Edit::Read => {}
                 Edit::Save(body, expected) => {
@@ -684,6 +703,9 @@ async fn catalog(api: Api, Extension((owner, principal)): Actor, input: Edit) ->
                     }
                     let (next, removed) = body.apply(&catalog)?;
                     renamed = renamed_sources(&catalog.private, &next);
+                    speech_changed = text(&catalog.private, "transcription")
+                        != text(&next, "transcription")
+                        || personal_speech(&catalog.private) != personal_speech(&next);
                     catalog.private = next;
                     detached = removed;
                 }
@@ -708,6 +730,7 @@ async fn catalog(api: Api, Extension((owner, principal)): Actor, input: Edit) ->
                         // expired and mismatched references are indistinguishable.
                         return Err(Error::UnavailableChoice);
                     }
+                    speech_changed = choice.role == "transcription" && choice.connection_id != old;
                     catalog.private[&choice.role] = choice.connection_id.into();
                     catalog.private["settings_revision"] = Uuid::new_v4().to_string().into();
                 }
@@ -723,6 +746,17 @@ async fn catalog(api: Api, Extension((owner, principal)): Actor, input: Edit) ->
                     Some(tx) => tx,
                     None => access.guard()?,
                 };
+                if speech_changed {
+                    tokio::runtime::Handle::current()
+                        .block_on(
+                            sqlx::query(
+                                "SELECT pg_notify('astering_live_v1','a:' || $1::bigint::text)",
+                            )
+                            .bind(owner.0)
+                            .execute(&mut *tx),
+                        )
+                        .map_err(|_| Error::Storage)?;
+                }
                 if !renamed.is_empty() {
                     tokio::runtime::Handle::current()
                         .block_on(

@@ -1,5 +1,6 @@
 import type { QueryFunctionContext } from '@tanstack/svelte-query'
 import { notesLiveConnections } from '@sdk/sdk.gen'
+import type { LiveNoteConnection } from '@sdk/types.gen'
 import type { Session } from './session'
 
 // Both screens use the same permission-filtered list. A protocol name alone
@@ -13,7 +14,8 @@ export function liveSpeechQuery(session: Session) {
 		queryFn: async ({ signal }: QueryFunctionContext<typeof liveSpeechKey>) => {
 			const { data } = await notesLiveConnections({ client: session.client, signal })
 			session.check()
-			return (data ?? []).filter((c) => c.id && [16000, 24000].includes(c.sample_rate))
+			const rows: (LiveNoteConnection & { connection_version?: string })[] = data ?? []
+			return rows.filter((c) => c.id && [16000, 24000].includes(c.sample_rate))
 		},
 	}
 }

@@ -29,6 +29,7 @@ import okhttp3.Response;
 import okhttp3.WebSocket;
 import okhttp3.WebSocketListener;
 import okio.ByteString;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 public final class RecordingService extends Service {
@@ -52,6 +53,7 @@ public final class RecordingService extends Service {
     private long noteID;
     private int rate;
     private String connection;
+    private String connectionVersion;
     private String language;
     private boolean background;
     private boolean keepAwake;
@@ -152,6 +154,7 @@ public final class RecordingService extends Service {
         noteID = intent.getLongExtra("note_id", 0);
         rate = intent.getIntExtra("sample_rate", 0);
         connection = intent.getStringExtra("connection_id");
+        connectionVersion = intent.getStringExtra("connection_version");
         language = intent.getStringExtra("language");
         background = intent.getBooleanExtra("allow_background", false);
         keepAwake = intent.getBooleanExtra("keep_awake", false);
@@ -257,11 +260,16 @@ public final class RecordingService extends Service {
                             ws.cancel();
                             return;
                         }
-                        ws.send(AsteringApplication.object("action", "start", "token", token, "note_id", noteID,
+                        JSONObject start = AsteringApplication.object("action", "start", "token", token, "note_id", noteID,
                             "connection_id", connection, "language", language, "offset_ms", offset,
                             "recording_id", generation, "recording_started_at", recordingStartedAt,
                             "recording_offset_ms", totalSent * 1000L / (rate * 2L),
-                            "timezone", timezone, "append_to_article", appendToArticle).toString());
+                            "timezone", timezone, "append_to_article");
+                        if (connectionVersion != null) {
+                            try { start.put("connection_version", connectionVersion); }
+                            catch (JSONException ignored) { fail("protocol"); return; }
+                        }
+                        ws.send(start.toString());
                         armDeadline(currentWire, 20, "connection_timeout");
                     });
                 }

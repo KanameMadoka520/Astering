@@ -4,6 +4,8 @@
 use super::*;
 use astering_agent_runtime::speech::{Speech, SpeechEvent, SpeechFrame, SpeechMode, Transcript};
 use ring::digest::{Digest, SHA256, digest};
+use ring::hmac;
+use std::fmt::Write as _;
 use tokio::sync::mpsc;
 
 pub struct SpeechModel {
@@ -15,6 +17,7 @@ pub struct SpeechModel {
     live: Option<u32>,
     short: Option<u32>,
     fingerprint: Digest,
+    follows_default: bool,
     navigation: bool,
 }
 pub(in crate::http::settings) fn provider(c: &Value) -> Result<Speech> {
@@ -68,13 +71,63 @@ impl ModelSession {
         Ok(text(&self.catalog(None).await?.private, "cleanup").into())
     }
     pub async fn speech(&self, key: &str) -> Result<SpeechModel> {
+        self.speech_bound(key, None, false).await
+    }
+
+    fn speech_binding_message(&self, id: &str, fingerprint: &Digest) -> Vec<u8> {
+        [
+            b"astering-speech-binding-v1\0".as_slice(),
+            self.principal.user_id.get().to_be_bytes().as_slice(),
+            id.as_bytes(),
+            fingerprint.as_ref(),
+        ]
+        .concat()
+    }
+
+    pub(super) fn speech_binding(&self, id: &str, fingerprint: &Digest) -> String {
+        let tag = hmac::sign(
+            &self.directory.0.speech_binding_key,
+            &self.speech_binding_message(id, fingerprint),
+        );
+        let mut encoded = String::with_capacity(64);
+        for byte in tag.as_ref() {
+            write!(encoded, "{byte:02x}").expect("fixed size string");
+        }
+        encoded
+    }
+
+    pub async fn speech_bound(
+        &self,
+        key: &str,
+        version: Option<&str>,
+        follows_default: bool,
+    ) -> Result<SpeechModel> {
         let catalog = self.catalog((!key.is_empty()).then(|| key.into())).await?;
-        let id = if key.is_empty() {
-            text(&catalog.private, "transcription")
-        } else {
-            key
-        };
+        let default = text(&catalog.private, "transcription");
+        if follows_default && (key.is_empty() || key != default || version.is_none()) {
+            return Err(Error::Changed);
+        }
+        let id = if key.is_empty() { default } else { key };
         let (p, fingerprint) = catalog.audio(id)?;
+        if let Some(version) = version {
+            if key.is_empty()
+                || version.len() != 64
+                || !version.bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                return Err(Error::Changed);
+            }
+            let mut tag = [0; 32];
+            for (i, byte) in tag.iter_mut().enumerate() {
+                *byte = u8::from_str_radix(&version[i * 2..i * 2 + 2], 16)
+                    .map_err(|_| Error::Changed)?;
+            }
+            hmac::verify(
+                &self.directory.0.speech_binding_key,
+                &self.speech_binding_message(id, &fingerprint),
+                &tag,
+            )
+            .map_err(|_| Error::Changed)?;
+        }
         Ok(SpeechModel {
             auth: self.clone(),
             id: id.to_owned(),
@@ -84,6 +137,7 @@ impl ModelSession {
             live: p.live_rate(),
             short: p.short_rate(),
             fingerprint,
+            follows_default,
             navigation: false,
         })
     }
@@ -91,12 +145,15 @@ impl ModelSession {
         let catalog = self.catalog(None).await?;
         let mut items = vec![];
         let mut add = |c: &Value, id: String, grant: Option<&Grant>| {
-            let Ok(provider) = provider(c) else { return };
+            let Ok((provider, fingerprint)) = catalog.audio(&id) else {
+                return;
+            };
             let Some(rate) = provider.live_rate() else {
                 return;
             };
             let mut item = json!({"id":id,"name":text(c,"name"),"model":provider.model(),"protocol":provider.protocol(),"sample_rate":rate,
-                "endpoint":display(&id,&provider),"default":id==text(&catalog.private,"transcription")});
+                "endpoint":display(&id,&provider),"default":id==text(&catalog.private,"transcription"),
+                "connection_version":self.speech_binding(&id,&fingerprint)});
             if let Some(g) = grant {
                 item["shared_by"] = json!(g.name);
                 if let Some(exp) = &g.expiry {
@@ -138,11 +195,11 @@ impl SpeechModel {
         self.short
     }
     async fn current(&self) -> Result<Speech> {
-        let (p, hash) = self
-            .auth
-            .catalog(Some(self.id.clone()))
-            .await?
-            .audio(&self.id)?;
+        let catalog = self.auth.catalog(Some(self.id.clone())).await?;
+        if self.follows_default && text(&catalog.private, "transcription") != self.id {
+            return Err(Error::Changed);
+        }
+        let (p, hash) = catalog.audio(&self.id)?;
         if hash.as_ref() != self.fingerprint.as_ref() {
             return Err(Error::Changed);
         }

@@ -90,17 +90,19 @@ export async function recognize(
 		client: session.client,
 		signal: AbortSignal.any([signal, AbortSignal.timeout(ready ? 120000 : 45000)]),
 	}
+	const binding = { connection_version: speech.version }
+	const selection = { ...binding, follow_default: speech.followsDefault || undefined }
 	const { data: result } =
 		dictate && !speech.engine
 			? await tcyAiTranscribe({
 					...common,
-					body: { filename, audio, connection_id: speech.id, cleanup: false },
+					body: { filename, audio, connection_id: speech.id, cleanup: false, ...selection },
 				})
 			: await navigationTranscribe({
 					...common,
 					body: speech.engine
 						? { audio, site_engine: speech.engine, source: 'local' }
-						: { audio, connection_id: speech.id, source: 'personal' },
+						: { audio, connection_id: speech.id, source: 'personal', ...binding },
 				})
 	signal.throwIfAborted()
 	session.check()

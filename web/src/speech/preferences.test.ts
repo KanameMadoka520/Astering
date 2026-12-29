@@ -37,6 +37,18 @@ describe('chat dictation source', () => {
 		pref.dictationOverride = true
 		expect(dictationSource(pref, list, changed.id)).toBe('')
 	})
+
+	it('distinguishes a new target for the same id and model from a renamed connection', () => {
+		const ready = { ...shared, version: 'before', model: 'unchanged-model' }
+		const renamed = { ...ready, name: 'New caption' }
+		const retargeted = { ...ready, version: 'after' }
+		const pref = preferences(account(), true)
+		pref.source = key(ready)
+		pref.dictationOverride = true
+		expect(key(renamed)).toBe(key(ready))
+		expect(key(retargeted)).not.toBe(key(ready))
+		expect(dictationSource(pref, [retargeted], ready.id)).toBe(key(ready))
+	})
 })
 describe('voice command device settings', () => {
 	beforeEach(() => {
@@ -123,19 +135,21 @@ describe('voice command device settings', () => {
 	it('keeps temporary services out of device storage and binds an explicit choice to one account', () => {
 		const s = account()
 		const p = preferences(s, false)
-		p.source = key(another)
-		persist(s, p, another)
-		expect(preferences(s, false).source).toBe(key(another))
+		const ready = { ...another, version: 'synthetic-selection-version' }
+		p.source = key(ready)
+		persist(s, p, ready)
+		expect(preferences(s, false).source).toBe(key(ready))
 		expect(map.get(field)).not.toContain('other')
 		expect(restoreChoice(account(), [another], []).source).toBeUndefined()
 		p.rememberSpeech = true
-		persist(s, p, another)
+		persist(s, p, ready)
 		expect(preferences(account(), false).rememberSpeech).toBe(true)
 		expect(restoreChoice(account(), [another], []).source).toBe(key(another))
 		expect(restoreChoice(account(), [clear], []).source).toBe('missing')
 		expect(restoreChoice(account(52), [another], []).source).toBeUndefined()
 		expect(preferences(account(), true).rememberSpeech).toBe(false)
 		expect(map.get(field)).not.toContain('preset')
+		expect(map.get(field)).not.toContain(ready.version)
 		p.rememberSpeech = false
 		persist(s, p, another)
 		expect(pinnedProvider(account())).toBe(false)

@@ -6,6 +6,12 @@
 
 笔记打开录音仪时读取默认连接。录音仪已经显示的来源在当前笔记保留，直到用户另选或旧连接失效。语音控制有独立来源设置，账号的听写默认不启用语音控制的远端收音。
 
+听写面板已打开时，另一标签页修改默认来源会暂时停用录音和音频文件入口，面板要求先确认音频目的地。手动选过来源的用户可点「使用账号默认连接」，也可继续选任何当前有权使用的来源。跟随默认的录音会在账号默认被替换或清空时停止，保留已经写入聊天框的草稿。手动选定的远端来源继续按该选择约束，不跟随账号默认变更。
+
+当前候选的远端语音目录提供账号专属的连接版本。阿罗娜听写、文件转写、远端语音控制以及笔记联机录音发起请求时带上该版本。服务端先按当前账户、授权和网络规则解析连接，再校对版本，并在捕获时复核。连接名称变化不影响版本，服务地址、模型、密钥或识别参数变化需要重新选择。来源失效时仍保留已有笔记和对话草稿。账号变更事件只通知相关账户刷新目录，连接详情由有权访问的账号重新读取。
+
+当前 Android 源码将联机笔记的版本随原生录音首次连接和重连发送到原绑定站点，设备离线识别无此字段。旧 Android 和旧版请求仍可省略该字段，继续受实时授权和已有连接固定检查。未携带版本的旧客户端无法验证开始前显示的具体连接版本。
+
 ## 双版行为和复验
 
 旧版阿罗娜直接从账号设置计算听写默认，设置刷新后会取消使用旧配置的录音。旧版笔记录音初次读取默认，此后保留录音仪已选来源。[旧版阿罗娜](../../frontend/src/views/TcyAssistant.vue#L977)，[旧版笔记录音](../../frontend/src/components/notes/LiveVoiceRecorder.vue#L51)
@@ -33,4 +39,22 @@ export ASTERING_TEST_PROFILE=gate277
 web_root="$ASTERING_LAB_DIR/arona-shared-asr277-web"
 flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu tools/rewrite/shared_asr_flow.py "$web_root" chromium 390
 flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu tools/rewrite/shared_asr_flow.py "$web_root" chromium 390 --legacy
+```
+
+## 已打开面板与同编号换地址
+
+- `arona-version277-open-base.log` 退出 1。原 Chromium 390 英文面板保持打开时，第二标签保存了新的默认连接，原面板仍显示之前的来源且没有要求确认。
+- `arona-version277-target-base2.log` 退出 0，重现旧请求只带连接编号时的行为。临时库保留同编号和模型，保存到另一个独立的私网 TLS 地址，第二个端点实际收到 WebSocket 录音和文件转写样本。
+- `arona-version281-target.log` 退出 0。使用旧版本发起阿罗娜麦克风和文件转写、笔记录音、语音控制流式和短音频请求，替换端点均无握手。重新确认新版本后，实际语音、文件、控制和笔记获得识别结果，同一笔记拿到分句回执。其他用户拿到相同版本也不能请求该私有连接。描述改名保持原版本有效。清空默认会中断已启动的跟随默认录音，且拒绝后续请求。主动选定该连接仍可录音。省略字段的旧协议走同一已授权私网端点。
+- `arona-version281-expiry.log` 退出 0。真实授权先出现在接收者目录中，在临时数据库设置的时间自然到期后消失。接收者使用已取得的旧版本请求录音，私网识别端点没有收到握手。
+- `arona-version281-active-chromium.log`（390 英文）和 `arona-version281-active-320zh.log`（320 中文）均退出 0。第二标签页改默认时，原面板无录音入口，点击确认后才开启麦克风。录音中再次改默认会停止并丢弃未确认语句，未发草稿保留且没有自动开启另一条流。确认后实际发送的源、界面选择及私网端点一致。手选后可返回账号默认，撤权或重新授权后仍须选择，语音控制保持独立。两轮均为 Chromium 移动视口。
+
+换地址用例使用两个相互独立的隔离 TLS 识别器，各阶段只配置对应目标的合成证书和服务地址。浏览器用例用同一隔离识别器的两个不同协议路径辨认实际来源。两组都通过真实 Rust 服务和临时数据库读取目录、保存设置、打开 WebSocket 并计数实际音频。浏览器音源由程序合成，日志只记录是否携带连接版本、帧数等脱敏统计。Android 源码重新接回运行中的联机笔记录音时，根据原生服务的回执显示当前录音来源。这个分支尚待客户端安装和实体麦克风复验。
+
+```bash
+export ASTERING_TEST_PROFILE=gate281
+web_root="$ASTERING_LAB_DIR/arona-version281-web"
+flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu tools/rewrite/arona_version_flow.py
+flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu tools/rewrite/shared_asr_flow.py "$web_root" chromium 390 --verify-open --verify-active
+flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu tools/rewrite/shared_asr_flow.py "$web_root" chromium 320 --zh --verify-open --verify-active
 ```

@@ -92,6 +92,8 @@ export class LiveTurn {
 					: {
 							action: multiple ? 'dictate' : this.perTurn ? 'commands' : 'start',
 							connection_id: speech.id,
+							connection_version: speech.version,
+							follow_default: speech.followsDefault || undefined,
 							navigation: !dictate,
 						},
 				signal,

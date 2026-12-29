@@ -1,4 +1,4 @@
-import type { NavigationCapabilities, VoiceOptions } from '@sdk/types.gen'
+import type { NavigationCapabilities, VoiceChoice, VoiceOptions } from '@sdk/types.gen'
 import { notesLiveConnections, voiceControlOptions } from '@sdk/sdk.gen'
 import type { Session } from '../core/session'
 import { liveCommands, liveDictation } from './captions'
@@ -24,12 +24,16 @@ export async function voiceDirectory(session: Session, signal: AbortSignal, pers
 	const pending = personal ? fetchLive() : undefined
 	const { data }: { data: VoiceOptions } = await voiceControlOptions(base)
 	signal.throwIfAborted()
-	const speech = (data.speech ?? []).filter((c) => c.id)
+	const speech: (VoiceChoice & { connection_version?: string; expires_at?: string })[] = (
+		data.speech ?? []
+	).filter((c) => c.id)
 	const live = await (pending ?? (speech.some((c) => c.streaming) ? fetchLive() : undefined))
 	const list: Recognizer[] = speech.map((c) => ({
 		id: c.id!,
 		name: [c.name, c.model, c.shared_by].filter(Boolean).join(' · ') || c.id!,
 		model: c.model,
+		version: c.connection_version,
+		expiresAt: c.expires_at ? Date.parse(c.expires_at) : undefined,
 		stream: !!c.streaming,
 		rate: c.sample_rate || 16000,
 		multiple: liveDictation(c, live),

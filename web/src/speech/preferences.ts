@@ -66,7 +66,9 @@ export function preferences(session: Session, dictation: boolean): Local {
 // Pinned ids may be resolved once on login. During this session the full
 // selection keys also bind model and connection. Never follow a changed grant.
 export const key = (v: Recognizer) =>
-	v.engine ? 'site/' + v.engine : JSON.stringify([v.id, v.model, v.rate, v.stream])
+	v.engine
+		? 'site/' + v.engine
+		: JSON.stringify(v.version ? [v.id, v.model, v.rate, v.stream, v.version] : [v.id, v.model, v.rate, v.stream])
 export const profileKey = (v: VoiceChoice) => JSON.stringify([v.id, v.connection_id, v.model])
 
 export function dictationSource(pref: Local, items: Recognizer[], defaultId?: string) {

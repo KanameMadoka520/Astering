@@ -707,6 +707,7 @@ public final class MainActivity extends Activity {
         long noteID = command.getLong("note_id");
         int sampleRate = command.getInt("sample_rate");
         String connection = command.optString("connection_id");
+        String connectionVersion = command.optString("connection_version");
         String language = command.optString("language");
         String engine = command.optString("engine", "online");
         String defaultTimezone = java.time.ZoneId.systemDefault().getId();
@@ -721,6 +722,7 @@ public final class MainActivity extends Activity {
         }
         if (noteID <= 0 || (sampleRate != 16000 && sampleRate != 24000) || connection.length() > 80 || language.length() > 40
             || (!engine.equals("online") && !engine.equals("local")) || engine.equals("local") && sampleRate != 16000
+            || !connectionVersion.isEmpty() && (!engine.equals("online") || !connectionVersion.matches("[0-9a-f]{64}"))
             || startOffset < 0 || startOffset > 315360000000L || timezone.length() > 100) {
             reply(proxy, page, id, null, "invalid_request");
             return;
@@ -734,7 +736,7 @@ public final class MainActivity extends Activity {
             showOfflineModels();
             return;
         }
-        pendingStart = new PendingStart(id, page, proxy, owner, noteID, sampleRate, connection, language,
+        pendingStart = new PendingStart(id, page, proxy, owner, noteID, sampleRate, connection, connectionVersion, language,
             command.optBoolean("allow_background"), command.optBoolean("keep_awake"), engine, timezone,
             startOffset, command.optBoolean("append_to_article"));
         startDialog = new AlertDialog.Builder(this)
@@ -778,6 +780,7 @@ public final class MainActivity extends Activity {
         intent.putExtra("note_id", request.noteID);
         intent.putExtra("sample_rate", request.sampleRate);
         intent.putExtra("connection_id", request.connection);
+        if (!request.connectionVersion.isEmpty()) intent.putExtra("connection_version", request.connectionVersion);
         intent.putExtra("language", request.language);
         intent.putExtra("allow_background", request.background);
         intent.putExtra("keep_awake", request.keepAwake);
@@ -1169,6 +1172,7 @@ public final class MainActivity extends Activity {
         final long noteID;
         final int sampleRate;
         final String connection;
+        final String connectionVersion;
         final String language;
         final boolean background;
         final boolean keepAwake;
@@ -1178,7 +1182,7 @@ public final class MainActivity extends Activity {
         final boolean appendToArticle;
 
         PendingStart(String id, long page, JavaScriptReplyProxy proxy, SessionFence.Ticket owner,
-            long noteID, int sampleRate, String connection, String language, boolean background, boolean keepAwake,
+            long noteID, int sampleRate, String connection, String connectionVersion, String language, boolean background, boolean keepAwake,
             String engine, String timezone, long startOffset, boolean appendToArticle) {
             this.id = id;
             this.page = page;
@@ -1187,6 +1191,7 @@ public final class MainActivity extends Activity {
             this.noteID = noteID;
             this.sampleRate = sampleRate;
             this.connection = connection;
+            this.connectionVersion = connectionVersion;
             this.language = language;
             this.background = background;
             this.keepAwake = keepAwake;

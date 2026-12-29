@@ -83,7 +83,9 @@ impl ModelSession {
         let mut speech = vec![];
         let mut default_speech = String::new();
         for id in c.speech_ids() {
-            let Ok((p, _)) = c.audio(&id) else { continue };
+            let Ok((p, fingerprint)) = c.audio(&id) else {
+                continue;
+            };
             let name = if let Some(token) = id.strip_prefix("shared-") {
                 c.grants
                     .iter()
@@ -93,7 +95,8 @@ impl ModelSession {
                 owner_connection(&c.private, &id)
             }
             .map_or("", |v| text(v, "name"));
-            let mut item = json!({"name":name,"id":id,"model":p.model(),"streaming":p.short_rate().is_some(),"connection_id":id});
+            let mut item = json!({"name":name,"id":id,"model":p.model(),"streaming":p.short_rate().is_some(),
+                "connection_id":id,"connection_version":self.speech_binding(&id,&fingerprint)});
             if let Some(rate) = p.short_rate() {
                 item["sample_rate"] = rate.into();
             }

@@ -194,6 +194,7 @@ export function deviceCapture(
 					note_id: owner.note,
 					engine: selected,
 					connection_id: selected === 'local' ? '' : options.connectionID(),
+					connection_version: selected === 'local' ? undefined : options.connectionVersion?.(),
 					sample_rate: selected === 'local' ? 16000 : options.sampleRate(),
 					language: selected === 'local' ? 'auto' : options.language(),
 					allow_background: background,

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { chromium, firefox, webkit, expect } from '@playwright/test'
 
-const { site, password, chat, note, receiver, lecture, office, width, zh, legacy } = JSON.parse(
+const { site, password, chat, note, receiver, lecture, office, width, zh, legacy, verify_open, verify_active } = JSON.parse(
 	readFileSync(0, 'utf8'),
 )
 const local = new URL(site)
@@ -45,7 +45,7 @@ try {
 	}
 	await context.addInitScript(
 		({ wpe }) => {
-			const observed = (window.asrFlow = { connections: [], bytes: 0, closed: 0, tracks: [], requested: 0 })
+			const observed = (window.asrFlow = { connections: [], bytes: 0, closed: 0, tracks: [], requested: 0, bound: [] })
 			const send = WebSocket.prototype.send
 			const seen = new WeakSet()
 			WebSocket.prototype.send = function (data) {
@@ -56,7 +56,13 @@ try {
 					}
 					if (typeof data === 'string') {
 						const frame = JSON.parse(data)
-						if (frame.action === 'start') observed.connections.push(frame.connection_id)
+						if (frame.action === 'start') {
+							observed.connections.push(frame.connection_id)
+							observed.bound.push({
+								version: frame.connection_version?.length === 64,
+								follows: frame.follow_default === true,
+							})
+						}
 					} else if (data instanceof ArrayBuffer) observed.bytes += data.byteLength
 				}
 				return send.call(this, data)
@@ -130,10 +136,11 @@ try {
 			count: window.asrFlow.tracks.length,
 			bytes: window.asrFlow.bytes,
 			closed: window.asrFlow.closed,
+			bound: window.asrFlow.bound,
 		}))
-	async function audioStarted() {
+	async function audioStarted(previous = 0) {
 		try {
-			await expect.poll(async () => (await observed()).bytes, { timeout: 10000 }).toBeGreaterThan(15500)
+			await expect.poll(async () => (await observed()).bytes, { timeout: 10000 }).toBeGreaterThan(previous + 15500)
 		} catch (error) {
 			const { count, closed, connections } = await observed()
 			const context = await page.evaluate(() => ({
@@ -229,11 +236,26 @@ try {
 	async function currentFlow() {
 		await openDictation()
 		await expect.poll(async () => (await selectedId()) === lecture).toBe(true)
-		await closeDictation()
+		if (verify_open) await expect.poll(() => subscribed).toBe(true)
+		else await closeDictation()
 		assert.equal((await observed()).count, 0)
 		await setDefault(office)
 		await page.bringToFront()
-		await openDictation()
+		if (verify_open) {
+			const accept = panel.locator('[data-dictation-default]')
+			try {
+				await expect(panel.locator('[data-dictation-source-changed]')).toBeVisible()
+			} catch (error) {
+				console.error(
+					'Source after refreshing the open panel is',
+					(await selectedId()) === office ? 'new' : 'previous',
+				)
+				throw error
+			}
+			await expect(panel.locator('.v-start')).toHaveCount(0)
+			assert.equal((await observed()).count, 0)
+			await click(accept)
+		} else await openDictation()
 		const before = await selectedId()
 		console.log(
 			'After changing the default in another tab the selected source is',
@@ -243,29 +265,59 @@ try {
 		await expect(input).toHaveValue(draft)
 		assert.equal((await observed()).count, 0)
 		await click(button(panel, 'Manual stop', '手动停止'))
+		const attempts = verify_active ? 2 : 1
+		if (verify_active) {
+			await click(panel.locator('.v-start'))
+			await audioStarted()
+			await setDefault(lecture)
+			await page.bringToFront()
+			await expect.poll(async () => (await observed()).closed).toBe(1)
+			await expect(panel.locator('[data-dictation-source-changed]')).toBeVisible()
+			await expect(panel.locator('.v-start')).toHaveCount(0)
+			await expect(input).toHaveValue(draft)
+			const updated = page.waitForResponse(async (response) =>
+				response.url().endsWith('/api/v2/ai/navigation/options') && response.ok() &&
+				(await response.json()).default_speech === office,
+			)
+			await setDefault(office)
+			await page.bringToFront()
+			await updated
+			await click(panel.locator('[data-dictation-default]'))
+			console.log('PASS an active default-bound recording stops without writing or starting a replacement stream')
+		}
+		const previous = (await observed()).bytes
 		await click(panel.locator('.v-start'))
-		await audioStarted()
+		await audioStarted(previous)
 		await click(button(panel, 'Stop and transcribe', '停止并识别'))
 		await expect(input).toHaveValue(/星图 meeting/)
-		await expect.poll(async () => (await observed()).closed).toBe(1)
-		assert.ok((await observed()).connections.length === 1 && (await observed()).connections[0] === office)
+		await expect.poll(async () => (await observed()).closed).toBe(attempts)
+		assert.deepEqual((await observed()).connections, Array(attempts).fill(office))
 		assert.ok((await input.inputValue()).startsWith(draft))
+		if (verify_open) assert.deepEqual((await observed()).bound, Array(attempts).fill({ version: true, follows: true }))
 		console.log(
 			'PASS the existing chat keeps the draft and dictates through the newly selected shared default',
 		)
 		await closeDictation()
 		await setDefault('')
 		await openDictation()
-		await expect(chosen).toHaveValue('')
+		await expect.poll(selectedId).toBe('')
 		await expect(panel.locator('.v-start')).toHaveCount(0)
 		const manual = chosen.locator('option').filter({ hasText: 'Lecture speech' })
-		await chosen.selectOption(await manual.getAttribute('value'))
+		const manualIndex = () => manual.evaluate((option) => option.index)
+		await chosen.selectOption({ index: await manualIndex() })
 		await expect.poll(async () => (await selectedId()) === lecture).toBe(true)
 		await closeDictation()
 		await setDefault(office)
 		await openDictation()
 		await expect.poll(async () => (await selectedId()) === lecture).toBe(true)
-		assert.equal((await observed()).count, 1)
+		assert.equal((await observed()).count, attempts)
+		if (verify_open) {
+			await click(panel.locator('[data-dictation-default]'))
+			await expect.poll(async () => (await selectedId()) === office).toBe(true)
+			assert.equal((await observed()).count, attempts)
+			await chosen.selectOption({ index: await manualIndex() })
+			await expect.poll(async () => (await selectedId()) === lecture).toBe(true)
+		}
 		console.log('PASS clearing the default disarms dictation and a manually chosen source stays explicit')
 		await expect.poll(() => subscribed).toBe(true)
 		const owner = await browser.newContext()
@@ -314,7 +366,7 @@ try {
 			await owner.close()
 		}
 		assert.equal(unexpectedUpdates, 0)
-		assert.equal((await observed()).count, 1)
+		assert.equal((await observed()).count, attempts)
 		await closeDictation()
 		const notebook = await context.newPage()
 		await notebook.goto(site + '/notes/' + note + '?section=transcript')

@@ -452,6 +452,7 @@ export type NoteCommand = {
 	note_id: number
 	engine: 'online' | 'local'
 	connection_id: string
+	connection_version?: string
 	sample_rate: number
 	language: string
 	allow_background: boolean

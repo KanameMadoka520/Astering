@@ -232,6 +232,7 @@ struct Audio {
     audio: String,
     #[serde(default)]
     connection_id: String,
+    connection_version: Option<String>,
     #[serde(default)]
     site_engine: String,
 }
@@ -271,6 +272,7 @@ impl Audio {
             "local"
                 if rate == 16000
                     && self.connection_id.is_empty()
+                    && self.connection_version.is_none()
                     && matches!(self.site_engine.as_str(), "" | "balanced" | "clear") =>
             {
                 let path = local::path().ok_or(UNAVAILABLE)?;
@@ -288,16 +290,27 @@ impl Audio {
             }
             "personal" if self.site_engine.is_empty() => {
                 let model = audio::session(app, actor)
-                    .speech(&self.connection_id)
+                    .speech_bound(
+                        &self.connection_id,
+                        self.connection_version.as_deref(),
+                        false,
+                    )
                     .await
-                    .map_err(|_| UNAVAILABLE)?
+                    .map_err(|error| match error {
+                        astering_conversations::Error::Changed => audio::CHANGED,
+                        _ => UNAVAILABLE,
+                    })?
                     .navigation();
                 if (rate == 24000) != (model.protocol() == "openai-realtime") {
                     return Err(INVALID);
                 }
                 audio::invoke(&model, "command.wav", data)
                     .await
-                    .map_err(|_| PROVIDER)?
+                    .map_err(|error| match error {
+                        astering_conversations::Error::Changed
+                        | astering_conversations::Error::Forbidden => audio::CHANGED,
+                        _ => PROVIDER,
+                    })?
                     .text
             }
             _ => return Err(INVALID),

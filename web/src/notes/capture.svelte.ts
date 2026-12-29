@@ -82,6 +82,7 @@ type Session = {
 	current: () => boolean
 	noteID: number
 	connectionID: string
+	connectionVersion?: string
 	language: string
 	life: AbortController
 	stream?: MediaStream
@@ -163,6 +164,7 @@ export function capture(
 	options: {
 		noteID: () => number
 		connectionID: () => string
+		connectionVersion?: () => string | undefined
 		sampleRate: () => number
 		language: () => string
 		allowBackground?: () => boolean
@@ -484,6 +486,7 @@ export function capture(
 				{
 					note_id: noteID,
 					connection_id: connectionID,
+					connection_version: s.connectionVersion,
 					offset_ms: s.offset,
 					language: s.language,
 					recording_id: s.recordingID,
@@ -729,6 +732,7 @@ export function capture(
 				attempt === generation && !account.signal.aborted && options.noteID() === noteID && !disposed,
 			noteID,
 			connectionID,
+			connectionVersion: options.connectionVersion?.(),
 			language: options.language(),
 			life: new AbortController(),
 			context,

@@ -80,7 +80,8 @@ def exercise(args, lab, db, work, address, events, key):
                 ["node", "tests/shared-asr-flow.mjs"], cwd=ROOT / "web",
                 env=browser_env(lab, args.engine),
                 input=json.dumps(dict(site=site, width=args.width, zh=args.zh, chat=chat["id"], note=note["id"],
-                                      legacy=args.legacy, receiver=reader,
+                                      legacy=args.legacy, verify_open=args.verify_open, verify_active=args.verify_active,
+                                      receiver=reader,
                                       lecture=shared["Lecture speech"], office=shared["Office speech"],
                                       password=os.environ["LAB_LOGIN"])),
                 text=True, timeout=100, check=True,
@@ -91,7 +92,9 @@ def exercise(args, lab, db, work, address, events, key):
                 assert final["Lecture speech"] != shared["Lecture speech"]
             assert req(f"/notes/{note['id']}", who=recipient)["content"] == "Keep note text"
             received = events()
-            assert [event for event in received if event.startswith("handshake ")] == ["handshake dash"]
+            assert [event for event in received if event.startswith("handshake ")] == ["handshake dash"] * (
+                2 if args.verify_active else 1
+            )
             transmitted = [int(event.split()[-1]) for event in received if event.startswith("finished dash ")]
             assert len(transmitted) == 1 and transmitted[0] > 15500
             assert "unexpected request" not in received
@@ -108,7 +111,11 @@ if __name__ == "__main__":
     parser.add_argument("width", type=int, choices=(320, 390, 1366))
     parser.add_argument("--zh", action="store_true")
     parser.add_argument("--legacy", action="store_true")
+    parser.add_argument("--verify-open", action="store_true")
+    parser.add_argument("--verify-active", action="store_true")
     args = parser.parse_args()
+    if args.verify_active and (not args.verify_open or args.legacy):
+        parser.error("--verify-active requires --verify-open on the candidate")
     os.umask(0o077)
     verify_lab()
     lab = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True)
