@@ -165,6 +165,37 @@ async function checkClearance() {
 	assert.equal(sockets.length, 0)
 	console.log('PASS next command editable, note heading and New note usable, normal inset restored')
 }
+async function manualCaptions() {
+	await open()
+	await tap(panel.locator('.v-mode button').nth(1))
+	await hear()
+	const status = panel.locator('.v-line small[role=status]')
+	await tap(panel.getByRole('button', { name: 'Collapse', exact: true }))
+	await expect(panel.locator('.v-heard')).toHaveCount(0)
+	await expect(panel.locator('.v-signal')).toBeVisible()
+	await expect(panel.locator('.v-stop')).toBeEnabled()
+	await expect(status).toContainText(/\d+\.\d s/)
+	await take('collapsed')
+	await tap(panel.getByRole('button', { name: 'Expand', exact: true }))
+	await expect(panel.locator('.v-heard')).toContainText(phrase)
+	await expect.poll(() => sockets.at(-1)?.pcm).toBeGreaterThan(80000)
+	await at('/notes')
+	await state('corrected')
+	// A correction needs new voiced frames. An identical utterance followed
+	// only by silence can reuse the previous recognition of those frames.
+	await page.evaluate(() => window.recordingRig.play(0.9))
+	await expect(panel.locator('.v-heard')).toContainText('Open drive')
+	await at('/notes')
+	assert.equal(seen.length, 0)
+	await tap(panel.locator('.v-stop'))
+	await at('/drive')
+	assert.equal(seen.length, 0)
+	await close()
+	await page.goBack()
+	await at('/notes')
+	console.log('PASS manual captions fold, resume without a new stream and commit on explicit stop only')
+}
+
 async function listen() {
 	if (await profile.isVisible()) await tap(gear)
 	await tap(panel.locator('.v-mode button').last())
@@ -309,6 +340,7 @@ try {
 	const prefs = await (await context.request.get(api + '/ai/preferences', { headers })).json()
 	await page.goto('/notes')
 	await checkClearance()
+	await manualCaptions()
 	await open()
 	await expect(profile).toHaveValue('')
 	await profile.selectOption({ label: 'Quick turns · swift-classifier' })
@@ -391,7 +423,7 @@ try {
 	}
 	assert.deepEqual(issues, [])
 	assert.equal(documents, 1)
-	assert.equal(sockets.length, 13)
+	assert.equal(sockets.length, 14)
 	console.log('PASS stale authorization refused after early reply', engine, width, { checks, documents })
 } catch (e) {
 	console.log('stopped', new URL(page.url()).pathname, seen.length, { paths, sockets, issues, checks })

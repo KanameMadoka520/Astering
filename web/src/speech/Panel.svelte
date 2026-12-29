@@ -93,6 +93,10 @@
 	const profileNotice = $props.id()
 	let missingProfile = $derived(!!profile && !selected)
 	let capture = $state.raw<VoiceCapture>()
+	// Automatic compact mode keeps its navigation receipt. Explicitly
+	// folding live captions should leave the waveform and stop key accessible.
+	let foldedByUser = $state(false)
+	let captionsHidden = $derived(!!capture && !ondictate && small && foldedByUser)
 	let capturePage = $state<string>()
 	let stage = $state<Stage>('connecting')
 	let bars = $state<number[]>(Array(34).fill(0))
@@ -742,6 +746,7 @@
 			return
 		show = false
 		small = false
+		foldedByUser = false
 		problem = draft = ''
 		if (!resume) output = heard = ''
 		elapsed = 0
@@ -1085,6 +1090,7 @@
 			aria-label={small || compact ? (zh ? '展开' : 'Expand') : zh ? '收起' : 'Collapse'}
 			onclick={() => {
 				small = !(small || compact)
+				foldedByUser = small && !!capture
 				typingAgain = false
 				show = false
 			}}
@@ -1156,8 +1162,10 @@
 				<button class="action" onclick={cancel}>{zh ? '取消' : 'Cancel'}</button>
 			</div>
 		{/if}
-		{#if heard && (ondictate || !sensitiveSpeech(heard))}<p class="v-heard" title={heard}>{heard}</p>{/if}
-		{#if hint && capture && !working && !nav?.preparingPage}
+		{#if !captionsHidden && heard && (ondictate || !sensitiveSpeech(heard))}<p class="v-heard" title={heard}>
+				{heard}
+			</p>{/if}
+		{#if !captionsHidden && hint && capture && !working && !nav?.preparingPage}
 			<p class="v-prediction" data-command-prediction>
 				{#if hint.status === 'matching'}
 					{zh ? '正在理解 · 等待说完' : 'Interpreting · waiting for your final words'}

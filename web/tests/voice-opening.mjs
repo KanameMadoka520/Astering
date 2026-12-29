@@ -111,4 +111,20 @@ export async function opening({ page, api, base, width, zh, legacy, expect, shot
 	assert.equal(await page.evaluate(() => window.micRequested), 0)
 	assert.equal(calls.submitted, 0)
 	console.log('settings', width, JSON.stringify(calls))
+	const before = { ...calls }
+	for (let index = 1; index < 10; index++) {
+		const checked = page.waitForResponse(
+			(response) =>
+				new URL(response.url()).pathname === '/api/v2/ai/navigation' && response.request().method() === 'GET',
+		)
+		await trigger.click()
+		assert.ok((await checked).ok())
+		await expect(record).toBeEnabled()
+		await expect(command).toBeEditable()
+		await page.keyboard.press('Escape')
+		await expect(panel).toBeHidden()
+	}
+	assert.equal(await page.evaluate(() => window.micRequested), 0)
+	assert.deepEqual(calls, { ...before, availability: 10 })
+	console.log('PASS ten availability checks, no extra catalogs, submissions or mic requests', width)
 }

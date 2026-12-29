@@ -91,6 +91,12 @@ export async function spoken({ page, api, base, width, zh, legacy, expect, insid
 		await expect(trigger).toBeVisible()
 		const origin = documents
 		const back = page.locator('[data-navigation-return]')
+		// The Drive scenario deliberately leaves continuous mode selected.
+		// Test the separate single-command receipt before switching back.
+		await open()
+		const single = panel.locator(legacy ? '[data-navigation-mode="single"]' : '.v-mode button:first-child')
+		await single.click()
+		await expect(single).toHaveAttribute('aria-pressed', 'true')
 		await say('打开日历')
 		await arrive('/calendar')
 		await say('打开笔记')
@@ -274,13 +280,38 @@ export async function spoken({ page, api, base, width, zh, legacy, expect, insid
 	assert.equal(documents, doc)
 	console.log('PASS correction, homophone and task repair without outside match', width)
 	await calendar()
+	await page.goto(base + '/')
+	await expect(trigger).toBeVisible()
+	const startDrive = documents
+	await open()
+	await panel.locator(legacy ? '[data-navigation-mode="continuous"]' : '.v-mode button:last-child').click()
 	await say('打开网盘回收站')
 	await expect(page).toHaveURL((url) => url.pathname === '/drive' && url.searchParams.get('show') === 'trash')
+	const modeButton = (text) => page.locator('.modes').getByRole('button', { name: text, exact: true })
+	if (legacy) await expect(page.locator('.drive-trash-toggle')).toHaveClass(/is-active/)
+	else await expect(modeButton(zh ? '回收站' : 'Trash')).toHaveAttribute('aria-pressed', 'true')
 	await say('网盘里的置顶文件')
 	await expect(page).toHaveURL(
 		(url) => url.pathname === '/drive' && url.searchParams.get('show') === 'pinned',
 	)
 	await shot('spoken-pinned')
+	await page.keyboard.press('Escape')
+	await expect(panel).toBeHidden()
+	if (legacy) {
+		const pin = page.locator('.drive-toggle-input')
+		await expect(pin).toBeChecked()
+		await expect(page.locator('.drive-trash-toggle')).not.toHaveClass(/is-active/)
+		await pin.uncheck({ force: true })
+	} else {
+		await expect(modeButton(zh ? '置顶' : 'Pinned')).toHaveAttribute('aria-pressed', 'true')
+		await expect(modeButton(zh ? '回收站' : 'Trash')).toHaveAttribute('aria-pressed', 'false')
+		const files = modeButton(zh ? '全部文件' : 'Files')
+		await (zh ? files.tap() : files.click())
+		await expect(files).toHaveAttribute('aria-pressed', 'true')
+	}
+	await expect(page).toHaveURL((url) => url.pathname === '/drive' && !url.searchParams.has('show'))
+	assert.equal(documents, startDrive)
+	console.log('PASS continuous Drive commands, visible views and manual exit in the same page', width)
 	await returnTrip()
 	await scope()
 	assert.equal(await page.evaluate(() => window.micCount), 0)
