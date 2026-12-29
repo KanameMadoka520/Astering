@@ -218,17 +218,33 @@
 	// by the user makes the newly visible time the next zoom target.
 	let anchor: number | undefined
 	let expectedScroll = 0
+	let columnAnchor = 0
+	let expectedLeft = 0
+	let layoutWidth = 0
+	let layoutColumn = 0
 	function remember(viewport: HTMLElement) {
 		if (Math.abs(expectedScroll - viewport.scrollTop) > 1) anchor = undefined
-		if (activeWindow === positionKey)
-			positions.save(activeWindow, viewport.scrollTop / px, viewport.scrollLeft / col)
+		// A resize can clamp the scroll offset before the new grid fits.
+		// Keep the previously visible date when that wider grid is temporary.
+		if (
+			viewport.clientWidth === layoutWidth &&
+			col === layoutColumn &&
+			viewport.scrollWidth > layoutWidth &&
+			Math.abs(expectedLeft - viewport.scrollLeft) > 1
+		) {
+			expectedLeft = viewport.scrollLeft
+			columnAnchor = (expectedLeft + (layoutWidth - gutter - col) / 2) / col
+		}
+		if (activeWindow === positionKey) positions.save(activeWindow, viewport.scrollTop / px, columnAnchor)
 	}
 	// Keep time stable while zooming. A voice-control ?at= location is applied
 	// only once per explicit destination, never after ordinary task refreshes.
 	$effect.pre(() => {
 		const factor = px,
 			viewport = scroller,
-			range = days
+			range = days,
+			availableWidth = width,
+			dayWidth = col
 		const targetStamp = requested,
 			destination = waypoint
 		if (!viewport || !range.length || !measured) return
@@ -248,6 +264,7 @@
 			stamp = destination ? targetStamp : ''
 			const first = activeWindow !== key
 			const saved = positions.get(key)
+			const resized = availableWidth !== layoutWidth || dayWidth !== layoutColumn
 			const next =
 				locate && selected
 					? seek
@@ -259,10 +276,15 @@
 			tick().then(() => {
 				if (!viewport.isConnected || version !== generation) return
 				activeWindow = key
-				if (first && !locate && saved) viewport.scrollLeft = saved.columns * col
-				else if ((locate || first) && selected) {
-					const left = range.indexOf(selected) * col
-					viewport.scrollLeft = Math.max(0, left - (viewport.clientWidth - gutter - col) / 2)
+				if (first || locate) {
+					const selectedColumn = selected ? range.indexOf(selected) : 0
+					columnAnchor = !locate && saved ? saved.columns : selectedColumn
+				}
+				if (first || locate || resized) {
+					layoutWidth = viewport.clientWidth
+					layoutColumn = dayWidth
+					viewport.scrollLeft = Math.max(0, columnAnchor * dayWidth - (layoutWidth - gutter - dayWidth) / 2)
+					expectedLeft = viewport.scrollLeft
 				}
 				const available =
 					viewport.clientHeight - (viewport.querySelector('.heads')?.clientHeight ?? headHeight)
@@ -469,17 +491,17 @@
 					{/if}
 					{#each layout.events as event (event.id)}
 						{const desc = $derived(eventTime(event, zone, lang))}
-						{const split = $derived(shift && event.kind === 'range' ? desc.split('–') : undefined)}
 						{const height = $derived(event.visualDurationMinutes * px - 2)}
+						{const lane = $derived(col / event.columnCount)}
+						{const text = $derived(labelBudget(lane, rem, shift, dense, event.kind === 'range'))}
+						{const split = $derived(
+							event.kind === 'range' && text.clockLines > 1 ? desc.split('–') : undefined,
+						)}
 						{const row = $derived(
-							(budget.row ||
-								(col / event.columnCount >= 16 * rem && !shift && event.durationMinutes * px < 32)) &&
+							(text.row || (lane >= 16 * rem && !shift && event.durationMinutes * px < 32)) &&
 								height < rem * 3.2,
 						)}
-						{const clockLines = $derived(
-							!shift && !event.continuesBefore && !event.continuesAfter ? 1 : budget.clockLines,
-						)}
-						{const lanes = $derived(Math.floor((height - 6 - rem * clockLines) / (1.125 * rem)))}
+						{const lanes = $derived(Math.floor((height - 6 - rem * text.clockLines) / (1.125 * rem)))}
 						{const project = $derived(!filtered && !row && lanes >= 3)}
 						{const lines = $derived(Math.max(1, Math.min(3, lanes - Number(project))))}
 						<button
