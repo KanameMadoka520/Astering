@@ -1,0 +1,138 @@
+# Astering 3.0 候选版自用指南
+
+[English](OPERATOR-GUIDE.en.md)
+
+本指南适用于在 Linux 本机使用 Rust 服务和随包 Svelte 网页。所有命令都以独立环境、合成数据和已核准的本地运行包为前提。旧版 .81 继续在原环境运行，本指南只使用独立的数据库、文件目录、配置和回环地址。README 中的 .81 SQLite 新装示例属于旧版。当前候选版使用 PostgreSQL 的 `public` 模式。
+
+| 范围 | 当前状态 |
+| --- | --- |
+| 本地候选包 | 已有固定提交的 Linux amd64 包证据。可在本机核对归档、从空库安装、验证任务和附件，并在合成数据上演练升级、撤回和再次升级。 |
+| 自用美术与依赖 | 自用包保留原阿罗娜头像。包内的第三方许可、署名与来源说明见 `site/credits/`。对外分发需另核头像及其他资源的授权范围。 |
+| 正式发布与实际现场 | 最终交付包及其端到端验收、目标主机的身份和代理/TLS、最近一致性备份的恢复、外部投递对账仍需按实际目标验证。Android 物理设备、WebView 后台录音和实际提醒送达是独立的验收项。 |
+
+按包的提交与摘要对应[分发记录](DISTRIBUTION.md)、[容器演练证据](HANDOVER.md)、[依赖与资源来源](DEPENDENCIES.md)和[当前状态](STATUS.md)。历史证据适用于各自记录的版本。
+
+## 1. 核对运行包
+
+从可信的本地来源取得归档，并从独立留存的交付记录取得源码提交和预期 SHA-256。在与该包匹配的源码检出中运行下列命令。`ARCHIVE` 为本地归档的绝对路径，`REVISION` 和 `ARCHIVE_SHA256` 分别是交付记录的提交与摘要。先核对来源，再验证摘要和清单。
+
+```bash
+python3 -B tools/rewrite/distribution/package.py "$ARCHIVE" \
+  --commit "$REVISION" --sha256 "$ARCHIVE_SHA256"
+```
+
+可用 Docker 和 Compose 在本地已缓存的构建和数据库镜像上运行完整封包探针。它使用随机实验项目和私有网络，数据库与应用均无宿主端口映射。预期结果包括版本一致、空库初始化成功、网页和静态资源可用，以及替换应用后任务和原始附件仍可读取。
+
+```bash
+python3 -B tools/rewrite/distribution/rehearse.py "$ARCHIVE" \
+  --commit "$REVISION" --sha256 "$ARCHIVE_SHA256"
+```
+
+## 2. 从空库安装并打开网页
+
+下列是同一已校验包的本机前台用法。准备与运行包匹配的 Linux 主机、`openssl`、可用的回环端口和专用的本地 PostgreSQL 实例。隔离演练使用 PostgreSQL 18.7，见[容器演练记录](HANDOVER.md)。数据库服务的管理员先建一个空库，由独立的非超级用户应用角色拥有，赋予该角色在 `public` 中创建和管理应用对象的权限。把 `LAB_PG_PORT`、`LAB_PG_NAME`、`LAB_PG_USER` 和 `LAB_PG_PASSWORD_FILE` 设置为这个空库的参数。最后一项是只含数据库口令的受保护本地文件绝对路径。
+
+在没有站点环境变量的专用 Bash 会话内执行。把归档放在由当前账户控制的目录中，校验和解包使用同一个文件。以下命令使用环境变量配置。若使用配置文件，给相关命令一致传入 `--config /absolute/path/to/lab-config.yml`。以普通账户运行，保留状态目录直到演练与备份核验结束。
+
+```bash
+set -e
+umask 077
+STATE=$(mktemp -d)
+mkdir "$STATE/runtime" "$STATE/files"
+python3 -B tools/rewrite/distribution/package.py "$ARCHIVE" \
+  --commit "$REVISION" --sha256 "$ARCHIVE_SHA256"
+tar -xzf "$ARCHIVE" -C "$STATE/runtime"
+APP="$STATE/runtime/astering"
+openssl rand -hex 32 >"$STATE/service-secret"
+
+unset DATABASE_URL
+export ASTERING_DATABASE_TYPE=postgres ASTERING_DATABASE_SCHEMA=public
+export ASTERING_DATABASE_HOST="127.0.0.1:${LAB_PG_PORT:?}"
+export ASTERING_DATABASE_DATABASE="${LAB_PG_NAME:?}"
+export ASTERING_DATABASE_USER="${LAB_PG_USER:?}"
+export ASTERING_DATABASE_PASSWORD_FILE="${LAB_PG_PASSWORD_FILE:?}"
+export ASTERING_SERVICE_SECRET_FILE="$STATE/service-secret"
+export ASTERING_SERVICE_INTERFACE=127.0.0.1:13458
+export ASTERING_SERVICE_PUBLICURL=http://127.0.0.1:13458/
+export ASTERING_SERVICE_ENABLEREGISTRATION=false
+export ASTERING_SERVICE_TIMEZONE=Etc/UTC
+export ASTERING_FILES_BASEPATH="$STATE/files"
+export ASTERING_WEB_ROOT="$STATE/runtime/site"
+
+"$APP" version
+if [[ $("$APP" migrate status) == empty ]]; then
+  "$APP" migrate init
+else
+  printf '%s\n' 'Expected a separate, empty PostgreSQL database.' >&2
+  exit 1
+fi
+"$APP" migrate status
+"$APP" doctor
+"$APP" user create -u lab-operator -e lab-operator@example.test --language zh-CN
+"$APP" web
+```
+
+`migrate status` 初始化后应报告 `base=.81 revisions=N/N action=status`，其中数字取自当前包。`doctor` 会在指定文件目录短暂创建探针，本例只在专用新目录执行。创建账户时终端会要求输入和确认密码，屏幕不回显。记录 CLI 返回的数字账户 ID。保持注册关闭。应用在前台运行，从同一台机器打开 `http://127.0.0.1:13458/`。可在第二个终端运行本机探针，之后用 Ctrl+C 让前台实例正常退出。
+
+```bash
+curl --noproxy '*' -fsS http://127.0.0.1:13458/ready
+curl --noproxy '*' -fsS http://127.0.0.1:13458/web-version.json
+```
+
+## 3. 登录后完成第一个工作流
+
+1. 用刚建的临时账户登录。在「账户与显示」→「常规与偏好」选择显示语言、时区和默认视图；修改后保存。建议先把工作台、日历和提醒约定在同一时区核对。
+2. 在工作台选「新建项目」，进入项目列表或看板，新增一件合成任务并打开详情。填写说明和截止时间；需要主动提醒时，另外添加明确的提醒时间。回到看板移动任务，在日历日程中读回日期，重载后核对持久化结果。
+3. 附加一份合成文本，在任务或网盘打开并核对原件。笔记可以先创建纯文字并保存；录音、阿罗娜、外部图片和联网连接都可留待单独的受控测试。
+4. 新建第二个实验账户，换一个浏览器配置文件单独登录。先确认无法读取第一个账户的私有项目和附件，再用项目共享授予最小所需的读、写或管理角色。验证授权和撤回，最后退出实验账户。在「账户与显示」→「登录设备」核对会话，需要时撤销指定设备。启用了两步验证且使用本地账户时，可在同一处的「两步验证」配置。
+
+## 4. 站点角色、配置和提醒
+
+| 操作 | 所需能力或配置 |
+| --- | --- |
+| 创建普通用户 | 管理员在受控终端用 `astering user create`。日常操作使用普通账户；从 CLI 结果取得实际的数字 ID。 |
+| 管理账户状态和凭据 | 仅把受信任的 ID 放入 `ASTERING_SUPERADMIN_IDS`，多个 ID 用逗号分隔。在具备对应模块的站点可见「账号管理」。项目的访问权仍由资源共享决定。 |
+| 查看用量统计 | 单独使用 `ASTERING_USAGE_ADMIN_IDS`，权限范围是相应统计。 |
+| 管理站点发信等设置 | 单独使用 `ASTERING_SETTINGS_ADMIN_IDS`。相应入口为「发信配置」。数据库里的 `is_admin` 由 `user set-admin ID --admin` 或 `--no-admin` 修改，站点运维名单独立维护。 |
+
+独立安装请生成独立服务密钥。演练旧站副本时，服务密钥、数据库、文件目录（含隐藏加密配置）、运行身份及文件权限需要成套保留。候选程序支持显式配置文件和已登记的环境变量；受支持的 `_FILE` 变量用于从文件读取值。配置变量以 [配置清单](CONFIG.csv) 为准。独立数据库示例使用分项设置；若采用 `DATABASE_URL`，它决定连接目标，SSL 设置须与之相符。将口令、密钥和真实外部地址留在受控配置中。
+
+个人偏好位于「账户与显示」→「常规与偏好」→「任务与邮件提醒」。「接收任务提醒邮件」和「每天汇总逾期任务」按账户保存；启用汇总后再设发送时刻。「通知中心」可用来核对站内结果。
+
+- `ASTERING_JOBS_REMINDERS=1` 启用服务端的显式和周期任务提醒。首次文字试用可保持任务关闭；启用实验时用合成任务和明确的提醒时间。
+- `ASTERING_JOBS_NOTIFICATION_MAIL=1` 启用通知邮件消费，仍需启用站点 SMTP。单独的 `ASTERING_JOBS_MAIL=1` 负责验证、找回密码、注销和安全提醒等账户邮件。已保存的 `.tcymc-smtp.enc` 优先于 SMTP 环境配置；它与服务密钥一起备份。在隔离环境仅使用经批准的本机邮件接收替身。
+- Bark 位于「账户与显示」→「手机推送」，每个账户可保存一个目的地。服务端 Bark 投递由 `ASTERING_JOBS_BARK=1` 启用。供应商接受请求、手机收到提醒和用户成功保存设置是三种独立结果。首次安装保持外发关闭。
+
+详见[站点设置](../../server/crates/app/src/system/README.md)和[提醒与邮件任务开关](../../server/crates/app/src/notifications/mail/README.md)。
+
+## 5. 在隔离副本升级、撤回并再次升级
+
+完整的旧站流程使用固定的本地 .81、PostgreSQL 和语音镜像。准备获准的 `SYNTHETIC_VOICE` 基准目录。这个专用探针需要能在临时目录设置 UID 1000 的权限，具体要求见[容器演练](HANDOVER.md)。它在随机实验项目中生成账户和文件。
+
+```bash
+python3 -Bu tools/rewrite/distribution/rehearse.py "$ARCHIVE" \
+  --commit "$REVISION" --sha256 "$ARCHIVE_SHA256" \
+  --host-sample "$SYNTHETIC_VOICE/generated-oral/00.wav"
+```
+
+如需核验自己的备用流程，在独立环境准备一套合成 .81 数据和固定旧镜像，走完整备份链路。
+
+1. 记录旧镜像、包提交和摘要、身份和权限、配置以及外部存储范围。先停止接收新工作，让实际在途上传、导入、导出、录音、阿罗娜和投递排空并核对回执。对状态未知的外发保留记录并对账。停止所有写入方后制作一致性备份，并把数据库、文件、原服务密钥和配置还原到另一套隔离目录。
+2. 所有应用进程停止时，在还原的副本上用候选 CLI 执行 `migrate status`、`migrate activity` 和 `migrate audit`。确认 .81 基线、其他数据库连接为零（含探针）且无预备事务，再执行 `migrate up`。空库初始化命令只用于第 2 节。迁移后复查状态和审计。一次只启动一个应用版本。签入验证旧账户和权限、任务、附件原字节，再用候选版写入新的合成任务和文件。
+3. 需要撤回时，重新排空并备份**包含候选版新写入的最新状态**。在其另一个隔离副本上再次核对活动、审计和数据库独占条件，执行候选 CLI 的 `migrate rollback-additions`，再用 `migrate status` 核对回到 .81。撤回命令只移除受支持的新增结构，保留已有业务数据；保护条件不满足时，它会拒绝执行。保留最新副本及回执，停下来排查，等待确认未知外发结果。
+4. 在该回退副本中启动一个全新 .81 进程，旧、新写入都要读回，另一账户仍须被拒绝。让 .81 再写一轮，然后重复升级、回读和权限验证。记录每一步镜像或二进制、结构版本、退出状态和业务结果。
+
+已有合成演练核实了 `.81 → 11 → .81 → 11`。连接、任务或持有计数只是一次观察，仍需核对应用内队列、旧导出、文件和外发的真实结果。详见[一致性备份](ISOLATED-RECOVERY.md)、[停机排空](SHUTDOWN.md)、[活动盘点](ACTIVITY.md)、[保留新写入的回退](ROLLBACK.md)。
+
+## 6. 只读排错
+
+在相关的隔离配置下运行。只记录版本、退出码、结构和健康状态、汇总计数与时间。
+
+| 现象 | 安全可查的依据 |
+| --- | --- |
+| 启动前状态不明 | 查看 `astering version`、`astering migrate status`。预期为空库时必须是 `empty`；格式不符、版本不齐或权限异常时先确认连接目标、`public` 模式和角色。 |
+| 有进程但页面无法使用 | 对回环地址读取 `/ready` 和 `/web-version.json`。CLI `healthcheck` 只探测数据库连通性；就绪结果和静态版本还要与真实登录和读回一起核对。 |
+| 交接状态不明 | `astering migrate activity` 可在 .81 与候选库取只读汇总。其他连接、预备事务或保存中的工作须先核实。探针也会形成连接。 |
+| 角色或提醒入口缺失 | 核对实际账户、授权 ID 和启用模块；查看站内提醒选项、任务是否另设提醒、时区及对应服务端开关。账号邮件和任务通知队列分别核对。 |
+
+需要检查文件目录真实可读写时，在实验专用目录使用普通 `doctor`。`doctor --probe-services` 会主动探测所配置的服务，`testmail` 会发送邮件，两者属于独立的受控测试。分享诊断只提供必要摘要，保留原日志和配置在本机受控位置。

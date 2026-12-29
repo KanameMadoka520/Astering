@@ -1,0 +1,138 @@
+# Astering 3.0 candidate operator guide
+
+[简体中文](OPERATOR-GUIDE.zh-CN.md)
+
+Use this guide to run the Rust service and its bundled Svelte web client on your own Linux machine. The commands assume a separate environment, synthetic data and an approved local archive. The existing .81 site keeps running in its own environment. This guide uses a separate database, file tree, configuration and loopback address. The README's SQLite installation example applies to .81. The current candidate uses PostgreSQL with the `public` schema.
+
+| Area | Status |
+| --- | --- |
+| Local candidate package | Recorded Linux amd64 packages support archive verification, installation into an empty database, task and attachment checks, and upgrade, rollback and re-upgrade rehearsals with synthetic data. |
+| Artwork and dependencies | The self-use package retains the original Arona avatar. See `site/credits/` for third-party licenses, notices and sources. External distribution requires separate verification of rights for the avatar and other assets. |
+| Release and target environment | The final package and its end-to-end acceptance, actual host identity and proxy/TLS, restoration of the latest consistent backup, and reconciliation of external deliveries still need target-specific verification. Physical Android devices, background recording in WebView and actual reminder delivery are separate acceptance items. |
+
+Match the archive's commit and digest to the [package records](DISTRIBUTION.md), [container rehearsal](HANDOVER.md), [dependency and asset inventory](DEPENDENCIES.md) and [current status](STATUS.md). Each record applies to its stated revision.
+
+## 1. Verify the archive
+
+Obtain the archive from a trusted local source, and obtain its expected commit and SHA-256 from the independently retained delivery record. Use a matching source checkout for the commands below. Set `ARCHIVE` to the archive's absolute local path, `REVISION` to the recorded commit and `ARCHIVE_SHA256` to the recorded digest. Establish the source's provenance before checking the digest and manifest.
+
+```bash
+python3 -B tools/rewrite/distribution/package.py "$ARCHIVE" \
+  --commit "$REVISION" --sha256 "$ARCHIVE_SHA256"
+```
+
+With Docker, Compose and the required images already cached, run the package rehearsal. It creates a randomly named project and a private network with no published database or app ports. Expect a matching version, successful initialization, a working web entry point and static assets, and the same task and original attachment after replacing the app.
+
+```bash
+python3 -B tools/rewrite/distribution/rehearse.py "$ARCHIVE" \
+  --commit "$REVISION" --sha256 "$ARCHIVE_SHA256"
+```
+
+## 2. Install into an empty database and open the web client
+
+This example runs the verified archive in the foreground on the host. Use a matching Linux host, `openssl`, a free loopback port and a dedicated local PostgreSQL instance. The isolated rehearsal uses PostgreSQL 18.7, as recorded in the [container rehearsal](HANDOVER.md). Have the database administrator create an empty database owned by a dedicated, non-superuser application role with permission to create and manage application objects in `public`. Set `LAB_PG_PORT`, `LAB_PG_NAME`, `LAB_PG_USER` and `LAB_PG_PASSWORD_FILE` for that database. The last variable is the absolute path to a protected local file containing just the database password.
+
+Run these commands in a dedicated Bash session free of existing site variables. Keep the archive in a directory you control and verify and extract the same file. The example uses environment variables. If you use a configuration file, pass `--config /absolute/path/to/lab-config.yml` consistently to the relevant commands. Run under an ordinary OS account and retain the state directory until you have verified the rehearsal and backup.
+
+```bash
+set -e
+umask 077
+STATE=$(mktemp -d)
+mkdir "$STATE/runtime" "$STATE/files"
+python3 -B tools/rewrite/distribution/package.py "$ARCHIVE" \
+  --commit "$REVISION" --sha256 "$ARCHIVE_SHA256"
+tar -xzf "$ARCHIVE" -C "$STATE/runtime"
+APP="$STATE/runtime/astering"
+openssl rand -hex 32 >"$STATE/service-secret"
+
+unset DATABASE_URL
+export ASTERING_DATABASE_TYPE=postgres ASTERING_DATABASE_SCHEMA=public
+export ASTERING_DATABASE_HOST="127.0.0.1:${LAB_PG_PORT:?}"
+export ASTERING_DATABASE_DATABASE="${LAB_PG_NAME:?}"
+export ASTERING_DATABASE_USER="${LAB_PG_USER:?}"
+export ASTERING_DATABASE_PASSWORD_FILE="${LAB_PG_PASSWORD_FILE:?}"
+export ASTERING_SERVICE_SECRET_FILE="$STATE/service-secret"
+export ASTERING_SERVICE_INTERFACE=127.0.0.1:13458
+export ASTERING_SERVICE_PUBLICURL=http://127.0.0.1:13458/
+export ASTERING_SERVICE_ENABLEREGISTRATION=false
+export ASTERING_SERVICE_TIMEZONE=Etc/UTC
+export ASTERING_FILES_BASEPATH="$STATE/files"
+export ASTERING_WEB_ROOT="$STATE/runtime/site"
+
+"$APP" version
+if [[ $("$APP" migrate status) == empty ]]; then
+  "$APP" migrate init
+else
+  printf '%s\n' 'Expected a separate, empty PostgreSQL database.' >&2
+  exit 1
+fi
+"$APP" migrate status
+"$APP" doctor
+"$APP" user create -u lab-operator -e lab-operator@example.test --language en
+"$APP" web
+```
+
+After initialization, expect `migrate status` to report `base=.81 revisions=N/N action=status` with the revision count for the archive. `doctor` briefly creates a probe in the files directory, which the example reserves just for this rehearsal. The terminal prompts twice for the password and masks the input. Record the numeric account ID reported by the CLI and keep registration closed. With the app running in the foreground, open `http://127.0.0.1:13458/` from the same machine. Use a second terminal for the loopback probes. Press Ctrl+C in the first terminal for a normal shutdown when you finish.
+
+```bash
+curl --noproxy '*' -fsS http://127.0.0.1:13458/ready
+curl --noproxy '*' -fsS http://127.0.0.1:13458/web-version.json
+```
+
+## 3. Complete your first workflow
+
+1. Sign in with the temporary account. Under **Account and display → General**, select the language, time zone and default view, then save. Start by using the same time zone when checking the dashboard, calendar and reminders.
+2. Select **New project** from the dashboard. Open its list or board, add a synthetic task and open the task details. Add a description and due time. For an explicit notification, set a reminder time as well. Move the task on the board, read its dates back in the calendar agenda, then reload to verify the changes persisted.
+3. Attach a synthetic text file and verify its original content from the task or Drive. Start with a text-only note and save it. Recording, Arona, remote images and connected services can wait for separate controlled tests.
+4. Create a second test account and sign it in through a separate browser profile. Confirm it cannot read the first account's private project and attachment. Give it only the necessary project role for reading, writing or administration, then verify access and revocation. Sign out of the test accounts when finished. Use **Account and display → Sessions** to review and revoke sessions. For local accounts where the site has enabled it, use **Two-factor** to configure two-factor authentication.
+
+## 4. Set site roles, configuration and reminders
+
+| Operation | Required capability or setting |
+| --- | --- |
+| Create an ordinary account | Use `astering user create` from a controlled terminal. Use an ordinary account for day-to-day work and take the actual numeric ID from the CLI output. |
+| Manage account status and credentials | Set `ASTERING_SUPERADMIN_IDS` to the trusted numeric IDs, separated by commas. Sites with the required modules expose **Accounts**. Project access still follows resource sharing. |
+| View usage totals | Set `ASTERING_USAGE_ADMIN_IDS` separately. This grants access to the corresponding usage statistics. |
+| Manage outgoing mail and site settings | Set `ASTERING_SETTINGS_ADMIN_IDS` separately to access **Outgoing mail**. `user set-admin ID --admin` and `--no-admin` change the database's `is_admin` flag. Maintain each site operator list separately. |
+
+Generate a separate service secret for an independent install. For a legacy rehearsal, preserve the original service secret, database, file tree including hidden encrypted settings, runtime identity and file permissions together. The candidate supports explicit configuration files and registered environment variables. Supported `_FILE` variables read values from files. See the [configuration inventory](CONFIG.csv) for the accepted keys. The local example uses individual database settings. If you use `DATABASE_URL`, it controls the connection target and the SSL settings must agree with it. Keep passwords, secrets and actual external addresses in controlled configuration.
+
+Personal preferences are under **Account and display → General → Tasks and reminders**. **Email task reminders** and **Daily overdue summary** are saved per account. Set a summary time after enabling the daily summary. Use **Notifications** to check in-app results.
+
+- `ASTERING_JOBS_REMINDERS=1` runs explicit and recurring task reminders on the server. You can leave the job off for a first text-only session. When testing it, use a synthetic task with an explicit reminder time.
+- `ASTERING_JOBS_NOTIFICATION_MAIL=1` runs the notification mail consumer and requires site SMTP. The separate `ASTERING_JOBS_MAIL=1` controls account mail such as verification, password recovery, account deletion and security notices. Saved `.tcymc-smtp.enc` settings take precedence over SMTP environment settings. Back up the file and service secret together. Use only an approved local mail sink in an isolated test.
+- Find Bark under **Account and display → Mobile push**. Each account can save one destination. `ASTERING_JOBS_BARK=1` enables server delivery. Saving settings, provider acceptance and actual receipt on a phone are separate results. Keep outbound delivery disabled for the initial install.
+
+See [site settings](../../server/crates/app/src/system/README.md) and [reminder and mail job settings](../../server/crates/app/src/notifications/mail/README.md).
+
+## 5. Rehearse upgrade, rollback and re-upgrade on an isolated copy
+
+The full legacy rehearsal uses pinned local .81, PostgreSQL and speech images. Set `SYNTHETIC_VOICE` to the approved fixture directory. This dedicated probe needs permission to set UID 1000 on temporary directories, as described in the [container rehearsal](HANDOVER.md). It generates its own accounts and files inside a randomly named test project.
+
+```bash
+python3 -Bu tools/rewrite/distribution/rehearse.py "$ARCHIVE" \
+  --commit "$REVISION" --sha256 "$ARCHIVE_SHA256" \
+  --host-sample "$SYNTHETIC_VOICE/generated-oral/00.wav"
+```
+
+To validate your own recovery procedure, prepare synthetic .81 data and a pinned old image inside an isolated environment, then work through the complete backup and restore sequence.
+
+1. Record the old image, package commit and digest, runtime identity, permissions, configuration and any external storage involved. Stop accepting new work and verify receipts as active uploads, imports, exports, recording, Arona and deliveries drain. Preserve and reconcile uncertain deliveries. Stop all writers, make a consistent backup, then restore the database, files, original service secret and configuration into another isolated environment.
+2. With both apps stopped, run the candidate CLI's `migrate status`, `migrate activity` and `migrate audit` against the restored copy. Verify the .81 baseline, zero other database connections including probes, and no prepared transactions, then run `migrate up`. Reserve empty-database initialization for section 2. Check migration status and audit again. Run one app version at a time. Sign in to verify the old accounts and permissions, tasks and original attachment bytes, then write new synthetic tasks and files using the candidate.
+3. To roll back, drain again and back up the **latest state with the candidate's new writes**. Restore into another isolated copy, check activity, audit and database exclusivity again, run the candidate CLI's `migrate rollback-additions`, then confirm the .81 baseline with `migrate status`. The command removes supported schema additions and preserves business data. It refuses to proceed when a guard is unmet. Retain the newest copy and receipts, investigate the guard and reconcile any uncertain deliveries.
+4. Start a fresh .81 process on the rolled-back copy. Read back writes from both versions and verify the other account is still denied. Add one more write using .81, then repeat the upgrade, readback and access checks. Record the image or binary, schema revision, exit status and business checks at each stage.
+
+Recorded synthetic rehearsals verified `.81 → 11 → .81 → 11`. Database counts are observations at a point in time. Verify in-memory queues, legacy exports, files and external delivery results separately. See [consistent backup and restoration](ISOLATED-RECOVERY.md), [graceful draining](SHUTDOWN.md), [activity checks](ACTIVITY.md) and [rollback with the latest writes](ROLLBACK.md).
+
+## 6. Troubleshoot with read-only checks
+
+Use the relevant isolated configuration. Record the version, exit status, schema and readiness state, aggregate counts and timestamps.
+
+| Symptom | Safe checks |
+| --- | --- |
+| Startup state is unclear | Run `astering version` and `astering migrate status`. A fresh database must report `empty`. If the format, revision or permissions differ from expectations, check the connection target, `public` schema and role first. |
+| The process is running but the web client fails | Read `/ready` and `/web-version.json` over loopback. The CLI's `healthcheck` probes database connectivity. Confirm readiness and the web version with a real test sign-in and data readback. |
+| Handover state is unclear | `astering migrate activity` reports a read-only summary on either .81 or the candidate schema. Investigate other connections, prepared transactions and work still being persisted. Probes can open database connections. |
+| A role or reminder option is missing | Check the signed-in account, allowlisted IDs and enabled modules. Check personal reminder settings, explicit task reminder time, time zone and the corresponding server flag. Check the account and notification mail queues separately. |
+
+To test file storage with a temporary write probe, use plain `doctor` in the rehearsal's own files directory. `doctor --probe-services` actively probes configured services, and `testmail` sends a message. Run these only as separate controlled tests. Share the minimum diagnostic summary and keep raw logs and configuration on the controlled machine.
