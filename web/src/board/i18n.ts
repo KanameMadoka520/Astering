@@ -153,6 +153,7 @@ const labels = {
 		'Task created. Labels could not be applied from a shared link. Filters or paging may hide the task.',
 	],
 	moved: ['已移动', 'Moved'],
+	moveLocated: ['服务器显示任务已在目标位置。', 'The server shows the task at the target position.'],
 	saved: ['已保存', 'Saved'],
 	failed: ['未能保存，请核对后重试。', 'Could not save. Check the result before retrying.'],
 	stale: ['内容已更新。请核对最新内容后再修改。', 'This changed. Check the latest version before editing.'],

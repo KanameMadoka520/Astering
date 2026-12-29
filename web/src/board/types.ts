@@ -36,7 +36,7 @@ export interface BoardProps {
 	oncreatebatch?: (bucketId: number, titles: string[]) => Promise<Task[]>
 	onupdate: (task: Task, patch: Partial<Task>) => Promise<Task>
 	/** 0 means after the last task. Omitted on moves that retain position. */
-	onmove: (task: Task, targetBucketId: number, beforeTaskId?: number) => Promise<unknown>
+	onmove: (task: Task, targetBucketId: number, beforeTaskId?: number) => Promise<void | 'located'>
 	onloadmore?: (bucketId: number) => Promise<unknown>
 	oncreatebucket?: (title: string) => Promise<Bucket>
 	onfindbuckets?: (title: string) => Promise<number[]>

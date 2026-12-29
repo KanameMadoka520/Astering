@@ -80,6 +80,25 @@ const boardDefaults: ProjectViewBucketsTasksListData['query'] = {
 	per_page: size,
 }
 const keyFor = (p: number, v: number, revision?: string) => ['board', p, v, revision] as const
+
+// A lost response can be reconciled only from the actual, visible destination.
+// The end of a partially loaded lane is not the end of the server's ordering.
+function atDropPosition(lanes: Bucket[], task: Task, target: number, before?: number) {
+	if (!task.id || (before === undefined && target === task.bucket_id)) return false
+	const lane = lanes.find((item) => item.id === target)
+	const cards = lane?.tasks ?? []
+	const index = cards.findIndex((row) => row.id === task.id)
+	if (index < 0 || cards.some((row, i) => row.id === task.id && i !== index)) return false
+	if (
+		target !== task.bucket_id &&
+		lanes.find((item) => item.id === task.bucket_id)?.tasks?.some((row) => row.id === task.id)
+	)
+		return false
+	if (before === undefined) return true
+	if (before === 0) return cards.length === lane?.count && index === cards.length - 1
+	return cards[index + 1]?.id === before
+}
+
 function patchBody(before: Partial<Task | Project>, patch: Partial<Task | Project>) {
 	const ops = Object.entries(patch).flatMap<JsonPatchOp>(([k, value]) => {
 		const path = '/' + k
@@ -190,6 +209,31 @@ export function boardSource(
 		}
 		void invalidate(['views', path.project])
 		await invalidate(['board', path.project])
+	}
+	async function verifyMove(task: Task, bucket: number, before?: number) {
+		const queries = cache.getQueryCache()
+		const board = queries.find({ queryKey, exact: true })
+		let readBack = false
+		const stop = queries.subscribe((event) => {
+			// Loading more cards also writes to the cache. Only accept the query's own response.
+			if (event.type === 'updated' && event.query === board && event.action.type === 'success')
+				readBack = !event.action.manual
+		})
+		try {
+			await changed({ id: task.id }, task.project_id)
+			session.check()
+			const current = cache.getQueryState<Bucket[]>(queryKey)
+			return (
+				readBack &&
+				queries.find({ queryKey, exact: true }) === board &&
+				current?.status === 'success' &&
+				current.fetchStatus === 'idle' &&
+				!current.isInvalidated &&
+				atDropPosition(current.data ?? [], task, bucket, before)
+			)
+		} finally {
+			stop()
+		}
 	}
 	const saved = path.project < -1
 	// Never infer column ownership from the signed id alone. Repeat the check at
@@ -416,11 +460,17 @@ export function boardSource(
 				expected_done_at: task.repeat_after || task.repeat_mode === 1 ? task.done_at : undefined,
 				before_task_id,
 			}
-			const { data } = await mutation(
+			const reply = await mutation(
 				() => api.taskBucketUpdate({ client, path: { ...path, bucket }, body }),
 				task,
-			)
-			await changed(data.task, task.project_id)
+			).catch(async (error: unknown) => {
+				if (!(error instanceof TypeError) || session.signal.aborted) throw error
+				// Never replay a move. A completion lane may have advanced a recurring task.
+				if (await verifyMove(task, bucket, before_task_id)) return null
+				throw error
+			})
+			if (reply === null) return 'located' as const
+			await changed(reply.data.task, task.project_id)
 		},
 		async onloadmore(id: number) {
 			const before = snapshot()

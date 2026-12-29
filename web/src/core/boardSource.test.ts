@@ -1,9 +1,15 @@
 import { beforeEach, expect, it, vi } from 'vitest'
-import { QueryClient } from '@tanstack/svelte-query'
+import { QueryClient, QueryObserver } from '@tanstack/svelte-query'
+import type { Bucket } from '@sdk/types.gen'
 import type { Session } from './session'
 import { boardSource } from './projects'
 
-const handlers = vi.hoisted(() => ({ bucketsUpdate: vi.fn(), taskRoutineCheckIn: vi.fn() }))
+const handlers = vi.hoisted(() => ({
+	bucketsUpdate: vi.fn(),
+	taskRoutineCheckIn: vi.fn(),
+	taskBucketUpdate: vi.fn(),
+	projectViewBucketsTasksList: vi.fn(),
+}))
 vi.mock('@sdk/sdk.gen', () => handlers)
 vi.mock('./session', () => ({ Failure: class Failure extends Error {} }))
 
@@ -12,6 +18,90 @@ beforeEach(() => {
 	handlers.bucketsUpdate.mockResolvedValue({ data: { id: 8 } })
 	handlers.taskRoutineCheckIn.mockResolvedValue({ data: { id: 14, project_id: 7 } })
 })
+
+const moving = { id: 14, project_id: 7, bucket_id: 8 }
+const target = { id: 9, tasks: [{ id: 14 }, { id: 15 }], count: 2 }
+
+function moveScenario(active = true) {
+	const cache = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+	const controller = new AbortController()
+	const session = {
+		cache,
+		client: {},
+		signal: controller.signal,
+		check: () => controller.signal.throwIfAborted(),
+	} as unknown as Session
+	const { actions, getBoard } = boardSource(session, { id: 7 }, { id: 17 })
+	cache.setQueryData(getBoard.queryKey, [target])
+	const stop = active ? new QueryObserver(cache, getBoard).subscribe(() => {}) : () => {}
+	const failure = new TypeError('no receipt')
+	handlers.taskBucketUpdate.mockRejectedValue(failure)
+	return { actions, stop, failure, controller, cache, getBoard }
+}
+
+it.each([
+	{ before: 15, after: target, start: 8 },
+	{ before: undefined, after: target, start: 8 },
+	{ before: 15, after: target, start: 9 },
+	{ before: 0, after: { id: 9, tasks: [{ id: 14 }], count: 1 }, start: 8 },
+])(
+	'uses one write and a current board read to verify the destination %#',
+	async ({ before, after, start }) => {
+		const { actions, stop } = moveScenario()
+		handlers.projectViewBucketsTasksList.mockResolvedValue({ data: { items: [after] } })
+		await expect(actions.onmove({ ...moving, bucket_id: start }, 9, before)).resolves.toBe('located')
+		expect(handlers.taskBucketUpdate).toHaveBeenCalledTimes(1)
+		expect(handlers.projectViewBucketsTasksList).toHaveBeenCalledTimes(1)
+		stop()
+	},
+)
+
+const unresolved: Array<[string, number | undefined, Bucket[], number?]> = [
+	['partial destination', 0, [{ id: 9, tasks: [{ id: 14 }], count: 2 }]],
+	['card still in the source', 15, [{ id: 8, tasks: [moving] }, target]],
+	['missing destination', 15, []],
+	['anchor no longer next', 15, [{ id: 9, tasks: [{ id: 15 }, { id: 14 }] }]],
+	['duplicate card', undefined, [{ id: 9, tasks: [moving, moving] }]],
+	['same lane without ordering', undefined, [target], 9],
+]
+
+it.each(unresolved)('keeps lost receipts uncertain for %s', async (_, before, items, start = 8) => {
+	const { actions, stop, failure } = moveScenario()
+	handlers.projectViewBucketsTasksList.mockResolvedValue({ data: { items } })
+	await expect(actions.onmove({ ...moving, bucket_id: start }, 9, before)).rejects.toBe(failure)
+	expect(handlers.taskBucketUpdate).toHaveBeenCalledTimes(1)
+	stop()
+})
+
+it('does not trust a concurrent local page append as a server read', async () => {
+	const { actions, stop, failure, cache, getBoard } = moveScenario(false)
+	const invalidate = cache.invalidateQueries.bind(cache)
+	vi.spyOn(cache, 'invalidateQueries').mockImplementation(async (filter, options) => {
+		await invalidate(filter, options)
+		if (filter?.queryKey?.[0] === 'board') cache.setQueryData(getBoard.queryKey, [target])
+	})
+	await expect(actions.onmove(moving, 9, 15)).rejects.toBe(failure)
+	expect(handlers.projectViewBucketsTasksList).not.toHaveBeenCalled()
+	expect(handlers.taskBucketUpdate).toHaveBeenCalledTimes(1)
+	stop()
+})
+
+it.each(['inactive', 'lost read', 'sign out', 'conflict'])(
+	'never confirms a cached position after %s',
+	async (scenario) => {
+		const { actions, stop, controller, failure } = moveScenario(scenario !== 'inactive')
+		const reason = scenario === 'conflict' ? new Error('conflict') : failure
+		handlers.taskBucketUpdate.mockImplementation(async () => {
+			if (scenario === 'sign out') controller.abort()
+			throw reason
+		})
+		handlers.projectViewBucketsTasksList.mockRejectedValue(new TypeError('read unavailable'))
+		await expect(actions.onmove(moving, 9, 15)).rejects.toBe(reason)
+		expect(handlers.taskBucketUpdate).toHaveBeenCalledTimes(1)
+		expect(handlers.projectViewBucketsTasksList).toHaveBeenCalledTimes(scenario === 'lost read' ? 1 : 0)
+		stop()
+	},
+)
 
 function actions(guest?: number, permission = 1, archived = false) {
 	const session = {

@@ -397,7 +397,8 @@ export class BoardModel {
 			this.errors.set(key, 'stale')
 			return false
 		}
-		const saved = await this.run(key, () => this.props.onmove(member.task, lane.id, before), 'moved')
+		const saved = await this.run(key, () => this.props.onmove(member.task, lane.id, before))
+		if (saved) this.inform(saved.result === 'located' ? 'moveLocated' : 'moved')
 		return saved !== null
 	}
 
