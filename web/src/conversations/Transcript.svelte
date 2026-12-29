@@ -4,6 +4,7 @@
 	import { Volume2, Square, ArrowDownToLine, ArrowUpToLine, Check, Copy, GitBranch } from '@lucide/svelte'
 	import {
 		elementScroll,
+		measureElement,
 		observeElementOffset,
 		observeElementRect,
 		Virtualizer,
@@ -144,6 +145,7 @@
 	})
 
 	let view = $state<HTMLDivElement>(),
+		tape = $state<HTMLDivElement>(),
 		total = $state(0),
 		rows = $state.raw<VirtualItem[]>([])
 	let first = $state(0),
@@ -195,8 +197,11 @@
 		if (covered || !view?.clientHeight || restoring) return
 		const position = view.scrollTop
 		const upward = position < previousScroll
+		// Measurements can grow the tape after the browser reports a write
+		// that reached its previous end. Only a move away can leave follow mode.
+		if (position !== previousScroll && (upward || !following))
+			following = atEnd && view.scrollHeight - position - view.clientHeight < 60
 		previousScroll = position
-		following = atEnd && view.scrollHeight - position - view.clientHeight < 60
 		history?.position(start + first)
 		if (upward && position < 100 && page && start > 0 && !history?.loading && !history?.pageError)
 			void extend('older')
@@ -206,7 +211,7 @@
 		cancelAnimationFrame(followFrame)
 		followFrame = requestAnimationFrame(() => {
 			if (following && !covered && atEnd && !restoring && view?.clientHeight && turns.length)
-				virtual.scrollToIndex(turns.length - 1, { align: 'end' })
+				virtual.scrollToEnd()
 		})
 	}
 	function paint(v: Virtualizer<HTMLDivElement, HTMLElement>) {
@@ -228,9 +233,29 @@
 		// Defer height corrections so that changing the visible turns doesn't
 		// resize another observed row during the same WebKit notification.
 		useAnimationFrameWithResizeObserver: true,
-		observeElementOffset,
-		observeElementRect,
-		scrollToFn: elementScroll,
+		observeElementRect(instance, notify) {
+			// A minimized reader has no layout. Keep the last usable viewport.
+			return observeElementRect(instance, (rect) => {
+				if (rect.width && rect.height) notify(rect)
+			})
+		},
+		observeElementOffset(instance, notify) {
+			return observeElementOffset(instance, (offset, scrolling) => {
+				if (instance.scrollElement?.clientHeight) notify(offset, scrolling)
+			})
+		},
+		measureElement(node, entry, instance) {
+			const size = measureElement(node, entry, instance)
+			if (size) return size
+			const index = instance.indexFromElement(node)
+			return instance.itemSizeCache.get(instance.options.getItemKey(index)) ?? instance.options.estimateSize(index)
+		},
+		scrollToFn(offset, options, instance) {
+			elementScroll(offset, options, instance)
+			// Offset corrections belong to the virtualizer. Its later scroll
+			// event must not look like the reader moved upwards into history.
+			if (instance.scrollElement?.clientHeight) previousScroll = instance.scrollElement.scrollTop
+		},
 		onChange: paint,
 	})
 	$effect.pre(() => {
@@ -251,10 +276,10 @@
 				const restore = anchor
 					? place(current, anchor, origin, intent)
 					: tick().then(() => {
-						if (intent !== navigation || !current.isConnected || view !== current) return
-						if (following && atEnd) virtual.scrollToIndex(count - 1, { align: 'end' })
-						previousScroll = current.scrollTop
-					})
+							if (intent !== navigation || !current.isConnected || view !== current) return
+							if (following && atEnd && count) virtual.scrollToEnd()
+							previousScroll = current.scrollTop
+						})
 				void restore.finally(() => {
 					if (intent === navigation) restoring = false
 				})
@@ -307,7 +332,8 @@
 			if (intent !== navigation || !current?.isConnected || view !== current) return
 			const target = Math.min(index, turnCount - 1)
 			following = target === turnCount - 1
-			virtual.scrollToIndex(target - start, { align: following ? 'end' : 'start' })
+			if (following) virtual.scrollToEnd()
+			else virtual.scrollToIndex(target - start, { align: 'start' })
 			// A programmatic jump to the beginning of a window is not a request
 			// to prepend an adjacent one. Compare the next scroll with the new position.
 			previousScroll = current.scrollTop
@@ -341,10 +367,11 @@
 	onMount(() => {
 		const stop = virtual._didMount()
 		virtual._willUpdate()
-		// Native dialogs have zero geometry while minimized. The old scroll
-		// offset is meaningful only if the reader wasn't following the end.
+		// A formatter, an attachment, or a changing viewport can move the
+		// bottom after the first offset was computed from estimated heights.
 		const bounds = new ResizeObserver(followLatest)
 		if (view) bounds.observe(view)
+		if (tape) bounds.observe(tape)
 		followLatest()
 		return () => {
 			bounds.disconnect()
@@ -430,7 +457,7 @@
 		role="region"
 		aria-label={zh ? '对话记录' : 'Conversation transcript'}
 	>
-		<div class="ar-tape" style:height={total + 'px'}>
+		<div class="ar-tape" bind:this={tape} style:height={total + 'px'}>
 			{#each rows as row (row.key)}
 				{const turn = $derived(turns[row.index])}
 				{#if turn}
