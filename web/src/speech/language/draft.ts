@@ -1,4 +1,6 @@
 // Ported from Astering .81 frontend/src/helpers/navigation/draft.ts.
+import { declinesAction } from './negation'
+
 // Voice control only navigates. These requests must never be treated as
 // an instruction to open a matching noun or as input for the intent API.
 export function assistantRequest(text: string) {
@@ -37,6 +39,7 @@ export function offerVoiceDraft(value: string) {
 		!input ||
 		input.length > 240 ||
 		sensitiveSpeech(value) ||
+		declinesAction(input) ||
 		/不想|不要|别(?:再|动|去|把|给|帮|删|改|发)|不用|不是|取消|不对|说错|我是说|我的意思|然后|并且|\b(?:don['’]?t|do not|not|never|cancel|instead|then)\b/iu.test(
 			input,
 		)

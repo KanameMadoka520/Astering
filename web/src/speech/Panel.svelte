@@ -25,6 +25,7 @@
 	import { outcome as traceOutcome, type CommandTrace, type TraceResult } from './trace'
 	import TracePane from './TracePane.svelte'
 	import { offerVoiceDraft, sensitiveSpeech, visibleReference, type DraftLink } from './language/draft'
+	import { declinesAction } from './language/negation'
 	import { appendVoiceDraft } from '../conversations/composition.svelte'
 	import { previousLanding } from '../conversations/refreshDraft'
 	import { stageDraft } from '../notes/handoff'
@@ -546,6 +547,10 @@
 							? '指令可能含有敏感信息或链接，请去掉后再试。'
 							: 'This command may contain sensitive details or a link. Remove them and try again.'
 						return false
+					}
+					if (typeof input === 'string' && declinesAction(input)) {
+						output = messages.stayed[locale]
+						break
 					}
 					if (
 						typeof input === 'string' &&

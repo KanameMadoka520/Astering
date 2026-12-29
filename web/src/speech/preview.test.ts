@@ -47,6 +47,9 @@ describe('voice control can classify a caption but never act on it', () => {
 			'Where did I put that? https://example.test',
 			'a'.repeat(241),
 			'你打开笔记。',
+			'我没打算打开日历。',
+			'No need to open the calendar.',
+			'我不是想让你删除项目',
 		]) {
 			caption(text)
 			await vi.advanceTimersByTimeAsync(450)

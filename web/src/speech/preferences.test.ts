@@ -146,6 +146,7 @@ describe('spoken requests', () => {
 		['我存的文件在哪里', 'drive'],
 		['帮我查一下以前记下的东西', 'notes'],
 		['我给自己立过哪些规矩', 'principle'],
+		['我之前给自己定的那些规矩', 'principle'],
 		['翻到实验室项目低看板', 'board'],
 	])('retains the page for %s', (t, page) => {
 		expect(parseCommand(t, today)).toMatchObject({ kind: 'open', target: { page } })
@@ -181,6 +182,22 @@ describe('ambiguous and negative instructions before routing', () => {
 		"You'll not open my notes",
 		'Without switching to my drive',
 		'Do not show my calendar',
+		'我没打算打开日历',
+		'现在还不是要看日历的时候',
+		'暂时不看日历',
+		'我不准备去星图',
+		'我也没想打开网盘',
+		'我不打算打开星图了',
+		'我不需要切到看板',
+		'别 切换 到网盘',
+		'我没叫你打开笔记',
+		'不必返回上页',
+		'别急着打开日历',
+		'I have no intention of opening the calendar',
+		'I was not asking to open notes',
+		'No need to open drive',
+		'Not now, no calendar',
+		'Please refrain from opening my calendar',
 	])('will not navigate for %s', (t) => {
 		expect(parseCommand(t, today)).toEqual({ kind: 'blocked' })
 	})

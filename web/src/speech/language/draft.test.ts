@@ -1,10 +1,24 @@
 import { describe, it, expect } from 'vitest'
-import { draftReference } from './draft'
+import { draftReference, offerVoiceDraft } from './draft'
+import { declinesAction } from './negation'
 
 const at = (route: string, text: string, zh = false) =>
 	draftReference(text, new URL(route, 'https://example.test/'), zh)
 
 describe('voice references in an unsent draft', () => {
+	it.each(['我没打算删除项目', '别创建这个项目', '不必分享给他', 'No need to send that note.'])(
+		'does not offer an explicitly declined action %s',
+		(words) => {
+			expect(declinesAction(words)).toBe(true)
+			expect(offerVoiceDraft(words)).toBe(false)
+		},
+	)
+	it.each(['打开笔记《我没打算去旅行》', '我想查看未完成任务', '去看别的项目', '不是第二个，是第一个'])(
+		'does not confuse negation in a title or a filter with a command %s',
+		(words) => {
+			expect(declinesAction(words)).toBe(false)
+		},
+	)
 	it.each([
 		['/notes/42?search=secret#text', '帮我整理这篇笔记', '/notes/42', 'Note #42'],
 		['/notes/8/', 'Summarize this transcript', '/notes/8', 'Note #8'],

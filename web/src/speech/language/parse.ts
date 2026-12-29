@@ -13,6 +13,7 @@ import {
 import { pageCommand, type CalendarStep, type ColumnCommand, type TablePan } from './pageCommands'
 import { recallPage } from './recall'
 import { assistantRequest, sensitiveSpeech } from './draft'
+import { declinesAction } from './negation'
 
 export type Destination = Exclude<NavigationIntent['page'], 'unknown' | undefined>
 export type DestinationFocus =
@@ -380,6 +381,7 @@ export function blockedCommand(text: string) {
 		!text ||
 		[...text].length > 240 ||
 		sensitiveSpeech(text) ||
+		declinesAction(text) ||
 		assistantRequest(text) ||
 		/(?:开始|启动|打开麦克风|恢复|继续|停止|暂停)(?:录音|录制|听写)|\b(?:start|resume|stop|pause) recording\b/iu.test(
 			text,
@@ -595,7 +597,11 @@ export function parseCommand(
 		return open('drive')
 	if (/^(?:我)?(?:之前|刚才|以前|上次)?(?:记下|写下|记录)(?:来|过)?的(?:那些)?(?:东西|内容)$/u.test(text))
 		return open('notes')
-	if (/^(?:我)?(?:给自己|自己)?(?:立|定|设)(?:了|过)?(?:哪些|什么|的)(?:规矩|守则)$/u.test(text))
+	if (
+		/^(?:我)?(?:之前|以前|上次|刚才)?(?:给自己|自己)?(?:立|定|设)(?:了|过)?(?:哪些|什么|的(?:那些|这些)?)(?:规矩|守则)$/u.test(
+			text,
+		)
+	)
 		return open('principle')
 	const recalled = recallPage(text)
 	if (recalled) return { kind: 'recall', page: recalled }

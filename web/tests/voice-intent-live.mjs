@@ -128,6 +128,20 @@ try {
 	await profile.selectOption({ label: 'Quick turns · swift-classifier' })
 	await panel.locator('.v-mode button').last().click()
 	await shot('independent-model')
+	for (const text of [
+		'我没打算打开日历',
+		'别切换到网盘',
+		'No need to open the calendar.',
+		'我不是想让你删除项目',
+	]) {
+		await send(text)
+		await expect(panel.locator('.v-heard')).toContainText(text)
+		await expect(panel.locator('.v-output')).toHaveText('Stayed on the current page.')
+		await expect(panel.locator('[data-navigation-draft], [data-voice-draft]')).toHaveCount(0)
+		await route('/')
+		assert.equal(seen.length, 0)
+	}
+	console.log('PASS explicit negatives keep the page, skip handoff and never reach the selected model')
 	for (const [words, path] of [
 		['Open notes', '/notes'],
 		['Open drive', '/drive'],

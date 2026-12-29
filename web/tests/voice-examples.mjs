@@ -139,6 +139,11 @@ export async function destinations({
 		await expect.poll(position).toBeGreaterThan(0)
 		await expect(page).toHaveURL((url) => url.searchParams.get('at') === '15:15')
 		const library = '/compass/spaces/' + space.id
+		if (!legacy) {
+			await visit('我之前给自己定的那些规矩', library, { kind: 'principle' })
+			await expect(page.locator('#compass-library')).toBeVisible()
+			await visit('打开网盘', '/drive')
+		}
 		await visit(zh ? '星图里的原则' : 'show my principles', library, { kind: 'principle' })
 		await expect(page).toHaveURL((url) => url.hash === '#compass-library')
 		await expect(page.locator('#compass-library')).toBeVisible()
