@@ -648,10 +648,16 @@ E018 的 `compass-flow-core-chain-a` 双版 320 实际新建、遭遇另端写�
 - E013 的 `arona-legacy-visible-timeline2` 与 `arona-visible-timeline-live7/8` 复查真实四轮时间线，两次重复工具各有独立可读回执，拒绝另账号私有任务，冷重载和浮窗重开仍能核验。候选保留公开说明和安全链接，旧供应商私有推理字段及原始 SVG 的显示有意变化。[四轮时间线与来源](ARONA-SOURCES.md)
 
 - W059 的上传、从网盘选原件、预览及移除有两版实际写入和字节回读证据。390 的 `background-pending-final-c` 在合法预览 200 暂缓交付时真实撤权，候选只读一次 403，先清旧预览和对象地址，迟到 200 放行后仍为空，零写入。`.81 background-pending-legacy-c` 已开的预览在刷新确认 403 后清除。工作流已核对，商业图库账号和配额仍由 E068 单独跟踪。[项目背景](BACKDROPS.md#w059-旧入口与访问边界)
-- E022 的 `compass-create-safe-final-b` 用真实新建 201 后的失回执核对重复提交。旧版显式重试得到第二个条目。候选遇到 503、429 后保留原稿和同一请求，完成后原 ID 唯一，另验别端修改产生 409、私有空间拒绝、超时和重载无自动写入。原第 19 条 390 的详情折叠与校验回焦组合仍只在 320 实测。[星图逐项对照](COMPASS-LEGACY-CASES.md)
+- E022 的 `compass-create-safe-final-b` 用真实新建 201 后的失回执核对重复提交。旧版显式重试得到第二个条目。候选遇到 503、429 后保留原稿和同一请求，完成后原 ID 唯一，另验别端修改产生 409、私有空间拒绝、超时和重载无自动写入。`compass-writer-details-b` 用双版 390 原宽复验第 19 条。折叠详情字段有误时自动展开并聚焦，零错误 POST，改正后仅一次 201，独立读取分类和正文。十九项旧网页操作及 W045、W047 的新建和编辑路径可逐项查验。手机系统输入法、选图和实体长按选区仍另行验证。[星图逐项对照](COMPASS-LEGACY-CASES.md)
 - E016 的 `arona-dictation-dash-live1/2` 和 `arona-dictation-timeline-live8/9` 用触屏 Chromium 320、WebKit 390 核对 OpenAI 和 DashScope 的真实 Rust WSS。两句共用连接，长静默后复用设备并完整接住下一句。DashScope 的迟到与重复定稿未入稿，显式启用站点提前理解后也只追加会话草稿。模型和语音协议替身均为隔离 TLS。[双协议听写](ARONA-DICTATION.md)
 - E054 第 565 行和 E056 新增 `v-early-246b/c/d`，三引擎各走真实浏览器录音、站内 WS 及私网 TLS 模型，核对改口、默认关闭、人工取消、同次复用及另一端真实改绑。候选 `dual-vnotes246a-chromium` 和 `dual-vnotes246b-webkit` 另验 390 连续键入和焦点，设置收起后不遮笔记读区。识别词和录音受控，实体键盘和第三方语音质量另验。[语音操作复验](VOICE.md)
 - E064 原第 629 行的 `arona-task-dialog-live5/6` 核对当前详情中打开、收起和重开浮窗，实际审批后当前任务只重读一次，邻任务零次。关任务详情后再发送无旧任务关联，当前回合和未发稿保留。E065 原第 330 行的 `arona-task-display-live1/2` 用真实四轮验证公开执行记录显示切换、同浏览器双标签和独立浏览器隔离，恢复默认不改服务端模板或回复。两组均在 Chromium 1440 及触屏 WebKit 390 通过。[对话旧断言逐项对照](ARONA-CASES.md)
+- E034 工作台原十二条浏览器定义已逐项核对，W006 对应首页入口。`dual-workspace-controls-final1` 双版和 `dual-workspace-controls-webkit1` 候选验证最近项目、回顾、`g o` 和 Tab 依次到达录入、范围及任务。`dual-workspace-agenda-final2` 双版 1440 核对真实完成、范围外录入、标签深链、空今日与 55 条分页。`workspace-surface-mobile1` 双版在 320／390 浅深四组确认账号主题、抽屉和键盘回焦。候选保留地形、显式录入预览和每页八项的布局。[工作台逐项对照](DASHBOARD-CHECKS.md)
+- E044 的七个旧定义已在 Chromium、WebKit 和 Firefox 双版核对。额外的 `dual-shell-resize-final2` 双版、`dual-shell-resize-webkit2` 候选验证触摸打开后从 375 加宽到 1024，遮罩消失且焦点转往桌面开关。抽屉内另开的搜索保有焦点和输入。旧 .81 完整七组补跑 `dual-shell-surface4` 也通过。[侧栏流程](SHELL-FLOWS.md)
+- E040 的九个旧浏览器定义已覆盖设备会话样式、表格平移、网盘首次上传、看板与详情连续导航、大字号日历和语音控件。`dual-dayboard-mobile1` 额外双版 390 浅深主题与相反系统主题，触屏打开真实任务再返回原栏目和列表，五阶段无横溢且只有一次文档读取。旧 390 网盘浮层遮挡指针的情况使用键盘完成，候选通过实际触屏。设备硬件和 Android WebView 另行验证。[外观联测](APPEARANCE-FLOWS.md)
+- W028 常规设置已实测改名、周首日、并发保留侧栏宽 422、未保存确认和重载。目录姓名及完整邮箱开关使用独立账户实际查询回读。W065 视图表单双版实际新增与编辑，桌面直接拖动写入并重载，候选支持移动相邻顺序、读者禁止修改、删除视图保留任务。精确的头像转换和实机输入仍单独核对。[常规设置](ACCOUNT-FLOWS.md) · [项目视图](PROJECT-VIEWS.md)
+- E023 的十八个书库定义已形成逐项证据，与完整 E025 设置对照一起覆盖 W041–W044。W046 的阅读入口有 E024 的二十二组证据及 E019、E020 的原图读取及引用保护。实体打印和系统选图保持独立范围。[星图逐项对照](COMPASS-LEGACY-CASES.md)
+- E134 的 `arona-profile-model-live1/2` 核对两个同名模板按唯一编号更新、保存 24 次预算和显式备用模型、应用并冷重载。下一条真实消息只请求备用隔离 TLS 模型，其他同名模板和账户默认值保持。E016 的 `arona-first-visit-no-voice1/2`、`arona-site-unavailable-live5/6` 补 320 与 390 的无来源说明、本站运行时不可用和显式恢复，中断时保留稿并释放音轨，不会自动切换备选云端。[阿罗娜逐项对照](ARONA-CASES.md)
 
 ## 迁移来源与回调
 
