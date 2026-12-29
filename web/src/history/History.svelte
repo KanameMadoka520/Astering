@@ -1,12 +1,14 @@
 <script lang="ts">
 	import { localize } from '../i18n/messages.svelte'
-	import { onMount, tick } from 'svelte'
+	import { onMount, tick, untrack } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import {
 		ArrowUpRight,
 		ChevronLeft,
 		ChevronRight,
 		CalendarRange,
+		ChevronDown,
+		Mountain,
 		CircleHelp,
 		Flag,
 		Search,
@@ -21,6 +23,8 @@
 	import YearMap from './Map.svelte'
 	import Lanes from './Lanes.svelte'
 	import Events from './Events.svelte'
+	import { rememberPosition, takePosition } from './position'
+	import type { ReliefLayer } from './relief'
 	import {
 		filters,
 		kinds,
@@ -31,6 +35,7 @@
 		tabs,
 		zoneFor,
 		type Filter,
+		type HistoryView,
 		type Response,
 	} from './dates'
 	let {
@@ -47,9 +52,9 @@
 	let criteria = $derived(filters(nav.url.searchParams, current))
 	let lifecycle = $derived(criteria.tab === 'lifecycle')
 	let available = $derived(projects.filter((p) => (p.id ?? 0) > 0))
-	let unknownProject = $derived(
-		Boolean(criteria.project) && !available.some((p) => p.id === criteria.project),
-	)
+	let currentProject = $derived(available.find((project) => project.id === criteria.project))
+	let allProjects = $derived(zh ? '全部项目' : 'All projects')
+	let projectName = $derived(criteria.project ? currentProject?.title || '#' + criteria.project : allProjects)
 	let title = $derived(zh ? '项目时间线' : 'Project timeline')
 	let labels = $derived(zh ? ['计划进展', '项目里程碑'] : ['Schedules', 'Milestones'])
 	let kindLabels = $derived(
@@ -66,6 +71,14 @@
 	let composition = false
 	let prior = $state<string>()
 	let heading = $state<HTMLElement>()
+	let host = $state<HTMLElement>()
+	let terrain = $state<HTMLElement>()
+	let terrainFallback = $state<HTMLElement>()
+	let mapFocus = $state.raw<{ control: string; href: string }>()
+	const returnPoint = untrack(() => takePosition(session, nav.url.href))
+	let returning = $state.raw(returnPoint)
+	let terrainProject = $state(untrack(() => returnPoint?.project))
+	let layer = $state<ReliefLayer>(untrack(() => returnPoint?.layer ?? 'all'))
 
 	const request = createQuery(() => {
 		const pinned = criteria
@@ -74,6 +87,7 @@
 		return {
 			networkMode: 'online' as const,
 			queryKey: ['history', tab, { ...query, ...(tab === 'lifecycle' ? { kind, unknown } : { status }) }],
+			refetchOnMount: returnPoint ? ('always' as const) : true,
 			queryFn: async ({ signal }): Promise<Response> => {
 				const params = { signal, client: session.client }
 				const result: Response =
@@ -94,7 +108,10 @@
 
 	let status = $derived((request.error as { status?: number } | null)?.status)
 	let revoked = $derived(status !== undefined && [401, 403, 404].includes(status))
-	let response = $derived(revoked ? undefined : (request.data ?? retained))
+	let rechecking = $derived(!!returning && (request.isFetching || request.isPaused))
+	let response = $derived(
+		revoked || rechecking || (returning && request.isError) ? undefined : (request.data ?? retained),
+	)
 	let stale = $derived(!!response && !request.data)
 	let viewed = $derived(stale && response ? response.criteria : criteria)
 	let timeline = $derived(response?.timeline)
@@ -163,10 +180,32 @@
 	}
 	function chooseDay(date: string) {
 		const day = criteria.day === date ? undefined : date
-		select({ day, unknown: undefined, month: day && criteria.month ? monthNumber(day) : criteria.month })
+		const patch = {
+			day,
+			unknown: undefined,
+			month: day && criteria.month ? monthNumber(day) : criteria.month,
+		}
+		const current = document.activeElement
+		if (current instanceof HTMLElement && terrain?.contains(current) && current.dataset.terrainControl) {
+			mapFocus = {
+				control: current.dataset.terrainControl,
+				href: new URL(link(criteria, patch), nav.url).href,
+			}
+		}
+		select(patch)
 	}
 	function focus(id?: number) {
 		select({ project: id || undefined, day: undefined, unknown: undefined })
+	}
+	function showView(view: HistoryView) {
+		select({ view, page: criteria.page })
+	}
+	function findRecord(project: number) {
+		const row = host?.querySelector<HTMLElement>('[data-history-project="' + project + '"]')
+		const anchor = row?.querySelector<HTMLAnchorElement>('a')
+		if (!anchor) return
+		anchor.scrollIntoView({ block: 'nearest' })
+		anchor.focus({ preventScroll: true })
 	}
 	function schedule() {
 		clearTimeout(timer)
@@ -191,6 +230,17 @@
 		)
 			return
 		event.preventDefault()
+		const anchor = event.currentTarget
+		const row = anchor instanceof HTMLElement ? anchor.closest<HTMLElement>('[data-history-row]') : undefined
+		if (host && row?.dataset.historyRow) {
+			rememberPosition(session, {
+				row: row.dataset.historyRow,
+				top: row.getBoundingClientRect().top - host.getBoundingClientRect().top,
+				href: nav.url.href,
+				project: terrainProject,
+				layer,
+			})
+		}
 		nav.go(url)
 	}
 	async function page(index: number) {
@@ -211,6 +261,8 @@
 	$effect(() => {
 		if (revoked) {
 			retained = undefined
+			returning = undefined
+			terrainProject = undefined
 			return
 		}
 		const result = request.data
@@ -218,6 +270,37 @@
 		retained = result
 		const max = Math.max(1, (result.history ?? result.timeline).total_pages ?? 0)
 		if (criteria.page > max) select({ page: max })
+	})
+	$effect(() => {
+		const point = returning
+		const panel = host
+		if (!point) return
+		if (point.href !== nav.url.href) {
+			returning = undefined
+			return
+		}
+		if (!panel || rechecking || !request.data || request.isError) return
+		if (criteria.view === 'terrain' && !terrain && !terrainFallback) return
+		returning = undefined
+		const row = Array.from(panel.querySelectorAll<HTMLElement>('[data-history-row]')).find(
+			(entry) => entry.dataset.historyRow === point.row,
+		)
+		const current = document.activeElement
+		if (session.signal.aborted || (current !== document.body && current?.id !== 'main-content')) return
+		if (row) {
+			panel.scrollTop += row.getBoundingClientRect().top - panel.getBoundingClientRect().top - point.top
+			row.querySelector<HTMLAnchorElement>('a')?.focus({ preventScroll: true })
+		} else heading?.focus({ preventScroll: true })
+	})
+	$effect(() => {
+		const point = mapFocus
+		if (!point || !terrain || stale || request.isFetching) return
+		mapFocus = undefined
+		if (point.href !== nav.url.href || document.activeElement !== document.body || session.signal.aborted)
+			return
+		terrain
+			.querySelector<HTMLElement>('[data-terrain-control="' + point.control + '"]')
+			?.focus({ preventScroll: true })
 	})
 	onMount(() => {
 		const refresh = () => {
@@ -236,7 +319,7 @@
 	})
 </script>
 
-<section class="history" aria-label={title}>
+<section class="history" aria-label={title} bind:this={host}>
 	<header>
 		<div class="caption">
 			<div class="tape"></div>
@@ -306,33 +389,47 @@
 				}}
 			/>
 		</label>
-		<select
-			value={criteria.project ?? 0}
-			aria-label={localize('task.attributes.project', zh ? '项目' : 'Project')}
-			onchange={(e) => focus(Number(e.currentTarget.value))}
-		>
-			<option value={0}>{zh ? '全部项目' : 'All projects'}</option>
-			{#if unknownProject}<option value={criteria.project}>#{criteria.project}</option>{/if}
-			{#each available as project (project.id)}<option value={project.id}>{project.title}</option>{/each}
-		</select>
-		{#if lifecycle}
+		<div class="filter-choice project-choice">
+			<span class="filter-value" aria-hidden="true">{projectName}</span>
+			<ChevronDown size={16} aria-hidden="true" />
 			<select
-				value={criteria.kind}
-				aria-label={zh ? '事件类型' : 'Event type'}
-				onchange={(e) =>
-					select({ kind: e.currentTarget.value as Filter['kind'], day: undefined, unknown: undefined })}
+				value={criteria.project ?? 0}
+				aria-label={localize('task.attributes.project', zh ? '项目' : 'Project')}
+				onchange={(e) => focus(Number(e.currentTarget.value))}
 			>
-				{#each kinds as value, i}<option {value}>{kindLabels[i]}</option>{/each}
+				<option value={0}>{allProjects}</option>
+				{#if criteria.project && !currentProject}<option value={criteria.project}>
+						#{criteria.project}
+					</option>{/if}
+				{#each available as project (project.id)}<option value={project.id}>{project.title}</option>{/each}
 			</select>
-		{:else}
-			<select
-				value={criteria.status}
-				aria-label={zh ? '项目状态' : 'Project status'}
-				onchange={(e) => select({ status: e.currentTarget.value as Filter['status'], day: undefined })}
-			>
-				{#each statuses as value, i}<option {value}>{statusLabels[i]}</option>{/each}
-			</select>
-		{/if}
+		</div>
+		<div class="filter-choice status-choice">
+			<span class="filter-value" aria-hidden="true">
+				{lifecycle
+					? kindLabels[kinds.indexOf(criteria.kind)]
+					: statusLabels[statuses.indexOf(criteria.status)]}
+			</span>
+			<ChevronDown size={16} aria-hidden="true" />
+			{#if lifecycle}
+				<select
+					value={criteria.kind}
+					aria-label={zh ? '事件类型' : 'Event type'}
+					onchange={(e) =>
+						select({ kind: e.currentTarget.value as Filter['kind'], day: undefined, unknown: undefined })}
+				>
+					{#each kinds as value, i}<option {value}>{kindLabels[i]}</option>{/each}
+				</select>
+			{:else}
+				<select
+					value={criteria.status}
+					aria-label={zh ? '项目状态' : 'Project status'}
+					onchange={(e) => select({ status: e.currentTarget.value as Filter['status'], day: undefined })}
+				>
+					{#each statuses as value, i}<option {value}>{statusLabels[i]}</option>{/each}
+				</select>
+			{/if}
+		</div>
 		{#if filtered}<button class="action" onclick={() => select(allKinds())}>
 				<X size={15} />{localize('filters.clear', zh ? '清除筛选' : 'Clear filters')}
 			</button>{/if}
@@ -385,19 +482,58 @@
 						<div><span>{pair[0]}</span><strong>{pair[1] ?? 0}</strong></div>
 					{/each}
 				</div>
-				{#key viewed.tab + '-' + viewed.year}
-					<YearMap
-						year={viewed.year}
-						days={data?.days ?? {}}
-						{lang}
-						lifecycle={!!events}
-						month={viewed.month}
-						selected={viewed.day}
-						today={timeline?.today || today}
-						onday={chooseDay}
-						onmonth={chooseMonth}
-					/>
-				{/key}
+				<div class="map-choice" role="group" aria-label={zh ? '时间线地图视图' : 'Timeline map view'}>
+					<button aria-pressed={criteria.view === 'calendar'} onclick={() => showView('calendar')}>
+						<CalendarRange size={15} />{zh ? '日历' : 'Calendar'}
+					</button>
+					<button aria-pressed={criteria.view === 'terrain'} onclick={() => showView('terrain')}>
+						<Mountain size={15} />{zh ? '地形' : 'Terrain'}
+					</button>
+				</div>
+				{#snippet dateMap()}
+					{#key viewed.tab + '-' + viewed.year}
+						<YearMap
+							year={viewed.year}
+							days={data?.days ?? {}}
+							{lang}
+							lifecycle={!!events}
+							month={viewed.month}
+							selected={viewed.day}
+							today={timeline?.today || today}
+							onday={chooseDay}
+							onmonth={chooseMonth}
+						/>
+					{/key}
+				{/snippet}
+				{#if criteria.view === 'terrain'}
+					{#await import('./Relief.svelte')}
+						<p role="status" class="map-loading">{zh ? '正在打开地形…' : 'Opening terrain…'}</p>
+					{:then module}
+						<div bind:this={terrain}>
+							<module.default
+								{response}
+								month={viewed.month}
+								selected={viewed.day}
+								today={timeline?.today || today}
+								{zone}
+								{lang}
+								project={terrainProject ?? viewed.project}
+								bind:layer
+								onday={chooseDay}
+								onmonth={chooseMonth}
+								onproject={(id) => (terrainProject = id ?? 0)}
+								onlocate={findRecord}
+							/>
+						</div>
+					{:catch}
+						<div bind:this={terrainFallback}>
+							<p role="status">{zh ? '暂时无法打开地形。' : 'The terrain is temporarily unavailable.'}</p>
+							{@render dateMap()}
+						</div>
+					{/await}
+				{:else}
+					{@render dateMap()}
+				{/if}
 				<details class="help">
 					<summary><CircleHelp size={15} /> {zh ? '如何计算' : 'How this is calculated'}</summary>
 					{#if timeline}
@@ -597,6 +733,7 @@
 		overflow-wrap: anywhere;
 	}
 	select,
+	.filter-choice,
 	.find {
 		min-height: 38px;
 		min-width: 0;
@@ -651,8 +788,30 @@
 	.filters {
 		padding: 10px 0;
 	}
-	.filters select {
+	.filter-choice {
+		position: relative;
+		/* WebKit includes the invisible native option's intrinsic width in scrollable overflow. */
+		overflow: clip;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		align-items: center;
+		gap: 5px;
 		max-width: min(100%, 19rem);
+	}
+	.filter-value {
+		overflow-wrap: anywhere;
+	}
+	.filter-choice select {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		opacity: 0;
+		cursor: pointer;
+	}
+	.filter-choice:focus-within {
+		outline: 2px solid var(--blue);
+		outline-offset: 1px;
 	}
 	.find {
 		flex-wrap: nowrap;
@@ -697,6 +856,42 @@
 	.stats {
 		gap: 12px 0;
 		padding-bottom: 16px;
+	}
+	.map-choice {
+		display: flex;
+		gap: 1px;
+		margin-block-end: 10px;
+	}
+	.map-choice button {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		padding-inline: 9px;
+		min-block-size: 34px;
+		background: var(--surface);
+		border: 1px solid var(--line);
+		color: var(--ink);
+	}
+	.map-choice button[aria-pressed='true'] {
+		box-shadow: inset 0 -3px var(--accent);
+		font-weight: 720;
+		border-color: var(--ink);
+	}
+	.map-loading {
+		display: grid;
+		place-items: center;
+		min-height: 180px;
+		color: var(--muted);
+	}
+	@media (pointer: coarse) {
+		.map-choice button {
+			min-height: 44px;
+		}
+	}
+	@media (forced-colors: active) {
+		.map-choice button[aria-pressed='true'] {
+			border-block-end-width: 4px;
+		}
 	}
 	.stats > div {
 		flex: 1;
@@ -800,7 +995,7 @@
 		}
 		.filters {
 			display: grid;
-			grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+			grid-template-columns: minmax(0, 4fr) minmax(0, 3fr) auto;
 			gap: 6px;
 		}
 		.find {
@@ -811,11 +1006,13 @@
 			grid-column: 3;
 			grid-row: 1;
 		}
-		.filters select {
-			width: 100%;
+		.filter-choice {
+			min-height: 44px;
 			padding-inline: 6px;
+			font-size: 1rem;
+			align-self: stretch;
 		}
-		.filters select:nth-child(3) {
+		.status-choice {
 			grid-column: 2/4;
 		}
 		.filters .action {

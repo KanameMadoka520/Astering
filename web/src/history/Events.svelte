@@ -48,7 +48,7 @@
 		{const created = $derived(stamp(item.created))}
 		{const recorded = $derived(unknown ? undefined : stamp(item.occurred_at))}
 		{const url = $derived(link(item.project_id!))}
-		<li>
+		<li data-history-row={'event-' + item.id} data-history-project={item.project_id}>
 			<div class="when">
 				<i><Icon size={18} /></i>
 				<div>

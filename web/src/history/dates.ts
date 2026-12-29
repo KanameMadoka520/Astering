@@ -4,8 +4,10 @@ import type { Lang } from '../board/types'
 export const statuses = ['all', 'active', 'completed', 'archived'] as const
 export const kinds = ['milestones', 'all', 'completed', 'archived', 'reopened', 'unarchived'] as const
 export const tabs = ['timeline', 'lifecycle'] as const
+export type HistoryView = 'calendar' | 'terrain'
 export type Filter = {
 	tab: (typeof tabs)[number]
+	view: HistoryView
 	project?: number
 	year: number
 	month?: number
@@ -48,6 +50,7 @@ export function filters(query: URLSearchParams, current: number): Filter {
 	return {
 		year,
 		tab,
+		view: query.get('view') === 'terrain' ? 'terrain' : 'calendar',
 		month,
 		day,
 		unknown,
@@ -75,6 +78,7 @@ export function link(criteria: Filter, patch: Partial<Filter>) {
 		if (next.unknown) query.set('unknown', 'true')
 	} else if (next.status !== 'all') query.set('status', next.status)
 	query.set('year', String(next.year))
+	if (next.view === 'terrain') query.set('view', 'terrain')
 	if (next.project) query.set('project', String(next.project))
 	if (next.q) query.set('q', next.q)
 	if (next.day) query.set('day', next.day)

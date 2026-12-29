@@ -23,6 +23,12 @@ describe('calendar civil dates', () => {
 		})
 		expect(url).toBe('/projects/history?tab=lifecycle&year=2023&project=3&q=Lake')
 	})
+	it('keeps the active record and page when changing the map presentation', () => {
+		const active = parse('year=2024&month=2&status=archived&day=2024-02-29&project=3&page=5&q=Lake')
+		const query = new URL(link(active, { view: 'terrain', page: active.page }), 'https://example.test')
+		expect(parse(query.search.slice(1))).toEqual({ ...active, view: 'terrain' })
+		expect(parse('view=invalid').view).toBe('calendar')
+	})
 	it('keeps disjoint spans, clips to month, ignores impossible dates and marks due dates separately', () => {
 		const view = windowOf(2024, 2)
 		expect(view.length).toBe(29)

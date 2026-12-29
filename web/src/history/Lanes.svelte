@@ -122,7 +122,11 @@
 	{const date = $derived(
 		hover?.id === item.id && period.left(hover?.date) !== undefined ? hover?.date : undefined,
 	)}
-	<article style:--swatch={safeColor(item.hex_color)}>
+	<article
+		style:--swatch={safeColor(item.hex_color)}
+		data-history-row={'schedule-' + item.id}
+		data-history-project={item.id}
+	>
 		<div class="title">
 			<a href={url} onclick={(e) => go(e, url)}>{item.title}<ArrowUpRight size={14} /></a>
 			<div>

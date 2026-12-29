@@ -82,6 +82,75 @@ async function datedView(account, { year, day, zone, mobile = false, missing }) 
 	await shot(page, `window-${day}-${mobile ? 320 : 1366}`, legacy ? '.project-history' : '.history')
 }
 
+async function terrainView(account, day, id, mobile) {
+	const { page } = account
+	const paths = await page.evaluate(() => performance.getEntriesByType('resource').map((entry) => entry.name))
+	assert.ok(
+		paths.every((path) => !/\/assets\/Relief[-.]/.test(path)),
+		'the default map fetches no relief',
+	)
+	let reads = 0
+	const watch = (request) => {
+		if (new URL(request.url()).pathname === '/api/v2/projects/timeline') reads++
+	}
+	page.on('request', watch)
+	const terrain = page.getByRole('button', { name: 'Terrain', exact: true })
+	const calendar = page.getByRole('button', { name: 'Calendar', exact: true })
+	const slider = page.getByRole('slider', { name: 'Choose a date on the terrain' })
+	const projects = page.getByLabel('Projects on this page')
+	const due = page.getByRole('button', { name: 'Due', exact: true })
+	await terrain.click()
+	await expect(slider).toHaveAttribute('aria-valuetext', new RegExp(day + '.*1 due'))
+	await page.getByLabel('Terrain month').selectOption(String(Number(day.slice(5, 7))))
+	await slider.press(day.endsWith('31') ? 'End' : 'Home')
+	await expect(slider).toHaveAttribute('aria-valuetext', new RegExp(day + '.*1 due'))
+	await due.click()
+	await projects.selectOption(String(id))
+	await expect(page.locator('.relief-panel .project-due')).toHaveCount(1)
+	await expect(page.locator('.relief-panel .marked-due')).toBeVisible()
+	await expect(page.locator('.relief-panel .project-planned')).toHaveCount(0)
+	await calendar.click()
+	await expect(cell(page, day, mobile)).toHaveAttribute('aria-pressed', 'true')
+	await terrain.click()
+	await expect(due).toHaveAttribute('aria-pressed', 'true')
+	await expect(projects).toHaveValue(String(id))
+	assert.equal(reads, 0, 'map presentation, layer, month and project locator reuse the current date response')
+	page.off('request', watch)
+	await shot(page, `terrain-${day}-${mobile ? 320 : 1366}`, '.history')
+
+	if (mobile) return
+	await page.getByRole('button', { name: 'Find record', exact: true }).click()
+	const record = page.locator(`[data-history-row="schedule-${id}"]`)
+	const link = record.getByRole('link', { name: dated })
+	await expect(link).toBeFocused()
+	const position = () =>
+		record.evaluate((element) => {
+			const host = element.closest('.history')
+			return {
+				top: element.getBoundingClientRect().top,
+				panel: host.getBoundingClientRect().top,
+				offset: host.scrollTop,
+				maximum: host.scrollHeight - host.clientHeight,
+				terrain: host.querySelector('.relief-panel')?.getBoundingClientRect().height,
+			}
+		})
+	const before = await position()
+	report('record position before navigation ' + JSON.stringify(before))
+	await link.press('Enter')
+	await expect(page).toHaveURL(new RegExp(`/projects/${id}(?:/|$)`))
+	await page.goBack()
+	await expect(link).toBeFocused()
+	await expect
+		.poll(async () => Math.abs((await position()).top - before.top))
+		.toBeLessThan(5)
+		.finally(async () => {
+			report('record position after return ' + JSON.stringify(await position()))
+		})
+	await expect(page).toHaveURL(new RegExp(`day=${day}`))
+	await expect(due).toHaveAttribute('aria-pressed', 'true')
+	await expect(projects).toHaveValue(String(id))
+}
+
 await witness(async () => {
 	step('create-boundary-and-undated-projects')
 	const owner = await actor('mapper', { zone: 'America/New_York' })
@@ -99,10 +168,12 @@ await witness(async () => {
 	await datedView(owner, { year: 2039, day: '2039-12-31', zone: 'America/New_York', missing: 1 })
 	const missing = owner.page.locator(legacy ? '.timeline-missing' : '.history .quality')
 	await expect(missing).toContainText(legacy ? '1 task has no dates' : '1 undated task excluded')
+	if (!legacy) await terrainView(owner, '2039-12-31', delivery.id, false)
 
 	step('reader-real-day-in-shanghai')
 	await datedView(reader, { year: 2040, day: '2040-01-01', zone: 'Asia/Shanghai', mobile: true, missing: 0 })
 	assert.ok([403, 404].includes((await reader.request(`/projects/${brainstorming.id}`)).status()))
+	if (!legacy) await terrainView(reader, '2040-01-01', delivery.id, true)
 
 	step('empty-milestones-preserve-distinct-scope')
 	for (const [user, zone, total] of [
