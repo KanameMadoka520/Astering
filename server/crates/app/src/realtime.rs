@@ -21,6 +21,7 @@ enum Signal {
     Session,
     Notification(i64),
     Connections,
+    ProjectAccess,
     Timer(&'static str, Arc<Value>),
 }
 
@@ -98,6 +99,7 @@ impl Signal {
         match self {
             Self::Notification(_) => Some("notification.created"),
             Self::Connections => Some("ai.connections.changed"),
+            Self::ProjectAccess => Some("project.access.changed"),
             Self::Timer(name, _) => Some(name),
             Self::Session => None,
         }
@@ -107,7 +109,7 @@ impl Signal {
         let mut tx = app.0.auth.begin_authorized(p).await?;
         let data = match self {
             Self::Session => None,
-            Self::Connections => Some(json!({"user_id":user})),
+            Self::Connections | Self::ProjectAccess => Some(json!({"user_id":user})),
             Self::Notification(id) => crate::notifications::for_socket(&mut tx, user, *id).await?,
             Self::Timer(_, value)
                 if value["user_id"] == user && app.0.auth.time_tracking_enabled() =>

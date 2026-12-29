@@ -43,6 +43,7 @@ impl Dialect {
                     | "0004_realtime"
                     | "0005_notification_mail"
                     | "0006_account_warnings"
+                    | "0011_project_access"
             )
         {
             return Cow::Borrowed(c.up);

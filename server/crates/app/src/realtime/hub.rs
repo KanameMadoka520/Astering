@@ -27,6 +27,7 @@ const DETECT: &str =
 #[derive(Default)]
 struct Rooms {
     alive: bool,
+    project_access: bool,
     users: BTreeMap<i64, broadcast::Sender<Signal>>,
 }
 
@@ -83,6 +84,14 @@ impl Hub {
         if n != 4 {
             return Err("Incomplete realtime migration 0004");
         }
+        let project_access = sqlx::query_scalar(crate::schema::PROJECT_ACCESS)
+            .fetch_one(app)
+            .await
+            .map_err(|_| "Cannot inspect project access triggers")?;
+        self.rooms
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .project_access = project_access;
         // Do not permanently borrow a worker slot, even in a one-connection
         // deployment. No polling and no idle per-user database connections.
         let pool = PgPoolOptions::new()
@@ -150,6 +159,12 @@ impl Hub {
     pub(super) fn ready(&self) -> bool {
         self.rooms.lock().unwrap_or_else(|e| e.into_inner()).alive
     }
+    pub(super) fn watches_project_access(&self) -> bool {
+        self.rooms
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .project_access
+    }
     pub(super) fn join(&self, uid: i64) -> Option<Membership> {
         let mut rooms = self.rooms.lock().unwrap_or_else(|e| e.into_inner());
         if !rooms.alive || uid <= 0 {
@@ -183,6 +198,7 @@ fn signal(payload: &str) -> Option<(i64, Signal)> {
     let notice = match kind {
         "s" => Signal::Session,
         "a" => Signal::Connections,
+        "p" => Signal::ProjectAccess,
         "n" => Signal::Notification(parts.next()?.parse::<i64>().ok().filter(|n| *n > 0)?),
         _ => return None,
     };
@@ -194,6 +210,7 @@ mod tests {
     use super::*;
     #[test]
     fn hints_never_accept_credentials_or_text() {
+        assert!(matches!(signal("p:17"), Some((17, Signal::ProjectAccess))));
         assert!(matches!(
             signal("n:7:5"),
             Some((7, Signal::Notification(5)))
@@ -203,6 +220,8 @@ mod tests {
             "n:-5:5",
             "s:2:sid",
             "a:1:",
+            "p:1:4",
+            "p:0",
             "timer:1",
             "n:5:0",
         ] {

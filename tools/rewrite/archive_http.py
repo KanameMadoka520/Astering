@@ -61,31 +61,41 @@ def receipts(db):
     """)
 
 
-def previous_revision(source, root):
-    # No columns or sequences changed between 7 and 10. Generate a fixture
-    # with exactly the v7 table manifest, keeping all shared bytes identical.
+def previous_revision(source, root, revision):
+    # 7 predates receipt tables, 10 and 11 have identical data inventories
+    # but different triggers. Keep all shared entries byte-for-byte identical.
     current = json.loads(source.read('MANIFEST.json'))
-    assert current['revision'] == 10
-    for relation in ('cleanup_receipts', 'note_creations', 'compass_creations'):
+    assert current['revision'] == 11
+    assert revision in (7, 10)
+    receipts = ('cleanup_receipts', 'note_creations', 'compass_creations')
+    for relation in receipts:
         part = f'records/astering_{relation}.copy'
         assert source.read(part)
-        del current['entries'][part]
-    current['revision'] = 7
-    path = root/'v7.zip'
+        if revision == 7:
+            del current['entries'][part]
+    current['revision'] = revision
+    path = root/f'v{revision}.zip'
     with zipfile.ZipFile(path, 'x', compression=zipfile.ZIP_DEFLATED) as older:
         for part in ['VERSION', *current['entries']]:
             older.writestr(part, source.read(part))
         older.writestr('MANIFEST.json', json.dumps(current))
     with database('a') as older_db:
-        files = root/'older'
+        files = root/f'older-{revision}'
         install(older_db, files, path)
         count = "SELECT count(*) FROM astering_schema_versions"
-        assert out(*psql, older_db, '-c', count) == '7'
+        watch = "SELECT to_regprocedure('public.astering_project_access_signal()') IS NOT NULL"
+        assert out(*psql, older_db, '-c', count) == str(revision)
+        assert out(*psql, older_db, '-c', watch) == 'f'
         cli(older_db, files, 'dump', '-p', str(root), '-f', 'partial', fail=True)
         assert not (root/'partial.zip').exists()
         cli(older_db, files, 'migrate', 'up')
-        assert out(*psql, older_db, '-c', count) == '10'
-    print('Revision 7 fixture restored and upgraded; incomplete dump refused', flush=True)
+        assert out(*psql, older_db, '-c', count) == '11'
+        assert out(*psql, older_db, '-c', watch) == 't'
+        if revision == 10:
+            for relation in receipts:
+                exists = f'SELECT EXISTS(SELECT FROM public.astering_{relation})'
+                assert out(*psql, older_db, '-c', exists) == 't'
+    print(f'Revision {revision} fixture restored and upgraded; incomplete dump refused', flush=True)
 
 
 def exercise():
@@ -134,7 +144,8 @@ def exercise():
         print('Private output mode, no overwrite and no live DB restore passed',flush=True)
         with zipfile.ZipFile(native) as source:
             assert '.env' not in source.namelist()
-            previous_revision(source, root)
+            previous_revision(source, root, 7)
+            previous_revision(source, root, 10)
             for attack in ['../out','files/../../out','records/tasks.copy','files/.records/archive/sample']:
                 bad=root/'bad.zip'
                 with zipfile.ZipFile(bad,'w',compression=zipfile.ZIP_DEFLATED) as z:

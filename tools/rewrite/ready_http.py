@@ -33,11 +33,11 @@ def check():
     with database("b") as db, TemporaryDirectory() as work:
         root = Path(work)
 
-        def cli(*args):
+        def cli(*args, fail=False):
             result = subprocess.run(
                 [BIN, *args], env=config(db, root), capture_output=True, timeout=35
             )
-            assert result.returncode == 0, (args[0], result.returncode)
+            assert (result.returncode != 0) == fail, (args[0], result.returncode)
             return result.stdout.strip()
 
         def relations():
@@ -76,6 +76,20 @@ def check():
                 finally:
                     sql(db, f"ALTER TABLE public.inactive_test_table RENAME TO {table}")
                 eventually(base, 200)
+            for table, trigger in (
+                ("users_projects", "astering_access_direct"),
+                ("team_members", "astering_access_members"),
+                ("team_projects", "astering_access_teams"),
+                ("projects", "astering_access_branch"),
+            ):
+                try:
+                    sql(db, f"ALTER TABLE public.{table} DISABLE TRIGGER {trigger}")
+                    eventually(base, 503)
+                    cli("migrate", "status", fail=True)
+                finally:
+                    sql(db, f"ALTER TABLE public.{table} ENABLE TRIGGER {trigger}")
+                eventually(base, 200)
+            print("PASS disabled direct, membership, team and branch watches deny readiness and status")
             # Simulate another runtime version in a disposable, never populated DB.
             try:
                 sql(

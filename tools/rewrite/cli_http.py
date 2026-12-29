@@ -113,6 +113,7 @@ def run(db,folder):
     assert "0008_cleanup_receipts\tapplied" in listed
     assert "0009_note_creations\tapplied" in listed
     assert "0010_compass_creations\tapplied" in listed
+    assert "0011_project_access\tapplied" in listed
     assert "healthy" in cli("healthcheck")
     assert b"API server is healthy" in legacy("healthcheck")
     assert b"All checks passed" in legacy("doctor")

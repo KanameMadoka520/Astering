@@ -24,7 +24,9 @@ const EXPIRED: Closed = (close_code::POLICY, "token expired");
 const FINISHED: Closed = (close_code::NORMAL, "");
 const WRITE: Duration = Duration::from_secs(10);
 const PING: Duration = Duration::from_secs(30);
-const EVENTS: [&str; 5] = [
+const PROJECT_ACCESS: &str = "project.access.changed";
+const EVENTS: [&str; 6] = [
+    PROJECT_ACCESS,
     "notification.created",
     "ai.connections.changed",
     "timer.created",
@@ -41,6 +43,9 @@ struct Request {
     event: String,
     #[serde(default)]
     initial_events: Vec<String>,
+    // Older servers validate initial_events strictly and ignore extra fields.
+    #[serde(default)]
+    watch_project_access: bool,
 }
 
 // Authenticate before accessing any room. Install all subscriptions in the
@@ -243,7 +248,10 @@ async fn session(
             let mut receipt = json!({"action":"auth.success","success":true});
             let result = match user {
                 Ok(user) if active.is_none() => {
-                    let subscriptions = initial_subscriptions(request.initial_events)?;
+                    let mut subscriptions = initial_subscriptions(request.initial_events)?;
+                    if request.watch_project_access && app.0.realtime.watches_project_access() {
+                        subscriptions.insert(PROJECT_ACCESS.to_owned());
+                    }
                     let mut auth = login(app, user).await?;
                     if !subscriptions.is_empty() {
                         receipt["subscribed"] = json!(subscriptions);

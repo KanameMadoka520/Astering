@@ -15,12 +15,15 @@ Astering 客户端可在首个 `auth` 帧附加 `"initial_events":["notification
 
 未指定或指定空列表的首帧继续使用原格式，续期也不附加字段。旧服务会忽略新字段。浏览器未收到完整确认时继续逐个发送原有 `subscribe`。认证之前发生的变化仍由获准访问的读取补齐，握手也不提供离线重放。
 
+客户端可同时在首个认证帧添加 `"watch_project_access":true`。安装 [0011](../../../../migrations/0011_project_access.up.sql) 的服务器将 `project.access.changed` 添加到确认列表。该选项与严格校验的 `initial_events` 分开，旧服务器可以忽略。再次认证保留已有订阅，旧客户端的返回格式不变。
+
 ## 数据流和权限
 
 | 事件 | 内容 | 条件 |
 |---|---|---|
 | `notification.created` | 与当前账户的 REST 收件箱相同的单条记录 | 同一 SQL 语句确认接收者和当前项目授权。隐藏令牌秘密。每个连接近期 64 个编号去重 |
 | `ai.connections.changed` | 仅本人 `user_id` | 本人收到共享、失去共享或有共享来源改名。始终重新读取自己的设置 |
+| `project.access.changed` | 仅本人 `user_id` | 直接授权、团队授权、团队成员、所有权或继承关系变化。只发送给相关账户，请求目录及内容时重新验证权限 |
 | `timer.created`、`timer.updated`、`timer.deleted` | 计时记录 | 写入事务成功后仅发给同一进程内的记录作者，发送前重新确认工时模块处于启用状态 |
 | 会话失效 | 无业务消息 | 同一用户的每个连接自行复核 SID。用户停用时关闭其全部连接。其他用户和仍有效的设备不受影响 |
 

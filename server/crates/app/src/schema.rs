@@ -51,9 +51,11 @@ const CHANGES: &[Change] = &[
     change!("0008_cleanup_receipts", "astering_cleanup_receipts"),
     change!("0009_note_creations", "astering_note_creations"),
     change!("0010_compass_creations", "astering_compass_creations"),
+    change!("0011_project_access", "astering_project_access_signal()"),
 ];
 
 pub(super) const LATEST: usize = CHANGES.len();
+pub(super) const PROJECT_ACCESS: &str = include_str!("schema/access.sql");
 
 /// Return only persistent application tables, in the order they were introduced.
 /// The schema ledger is rebuilt by the migrator, never copied from a ZIP.
@@ -132,7 +134,7 @@ pub(super) async fn verify(db: &mut PgConnection) -> Check<()> {
 /// or take the upgrade lock on a public HTTP request. The deployment still
 /// runs the strict status command before replacing a process.
 pub(super) async fn serving(db: &sqlx::PgPool) -> bool {
-    let rows = sqlx::query_as::<_, (String, String)>(
+    let rows = sqlx::query_as::<_, (String, String)>(concat!(
         "SELECT version,digest FROM public.astering_schema_versions
          WHERE NOT current_setting('transaction_read_only')::boolean
            AND has_table_privilege('public.users', 'SELECT')
@@ -149,8 +151,11 @@ pub(super) async fn serving(db: &sqlx::PgPool) -> bool {
            AND has_table_privilege('public.astering_compass_creations', 'INSERT')
            AND has_table_privilege('public.astering_compass_creations', 'UPDATE')
            AND has_table_privilege('public.astering_compass_creations', 'DELETE')
-         ORDER BY version LIMIT $1",
-    )
+           AND (",
+        include_str!("schema/access.sql"),
+        ")
+         ORDER BY version LIMIT $1"
+    ))
     .bind((CHANGES.len() + 1) as i64)
     .fetch_all(db)
     .await;
@@ -186,6 +191,15 @@ async fn revision(db: &mut PgConnection) -> Check<usize> {
         } else {
             exists(db, c.table).await?
         };
+        if c.key == "0011_project_access" && present {
+            let enabled: bool = sqlx::query_scalar(PROJECT_ACCESS)
+                .fetch_one(&mut *db)
+                .await
+                .map_err(|_| READ)?;
+            if !enabled {
+                return Err(DRIFT);
+            }
+        }
         if c.key == "0005_notification_mail" {
             // A partial manual install or a disabled trigger must not pass
             // an independent migration status check.
