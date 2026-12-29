@@ -80,6 +80,7 @@
 		onpick?: (files: DriveFile[]) => Promise<void>
 		onclose?: () => void
 	} = $props()
+	const emptyResultsId = $props.id()
 	let picker = $derived(!!onpick)
 	let zh = $derived(lang === 'zh-CN')
 	let zone = $derived(zoneFor(session.user.settings?.timezone))
@@ -100,6 +101,7 @@
 	let composing = false
 	let choosing = $state(false)
 	let categoryButton = $state<HTMLButtonElement>()
+	let clearEmptyFilters = $state<HTMLButtonElement>()
 	let body = $state<HTMLElement>()
 	let fileInput = $state<HTMLInputElement>()
 	let drag = $state(false)
@@ -116,11 +118,15 @@
 	let selecting = $derived(picker ? multiple : manage)
 	let busy = $state(false)
 	let error = $state<Reason>()
-	let pageFocus = $state<{ page: number; control: string }>()
+	let pageFocus = $state<{ path: string; control: string }>()
+	let trashFocus = $state<{ scope: string; file?: number }>()
 	let prior = $state('')
 	let active = $derived(filter.search || filter.category || filter.file || (filter.images && !images))
 	const request = createQuery(() => directoryQuery(session, filter))
 	let records = $derived(request.data?.files ?? [])
+	let emptyTrash = $derived(
+		trash && request.isSuccess && !request.isPlaceholderData && request.data?.total === 0,
+	)
 	let repeatedNames = $derived.by(() => {
 		const seen = new Set<string>()
 		const repeated = new Set<string>()
@@ -168,6 +174,8 @@
 			clearTimeout(timer)
 			selected = []
 			error = undefined
+			if (pageFocus?.path !== pathFor(filter)) pageFocus = undefined
+			trashFocus = undefined
 			manage = false
 			batch = undefined
 			detail = undefined
@@ -177,7 +185,16 @@
 		}
 	})
 	$effect(() => {
-		if (idle && total !== undefined && filter.page > pages) change({ page: pages })
+		if (!idle || total === undefined || filter.page <= pages) return
+		const removedFromTrash = trashFocus?.scope === scope
+		const path = change({ page: pages })
+		if (removedFromTrash) pageFocus = { path, control: 'record' }
+	})
+	$effect(() => {
+		const pending = trashFocus
+		if (!pending || request.isFetching || (total !== undefined && filter.page > pages)) return
+		trashFocus = undefined
+		if (pending.scope === scope) void restoreFileFocus(pending.file)
 	})
 	onDestroy(() => clearTimeout(timer))
 	async function refresh() {
@@ -192,34 +209,46 @@
 		clearTimeout(timer)
 		pageFocus = undefined
 		const next = { ...filter, page: 1, file: undefined, ...patch }
+		const path = pathFor(next)
 		selected = []
 		error = undefined
-		if (nav) nav.go(pathFor(next), true)
+		if (nav) nav.go(path, true)
 		else local = next
+		return path
 	}
 	function goToPage(page: number) {
 		const active = document.activeElement
 		const control =
 			active instanceof HTMLElement && active.matches(':focus-visible') ? active.dataset.drivePage : undefined
-		change({ page })
-		if (control) pageFocus = { page, control }
+		const path = change({ page })
+		if (control) pageFocus = { path, control }
 	}
 	// A cold page has no pager until the total arrives. Restore a keyboard
 	// user's place only if they have not already moved to another control.
 	$effect(() => {
-		if (!pageFocus || filter.page !== pageFocus.page || (!idle && !request.isError)) return
+		if (!pageFocus || pathFor(filter) !== pageFocus.path || (!idle && !request.isError)) return
 		const { control } = pageFocus
 		pageFocus = undefined
 		if (document.activeElement !== document.body || !body?.parentElement) return
 		const next =
-			body.parentElement.querySelector<HTMLElement>('[data-drive-page="' + control + '"]:enabled') ??
-			body.parentElement.querySelector<HTMLElement>('footer [data-drive-page="number"]:enabled') ??
-			body.querySelector<HTMLElement>('button:enabled')
-		next?.focus()
+			control === 'record'
+				? body.querySelector<HTMLElement>('.record:enabled')
+				: (body.parentElement.querySelector<HTMLElement>(`[data-drive-page="${control}"]:enabled`) ??
+					body.parentElement.querySelector<HTMLElement>('footer [data-drive-page="number"]:enabled'))
+		const fallback =
+			next ?? body.querySelector<HTMLElement>('button:enabled') ?? (emptyTrash ? selectedTrashButton() : undefined)
+		fallback?.focus()
 	})
 	function clear(mode: Scope = 'all') {
 		q = ''
 		change({ ...criteria(new URLSearchParams(), images), mode })
+	}
+	function selectedTrashButton() {
+		return body?.parentElement?.querySelector<HTMLButtonElement>('.modes button[aria-pressed="true"]:enabled')
+	}
+	function clearEmpty() {
+		if (emptyTrash && document.activeElement === clearEmptyFilters) selectedTrashButton()?.focus()
+		clear(filter.mode)
 	}
 	async function closeCategories(category?: string) {
 		choosing = false
@@ -276,15 +305,36 @@
 		else if (onpick) void choose([entry(item)])
 		else detail = entry(item)
 	}
-	async function closeDetail() {
+	async function restoreFileFocus(file?: number) {
+		const started = scope
+		await tick()
+		if (
+			started !== scope ||
+			session.signal.aborted ||
+			detail ||
+			batch ||
+			!body?.isConnected ||
+			document.activeElement !== document.body
+		)
+			return
+		// Batch completion can close before the refreshed records replace disabled rows.
+		if (trash && request.isFetching) {
+			trashFocus = { scope: started, file }
+			return
+		}
+		const previous =
+			file === undefined ? null : body.querySelector<HTMLButtonElement>(`[data-file="${file}"]:enabled`)
+		const next =
+			previous ??
+			body.querySelector<HTMLButtonElement>('.record:enabled') ??
+			(emptyTrash ? (active ? clearEmptyFilters : selectedTrashButton()) : undefined)
+		next?.focus()
+	}
+	function closeDetail() {
 		const file = detail?.file_id
 		detail = undefined
-		await tick()
-		if (!body?.isConnected || document.activeElement !== document.body) return
-		const card =
-			body.querySelector<HTMLButtonElement>('[data-file="' + file + '"]:enabled') ??
-			body.querySelector<HTMLButtonElement>('.record:enabled')
-		card?.focus()
+		if (trash) trashFocus = { scope, file }
+		else void restoreFileFocus(file)
 	}
 	function closeBatch(reset: boolean, inspect?: Entry) {
 		batch = undefined
@@ -293,6 +343,7 @@
 			selected = []
 		}
 		detail = inspect
+		if (trash && reset && !inspect) trashFocus = { scope }
 	}
 	async function choose(items: Entry[]) {
 		if (!idle || !onpick || !items.length || stale || items.some((item) => item.purging || trashed(item)))
@@ -420,6 +471,7 @@
 						class="action"
 						disabled={busy}
 						aria-pressed={filter.mode === opt.mode}
+						aria-describedby={emptyTrash && !active && opt.mode === 'trash' ? emptyResultsId : undefined}
 						onclick={() => clear(opt.mode)}
 					>
 						<Icon size={16} />{opt.name}
@@ -574,7 +626,7 @@
 		{:else if !records.length}
 			<div class="stage">
 				<div><FolderOpen size={42} strokeWidth={1.4} /></div>
-				<h2>
+				<h2 id={emptyTrash ? emptyResultsId : undefined}>
 					{active
 						? zh
 							? '没有匹配的文件'
@@ -591,7 +643,12 @@
 									? '还没有文件'
 									: 'No files yet'}
 				</h2>
-				{#if active}<button class="action frame" onclick={() => clear(filter.mode)}>
+				{#if active}<button
+						bind:this={clearEmptyFilters}
+						class="action frame"
+						aria-describedby={emptyTrash ? emptyResultsId : undefined}
+						onclick={clearEmpty}
+					>
 						{localize('filters.clear', zh ? '清除筛选' : 'Clear filters')}
 					</button>
 				{:else if filter.mode === 'pinned' && !picker}<p class="hint">

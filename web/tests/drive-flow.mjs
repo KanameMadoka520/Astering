@@ -62,7 +62,7 @@ async function actor(username, width = 390, height = 844) {
 				? route.continue()
 				: route.abort()
 		})
-	if (username === 'drive-parity-idle') {
+	if (username.startsWith('drive-parity-')) {
 		const registered = await context.request.post(origin + '/api/v2/register', {
 			data: { username, password, language: 'en', email: username + '@example.test' },
 			maxRedirects: 0,
@@ -1144,6 +1144,180 @@ async function lifecycle(owner) {
 	)
 }
 
+async function trashFocus() {
+	for (const [width, height] of [
+		[1440, 850],
+		[390, 844],
+	]) {
+		const owner = await actor(`drive-parity-trash-${width}`, width, height)
+		const { page, context } = owner
+		async function activate(item) {
+			await expect(item).toBeEnabled()
+			await (width === 390 ? item.tap() : item.press('Enter'))
+		}
+		const bin = trash(page)
+		const panel = drive(page)
+		const clear = button(panel, 'Clear filters')
+		const writes = []
+		page.on('request', (request) => {
+			const file = new URL(request.url()).pathname.match(/^\/api\/v2\/drive\/files\/(\d+)$/)
+			if (file && request.method() === 'PATCH') {
+				const body = request.postDataJSON()
+				writes.push({ id: Number(file[1]), action: body.action, name: body.confirm_name })
+			}
+		})
+		const seed = async (label) => owner.mutate(await owner.upload(fixture(`${label}-${width}.txt`)), 'trash')
+		const files = async (inTrash) => (await owner.list('', inTrash)).files.map((item) => item.file_id)
+		async function openBin() {
+			await visit(page, '/drive')
+			await activate(bin)
+		}
+		async function purge(item) {
+			const name = item.file.name
+			await activate(legacy ? button(row(page, name), 'Details and usages') : button(panel, name))
+			await activate(command(page, 'Delete permanently'))
+			const field = modal(page).getByRole('textbox', { name: /Type the full file name/ })
+			const confirm = command(page, legacy ? 'Delete permanently' : 'Confirm permanent deletion')
+			await expect(confirm).toBeDisabled()
+			await field.fill(name)
+			await activate(confirm)
+			await expect(modal(page)).toHaveCount(0)
+			await expect(row(page, name)).toHaveCount(0)
+			await owner.request(`/drive/files/${item.file_id}/download`, undefined, 'GET', [403, 404])
+			assert.deepEqual(writes.splice(0), [{ id: item.file_id, action: 'purge', name }])
+		}
+		async function emptyBin(label) {
+			const name = legacy ? 'The recycle bin is empty.' : 'Trash is empty'
+			await expect(panel.getByText(name, { exact: true })).toBeVisible()
+			assert.deepEqual(await files(true), [])
+			if (legacy) await expect(panel.locator('.drive-summary')).toBeFocused()
+			else {
+				await expect(bin).toBeFocused()
+				await expect(bin).toHaveAccessibleDescription(name)
+			}
+			await shot(page, `trash-${label}-focus-${width}`)
+			await page.keyboard.press('Tab')
+			await expect(panel.locator(':focus')).toHaveCount(1)
+		}
+		async function delayRead(matcher, operation) {
+			const release = signal()
+			const resumed = signal()
+			let refreshing = false
+			const delay = async (route) => {
+				if (refreshing) return route.continue()
+				refreshing = true
+				await release.promise
+				try {
+					await route.continue()
+					resumed.notify()
+				} catch (error) {
+					resumed.notify(error)
+				}
+			}
+			await page.route(matcher, delay)
+			try {
+				await operation(() => expect.poll(() => refreshing).toBe(true))
+			} finally {
+				release.notify()
+				const error = refreshing ? await resumed.promise : undefined
+				await page.unroute(matcher, delay)
+				if (error) throw error
+			}
+		}
+		const trashList = (url) =>
+			url.pathname === '/api/v2/drive/files' && url.searchParams.get('trash') === 'true'
+		async function batchRestore(items) {
+			await activate(button(panel, 'Select'))
+			for (const item of items) await activate(button(panel, item.file.name))
+			await activate(button(panel, 'Restore'))
+			await delayRead(trashList, async (waitForRead) => {
+				await activate(command(page, 'Confirm Restore · 2'))
+				await expect(modal(page).getByRole('status')).toContainText('Done 2 / 2')
+				await waitForRead()
+				await activate(command(page, 'Done'))
+				await expect(modal(page)).toHaveCount(0)
+			})
+			assert.deepEqual(
+				writes.splice(0).sort((a, b) => a.id - b.id),
+				items.map((item) => ({ id: item.file_id, action: 'restore', name: '' })),
+			)
+			const inDrive = await files(false)
+			for (const item of items) assert.ok(inDrive.includes(item.file_id))
+		}
+		async function onlyOnSecondPage() {
+			await visit(page, '/drive?show=trash&page=2')
+			await expect(cards(page)).toHaveCount(1)
+			const id = Number(await cards(page).first().getAttribute('data-file'))
+			const name = await cards(page).first().getAttribute('aria-label')
+			return { file_id: id, file: { name } }
+		}
+		try {
+			assert.deepEqual(await files(true), [])
+			const last = await seed('only-recycled')
+			await openBin()
+			await purge(last)
+			await emptyBin('last')
+			if (!legacy) {
+				const remaining = await seed('remaining')
+				const unfiltered = await seed('unfiltered')
+				const filtered = await seed('filtered-only')
+				await openBin()
+				await purge(unfiltered)
+				await expect(cards(page)).toHaveCount(2)
+				await expect(cards(page).first()).toBeFocused()
+				await search(page).fill(filtered.file.name)
+				await expect(cards(page)).toHaveCount(1)
+				await purge(filtered)
+				await expect(panel.getByRole('heading', { name: 'No results', exact: true })).toBeVisible()
+				await expect(clear).toBeFocused()
+				await expect(clear).toHaveAccessibleDescription('No results')
+				await shot(page, `trash-filter-focus-${width}`)
+				assert.deepEqual(await files(true), [remaining.file_id])
+				await activate(clear)
+				await expect(row(page, remaining.file.name)).toBeVisible()
+				await expect(bin).toBeFocused()
+				const a = await seed('restore-a')
+				const b = await seed('restore-b')
+				await openBin()
+				await batchRestore([a, b])
+				await expect(cards(page)).toHaveCount(1)
+				await expect(row(page, remaining.file.name)).toBeFocused()
+				const c = await seed('restore-last')
+				await openBin()
+				await batchRestore([remaining, c])
+				await emptyBin('batch')
+				if (width === 1440) {
+					for (let index = 1; index <= 61; index++) await seed(`paged-${index}`)
+					await purge(await onlyOnSecondPage())
+					await expect(page).toHaveURL(origin + '/drive?show=trash')
+					await expect(cards(page)).toHaveCount(60)
+					await expect(cards(page).first()).toBeFocused()
+					await shot(page, `trash-page-correction-focus-${width}`)
+
+					await seed('paged-extra')
+					const next = await onlyOnSecondPage()
+					await delayRead(
+						(url) => trashList(url) && url.searchParams.get('page') === '1',
+						async (waitForRead) => {
+							await purge(next)
+							await waitForRead()
+							await search(page).click()
+						},
+					)
+					await expect(page).toHaveURL(origin + '/drive?show=trash')
+					await expect(cards(page)).toHaveCount(60)
+					await expect(search(page)).toBeFocused()
+				}
+			}
+			assert.deepEqual(owner.errors, [])
+			assert.equal(owner.external.size, 0)
+			console.log(version, width, 'Trash focus continued inside Drive after file removal')
+		} finally {
+			await context.close()
+		}
+	}
+}
+
 function signal() {
 	let notify
 	const promise = new Promise((resolve) => {
@@ -1652,7 +1826,11 @@ const scenarios = {
 	batchfields,
 	batchread: batchReadback,
 	categories,
-	lifecycle,
+	lifecycle: async (owner) => {
+		await lifecycle(owner)
+		await trashFocus()
+	},
+	trashfocus: trashFocus,
 	storage,
 	storagechat,
 	network,
