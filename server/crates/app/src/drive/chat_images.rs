@@ -88,12 +88,14 @@ pub(crate) async fn status(
             .await?;
     let mut info = json!({"project_id":project,"has_background":file>0});
     if file > 0
-        && let Some(item) =
-            sqlx::query_as::<_, Personal>(&format!("{FILES} AND d.file_id=$2 AND NOT d.purging"))
-                .bind(actor.id())
-                .bind(file)
-                .fetch_optional(&mut *db)
-                .await?
+        && let Some(item) = sqlx::query_as::<_, Personal>(const_str::concat!(
+            FILES,
+            " AND d.file_id=$2 AND NOT d.purging"
+        ))
+        .bind(actor.id())
+        .bind(file)
+        .fetch_optional(&mut *db)
+        .await?
     {
         info["drive_file_id"] = file.into();
         info["file_name"] = item.file.name.into();

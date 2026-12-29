@@ -54,8 +54,9 @@ pub(in crate::drive) async fn get_many(
     let mut tx = actor.begin(&app).await?;
     // Private recycle-bin entries remain readable by their owner. A purge
     // claim, a missing item and a different owner's file all omit the part.
-    let rows = sqlx::query_as::<_, Personal>(&format!(
-        "{FILES} AND d.file_id=ANY($2) AND NOT d.purging ORDER BY d.file_id"
+    let rows = sqlx::query_as::<_, Personal>(const_str::concat!(
+        FILES,
+        " AND d.file_id=ANY($2) AND NOT d.purging ORDER BY d.file_id"
     ))
     .bind(actor.id())
     .bind(&ids)

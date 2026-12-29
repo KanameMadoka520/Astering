@@ -152,11 +152,13 @@ pub(super) async fn run(cfg: &Config, opts: &[String]) -> Outcome<()> {
         sequences: BTreeMap::new(),
     };
     for seq in inventory(&mut tx, rev).await? {
-        let state = sqlx::query_as(&format!(
-            "SELECT last_value,is_called FROM public.\"{seq}\""
-        ))
-        .fetch_one(&mut *tx)
-        .await?;
+        let state =
+            sqlx::QueryBuilder::<sqlx::Postgres>::new("SELECT last_value,is_called FROM public.\"")
+                .push(&seq)
+                .push('"')
+                .build_query_as::<(i64, bool)>()
+                .fetch_one(&mut *tx)
+                .await?;
         manifest.sequences.insert(seq, state);
     }
     begin(&mut zip, "VERSION")?;

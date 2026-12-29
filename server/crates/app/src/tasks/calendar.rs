@@ -220,14 +220,18 @@ async fn window<S: Subject>(
                 .bind(to)
         };
     }
-    let total: i64 = scope!(sqlx::query_scalar(&format!("SELECT count(*){WINDOW}")))
-        .fetch_one(&mut *tx)
-        .await?;
+    let total: i64 = scope!(sqlx::query_scalar(const_str::concat!(
+        "SELECT count(*)",
+        WINDOW
+    )))
+    .fetch_one(&mut *tx)
+    .await?;
     let size = page.size as usize;
     let mut rows = Vec::new();
     if total > page.offset {
-        let query = format!("{FIELDS}{WINDOW} ORDER BY t.id LIMIT $9 OFFSET $10");
-        let mut cursor = scope!(sqlx::query_as::<_, Item>(&query))
+        const RANGE: &str =
+            const_str::concat!(FIELDS, WINDOW, " ORDER BY t.id LIMIT $9 OFFSET $10");
+        let mut cursor = scope!(sqlx::query_as::<_, Item>(RANGE))
             .bind(row_limit(page.size, pages))
             .bind(page.offset)
             .fetch(&mut *tx);

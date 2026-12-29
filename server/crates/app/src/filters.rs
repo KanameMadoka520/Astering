@@ -91,7 +91,7 @@ impl Rule {
     }
     pub(crate) fn apply(
         &self,
-        q: &mut QueryBuilder<'static, Postgres>,
+        q: &mut QueryBuilder<Postgres>,
         view: Option<ViewId>,
         zone: &str,
     ) -> Result<()> {
@@ -189,15 +189,15 @@ async fn unavailable(db: &mut PgConnection, id: i64) -> Result<Problem> {
 }
 
 async fn record(db: &mut PgConnection, uid: i64, id: i64, lock: bool) -> Result<Value> {
-    let sql="SELECT f.id,f.title,coalesce(f.description,'') description,f.is_favorite,f.filters,
+    const RECORD:&str="SELECT f.id,f.title,coalesce(f.description,'') description,f.is_favorite,f.filters,
         f.created,f.updated,u.username,coalesce(u.name,'') name,u.created owner_created,u.updated owner_updated
         FROM saved_filters f JOIN users u ON u.id=f.owner_id WHERE f.id=$1 AND f.owner_id=$2";
     let query = if lock {
-        format!("{sql} FOR UPDATE OF f")
+        const_str::concat!(RECORD, " FOR UPDATE OF f")
     } else {
-        sql.to_owned()
+        RECORD
     };
-    let Some(r) = sqlx::query(&query)
+    let Some(r) = sqlx::query(query)
         .bind(id)
         .bind(uid)
         .fetch_optional(&mut *db)

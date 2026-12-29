@@ -9,7 +9,7 @@ mod search;
 pub(crate) use search::search;
 mod time;
 
-type Sql = QueryBuilder<'static, Postgres>;
+type Sql = QueryBuilder<Postgres>;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -477,9 +477,9 @@ mod tests {
     fn bounded_and_parameterized() {
         let mut q = Sql::new("SELECT 1 WHERE true");
         add(&mut q,"((start_date >= '2026-10-01' && end_date <= '2026-10-31') || title like '设计 && 回顾') && done = false",true,None,"UTC").unwrap();
-        assert!(!q.sql().contains("设计"));
-        assert!(!q.sql().contains("2026"));
-        assert!(q.sql().contains("t.end_date IS NULL"));
+        assert!(!q.sql().as_str().contains("设计"));
+        assert!(!q.sql().as_str().contains("2026"));
+        assert!(q.sql().as_str().contains("t.end_date IS NULL"));
         for bad in [
             "priority > two",
             "(",
@@ -512,6 +512,7 @@ mod tests {
         )
         .unwrap();
         let sql = query.sql();
+        let sql = sql.as_str();
         for field in ["start_date", "end_date", "due_date"] {
             assert!(sql.contains(&format!(
                 "NULLIF(t.{field}, TIMESTAMP '0001-01-01') IS NULL"
@@ -523,7 +524,7 @@ mod tests {
         assert!(!sql.contains("t.start_date IS NULL"));
         let mut explicit = Sql::new("SELECT 1 WHERE true");
         add(&mut explicit, "due_date != null", true, None, "UTC").unwrap();
-        assert!(!explicit.sql().contains(" OR "));
+        assert!(!explicit.sql().as_str().contains(" OR "));
         for invalid in [
             "due_date < null",
             "due_date like null",

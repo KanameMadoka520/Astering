@@ -4,7 +4,8 @@ use crate::{
 };
 use futures_util::{StreamExt, stream::BoxStream};
 use sqlx::{
-    Connection, MySqlConnection, Row as _, SqliteConnection,
+    Connection, Database, MySql, MySqlConnection, QueryBuilder, Row as _, SqlStr, Sqlite,
+    SqliteConnection,
     mysql::{MySqlConnectOptions, MySqlSslMode},
     sqlite::SqliteConnectOptions,
 };
@@ -20,6 +21,28 @@ pub type Sequences = BTreeMap<String, i64>;
 
 fn variable(name: &str) -> Result<String> {
     env::var(name).map_err(|_| Issue("missing source configuration"))
+}
+
+fn projection<DB: Database>(name: &'static str, fields: &Table, sqlite: bool) -> SqlStr {
+    // Only the built-in catalog supplies the table and column identifiers.
+    // The source inventory is checked separately and never enters a query.
+    let mut query = QueryBuilder::<DB>::new("SELECT ");
+    let mut columns = query.separated(",");
+    for field in fields {
+        let column = field.name;
+        match field.kind {
+            Kind::Float => columns.push(format_args!("`{column}`")),
+            Kind::Bytes => columns.push(format_args!(
+                "CASE WHEN `{column}` IS NOT NULL THEN hex(`{column}`) END"
+            )),
+            _ if sqlite => columns.push(format_args!("CAST(`{column}` AS TEXT)")),
+            _ => columns.push(format_args!(
+                "CAST(`{column}` AS CHAR CHARACTER SET utf8mb4)"
+            )),
+        };
+    }
+    query.push(format_args!(" FROM `{name}`"));
+    query.into_sql()
 }
 
 impl Source {
@@ -147,31 +170,14 @@ impl Source {
         Ok(seq.into_iter().collect())
     }
 
-    pub fn projection(&self, name: &str, fields: &Table) -> String {
-        let cols = fields
-            .iter()
-            .map(|f| {
-                let n = format!("\x60{}\x60", f.name);
-                match f.kind {
-                    Kind::Float => n,
-                    Kind::Bytes => format!("CASE WHEN {n} IS NOT NULL THEN hex({n}) END"),
-                    _ if matches!(self, Self::File(_)) => format!("CAST({n} AS TEXT)"),
-                    _ => format!("CAST({n} AS CHAR CHARACTER SET utf8mb4)"),
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(",");
-        format!("SELECT {cols} FROM \x60{name}\x60")
-    }
-
     pub fn stream<'a>(
         &'a mut self,
-        statement: &'a str,
+        name: &'static str,
         fields: &'a Table,
     ) -> BoxStream<'a, Result<Row>> {
         macro_rules! read {
-            ($db:expr) => {
-                sqlx::query(statement)
+            ($db:expr, $dialect:ty, $sqlite:literal) => {
+                sqlx::query(projection::<$dialect>(name, fields, $sqlite))
                     .fetch($db)
                     .map(move |item| {
                         let raw = item?;
@@ -192,8 +198,8 @@ impl Source {
             };
         }
         match self {
-            Self::File(db) => read!(db),
-            Self::Network(db) => read!(db),
+            Self::File(db) => read!(db, Sqlite, true),
+            Self::Network(db) => read!(db, MySql, false),
         }
     }
 }

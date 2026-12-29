@@ -27,16 +27,18 @@ async fn list(
     }
     let (mut tx, scope) = app.snapshot(&actor).await?;
     scope.permission(project_id(&mut tx, id).await?)?;
-    let filter = "FROM task_assignees a JOIN users u ON u.id=a.user_id WHERE a.task_id=$1
+    const FILTER: &str = "FROM task_assignees a JOIN users u ON u.id=a.user_id WHERE a.task_id=$1
           AND ($2='' OR position(lower($2) in lower(u.username))>0)";
-    let total = sqlx::query_scalar(&format!("SELECT count(*) {filter}"))
+    let total = sqlx::query_scalar(const_str::concat!("SELECT count(*) ", FILTER))
         .bind(id)
         .bind(query)
         .fetch_one(&mut *tx)
         .await?;
-    let items = sqlx::query(&format!(
+    let items = sqlx::query(const_str::concat!(
         "SELECT u.id author_id,u.username,u.name,u.created author_created,
-             u.updated author_updated {filter} ORDER BY a.id LIMIT $3 OFFSET $4"
+             u.updated author_updated ",
+        FILTER,
+        " ORDER BY a.id LIMIT $3 OFFSET $4"
     ))
     .bind(id)
     .bind(query)

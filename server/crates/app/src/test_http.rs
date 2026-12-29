@@ -118,7 +118,9 @@ pub(crate) async fn isolated(flow: impl AsyncFnOnce(&PgPool, PgConnectOptions)) 
         .connect_with(options.clone())
         .await
         .unwrap();
-    sqlx::query(&format!("CREATE SCHEMA {schema}"))
+    sqlx::QueryBuilder::<sqlx::Postgres>::new("CREATE SCHEMA ")
+        .push(&schema)
+        .build()
         .execute(&db)
         .await
         .unwrap();
@@ -138,7 +140,10 @@ pub(crate) async fn isolated(flow: impl AsyncFnOnce(&PgPool, PgConnectOptions)) 
             END $$;").execute(&db).await.unwrap();
         flow(&db,options).await
     }).catch_unwind().await;
-    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
+    sqlx::QueryBuilder::<sqlx::Postgres>::new("DROP SCHEMA ")
+        .push(&schema)
+        .push(" CASCADE")
+        .build()
         .execute(&db)
         .await
         .unwrap();

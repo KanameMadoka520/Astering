@@ -12,7 +12,7 @@ mod source;
 use futures_util::TryStreamExt;
 use model::{Checksum, Kind, Table};
 use source::Source;
-use sqlx::{Connection, PgConnection, Row as _};
+use sqlx::{Connection, PgConnection, Postgres, QueryBuilder, Row as _};
 use std::env;
 
 const BASE: &str = include_str!("../../../migrations/base/structure.sql");
@@ -39,20 +39,22 @@ impl From<sqlx::Error> for Issue {
 async fn copy(
     db: &mut PgConnection,
     source: &mut Source,
-    name: &str,
+    name: &'static str,
     fields: &Table,
 ) -> Result<Checksum> {
-    let names = fields
-        .iter()
-        .map(|f| format!("\"{}\"", f.name))
-        .collect::<Vec<_>>()
-        .join(",");
-    let to =
-        format!("COPY public.\"{name}\" ({names}) FROM STDIN WITH (FORMAT text, ENCODING 'UTF8')");
-    let statement = source.projection(name, fields);
-    let mut stream = source.stream(&statement, fields);
+    // COPY requires real identifiers. These are from the built-in .81
+    // catalog, which checks every name before it can enter a statement.
+    let mut command = QueryBuilder::<Postgres>::new("COPY public.");
+    command.push(format_args!("\"{name}\" ("));
+    let mut columns = command.separated(",");
+    for field in fields {
+        columns.push(format_args!("\"{}\"", field.name));
+    }
+    command.push(") FROM STDIN WITH (FORMAT text, ENCODING 'UTF8')");
+    let command = command.into_sql();
+    let mut stream = source.stream(name, fields);
     let mut expected = Checksum::default();
-    let mut sink = db.copy_in_raw(&to).await?;
+    let mut sink = db.copy_in_raw(command.as_ref()).await?;
     let mut buf = Vec::with_capacity(128 * 1024);
     let result: Result<()> = async {
         while let Some(row) = stream.try_next().await? {
@@ -81,20 +83,20 @@ async fn copy(
 
 async fn verify(
     db: &mut PgConnection,
-    name: &str,
+    name: &'static str,
     fields: &Table,
     expected: &Checksum,
 ) -> Result<()> {
-    let projections = fields
-        .iter()
-        .map(|f| match f.kind {
-            Kind::Bytes => format!("encode(\"{}\",'hex')", f.name),
-            _ => format!("\"{}\"::text", f.name),
-        })
-        .collect::<Vec<_>>()
-        .join(",");
-    let sql = format!("SELECT {projections} FROM public.\"{name}\"");
-    let mut output = sqlx::query(&sql).fetch(db);
+    let mut query = QueryBuilder::<Postgres>::new("SELECT ");
+    let mut columns = query.separated(",");
+    for field in fields {
+        match field.kind {
+            Kind::Bytes => columns.push(format_args!("encode(\"{}\",'hex')", field.name)),
+            _ => columns.push(format_args!("\"{}\"::text", field.name)),
+        };
+    }
+    query.push(format_args!(" FROM public.\"{name}\""));
+    let mut output = query.build().fetch(db);
     let mut actual = Checksum::default();
     while let Some(row) = output.try_next().await? {
         let values = fields
@@ -110,14 +112,12 @@ async fn verify(
     Ok(())
 }
 
-async fn reset_sequence(db: &mut PgConnection, table: &str, source: i64) -> Result<()> {
+async fn reset_sequence(db: &mut PgConnection, table: &'static str, source: i64) -> Result<()> {
     // All .81 auto-generated keys are bigint id. A deleted high-water key
     // must not be handed to another user or file after a conversion.
-    let max: i64 = sqlx::query_scalar(&format!(
-        "SELECT coalesce(max(id),0) FROM public.\"{table}\""
-    ))
-    .fetch_one(&mut *db)
-    .await?;
+    let mut query = QueryBuilder::<Postgres>::new("SELECT coalesce(max(id),0) FROM public.");
+    query.push(format_args!("\"{table}\""));
+    let max: i64 = query.build_query_scalar().fetch_one(&mut *db).await?;
     let last = max.max(source);
     if last == i64::MAX {
         return Err(Issue("sequence exhausted"));

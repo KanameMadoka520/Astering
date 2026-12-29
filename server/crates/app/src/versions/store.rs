@@ -16,8 +16,9 @@ pub(super) async fn list(db: &mut PgConnection, p: i64, page: &Page) -> Result<(
         .bind(p)
         .fetch_one(&mut *db)
         .await?;
-    let items = sqlx::query_scalar(&format!(
-        "{SUMMARY} ORDER BY sequence DESC LIMIT $2 OFFSET $3"
+    let items = sqlx::query_scalar(const_str::concat!(
+        SUMMARY,
+        " ORDER BY sequence DESC LIMIT $2 OFFSET $3"
     ))
     .bind(p)
     .bind(page.size)
@@ -31,7 +32,7 @@ pub(super) async fn metadata(db: &mut PgConnection, p: i64, v: i64) -> Result<Va
     if v < 1 {
         return Err(INVALID);
     }
-    sqlx::query_scalar(&format!("{SUMMARY} AND id=$2"))
+    sqlx::query_scalar(const_str::concat!(SUMMARY, " AND id=$2"))
         .bind(p)
         .bind(v)
         .fetch_optional(db)
@@ -46,8 +47,9 @@ pub(super) async fn previous(
     kind: &str,
     key: &str,
 ) -> Result<Option<Value>> {
-    Ok(sqlx::query_scalar(&format!(
-        "{SUMMARY} AND created_by_id=$2 AND kind=$3 AND request_id=$4"
+    Ok(sqlx::query_scalar(const_str::concat!(
+        SUMMARY,
+        " AND created_by_id=$2 AND kind=$3 AND request_id=$4"
     ))
     .bind(p)
     .bind(uid)

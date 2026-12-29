@@ -85,7 +85,7 @@ fn hash(up: &str, down: &str) -> String {
     digest.update(down.as_bytes());
     format!("{:x}", digest.finalize())
 }
-async fn execute(db: &mut PgConnection, s: &str) -> Check<()> {
+async fn execute(db: &mut PgConnection, s: impl sqlx::SqlSafeStr) -> Check<()> {
     sqlx::raw_sql(s).execute(db).await.map_err(|e| {
         if let Some(err) = e.as_database_error() {
             tracing::error!(sqlstate=?err.code(),"Schema statement rejected");
@@ -264,7 +264,9 @@ async fn apply_range(db: &mut PgConnection, from: usize, to: usize) -> Check<()>
         }
     }
     for c in changes {
-        execute(db, &dialect.up(c)).await?;
+        // Only compiled migrations and the fixed PostgreSQL dialect rewrites
+        // in compat.rs reach this multi-statement path.
+        execute(db, sqlx::AssertSqlSafe(dialect.up(c).as_ref())).await?;
         sqlx::query("INSERT INTO public.astering_schema_versions(version,digest) VALUES ($1,$2)")
             .bind(c.key)
             .bind(dialect.digest(c))
@@ -289,7 +291,9 @@ async fn revert(db: &mut PgConnection, from: usize) -> Check<()> {
         .await
         .map_err(|_| READ)?;
         let dialect = Dialect::installed(c, &digest)?;
+        // As in apply_range, the digest selects only a compiled dialect.
         let down = dialect.down(c);
+        let down = sqlx::AssertSqlSafe(down.as_ref());
         // The ledgers have their own locked expiry checks. Old entries do
         // not block a rollback once every usable step has expired.
         if c.table.ends_with("()")
@@ -302,7 +306,7 @@ async fn revert(db: &mut PgConnection, from: usize) -> Check<()> {
                     | "0012_task_creations"
             )
         {
-            execute(db, &down).await?;
+            execute(db, down).await?;
             continue;
         }
         let mut tables = Vec::with_capacity(2);
@@ -312,13 +316,19 @@ async fn revert(db: &mut PgConnection, from: usize) -> Check<()> {
             _ => tables.push(c.table),
         }
         for table in tables {
-            execute(
-                db,
-                &format!("LOCK TABLE public.{table} IN ACCESS EXCLUSIVE MODE"),
-            )
-            .await?;
+            // Only internal table names from CHANGES and the receipt lists above.
+            sqlx::QueryBuilder::<sqlx::Postgres>::new("LOCK TABLE public.")
+                .push(table)
+                .push(" IN ACCESS EXCLUSIVE MODE")
+                .build()
+                .execute(&mut *db)
+                .await
+                .map_err(|_| WRITE)?;
             let pending: bool =
-                sqlx::query_scalar(&format!("SELECT EXISTS(SELECT FROM public.{table})"))
+                sqlx::QueryBuilder::<sqlx::Postgres>::new("SELECT EXISTS(SELECT FROM public.")
+                    .push(table)
+                    .push(')')
+                    .build_query_scalar()
                     .fetch_one(&mut *db)
                     .await
                     .map_err(|_| READ)?;
@@ -326,7 +336,7 @@ async fn revert(db: &mut PgConnection, from: usize) -> Check<()> {
                 return Err(PENDING);
             }
         }
-        execute(db, &down).await?;
+        execute(db, down).await?;
     }
     execute(db, "DROP TABLE public.astering_schema_versions").await
 }

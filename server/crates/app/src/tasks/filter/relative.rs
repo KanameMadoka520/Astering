@@ -94,8 +94,8 @@ mod tests {
         for value in ["", "/d+1d", "/w-1w", "+7d", "/M+1M", "/y-1d", "-60m/h"] {
             let mut query = Sql::new("SELECT ");
             write(&mut query, value, "Asia/Shanghai").unwrap();
-            assert!(query.sql().contains("transaction_timestamp()"));
-            assert!(!query.sql().contains("Asia/Shanghai"));
+            assert!(query.sql().as_str().contains("transaction_timestamp()"));
+            assert!(!query.sql().as_str().contains("Asia/Shanghai"));
         }
         for value in [
             "-",

@@ -67,7 +67,7 @@ pub(super) async fn list_payload(
         AND ($7::text='' OR position(lower($7) IN lower(title))>0 OR position(lower($7) IN lower(subtitle))>0
         OR position(lower($7) IN lower(quote))>0 OR position(lower($7) IN lower(category))>0
         OR position(lower($7) IN lower(content))>0)";
-    let total = sqlx::query_scalar(&format!("SELECT count(*) {FILTER}"))
+    let total = sqlx::query_scalar(const_str::concat!("SELECT count(*) ", FILTER))
         .bind(sid)
         .bind(state)
         .bind(kind)
@@ -77,11 +77,17 @@ pub(super) async fn list_payload(
         .bind(search)
         .fetch_one(&mut *tx)
         .await?;
-    let rows = sqlx::query_as::<_, entries::Entry>(&format!(
-        "SELECT {},''::text AS content
-        {FILTER} ORDER BY {pins}{order} LIMIT $8 OFFSET $9",
-        entries::META
+    let rows = sqlx::QueryBuilder::<sqlx::Postgres>::new(const_str::concat!(
+        "SELECT ",
+        entries::META,
+        ",''::text AS content ",
+        FILTER,
+        " ORDER BY "
     ))
+    .push(pins)
+    .push(order)
+    .push(" LIMIT $8 OFFSET $9")
+    .build_query_as::<entries::Entry>()
     .bind(sid)
     .bind(state)
     .bind(kind)

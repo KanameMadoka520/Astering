@@ -317,13 +317,17 @@ const FILES: &str = "SELECT f.id,f.name,COALESCE(f.mime,'') mime,f.size,f.create
     FROM drive_files d JOIN files f ON f.id=d.file_id WHERE d.owner_id=$1";
 
 async fn owned(db: &mut PgConnection, uid: i64, id: i64, lock: bool) -> Result<Personal> {
-    let clause = if lock { " FOR UPDATE OF d,f" } else { "" };
-    sqlx::query_as(&format!("{FILES} AND d.file_id=$2{clause}"))
-        .bind(uid)
-        .bind(id)
-        .fetch_optional(db)
-        .await?
-        .ok_or(MISSING)
+    const SELECT_ONE: &str = const_str::concat!(FILES, " AND d.file_id=$2");
+    sqlx::query_as(if lock {
+        const_str::concat!(SELECT_ONE, " FOR UPDATE OF d,f")
+    } else {
+        SELECT_ONE
+    })
+    .bind(uid)
+    .bind(id)
+    .fetch_optional(db)
+    .await?
+    .ok_or(MISSING)
 }
 
 async fn lookup(app: &Application, actor: &AccountActor, id: i64) -> Result<Personal> {
@@ -478,8 +482,9 @@ async fn list(
     let items = if keys.is_empty() {
         Vec::new()
     } else {
-        sqlx::query_as::<_, Personal>(&format!(
-            "{FILES} AND f.id=ANY($2) ORDER BY d.pinned DESC,d.file_id DESC"
+        sqlx::query_as::<_, Personal>(const_str::concat!(
+            FILES,
+            " AND f.id=ANY($2) ORDER BY d.pinned DESC,d.file_id DESC"
         ))
         .bind(actor.id())
         .bind(keys)

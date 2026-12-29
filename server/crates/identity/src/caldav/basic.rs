@@ -88,11 +88,18 @@ impl CalendarUser {
     }
 
     pub async fn revalidate(&self, db: &mut PgConnection, write: bool) -> Result<(), AuthError> {
-        let lock = if write { " FOR SHARE OF u" } else { "" };
-        let row:Option<(String,bool)>=sqlx::query_as(&format!("SELECT coalesce(u.password,''),
+        const USER: &str = "SELECT coalesce(u.password,''),
             coalesce(u.issuer='local',false) AND NOT EXISTS(SELECT FROM totp WHERE user_id=u.id AND enabled)
-            FROM users u WHERE u.id=$1 AND u.username=$2 AND u.status=0 AND COALESCE(u.bot_owner_id,0)=0{lock}"))
-            .bind(self.id).bind(&self.username).fetch_optional(&mut *db).await?;
+            FROM users u WHERE u.id=$1 AND u.username=$2 AND u.status=0 AND COALESCE(u.bot_owner_id,0)=0";
+        let row: Option<(String, bool)> = sqlx::query_as(if write {
+            const_str::concat!(USER, " FOR SHARE OF u")
+        } else {
+            USER
+        })
+        .bind(self.id)
+        .bind(&self.username)
+        .fetch_optional(&mut *db)
+        .await?;
         let (hash, local) = row.ok_or(AuthError::TOKEN)?;
         let valid = match &self.credential {
             Credential::Key(key) => return key.revalidate(db, write).await,
@@ -100,11 +107,13 @@ impl CalendarUser {
                 local && !hash.is_empty() && token::digest(&hash) == *current
             }
             Credential::Password(Proof::Token(id, current)) => {
-                let lock = if write { " FOR SHARE" } else { "" };
-                let hash: Option<String> = sqlx::query_scalar(&format!(
-                    "SELECT token FROM user_tokens
-                    WHERE id=$1 AND user_id=$2 AND kind=4{lock}"
-                ))
+                const TOKEN: &str = "SELECT token FROM user_tokens
+                    WHERE id=$1 AND user_id=$2 AND kind=4";
+                let hash: Option<String> = sqlx::query_scalar(if write {
+                    const_str::concat!(TOKEN, " FOR SHARE")
+                } else {
+                    TOKEN
+                })
                 .bind(id)
                 .bind(self.id)
                 .fetch_optional(db)

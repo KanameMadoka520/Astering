@@ -58,7 +58,9 @@ impl Fixture {
         assert_eq!(options.get_database(), Some("identity"));
         let bootstrap = PgPool::connect_with(options.clone()).await.unwrap();
         let schema = format!("test_{}", Uuid::new_v4().simple());
-        sqlx::query(&format!("CREATE SCHEMA {schema}"))
+        sqlx::QueryBuilder::<sqlx::Postgres>::new("CREATE SCHEMA ")
+            .push(&schema)
+            .build()
             .execute(&bootstrap)
             .await
             .unwrap();
@@ -88,12 +90,15 @@ impl Fixture {
             "aster_account_devices",
             "aster_remembered_accounts",
         ] {
-            sqlx::query(&format!(
-                "CREATE TABLE {table} (LIKE public.{table} INCLUDING ALL)"
-            ))
-            .execute(&db)
-            .await
-            .unwrap();
+            sqlx::QueryBuilder::<sqlx::Postgres>::new("CREATE TABLE ")
+                .push(table)
+                .push(" (LIKE public.")
+                .push(table)
+                .push(" INCLUDING ALL)")
+                .build()
+                .execute(&db)
+                .await
+                .unwrap();
         }
         for table in [
             "users",
@@ -110,16 +115,22 @@ impl Fixture {
             "teams",
             "team_members",
         ] {
-            sqlx::query(&format!("CREATE SEQUENCE {table}_seq"))
+            sqlx::QueryBuilder::<sqlx::Postgres>::new("CREATE SEQUENCE ")
+                .push(table)
+                .push("_seq")
+                .build()
                 .execute(&db)
                 .await
                 .unwrap();
-            sqlx::query(&format!(
-                "ALTER TABLE {table} ALTER COLUMN id SET DEFAULT nextval('{table}_seq')"
-            ))
-            .execute(&db)
-            .await
-            .unwrap();
+            sqlx::QueryBuilder::<sqlx::Postgres>::new("ALTER TABLE ")
+                .push(table)
+                .push(" ALTER COLUMN id SET DEFAULT nextval('")
+                .push(table)
+                .push("_seq')")
+                .build()
+                .execute(&db)
+                .await
+                .unwrap();
         }
         let identity = Identity::new(db.clone(), config());
         Self {
@@ -131,7 +142,10 @@ impl Fixture {
     }
 
     async fn finish(self) {
-        sqlx::query(&format!("DROP SCHEMA {} CASCADE", self.schema))
+        sqlx::QueryBuilder::<sqlx::Postgres>::new("DROP SCHEMA ")
+            .push(&self.schema)
+            .push(" CASCADE")
+            .build()
             .execute(&self.db)
             .await
             .unwrap();

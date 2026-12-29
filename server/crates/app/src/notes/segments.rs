@@ -108,11 +108,13 @@ pub(super) async fn list(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(ABSENT)?;
-    let order = if q.latest { "DESC" } else { "ASC" };
-    let mut rows = sqlx::query_as::<_, Segment>(&format!(
-        "SELECT * FROM aster_note_segments
-         WHERE note_id=$1 AND id>$2 ORDER BY id {order} LIMIT $3"
-    ))
+    const LOOKUP: &str =
+        "SELECT * FROM aster_note_segments WHERE note_id=$1 AND id>$2 ORDER BY id ";
+    let mut rows = sqlx::query_as::<_, Segment>(if q.latest {
+        const_str::concat!(LOOKUP, "DESC LIMIT $3")
+    } else {
+        const_str::concat!(LOOKUP, "ASC LIMIT $3")
+    })
     .bind(id)
     .bind(q.after_id)
     .bind(if q.latest { size } else { size + 1 })
@@ -161,8 +163,10 @@ async fn persist(
     import: bool,
 ) -> Result<(Segment, Stats)> {
     let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
-    let stats = sqlx::query_as::<_, Stats>(&format!(
-        "SELECT {STATS} FROM aster_notes WHERE id=$1 AND owner_id=$2 FOR UPDATE"
+    let stats = sqlx::query_as::<_, Stats>(const_str::concat!(
+        "SELECT ",
+        STATS,
+        " FROM aster_notes WHERE id=$1 AND owner_id=$2 FOR UPDATE"
     ))
     .bind(note_id(id)?)
     .bind(actor.id())
@@ -212,21 +216,23 @@ async fn persist(
 
     // No article read on the wire. The accumulated excerpt already contains
     // all significant prefix characters, and a new line always has a separator.
-    let patch = if mirror {
-        ",content=content||$6,content_bytes=content_bytes+$7,excerpt=$8,revision=revision+1"
-    } else {
-        ""
-    };
-    let sql = format!(
-        "UPDATE aster_notes SET segment_count=segment_count+1,transcript_bytes=transcript_bytes+$3,
-        updated=$4{patch} WHERE id=$1 AND owner_id=$2 AND revision=$5 RETURNING {STATS}"
+    const UPDATE: &str = "UPDATE aster_notes SET segment_count=segment_count+1,transcript_bytes=transcript_bytes+$3, updated=$4";
+    const PATCH: &str =
+        ",content=content||$6,content_bytes=content_bytes+$7,excerpt=$8,revision=revision+1";
+    const GUARD: &str = const_str::concat!(
+        " WHERE id=$1 AND owner_id=$2 AND revision=$5 RETURNING ",
+        STATS
     );
-    let mut query = sqlx::query_as::<_, Stats>(&sql)
-        .bind(id)
-        .bind(actor.id())
-        .bind(c.text.len() as i64)
-        .bind(created)
-        .bind(stats.revision);
+    let mut query = sqlx::query_as::<_, Stats>(if mirror {
+        const_str::concat!(UPDATE, PATCH, GUARD)
+    } else {
+        const_str::concat!(UPDATE, GUARD)
+    })
+    .bind(id)
+    .bind(actor.id())
+    .bind(c.text.len() as i64)
+    .bind(created)
+    .bind(stats.revision);
     if mirror {
         query = query
             .bind(&line)

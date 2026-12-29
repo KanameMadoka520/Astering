@@ -60,7 +60,7 @@ async fn insert(db: &PgPool, pid: i64, hook: i64) -> i64 {
         .bind(hook).bind(pid).fetch_one(db).await.unwrap()
 }
 
-async fn wait_for(db: &PgPool, sql: &str) {
+async fn wait_for(db: &PgPool, sql: &'static str) {
     timeout(Duration::from_secs(6), async {
         while !sqlx::query_scalar::<_, bool>(sql)
             .fetch_one(db)

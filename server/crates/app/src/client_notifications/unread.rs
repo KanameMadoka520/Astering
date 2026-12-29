@@ -57,16 +57,19 @@ impl Event {
     }
 }
 pub(super) async fn read(db: &mut PgConnection, uid: i64, projects: &[i64]) -> Result<Unread> {
-    let (count, newest) = sqlx::query_as::<_, (i64, i64)>(&format!(
-        "SELECT count(*) FILTER(WHERE {UNREAD}),coalesce(max(id),0){VISIBLE}"
+    let (count, newest) = sqlx::query_as::<_, (i64, i64)>(const_str::concat!(
+        "SELECT count(*) FILTER(WHERE ",
+        UNREAD,
+        "),coalesce(max(id),0)",
+        VISIBLE
     ))
     .bind(uid)
     .bind(projects)
     .fetch_one(&mut *db)
     .await?;
-    let rows=sqlx::query_as::<_,Event>(&format!(
+    let rows=sqlx::query_as::<_,Event>(const_str::concat!(
         "SELECT id,name,project_id,created,CASE WHEN name='task.reminder' THEN SUBSTR(notification::text,1,65537) END AS payload
-        {VISIBLE} AND {UNREAD} ORDER BY id DESC LIMIT $3"))
+        ", VISIBLE, " AND ", UNREAD, " ORDER BY id DESC LIMIT $3"))
         .bind(uid).bind(projects).bind((LIMIT+1)as i64).fetch_all(db).await?;
     Ok(Unread {
         count,

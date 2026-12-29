@@ -4,7 +4,7 @@ use super::*;
 use crate::projects::favorites;
 use sqlx::{Postgres, QueryBuilder};
 
-type Query = QueryBuilder<'static, Postgres>;
+type Query = QueryBuilder<Postgres>;
 
 pub(super) fn apply(q: &mut Query, source: &Value, v: ViewId, zone: &str) -> Result<()> {
     tasks::filter::search(q, source["s"].as_str().unwrap_or_default());

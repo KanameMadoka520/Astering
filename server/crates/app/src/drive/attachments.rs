@@ -92,8 +92,9 @@ pub(super) async fn link(
         SELECT $1,$2,$3,$4 WHERE NOT EXISTS(SELECT FROM task_attachments WHERE task_id=$1 AND file_id=$2)")
         .bind(task).bind(id).bind(uid).bind(Utc::now().naive_utc()).execute(&mut *db).await?;
     Ok((
-        sqlx::query_as::<_, Attachment>(&format!(
-            "{SELECT} AND a.file_id=$2 ORDER BY a.id LIMIT 1"
+        sqlx::query_as::<_, Attachment>(const_str::concat!(
+            SELECT,
+            " AND a.file_id=$2 ORDER BY a.id LIMIT 1"
         ))
         .bind(task)
         .bind(id)
@@ -157,13 +158,15 @@ pub(super) async fn list(
         .bind(task)
         .fetch_one(&mut *tx)
         .await?;
-    let rows =
-        sqlx::query_as::<_, Attachment>(&format!("{SELECT} ORDER BY a.id LIMIT $2 OFFSET $3"))
-            .bind(task)
-            .bind(page.size)
-            .bind(page.offset)
-            .fetch_all(&mut *tx)
-            .await?;
+    let rows = sqlx::query_as::<_, Attachment>(const_str::concat!(
+        SELECT,
+        " ORDER BY a.id LIMIT $2 OFFSET $3"
+    ))
+    .bind(task)
+    .bind(page.size)
+    .bind(page.offset)
+    .fetch_all(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(page.response(
         &app,

@@ -49,7 +49,9 @@ pub(crate) async fn isolated<F: std::future::Future<Output = ()> + Send + 'stati
         .connect_with(options.clone())
         .await
         .unwrap();
-    sqlx::query(&format!("CREATE SCHEMA {schema}"))
+    sqlx::QueryBuilder::<sqlx::Postgres>::new("CREATE SCHEMA ")
+        .push(&schema)
+        .build()
         .execute(&db)
         .await
         .unwrap();
@@ -82,33 +84,47 @@ pub(crate) async fn isolated<F: std::future::Future<Output = ()> + Send + 'stati
             "aster_note_segments",
             "aster_note_organizations",
         ] {
-            sqlx::query(&format!(
-                "CREATE TABLE {table} (LIKE public.{table} INCLUDING ALL)"
-            ))
-            .execute(&app.0.pool)
-            .await
-            .unwrap();
+            sqlx::QueryBuilder::<sqlx::Postgres>::new("CREATE TABLE ")
+                .push(table)
+                .push(" (LIKE public.")
+                .push(table)
+                .push(" INCLUDING ALL)")
+                .build()
+                .execute(&app.0.pool)
+                .await
+                .unwrap();
             if !matches!(
                 table,
                 "sessions" | "aster_account_devices" | "ai_connection_shares"
             ) {
-                sqlx::query(&format!("CREATE SEQUENCE {table}_seq OWNED BY {table}.id"))
+                sqlx::QueryBuilder::<sqlx::Postgres>::new("CREATE SEQUENCE ")
+                    .push(table)
+                    .push("_seq OWNED BY ")
+                    .push(table)
+                    .push(".id")
+                    .build()
                     .execute(&app.0.pool)
                     .await
                     .unwrap();
-                sqlx::query(&format!(
-                    "ALTER TABLE {table} ALTER COLUMN id SET DEFAULT nextval('{table}_seq')"
-                ))
-                .execute(&app.0.pool)
-                .await
-                .unwrap();
+                sqlx::QueryBuilder::<sqlx::Postgres>::new("ALTER TABLE ")
+                    .push(table)
+                    .push(" ALTER COLUMN id SET DEFAULT nextval('")
+                    .push(table)
+                    .push("_seq')")
+                    .build()
+                    .execute(&app.0.pool)
+                    .await
+                    .unwrap();
             }
         }
         run(app.clone()).await;
         app.close().await;
     })
     .await;
-    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
+    sqlx::QueryBuilder::<sqlx::Postgres>::new("DROP SCHEMA ")
+        .push(&schema)
+        .push(" CASCADE")
+        .build()
         .execute(&db)
         .await
         .unwrap();

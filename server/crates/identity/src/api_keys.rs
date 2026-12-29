@@ -63,11 +63,23 @@ impl ApiKey {
             sqlx::query("SELECT id FROM users WHERE id=$1 OR id=(SELECT bot_owner_id FROM users WHERE id=$1)
                     ORDER BY id FOR SHARE").bind(self.owner_id).execute(&mut *db).await?;
         }
-        let lock = if write { " FOR SHARE OF t" } else { "" };
-        let now=sqlx::query_scalar::<_,i64>(&format!(
-            "SELECT t.id{ACTIVE} AND t.id=$2 AND t.owner_id=$3 AND t.title=$4 AND t.permissions::jsonb=$5::jsonb AND t.expires_at=$6 AND COALESCE(u.bot_owner_id,0)=$7{lock}"))
-            .bind(&self.digest).bind(self.id).bind(self.owner_id).bind(&self.title)
-            .bind(&self.permissions).bind(self.expires_at).bind(self.bot_owner_id).fetch_optional(db).await?;
+        const CHECK: &str = const_str::concat!(
+            "SELECT t.id", ACTIVE, " AND t.id=$2 AND t.owner_id=$3 AND t.title=$4
+            AND t.permissions::jsonb=$5::jsonb AND t.expires_at=$6 AND COALESCE(u.bot_owner_id,0)=$7");
+        let now = sqlx::query_scalar::<_, i64>(if write {
+            const_str::concat!(CHECK, " FOR SHARE OF t")
+        } else {
+            CHECK
+        })
+        .bind(&self.digest)
+        .bind(self.id)
+        .bind(self.owner_id)
+        .bind(&self.title)
+        .bind(&self.permissions)
+        .bind(self.expires_at)
+        .bind(self.bot_owner_id)
+        .fetch_optional(db)
+        .await?;
         if now.is_some() {
             Ok(())
         } else {
@@ -119,7 +131,7 @@ impl Identity {
     /// mutating legacy-key upgrade on requests which never needed a key.
     pub async fn rate_actor(&self, headers: &HeaderMap) -> Option<i64> {
         if let Some(value) = bearer(headers) {
-            return sqlx::query_scalar(&format!("SELECT t.owner_id{ACTIVE}"))
+            return sqlx::query_scalar(const_str::concat!("SELECT t.owner_id", ACTIVE))
                 .bind(token::digest(value))
                 .fetch_optional(&self.pool)
                 .await
@@ -146,10 +158,11 @@ impl Identity {
     pub async fn api_key(&self, headers: &HeaderMap) -> Result<ApiKey, AuthError> {
         let value = bearer(headers).ok_or(AuthError::TOKEN)?;
         let digest = token::digest(value);
-        let statement = format!(
-            "SELECT t.id,t.owner_id,COALESCE(u.bot_owner_id,0) AS bot_owner_id,t.title,t.expires_at,t.token_sha256 AS digest,t.permissions{ACTIVE}"
+        const LOOKUP: &str = const_str::concat!(
+            "SELECT t.id,t.owner_id,COALESCE(u.bot_owner_id,0) AS bot_owner_id,t.title,t.expires_at,t.token_sha256 AS digest,t.permissions",
+            ACTIVE
         );
-        if let Some(key) = sqlx::query_as::<_, ApiKey>(&statement)
+        if let Some(key) = sqlx::query_as::<_, ApiKey>(LOOKUP)
             .bind(&digest)
             .fetch_optional(&self.pool)
             .await?
@@ -158,7 +171,7 @@ impl Identity {
             return Ok(key);
         }
         self.upgrade_legacy_key(value, &digest).await?;
-        let key: ApiKey = sqlx::query_as(&statement)
+        let key: ApiKey = sqlx::query_as(LOOKUP)
             .bind(&digest)
             .fetch_optional(&self.pool)
             .await?

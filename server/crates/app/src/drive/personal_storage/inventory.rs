@@ -46,7 +46,7 @@ impl Item {
 }
 
 pub(super) async fn current(conn: &mut PgConnection, uid: i64, id: i64) -> Result<Item> {
-    sqlx::query_as(&format!("{MINE} SELECT * FROM mine WHERE id=$2"))
+    sqlx::query_as(const_str::concat!(MINE, " SELECT * FROM mine WHERE id=$2"))
         .bind(uid)
         .bind(id)
         .fetch_optional(conn)
@@ -121,8 +121,10 @@ pub(super) async fn list(
     // ordering are global, before paging. No DB connection is held during I/O.
     let mut ranked = None;
     let extra = if sort == "preview_bytes" || category == "previews" {
-        let mut ids = sqlx::query_scalar::<_, i64>(&format!(
-            "{MINE}{FILTER} SELECT id FROM candidates ORDER BY id LIMIT 100001"
+        let mut ids = sqlx::query_scalar::<_, i64>(const_str::concat!(
+            MINE,
+            FILTER,
+            " SELECT id FROM candidates ORDER BY id LIMIT 100001"
         ))
         .bind(actor.id())
         .bind(kind)
@@ -156,9 +158,20 @@ pub(super) async fn list(
     } else {
         "SELECT * FROM candidates"
     };
-    let sql=format!("{MINE}{FILTER}, selected AS ({selected})
-         SELECT ARRAY(SELECT id FROM selected ORDER BY {sort} {order},id DESC LIMIT $5 OFFSET $6),count(*) FROM selected");
-    let mut query = sqlx::query_as::<_, (Vec<i64>, i64)>(&sql)
+    // The sort key and direction are selected from the closed sets above.
+    let mut sql = sqlx::QueryBuilder::<sqlx::Postgres>::new(const_str::concat!(
+        MINE,
+        FILTER,
+        ", selected AS ("
+    ));
+    let mut query = sql
+        .push(selected)
+        .push(") SELECT ARRAY(SELECT id FROM selected ORDER BY ")
+        .push(sort)
+        .push(' ')
+        .push(order)
+        .push(",id DESC LIMIT $5 OFFSET $6),count(*) FROM selected")
+        .build_query_as::<(Vec<i64>, i64)>()
         .bind(actor.id())
         .bind(kind)
         .bind(trash)
@@ -169,8 +182,9 @@ pub(super) async fn list(
         query = query.bind(ids).bind(bytes);
     }
     let (ids, total) = query.fetch_one(&mut *tx).await?;
-    let rows = sqlx::query_as::<_, Item>(&format!(
-        "{MINE} SELECT * FROM mine WHERE id=ANY($2) ORDER BY array_position($2,id)"
+    let rows = sqlx::query_as::<_, Item>(const_str::concat!(
+        MINE,
+        " SELECT * FROM mine WHERE id=ANY($2) ORDER BY array_position($2,id)"
     ))
     .bind(actor.id())
     .bind(&ids)
@@ -231,9 +245,8 @@ pub(super) async fn summary(State(app): State<Application>, actor: Actor) -> Res
            (SELECT coalesce(sum(storage_bytes),0)::bigint FROM aster_note_organizations WHERE owner_id=$1)
            FROM aster_notes WHERE owner_id=$1"
     ).bind(actor.id()).fetch_one(&app.0.pool).await?;
-    let mut rows=sqlx::query_as::<_,(i64,i64,bool,i32)>(&format!(
-        "{MINE} SELECT id,size,in_drive,CASE WHEN trash THEN 5 ELSE kind END FROM mine ORDER BY id LIMIT 100001"
-    )).bind(actor.id()).fetch_all(&app.0.pool).await?;
+    let mut rows=sqlx::query_as::<_,(i64,i64,bool,i32)>(const_str::concat!(
+        MINE, " SELECT id,size,in_drive,CASE WHEN trash THEN 5 ELSE kind END FROM mine ORDER BY id LIMIT 100001")).bind(actor.id()).fetch_all(&app.0.pool).await?;
     let mut complete = rows.len() <= MAX;
     rows.truncate(MAX);
     let mut categories: Vec<_> = TYPES

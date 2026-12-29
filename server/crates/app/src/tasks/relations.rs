@@ -77,14 +77,14 @@ async fn projects(
     b: TaskId,
     lock: bool,
 ) -> Result<Vec<(TaskId, ProjectId)>> {
-    let query =
+    const PAIR: &str =
         "SELECT id,project_id FROM tasks WHERE id IN ($1,$2) AND deleted_at IS NULL ORDER BY id";
     let query = if lock {
-        format!("{query} FOR UPDATE")
+        const_str::concat!(PAIR, " FOR UPDATE")
     } else {
-        query.to_string()
+        PAIR
     };
-    let pairs = sqlx::query_as(&query).bind(a).bind(b).fetch_all(db).await?;
+    let pairs = sqlx::query_as(query).bind(a).bind(b).fetch_all(db).await?;
     if pairs.len() != 2 {
         return Err(Problem::no_task());
     }

@@ -65,11 +65,12 @@ impl Prepared {
         {
             return Err(Problem::denied());
         }
-        let items: Vec<Personal> = sqlx::query_as(&format!("{FILES} AND d.file_id=ANY($2)"))
-            .bind(actor.id())
-            .bind(&missing)
-            .fetch_all(&mut *db)
-            .await?;
+        let items: Vec<Personal> =
+            sqlx::query_as(const_str::concat!(FILES, " AND d.file_id=ANY($2)"))
+                .bind(actor.id())
+                .bind(&missing)
+                .fetch_all(&mut *db)
+                .await?;
         drop(db);
         if items.len() != missing.len() {
             return Err(UNAVAILABLE);
@@ -149,7 +150,7 @@ impl Mounted {
                 .bind(id).fetch_optional(db).await?
         } else {
             // A writer may preview an unmounted draft from their own active Drive.
-            sqlx::query_as::<_, Personal>(&format!("{FILES} AND d.file_id=$2"))
+            sqlx::query_as::<_, Personal>(const_str::concat!(FILES, " AND d.file_id=$2"))
                 .bind(actor.id())
                 .bind(id)
                 .fetch_optional(db)

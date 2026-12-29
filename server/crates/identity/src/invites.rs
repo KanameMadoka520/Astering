@@ -402,18 +402,31 @@ mod tests {
             "user_invite_links",
             "user_invite_link_teams",
         ] {
-            sqlx::query(&format!(
-                "CREATE TEMP TABLE {table} (LIKE public.{table} INCLUDING ALL)"
-            ))
-            .execute(&mut db)
-            .await
-            .unwrap();
-            sqlx::query(&format!("CREATE TEMP SEQUENCE {table}_test_seq"))
+            sqlx::QueryBuilder::<sqlx::Postgres>::new("CREATE TEMP TABLE ")
+                .push(table)
+                .push(" (LIKE public.")
+                .push(table)
+                .push(" INCLUDING ALL)")
+                .build()
                 .execute(&mut db)
                 .await
                 .unwrap();
-            sqlx::query(&format!("ALTER TABLE pg_temp.{table} ALTER COLUMN id SET DEFAULT nextval('pg_temp.{table}_test_seq')"))
-                .execute(&mut db).await.unwrap();
+            sqlx::QueryBuilder::<sqlx::Postgres>::new("CREATE TEMP SEQUENCE ")
+                .push(table)
+                .push("_test_seq")
+                .build()
+                .execute(&mut db)
+                .await
+                .unwrap();
+            sqlx::QueryBuilder::<sqlx::Postgres>::new("ALTER TABLE pg_temp.")
+                .push(table)
+                .push(" ALTER COLUMN id SET DEFAULT nextval('pg_temp.")
+                .push(table)
+                .push("_test_seq')")
+                .build()
+                .execute(&mut db)
+                .await
+                .unwrap();
         }
         sqlx::query("INSERT INTO pg_temp.users(username,created,updated) VALUES ('admin',now(),now()),('new',now(),now())")
             .execute(&mut db).await.unwrap();

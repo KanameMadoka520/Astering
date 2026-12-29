@@ -24,7 +24,7 @@ async fn go(db: PgPool, schema: String) {
     prep(&db).await;
     for table in sqlx::query_scalar::<_,String>("SELECT tablename::text FROM pg_tables WHERE schemaname='public' AND tablename NOT IN (SELECT tablename FROM pg_tables WHERE schemaname=current_schema())").fetch_all(&db).await.unwrap(){
         assert!(table.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_'));
-        sqlx::query(&format!("CREATE TABLE \"{table}\" (LIKE public.\"{table}\" INCLUDING ALL)")).execute(&db).await.unwrap();
+        sqlx::QueryBuilder::<sqlx::Postgres>::new("CREATE TABLE \"").push(&table).push("\" (LIKE public.\"").push(&table).push("\" INCLUDING ALL)").build().execute(&db).await.unwrap();
     }
     let account_test = env::var("ASTERING_ACCOUNT_ONLY").as_deref() == Ok("1");
     let site = if account_test {

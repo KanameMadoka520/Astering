@@ -97,11 +97,13 @@ async fn snapshot(app: &Application, actor: &dyn Subject) -> Result<Tx> {
 }
 
 async fn team(db: &mut PgConnection, uid: i64, tid: i64, lock: bool) -> Result<i32> {
-    let guard = if lock { " FOR SHARE OF t,m" } else { "" };
-    sqlx::query_scalar(&format!(
-        "SELECT CASE WHEN m.admin THEN 2 ELSE 1 END
-        FROM team_members m JOIN teams t ON t.id=m.team_id WHERE t.id=$1 AND m.user_id=$2{guard}"
-    ))
+    const SELECT_ONE: &str = "SELECT CASE WHEN m.admin THEN 2 ELSE 1 END
+        FROM team_members m JOIN teams t ON t.id=m.team_id WHERE t.id=$1 AND m.user_id=$2";
+    sqlx::query_scalar(if lock {
+        const_str::concat!(SELECT_ONE, " FOR SHARE OF t,m")
+    } else {
+        SELECT_ONE
+    })
     .bind(tid)
     .bind(uid)
     .fetch_optional(db)

@@ -179,13 +179,13 @@ pub(super) async fn for_project(
     let (mut tx, scope) = app.snapshot(&actor).await?;
     scope.permission(p).map_err(|_| READ_ACCESS)?;
     let roster = Roster::Teams.relation(page.get("expand") == "grant_revision");
-    let rows=sqlx::query(&format!(
-        "WITH candidates AS (SELECT t.id,tp.permission,t.name,tp.revision,
+    let rows=sqlx::QueryBuilder::<sqlx::Postgres>::new("WITH candidates AS (SELECT t.id,tp.permission,t.name,tp.revision,
           (($2 AND t.is_public) OR EXISTS(SELECT FROM team_members WHERE team_id=t.id AND user_id=$3)) AS visible
-          FROM teams t JOIN {roster} tp ON tp.team_id=t.id),
+          FROM teams t JOIN ")
+        .push(&roster).push(" tp ON tp.team_id=t.id),
         filtered AS (SELECT * FROM candidates WHERE $4='' OR (visible AND position(lower($4) IN lower(name))>0))
         SELECT s.id,s.permission,s.visible,s.revision,c.n FROM (SELECT COUNT(*) AS n FROM filtered)c
-        LEFT JOIN (SELECT * FROM filtered ORDER BY id LIMIT $5 OFFSET $6)s ON TRUE"))
+        LEFT JOIN (SELECT * FROM filtered ORDER BY id LIMIT $5 OFFSET $6)s ON TRUE").build()
         .bind(p).bind(public_teams()).bind(actor.id()).bind(page.get("q")).bind(page.size).bind(page.offset)
         .fetch_all(&mut *tx).await?;
     let mut grants = Vec::new();
@@ -417,8 +417,12 @@ pub(super) async fn remove(
     if !spaces.is_empty() {
         sqlx::query("DELETE FROM compass_revisions WHERE entry_id IN (SELECT id FROM compass_entries WHERE space_id=ANY($1))")
             .bind(&spaces).execute(&mut *tx).await?;
-        for table in ["compass_entries", "compass_entry_media", "compass_media"] {
-            sqlx::query(&format!("DELETE FROM {table} WHERE space_id=ANY($1)"))
+        for statement in [
+            "DELETE FROM compass_entries WHERE space_id=ANY($1)",
+            "DELETE FROM compass_entry_media WHERE space_id=ANY($1)",
+            "DELETE FROM compass_media WHERE space_id=ANY($1)",
+        ] {
+            sqlx::query(statement)
                 .bind(&spaces)
                 .execute(&mut *tx)
                 .await?;
@@ -428,11 +432,12 @@ pub(super) async fn remove(
             .execute(&mut *tx)
             .await?;
     }
-    for table in ["team_members", "team_projects", "user_invite_link_teams"] {
-        sqlx::query(&format!("DELETE FROM {table} WHERE team_id=$1"))
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+    for statement in [
+        "DELETE FROM team_members WHERE team_id=$1",
+        "DELETE FROM team_projects WHERE team_id=$1",
+        "DELETE FROM user_invite_link_teams WHERE team_id=$1",
+    ] {
+        sqlx::query(statement).bind(id).execute(&mut *tx).await?;
     }
     sqlx::query("DELETE FROM teams WHERE id=$1")
         .bind(id)

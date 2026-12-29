@@ -77,13 +77,14 @@ pub(crate) async fn writable(db: &mut PgConnection, uid: i64, id: i64) -> Result
     if id <= 0 {
         return Ok(false);
     }
-    let check = format!(
-        "SELECT EXISTS(SELECT FROM ({}) AS access(project_id,permission)
-        WHERE project_id=$2 AND permission IN(1,2))",
-        astering_project_core::GRANTS
+    const CHECK: &str = const_str::concat!(
+        "SELECT EXISTS(SELECT FROM (",
+        astering_project_core::GRANTS,
+        ") AS access(project_id,permission)
+        WHERE project_id=$2 AND permission IN(1,2))"
     );
     // Do not take locks on a foreign user's projects based on an untrusted ID.
-    if !sqlx::query_scalar::<_, bool>(&check)
+    if !sqlx::query_scalar::<_, bool>(CHECK)
         .bind(uid)
         .bind(id)
         .fetch_one(&mut *db)
@@ -101,7 +102,7 @@ pub(crate) async fn writable(db: &mut PgConnection, uid: i64, id: i64) -> Result
     if ancestors.iter().any(|(_, archived)| *archived) || !ancestors.iter().any(|(p, _)| *p == id) {
         return Ok(false);
     }
-    Ok(sqlx::query_scalar(&check)
+    Ok(sqlx::query_scalar(CHECK)
         .bind(uid)
         .bind(id)
         .fetch_one(db)

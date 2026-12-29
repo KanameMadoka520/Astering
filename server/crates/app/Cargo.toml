@@ -6,6 +6,7 @@ publish = false
 license = "AGPL-3.0-or-later"
 
 [dependencies]
+const-str.workspace = true
 astering-richtext = {path="../richtext"}
 astering-partial = { path = "../partial" }
 astering-certificates = { path = "../certificates" }
@@ -29,7 +30,7 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 json-patch = { version = "6.0.0", default-features = false }
 flate2 = "1"
 ryu = "1"
-sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "chrono", "json", "derive"] }
+sqlx = { workspace = true, features = ["tls-rustls-ring-webpki", "chrono", "json", "derive"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "fs", "io-util"] }
 tower-http = { version = "0.6", features = ["fs", "set-header", "compression-gzip", "limit"] }
 tracing = "0.1"

@@ -6,6 +6,7 @@ publish = false
 license = "AGPL-3.0-or-later"
 
 [dependencies]
+const-str.workspace = true
 astering-partial = { path = "../partial" }
 astering-project-core = {path="../project-core"}
 axum = "0.8"
@@ -27,7 +28,7 @@ sha2 = "0.10"
 ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustix = { version = "1", features = ["fs"] }
-sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "chrono", "json", "derive"] }
+sqlx = { workspace = true, features = ["tls-rustls-ring-webpki", "chrono", "json", "derive"] }
 subtle = "2"
 tokio = { version = "1", features = ["rt", "net", "sync", "time", "macros"] }
 totp-rs = { version = "6", default-features = false, features = ["std", "zeroize", "otpauth"] }

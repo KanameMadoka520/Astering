@@ -70,17 +70,20 @@ fn project(r: &PgRow) -> Result<Value> {
     )
 }
 async fn one(db: &mut PgConnection, actor: &dyn Subject, id: i64, write: bool) -> Result<Value> {
-    let mut q = format!(
-        "SELECT {FIELDS} FROM labels l LEFT JOIN users u ON l.created_by_id=u.id WHERE l.id=$1"
+    const BY_ID: &str = const_str::concat!(
+        "SELECT ",
+        FIELDS,
+        " FROM labels l LEFT JOIN users u ON l.created_by_id=u.id WHERE l.id=$1"
     );
-    if write {
-        q.push_str(" FOR UPDATE OF l")
-    }
-    let row = sqlx::query(&q)
-        .bind(id)
-        .fetch_optional(&mut *db)
-        .await?
-        .ok_or_else(missing)?;
+    let row = sqlx::query(if write {
+        const_str::concat!(BY_ID, " FOR UPDATE OF l")
+    } else {
+        BY_ID
+    })
+    .bind(id)
+    .fetch_optional(&mut *db)
+    .await?
+    .ok_or_else(missing)?;
     if !owned(&row, actor.id())? {
         return Err(Problem::denied());
     }
@@ -93,13 +96,19 @@ async fn read_label(
     headers: HeaderMap,
 ) -> Result<Response> {
     let (mut tx, acl) = app.snapshot(&actor).await?;
-    let row = sqlx::query(&format!("SELECT {FIELDS} {VISIBLE} AND l.id=$3"))
-        .bind(actor.id())
-        .bind(acl.ids())
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(Problem::read_denied)?;
+    let row = sqlx::query(const_str::concat!(
+        "SELECT ",
+        FIELDS,
+        " ",
+        VISIBLE,
+        " AND l.id=$3"
+    ))
+    .bind(actor.id())
+    .bind(acl.ids())
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(Problem::read_denied)?;
     let mut doc = project(&row)?;
     doc["max_permission"] = if owned(&row, actor.id())? { 2 } else { 0 }.into();
     tx.commit().await?;
@@ -140,11 +149,11 @@ async fn listing_labels(
     }
     let q = page.get("q").trim();
     let ids: Vec<i64> = q.split(',').filter_map(|s| s.trim().parse().ok()).collect();
-    let tail=format!("{VISIBLE} AND ($3::bigint IS NULL OR EXISTS (SELECT FROM label_tasks x WHERE x.label_id=l.id AND x.task_id=$3))
+    const MATCHES:&str=const_str::concat!(VISIBLE, " AND ($3::bigint IS NULL OR EXISTS (SELECT FROM label_tasks x WHERE x.label_id=l.id AND x.task_id=$3))
         AND (CASE WHEN cardinality($4::bigint[])>0 THEN l.id=ANY($4) ELSE
              ($5='' OR position(lower($5) in lower(l.title))>0 OR position(lower($5) in lower(l.description))>0) END)");
     let visible = acl.ids();
-    let total = sqlx::query_scalar(&format!("SELECT count(*) {tail}"))
+    let total = sqlx::query_scalar(const_str::concat!("SELECT count(*) ", MATCHES))
         .bind(actor.id())
         .bind(&visible)
         .bind(id)
@@ -152,8 +161,12 @@ async fn listing_labels(
         .bind(q)
         .fetch_one(&mut *tx)
         .await?;
-    let rows = sqlx::query(&format!(
-        "SELECT {FIELDS} {tail} ORDER BY l.id LIMIT $6 OFFSET $7"
+    let rows = sqlx::query(const_str::concat!(
+        "SELECT ",
+        FIELDS,
+        " ",
+        MATCHES,
+        " ORDER BY l.id LIMIT $6 OFFSET $7"
     ))
     .bind(actor.id())
     .bind(visible)
@@ -309,8 +322,12 @@ pub(crate) async fn permitted(
         return Err(missing());
     }
     let visible = Access::load(db, actor).await?;
-    let rows = sqlx::query(&format!(
-        "SELECT {FIELDS} {VISIBLE} AND l.id=ANY($3) ORDER BY l.id"
+    let rows = sqlx::query(const_str::concat!(
+        "SELECT ",
+        FIELDS,
+        " ",
+        VISIBLE,
+        " AND l.id=ANY($3) ORDER BY l.id"
     ))
     .bind(actor.id())
     .bind(visible.ids())

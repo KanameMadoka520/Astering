@@ -56,11 +56,13 @@ async fn direct(
     id: i64,
     lock: bool,
 ) -> Result<Option<Subscription>> {
-    let suffix = if lock { " FOR UPDATE" } else { "" };
-    Ok(sqlx::query_as(&format!(
-        "SELECT id,entity_id,created,muted FROM subscriptions
-        WHERE user_id=$1 AND entity_type=$2 AND entity_id=$3{suffix}"
-    ))
+    const SELECT_ONE: &str = "SELECT id,entity_id,created,muted FROM subscriptions
+        WHERE user_id=$1 AND entity_type=$2 AND entity_id=$3";
+    Ok(sqlx::query_as(if lock {
+        const_str::concat!(SELECT_ONE, " FOR UPDATE")
+    } else {
+        SELECT_ONE
+    })
     .bind(uid)
     .bind(kind)
     .bind(id)

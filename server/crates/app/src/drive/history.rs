@@ -28,7 +28,7 @@ pub(crate) async fn inspect(
             sqlx::query(sql).bind(ids).execute(&mut *db).await?;
         }
     }
-    let files: Vec<File> = sqlx::query_as(&format!("{SELECT} AND f.id=ANY($1)"))
+    let files: Vec<File> = sqlx::query_as(const_str::concat!(SELECT, " AND f.id=ANY($1)"))
         .bind(ids)
         .fetch_all(db)
         .await?;
@@ -53,7 +53,7 @@ pub(crate) async fn download(
     id: i64,
     headers: HeaderMap,
 ) -> Result<Response> {
-    let f: File=sqlx::query_as(&format!("{SELECT} AND f.id=$1 AND EXISTS(
+    let f: File=sqlx::query_as(const_str::concat!(SELECT, " AND f.id=$1 AND EXISTS(
          SELECT FROM project_version_file_refs r JOIN project_versions v ON v.id=r.version_id AND v.project_id=r.project_id
          WHERE r.project_id=$2 AND r.version_id=$3 AND r.file_id=f.id)"))
         .bind(id).bind(project).bind(version).fetch_optional(db).await?

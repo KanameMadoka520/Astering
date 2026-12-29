@@ -508,7 +508,7 @@ pub(crate) async fn listing(
     } else {
         "UTC".into()
     };
-    let build = |select: &'static str| -> Result<sqlx::QueryBuilder<'static, sqlx::Postgres>> {
+    let build = |select: &'static str| -> Result<sqlx::QueryBuilder<sqlx::Postgres>> {
         let mut q = sqlx::QueryBuilder::new(select);
         q.push(" FROM tasks t LEFT JOIN task_positions pos ON pos.task_id=t.id AND pos.project_view_id=")
         .push_bind(v).push(" WHERE t.deleted_at IS NULL AND t.project_id=ANY(").push_bind(ids.clone()).push(")");

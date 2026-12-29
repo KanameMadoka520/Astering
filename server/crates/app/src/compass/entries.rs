@@ -117,8 +117,16 @@ impl Entry {
 }
 
 async fn load(db: &mut PgConnection, sid: i64, id: i64) -> Result<Entry> {
-    sqlx::query_as(&format!("SELECT {META},COALESCE(content,'') AS content FROM compass_entries WHERE id=$1 AND space_id=$2"))
-        .bind(id).bind(sid).fetch_optional(db).await?.ok_or(ABSENT)
+    sqlx::query_as(const_str::concat!(
+        "SELECT ",
+        META,
+        ",COALESCE(content,'') AS content FROM compass_entries WHERE id=$1 AND space_id=$2"
+    ))
+    .bind(id)
+    .bind(sid)
+    .fetch_optional(db)
+    .await?
+    .ok_or(ABSENT)
 }
 
 async fn revision(
@@ -277,8 +285,10 @@ impl Write {
         if let Some(receipt) = &receipt
             && let Some(id) = receipt.claim(&mut tx).await?
         {
-            let row = sqlx::query_as::<_, Entry>(&format!(
-                "SELECT {META},COALESCE(content,'') AS content FROM compass_entries
+            let row = sqlx::query_as::<_, Entry>(const_str::concat!(
+                "SELECT ",
+                META,
+                ",COALESCE(content,'') AS content FROM compass_entries
                  WHERE id=$1 AND space_id=$2 AND created_by_id=$3 AND revision=1"
             ))
             .bind(id)

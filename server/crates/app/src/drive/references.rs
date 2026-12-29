@@ -66,7 +66,7 @@ async fn locations_for(app: &Application, actor: &AccountActor, id: i64) -> Resu
     // A user could have signed out or lost access during the encrypted scan.
     let mut tx = actor.begin(app).await?;
     owned(&mut tx, actor.id(), id, false).await?;
-    let query=format!("WITH rights AS (SELECT project_id FROM ({}) AS access(project_id,level)
+    const QUERY: &str = const_str::concat!("WITH rights AS (SELECT project_id FROM (",astering_project_core::GRANTS,") AS access(project_id,level)
         WHERE level BETWEEN 0 AND 2), spaces AS (
           SELECT s.id,s.title,s.background_file_id,CASE WHEN s.team_id>0 THEN EXISTS(
              SELECT FROM team_members m JOIN teams t ON t.id=m.team_id WHERE t.id=s.team_id AND m.user_id=$1)
@@ -94,8 +94,8 @@ async fn locations_for(app: &Application, actor: &AccountActor, id: i64) -> Resu
               LEFT JOIN projects p ON p.id=f.project_id LEFT JOIN rights r ON r.project_id=p.id WHERE f.file_id=$2
         ) SELECT jsonb_build_object('kind',kind,'restricted',NOT COALESCE(visible,false),
              'title',CASE WHEN visible THEN COALESCE(title,'') ELSE '' END,
-             'url',CASE WHEN visible THEN COALESCE(url,'') ELSE '' END) FROM links",astering_project_core::GRANTS);
-    let mut rows: Vec<Value> = sqlx::query_scalar(&query)
+             'url',CASE WHEN visible THEN COALESCE(url,'') ELSE '' END) FROM links");
+    let mut rows: Vec<Value> = sqlx::query_scalar(QUERY)
         .bind(actor.id())
         .bind(id)
         .fetch_all(&mut *tx)

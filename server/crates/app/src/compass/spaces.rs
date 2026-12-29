@@ -99,8 +99,9 @@ const VISIBLE: &str = "FROM compass_spaces s LEFT JOIN teams t ON t.id=s.team_id
         AND ($2::text='' OR position(lower($2) IN lower(s.title))>0)";
 
 async fn load(db: &mut PgConnection, sid: i64, role: i32) -> Result<Space> {
-    sqlx::query_as(&format!(
-        "{SPACE},$2::int AS max_permission FROM compass_spaces s WHERE id=$1"
+    sqlx::query_as(const_str::concat!(
+        SPACE,
+        ",$2::int AS max_permission FROM compass_spaces s WHERE id=$1"
     ))
     .bind(sid)
     .bind(role)
@@ -131,14 +132,17 @@ pub(super) async fn list_payload(
         return Err(Problem::invalid());
     }
     let mut tx = snapshot(&app, &actor).await?;
-    let total = sqlx::query_scalar(&format!("SELECT count(*) {VISIBLE}"))
+    let total = sqlx::query_scalar(const_str::concat!("SELECT count(*) ", VISIBLE))
         .bind(actor.id())
         .bind(search)
         .fetch_one(&mut *tx)
         .await?;
-    let rows = sqlx::query_as::<_, Space>(&format!(
-        "{SPACE},CASE WHEN s.team_id=0 OR m.admin THEN 2 ELSE 1 END max_permission
-        {VISIBLE} ORDER BY s.updated DESC,s.id DESC LIMIT $3 OFFSET $4"
+    let rows = sqlx::query_as::<_, Space>(const_str::concat!(
+        SPACE,
+        ",CASE WHEN s.team_id=0 OR m.admin THEN 2 ELSE 1 END max_permission
+        ",
+        VISIBLE,
+        " ORDER BY s.updated DESC,s.id DESC LIMIT $3 OFFSET $4"
     ))
     .bind(actor.id())
     .bind(search)

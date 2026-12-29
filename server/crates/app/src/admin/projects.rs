@@ -66,27 +66,31 @@ pub(super) async fn list(
         .collect::<Vec<_>>();
     let sort = order(&page)?;
     let mut op = actor.begin(&[]).await?;
-    let filter = include_str!("where.sql");
-    let total: i64 = sqlx::query_scalar(&format!("SELECT count(*) {filter}"))
+    const FILTER: &str = include_str!("where.sql");
+    let total: i64 = sqlx::query_scalar(const_str::concat!("SELECT count(*) ", FILTER))
         .bind(owner)
         .bind(exclude)
         .bind(&ids)
         .bind(search)
         .fetch_one(op.connection())
         .await?;
-    let statement = format!(
-        "{} {filter} ORDER BY {sort} LIMIT $5 OFFSET $6",
-        include_str!("projects.sql")
-    );
-    let mut items: Vec<Value> = sqlx::query_scalar(&statement)
-        .bind(owner)
-        .bind(exclude)
-        .bind(&ids)
-        .bind(search)
-        .bind(page.size)
-        .bind(page.offset)
-        .fetch_all(op.connection())
-        .await?;
+    let mut items: Vec<Value> = sqlx::QueryBuilder::<sqlx::Postgres>::new(const_str::concat!(
+        include_str!("projects.sql"),
+        " ",
+        FILTER,
+        " ORDER BY "
+    ))
+    .push(sort)
+    .push(" LIMIT $5 OFFSET $6")
+    .build_query_scalar()
+    .bind(owner)
+    .bind(exclude)
+    .bind(&ids)
+    .bind(search)
+    .bind(page.size)
+    .bind(page.offset)
+    .fetch_all(op.connection())
+    .await?;
     let protected = crate::operators::protected();
     for row in &mut items {
         row["owner_protected"] = json!(

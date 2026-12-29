@@ -247,7 +247,7 @@ pub(super) async fn project(
         return Err(DENIED);
     }
     if !ids.is_empty() {
-        let visible=sqlx::query_scalar::<_,i64>(&format!("SELECT count(*) FROM ({GRANTS}) AS scope(id,permission)
+        let visible=sqlx::query_scalar::<_,i64>(const_str::concat!("SELECT count(*) FROM (", GRANTS, ") AS scope(id,permission)
             JOIN projects p ON p.id=scope.id WHERE scope.id=ANY($2) AND scope.permission BETWEEN 0 AND 2"))
             .bind(owner).bind(&ids).fetch_one(&mut *tx).await?;
         if visible != ids.len() as i64 {

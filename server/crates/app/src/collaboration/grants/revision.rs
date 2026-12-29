@@ -61,14 +61,21 @@ impl Roster {
             return Ok(());
         }
         let (table, key) = self.columns();
-        let state: Option<String> = sqlx::query_scalar(&format!(
-            "SELECT {STATE} FROM (SELECT id, permission, updated FROM {table}
-                WHERE project_id=$1 AND {key}=$2 ORDER BY id FOR UPDATE) AS locked"
-        ))
-        .bind(project)
-        .bind(recipient)
-        .fetch_one(db)
-        .await?;
+        let state: Option<String> = sqlx::QueryBuilder::<sqlx::Postgres>::new("SELECT ")
+            .push(STATE)
+            .push(" FROM (SELECT id, permission, updated FROM ")
+            .push(table)
+            .push(
+                "
+                WHERE project_id=$1 AND ",
+            )
+            .push(key)
+            .push("=$2 ORDER BY id FOR UPDATE) AS locked")
+            .build_query_scalar()
+            .bind(project)
+            .bind(recipient)
+            .fetch_one(db)
+            .await?;
         if state.is_some_and(|s| {
             crate::query::matches_etag(
                 headers,

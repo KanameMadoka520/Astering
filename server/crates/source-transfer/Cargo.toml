@@ -11,5 +11,5 @@ futures-util = "0.3"
 sha2 = "0.10"
 tempfile = "3"
 rustix = { version = "1", features = ["fs"] }
-sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "sqlite", "mysql"] }
+sqlx = { workspace = true, features = ["tls-rustls-ring-webpki", "sqlite", "mysql"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

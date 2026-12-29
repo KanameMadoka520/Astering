@@ -112,10 +112,13 @@ const CHANGED: Problem = Problem::Request(
     "Time entry changed. Reload the current entry.",
 );
 async fn one(db: &mut PgConnection, id: i64, lock: bool) -> Result<Entry> {
-    let suffix = if lock { " FOR UPDATE" } else { "" };
-    sqlx::query_as(&format!(
-        "SELECT {FIELDS} FROM time_entries WHERE id=$1{suffix}"
-    ))
+    const SELECT_ONE: &str =
+        const_str::concat!("SELECT ", FIELDS, " FROM time_entries WHERE id=$1");
+    sqlx::query_as(if lock {
+        const_str::concat!(SELECT_ONE, " FOR UPDATE")
+    } else {
+        SELECT_ONE
+    })
     .bind(id)
     .fetch_optional(db)
     .await?
@@ -205,7 +208,7 @@ async fn listing(
     }
     // A task always follows its current project. A stale standalone id can
     // never expose a moved or deleted task. Count and page use one snapshot.
-    let query = |select: &str| -> Result<QueryBuilder<'static, Postgres>> {
+    let query = |select: &str| -> Result<QueryBuilder<Postgres>> {
         let mut sql = QueryBuilder::new(select.to_owned());
         sql.push(" FROM (SELECT e.*, CASE WHEN coalesce(e.task_id,0)<>0 THEN t.project_id ELSE e.project_id END AS container_id
             FROM time_entries e LEFT JOIN tasks t ON e.task_id=t.id AND t.deleted_at IS NULL) entry WHERE entry.container_id=ANY(")
@@ -233,7 +236,7 @@ async fn listing(
         .build_query_scalar::<i64>()
         .fetch_one(&mut *tx)
         .await?;
-    let rows = query(&format!("SELECT {FIELDS}"))?
+    let rows = query(const_str::concat!("SELECT ", FIELDS))?
         .push(" ORDER BY start_time,id LIMIT ")
         .push_bind(page.size)
         .push(" OFFSET ")

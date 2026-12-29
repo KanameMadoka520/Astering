@@ -80,8 +80,9 @@ pub(super) async fn expand(
         }
     }
     if want_comments {
-        let rows = sqlx::query(&format!(
-            "{FIELDS} WHERE c.task_id=ANY($1) ORDER BY c.created,c.id LIMIT 50"
+        let rows = sqlx::query(const_str::concat!(
+            FIELDS,
+            " WHERE c.task_id=ANY($1) ORDER BY c.created,c.id LIMIT 50"
         ))
         .bind(&ids)
         .fetch_all(&mut *db)
@@ -99,12 +100,15 @@ pub(super) async fn expand(
     Ok(())
 }
 async fn one(db: &mut PgConnection, id: TaskId, cid: i64) -> Result<Value> {
-    let row = sqlx::query(&format!("{FIELDS} WHERE c.task_id=$1 AND c.id=$2"))
-        .bind(id)
-        .bind(cid)
-        .fetch_optional(&mut *db)
-        .await?
-        .ok_or_else(missing)?;
+    let row = sqlx::query(const_str::concat!(
+        FIELDS,
+        " WHERE c.task_id=$1 AND c.id=$2"
+    ))
+    .bind(id)
+    .bind(cid)
+    .fetch_optional(&mut *db)
+    .await?
+    .ok_or_else(missing)?;
     // .81 single-comment responses omit reactions, list endpoints include them.
     comment(&row)
 }
@@ -128,9 +132,12 @@ pub(crate) async fn list(
     RawQuery(q): RawQuery,
 ) -> Result<Json<Value>> {
     let page = Page::parse(q.as_deref(), app.0.page_max)?;
-    let direction = match page.get("order_by") {
-        "" | "asc" => "ASC",
-        "desc" => "DESC",
+    const FILTER: &str =
+        " WHERE c.task_id=$1 AND ($2='' OR position(lower($2) in lower(c.comment))>0)";
+    const RESULTS: &str = const_str::concat!(FIELDS, FILTER, " ORDER BY c.created ");
+    let selection = match page.get("order_by") {
+        "" | "asc" => const_str::concat!(RESULTS, "ASC,c.id ASC LIMIT $3 OFFSET $4"),
+        "desc" => const_str::concat!(RESULTS, "DESC,c.id DESC LIMIT $3 OFFSET $4"),
         _ => return Err(Problem::invalid()),
     };
     let text = page.get("q");
@@ -139,25 +146,24 @@ pub(crate) async fn list(
     }
     let (mut tx, scope) = app.snapshot(&actor).await?;
     scope.permission(project_id(&mut tx, id).await?)?;
-    let cond = "WHERE c.task_id=$1 AND ($2='' OR position(lower($2) in lower(c.comment))>0)";
-    let total =
-        sqlx::query_scalar::<_, i64>(&format!("SELECT count(*) FROM task_comments c {cond}"))
-            .bind(id)
-            .bind(text)
-            .fetch_one(&mut *tx)
-            .await?;
-    let mut items = sqlx::query(&format!(
-        "{FIELDS} {cond} ORDER BY c.created {direction},c.id {direction} LIMIT $3 OFFSET $4"
+    let total = sqlx::query_scalar::<_, i64>(const_str::concat!(
+        "SELECT count(*) FROM task_comments c",
+        FILTER
     ))
     .bind(id)
     .bind(text)
-    .bind(page.size)
-    .bind(page.offset)
-    .fetch_all(&mut *tx)
-    .await?
-    .iter()
-    .map(comment)
-    .collect::<Result<Vec<_>>>()?;
+    .fetch_one(&mut *tx)
+    .await?;
+    let mut items = sqlx::query(selection)
+        .bind(id)
+        .bind(text)
+        .bind(page.size)
+        .bind(page.offset)
+        .fetch_all(&mut *tx)
+        .await?
+        .iter()
+        .map(comment)
+        .collect::<Result<Vec<_>>>()?;
     if can_see_reactions(&actor) {
         add_reactions(&mut tx, &mut items).await?;
     }

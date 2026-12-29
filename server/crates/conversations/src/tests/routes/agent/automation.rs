@@ -19,12 +19,15 @@ async fn terminal(app: &Router, auth: &str, path: &str, id: &Value) -> Value {
 async fn check(db: PgPool, _: String) {
     prep(&db).await;
     for table in ["ai_connection_shares", "notifications"] {
-        sqlx::query(&format!(
-            "CREATE TABLE {table} (LIKE public.{table} INCLUDING ALL)"
-        ))
-        .execute(&db)
-        .await
-        .unwrap();
+        sqlx::QueryBuilder::<sqlx::Postgres>::new("CREATE TABLE ")
+            .push(table)
+            .push(" (LIKE public.")
+            .push(table)
+            .push(" INCLUDING ALL)")
+            .build()
+            .execute(&db)
+            .await
+            .unwrap();
     }
     sqlx::query("CREATE SEQUENCE test_notice_seq")
         .execute(&db)

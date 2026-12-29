@@ -10,7 +10,7 @@ const UNAVAILABLE: &str =
 
 // Every query is a fixed projection of non-null bigint aggregates. Never print
 // row content, session IDs, SQL text, provider names or destinations.
-async fn counts(db: &mut PgConnection, sql: &str) -> Check<BTreeMap<String, i64>> {
+async fn counts(db: &mut PgConnection, sql: &'static str) -> Check<BTreeMap<String, i64>> {
     let row = sqlx::query(sql)
         .fetch_one(db)
         .await

@@ -5,25 +5,51 @@ use crate::{Problem, Result};
 use axum::http::{HeaderMap, StatusCode};
 use sqlx::PgConnection;
 
-// Neither SQL identifier can come from the request.
+// Only these two target declarations choose SQL identifiers. Compile the
+// three statements once per target, with no interpolation on the request path.
+struct Statements {
+    reserve: &'static str,
+    read: &'static str,
+    confirm: &'static str,
+}
+
+macro_rules! statements {
+    ($table:literal, $column:literal) => {
+        Statements {
+            reserve: concat!("INSERT INTO ", $table, "(owner_id,request_id)
+             VALUES($1,$2::text::uuid) ON CONFLICT(owner_id,request_id) DO NOTHING"),
+            read: concat!("SELECT ", $column, " FROM ", $table, "
+             WHERE owner_id=$1 AND request_id=$2::text::uuid AND expires_at>statement_timestamp()"),
+            confirm: concat!("WITH expired AS (
+                SELECT owner_id,request_id FROM ", $table, "
+                WHERE expires_at<=statement_timestamp() AND (owner_id,request_id)<>($1,$2::text::uuid)
+                ORDER BY expires_at LIMIT 32 FOR UPDATE SKIP LOCKED
+             ), removed AS (
+                DELETE FROM ", $table, " AS r USING expired AS e
+                WHERE r.owner_id=e.owner_id AND r.request_id=e.request_id
+             )
+             UPDATE ", $table, "
+             SET ", $column, "=$3,expires_at=statement_timestamp()+interval '15 minutes'
+             WHERE owner_id=$1 AND request_id=$2::text::uuid AND ", $column, " IS NULL"),
+        }
+    };
+}
+
 pub(crate) struct Target {
-    table: &'static str,
-    column: &'static str,
+    sql: Statements,
     invalid: &'static str,
     unavailable: &'static str,
     conflict: &'static str,
 }
 
 pub(crate) const NOTE: Target = Target {
-    table: "public.astering_note_creations",
-    column: "note_id",
+    sql: statements!("public.astering_note_creations", "note_id"),
     invalid: "note_creation_invalid_key",
     unavailable: "note_creation_unavailable",
     conflict: "note_creation_conflict",
 };
 pub(crate) const COMPASS: Target = Target {
-    table: "public.astering_compass_creations",
-    column: "entry_id",
+    sql: statements!("public.astering_compass_creations", "entry_id"),
     invalid: "compass_creation_invalid_key",
     unavailable: "compass_creation_unavailable",
     conflict: "compass_creation_conflict",
@@ -60,60 +86,40 @@ impl Receipt {
     /// links the newly inserted record with confirm(). A competing insert
     /// waits in PostgreSQL, including when another process serves the retry.
     pub(crate) async fn claim(&self, db: &mut PgConnection) -> Result<Option<i64>> {
-        let Target { table, column, .. } = self.target;
-        let acquired = sqlx::query(&format!(
-            "INSERT INTO {table}(owner_id,request_id)
-             VALUES($1,$2::text::uuid) ON CONFLICT(owner_id,request_id) DO NOTHING"
-        ))
-        .bind(self.owner)
-        .bind(&self.key)
-        .execute(&mut *db)
-        .await
-        .map_err(|error| {
-            if error.as_database_error().and_then(|e| e.code()).as_deref() == Some("42P01") {
-                Problem::Request(StatusCode::SERVICE_UNAVAILABLE, 0, self.target.unavailable)
-            } else {
-                error.into()
-            }
-        })?;
+        let acquired = sqlx::query(self.target.sql.reserve)
+            .bind(self.owner)
+            .bind(&self.key)
+            .execute(&mut *db)
+            .await
+            .map_err(|error| {
+                if error.as_database_error().and_then(|e| e.code()).as_deref() == Some("42P01") {
+                    Problem::Request(StatusCode::SERVICE_UNAVAILABLE, 0, self.target.unavailable)
+                } else {
+                    error.into()
+                }
+            })?;
         if acquired.rows_affected() != 0 {
             return Ok(None);
         }
         // A separate READ COMMITTED statement sees the winning transaction.
         // Deleted rows keep a null reference, blocking a duplicate creation.
-        let saved = sqlx::query_scalar::<_, Option<i64>>(&format!(
-            "SELECT {column} FROM {table}
-             WHERE owner_id=$1 AND request_id=$2::text::uuid AND expires_at>statement_timestamp()"
-        ))
-        .bind(self.owner)
-        .bind(&self.key)
-        .fetch_optional(db)
-        .await?
-        .flatten()
-        .ok_or_else(|| self.conflict())?;
+        let saved = sqlx::query_scalar::<_, Option<i64>>(self.target.sql.read)
+            .bind(self.owner)
+            .bind(&self.key)
+            .fetch_optional(db)
+            .await?
+            .flatten()
+            .ok_or_else(|| self.conflict())?;
         Ok(Some(saved))
     }
 
     pub(crate) async fn confirm(&self, db: &mut PgConnection, id: i64) -> Result<()> {
-        let Target { table, column, .. } = self.target;
-        let attached = sqlx::query(&format!(
-            "WITH expired AS (
-                SELECT owner_id,request_id FROM {table}
-                WHERE expires_at<=statement_timestamp() AND (owner_id,request_id)<>($1,$2::text::uuid)
-                ORDER BY expires_at LIMIT 32 FOR UPDATE SKIP LOCKED
-             ), removed AS (
-                DELETE FROM {table} AS r USING expired AS e
-                WHERE r.owner_id=e.owner_id AND r.request_id=e.request_id
-             )
-             UPDATE {table}
-             SET {column}=$3,expires_at=statement_timestamp()+interval '15 minutes'
-             WHERE owner_id=$1 AND request_id=$2::text::uuid AND {column} IS NULL"
-        ))
-        .bind(self.owner)
-        .bind(&self.key)
-        .bind(id)
-        .execute(db)
-        .await?;
+        let attached = sqlx::query(self.target.sql.confirm)
+            .bind(self.owner)
+            .bind(&self.key)
+            .bind(id)
+            .execute(db)
+            .await?;
         if attached.rows_affected() != 1 {
             return Err(self.conflict());
         }

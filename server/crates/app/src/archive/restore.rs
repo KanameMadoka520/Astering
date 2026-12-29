@@ -234,10 +234,11 @@ async fn install(
     } else {
         for (name, fields) in catalog() {
             if fields.iter().any(|f| f.serial) {
-                let sql = format!(
-                    "SELECT setval('public.{name}_id_seq',greatest(coalesce(max(id),0),1),coalesce(max(id),0)>0) FROM public.\"{name}\""
-                );
-                sqlx::query(&sql).execute(&mut *db).await?;
+                sqlx::QueryBuilder::<sqlx::Postgres>::new(
+                    "SELECT setval($1::regclass,greatest(coalesce(max(id),0),1),coalesce(max(id),0)>0) FROM public.\""
+                ).push(name).push('"').build()
+                  .bind(format!("public.{name}_id_seq"))
+                  .execute(&mut *db).await?;
             }
         }
     }
@@ -251,7 +252,10 @@ async fn install(
         if !ident(table) {
             return Err(INVALID);
         }
-        sqlx::query(&format!("ANALYZE public.\"{table}\""))
+        sqlx::QueryBuilder::<sqlx::Postgres>::new("ANALYZE public.\"")
+            .push(table)
+            .push('"')
+            .build()
             .execute(&mut *db)
             .await?;
     }

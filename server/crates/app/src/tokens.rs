@@ -78,10 +78,12 @@ async fn owner(db: &mut PgConnection, user: i64, requested: i64, issue: bool) ->
     if requested < 1 {
         return Err(OWNER);
     }
-    let suffix = if issue { " AND status=0 FOR SHARE" } else { "" };
-    sqlx::query_scalar(&format!(
-        "SELECT id FROM users WHERE id=$1 AND bot_owner_id=$2{suffix}"
-    ))
+    const SELECT_ONE: &str = "SELECT id FROM users WHERE id=$1 AND bot_owner_id=$2";
+    sqlx::query_scalar(if issue {
+        const_str::concat!(SELECT_ONE, " AND status=0 FOR SHARE")
+    } else {
+        SELECT_ONE
+    })
     .bind(requested)
     .bind(user)
     .fetch_optional(db)
@@ -111,13 +113,22 @@ async fn list(
     let id = owner(&mut tx, actor.id(), target, false).await?;
     const FILTER: &str =
         " FROM api_tokens WHERE owner_id=$1 AND ($2='' OR position(lower($2) IN lower(title))>0)";
-    let total = sqlx::query_scalar(&format!("SELECT count(*){FILTER}"))
+    let total = sqlx::query_scalar(const_str::concat!("SELECT count(*)", FILTER))
         .bind(id)
         .bind(search)
         .fetch_one(&mut *tx)
         .await?;
-    let rows=sqlx::query_as::<_,Record>(&format!("SELECT id,owner_id,title,permissions,created,expires_at{FILTER} ORDER BY id LIMIT $3 OFFSET $4"))
-        .bind(id).bind(search).bind(page.size).bind(page.offset).fetch_all(&mut *tx).await?;
+    let rows = sqlx::query_as::<_, Record>(const_str::concat!(
+        "SELECT id,owner_id,title,permissions,created,expires_at",
+        FILTER,
+        " ORDER BY id LIMIT $3 OFFSET $4"
+    ))
+    .bind(id)
+    .bind(search)
+    .bind(page.size)
+    .bind(page.offset)
+    .fetch_all(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(page.response(
         &app,

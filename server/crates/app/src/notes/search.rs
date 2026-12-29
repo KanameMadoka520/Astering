@@ -183,16 +183,30 @@ pub(crate) async fn list(
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         .execute(&mut *tx)
         .await?;
-    let total =
-        sqlx::query_scalar::<_, i64>(&format!("SELECT count(*) FROM aster_notes n WHERE {OWNED}"))
-            .bind(actor.id())
-            .bind(pinned)
-            .bind(search)
-            .fetch_one(&mut *tx)
-            .await?;
-    let rows=sqlx::query_as::<_,Note>(&format!("SELECT {META},''::text AS content
-        FROM aster_notes n WHERE {OWNED} ORDER BY pinned DESC,updated DESC,id DESC LIMIT $4 OFFSET $5"))
-        .bind(actor.id()).bind(pinned).bind(search).bind(page.size).bind(page.offset).fetch_all(&mut *tx).await?;
+    let total = sqlx::query_scalar::<_, i64>(const_str::concat!(
+        "SELECT count(*) FROM aster_notes n WHERE ",
+        OWNED
+    ))
+    .bind(actor.id())
+    .bind(pinned)
+    .bind(search)
+    .fetch_one(&mut *tx)
+    .await?;
+    let rows = sqlx::query_as::<_, Note>(const_str::concat!(
+        "SELECT ",
+        META,
+        ",''::text AS content
+        FROM aster_notes n WHERE ",
+        OWNED,
+        " ORDER BY pinned DESC,updated DESC,id DESC LIMIT $4 OFFSET $5"
+    ))
+    .bind(actor.id())
+    .bind(pinned)
+    .bind(search)
+    .bind(page.size)
+    .bind(page.offset)
+    .fetch_all(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(page.response(
         &app,
@@ -281,11 +295,29 @@ async fn hits(
     } else {
         "count(*) over()"
     };
-    let sql = format!(
-        "SELECT n.id,n.title,n.created,n.updated,{matched} matched,{count} total
-        FROM aster_notes n {join} WHERE {predicate} ORDER BY {order} LIMIT {limit} OFFSET {offset}"
-    );
-    let mut query = sqlx::query_as::<_, Hit>(&sql)
+    // All fragments above are internal predicates and orderings. Bind page
+    // coordinates too, so different offsets reuse one prepared statement.
+    let pagination = if segment {
+        " LIMIT $7 OFFSET $8"
+    } else if q.bounded() {
+        " LIMIT $6 OFFSET $7"
+    } else {
+        " LIMIT $4 OFFSET $5"
+    };
+    let mut sql =
+        sqlx::QueryBuilder::<sqlx::Postgres>::new("SELECT n.id,n.title,n.created,n.updated,");
+    let mut query = sql
+        .push(matched)
+        .push(" matched,")
+        .push(count)
+        .push(" total FROM aster_notes n ")
+        .push(join)
+        .push(" WHERE ")
+        .push(predicate)
+        .push(" ORDER BY ")
+        .push(order)
+        .push(pagination)
+        .build_query_as::<Hit>()
         .bind(actor.id())
         .bind(q.pinned)
         .bind(&q.q);
@@ -295,7 +327,7 @@ async fn hits(
     if segment {
         query = query.bind(&q.transcript_contains)
     }
-    Ok(query.fetch_all(db).await?)
+    Ok(query.bind(limit).bind(offset).fetch_all(db).await?)
 }
 /// Shared date and transcript predicates. Voice results never include the
 /// article excerpt. The agent additionally gets metadata and revision.
@@ -340,7 +372,7 @@ pub(super) async fn summaries(app: &Application, actor: &Actor, args: &Value) ->
         rows.first().map_or(0, |r| r.total)
     };
     let ids = rows.iter().map(|r| r.id).collect::<Vec<_>>();
-    let details=sqlx::query_as::<_,Note>(&format!("SELECT {META},''::text AS content FROM aster_notes WHERE owner_id=$1 AND id=ANY($2) ORDER BY array_position($2,id)")).bind(actor.id()).bind(&ids).fetch_all(&mut *tx).await?;
+    let details=sqlx::query_as::<_,Note>(const_str::concat!("SELECT ", META, ",''::text AS content FROM aster_notes WHERE owner_id=$1 AND id=ANY($2) ORDER BY array_position($2,id)")).bind(actor.id()).bind(&ids).fetch_all(&mut *tx).await?;
     tx.commit().await?;
     if details.len() != rows.len() {
         return Err(CONFLICT);

@@ -50,18 +50,22 @@ pub(super) async fn users(
     scope.permission(p).map_err(|_| READ_ACCESS)?;
     let search = page.get("q");
     let roster = Roster::Users.relation(page.get("expand") == "grant_revision");
-    let rows=sqlx::query(&format!("SELECT u.id,COALESCE(u.name,'') AS name,u.username,u.created,u.updated,u.bot_owner_id,p.permission,p.revision
-        FROM {roster} p JOIN users u ON u.id=p.user_id
-        WHERE position(lower($2) in lower(u.username))>0 ORDER BY u.id LIMIT $3 OFFSET $4"))
+    let rows=sqlx::QueryBuilder::<sqlx::Postgres>::new("SELECT u.id,COALESCE(u.name,'') AS name,u.username,u.created,u.updated,u.bot_owner_id,p.permission,p.revision
+        FROM ")
+        .push(&roster).push(" p JOIN users u ON u.id=p.user_id
+        WHERE position(lower($2) in lower(u.username))>0 ORDER BY u.id LIMIT $3 OFFSET $4").build()
         .bind(p).bind(search).bind(page.size).bind(page.offset).fetch_all(&mut *tx).await?;
-    let total: i64 = sqlx::query_scalar(&format!(
-        "SELECT COUNT(*) FROM {roster} p JOIN users u ON u.id=p.user_id
+    let total: i64 = sqlx::QueryBuilder::<sqlx::Postgres>::new("SELECT COUNT(*) FROM ")
+        .push(&roster)
+        .push(
+            " p JOIN users u ON u.id=p.user_id
         WHERE position(lower($2) in lower(u.username))>0",
-    ))
-    .bind(p)
-    .bind(search)
-    .fetch_one(&mut *tx)
-    .await?;
+        )
+        .build_query_scalar()
+        .bind(p)
+        .bind(search)
+        .fetch_one(&mut *tx)
+        .await?;
     tx.commit().await?;
     let items = rows
         .iter()
@@ -440,7 +444,11 @@ async fn change_in(
     let condition = format!("project_id=$1 AND {key}=$2");
     let now = Utc::now().naive_utc();
     let result = if matches!(change, Change::Revoke) {
-        let deleted = sqlx::query(&format!("DELETE FROM {table} WHERE {condition}"))
+        let deleted = sqlx::QueryBuilder::<sqlx::Postgres>::new("DELETE FROM ")
+            .push(table)
+            .push(" WHERE ")
+            .push(condition)
+            .build()
             .bind(p)
             .bind(id)
             .execute(&mut *db)
@@ -455,30 +463,36 @@ async fn change_in(
         cleanup(db, &users, &[p.0]).await?;
         StatusCode::NO_CONTENT.into_response()
     } else {
-        let (sql, status) = if create {
-            (
-                format!(
-                    "INSERT INTO {table}(project_id,{key},permission,created,updated)
-                SELECT $1,$2,$3,$4,$4 WHERE NOT EXISTS(SELECT FROM {table} WHERE {condition})"
-                ),
-                StatusCode::CREATED,
-            )
+        let mut sql = sqlx::QueryBuilder::<sqlx::Postgres>::new("");
+        let status = if create {
+            sql.push("INSERT INTO ")
+                .push(table)
+                .push("(project_id,")
+                .push(key)
+                .push(
+                    ",permission,created,updated)
+                  SELECT $1,$2,$3,$4,$4 WHERE NOT EXISTS(SELECT FROM ",
+                )
+                .push(table)
+                .push(" WHERE ")
+                .push(condition)
+                .push(')');
+            StatusCode::CREATED
         } else {
-            (
-                format!(
-                    "UPDATE {table} SET permission=$3,updated=GREATEST($4,updated + INTERVAL '1 microsecond') WHERE {condition}"
-                ),
-                StatusCode::OK,
-            )
+            sql.push("UPDATE ").push(table)
+                .push(" SET permission=$3,updated=GREATEST($4,updated + INTERVAL '1 microsecond') WHERE ")
+                .push(condition);
+            StatusCode::OK
         };
-        let row: Option<(i64, NaiveDateTime, NaiveDateTime)> =
-            sqlx::query_as(&format!("{sql} RETURNING id,created,updated"))
-                .bind(p)
-                .bind(id)
-                .bind(permission)
-                .bind(now)
-                .fetch_optional(&mut *db)
-                .await?;
+        let row: Option<(i64, NaiveDateTime, NaiveDateTime)> = sql
+            .push(" RETURNING id,created,updated")
+            .build_query_as()
+            .bind(p)
+            .bind(id)
+            .bind(permission)
+            .bind(now)
+            .fetch_optional(&mut *db)
+            .await?;
         let (key, created, updated) = row.ok_or(if create { duplicate } else { missing })?;
         body["id"] = key.into();
         body["permission"] = permission.into();

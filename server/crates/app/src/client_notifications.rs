@@ -89,8 +89,10 @@ async fn issue(
     let permissions = json!({"client":["notifications_snapshot"]});
     const GRANTS: &str = " FROM api_tokens WHERE owner_id=$1 AND permissions::jsonb=$2::jsonb
         AND starts_with(title,'Astering Android notifications [')";
-    let retired: Vec<i64> = sqlx::query_scalar(&format!(
-        "DELETE{GRANTS} AND (expires_at<=$3 OR starts_with(title,$4)) RETURNING id"
+    let retired: Vec<i64> = sqlx::query_scalar(const_str::concat!(
+        "DELETE",
+        GRANTS,
+        " AND (expires_at<=$3 OR starts_with(title,$4)) RETURNING id"
     ))
     .bind(uid)
     .bind(&permissions)
@@ -98,7 +100,7 @@ async fn issue(
     .bind(&prefix)
     .fetch_all(&mut *tx)
     .await?;
-    let count: i64 = sqlx::query_scalar(&format!("SELECT count(*){GRANTS}"))
+    let count: i64 = sqlx::query_scalar(const_str::concat!("SELECT count(*)", GRANTS))
         .bind(uid)
         .bind(&permissions)
         .fetch_one(&mut *tx)

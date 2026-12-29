@@ -20,16 +20,20 @@ const ORPHANS: &str = "NOT EXISTS (SELECT FROM tasks t WHERE t.id=p.task_id) OR 
 
 async fn orphans(db: &mut Connection, dry: bool) -> Result<String> {
     let n = if dry {
-        sqlx::query_scalar::<_, i64>(&format!(
-            "SELECT count(*) FROM task_positions p WHERE {ORPHANS}"
+        sqlx::query_scalar::<_, i64>(const_str::concat!(
+            "SELECT count(*) FROM task_positions p WHERE ",
+            ORPHANS
         ))
         .fetch_one(db)
         .await? as u64
     } else {
-        sqlx::query(&format!("DELETE FROM task_positions p WHERE {ORPHANS}"))
-            .execute(db)
-            .await?
-            .rows_affected()
+        sqlx::query(const_str::concat!(
+            "DELETE FROM task_positions p WHERE ",
+            ORPHANS
+        ))
+        .execute(db)
+        .await?
+        .rows_affected()
     };
     Ok(format!("orphan_positions={n}"))
 }

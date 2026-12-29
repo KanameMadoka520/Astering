@@ -159,8 +159,10 @@ impl Note {
 }
 
 async fn read(State(app): State<Application>, actor: Actor, Key(id): Key) -> Result<Json<Value>> {
-    let item = sqlx::query_as::<_, Note>(&format!(
-        "SELECT {META},content FROM aster_notes WHERE id=$1 AND owner_id=$2"
+    let item = sqlx::query_as::<_, Note>(const_str::concat!(
+        "SELECT ",
+        META,
+        ",content FROM aster_notes WHERE id=$1 AND owner_id=$2"
     ))
     .bind(note_id(id)?)
     .bind(actor.id())
@@ -199,10 +201,12 @@ pub(crate) async fn create_in(
 }
 
 async fn insert(db: &mut sqlx::PgConnection, owner: i64, edit: Edit) -> Result<Note> {
-    let row = sqlx::query_as::<_, Note>(&format!(
+    let row = sqlx::query_as::<_, Note>(const_str::concat!(
         "INSERT INTO aster_notes(owner_id,title,content,pinned,revision,
         content_bytes,title_bytes,transcript_bytes,segment_count,excerpt,created,updated)
-        VALUES($1,$2,$3,$4,1,$5,$6,0,0,$7,$8,$8) RETURNING {META},''::text AS content"
+        VALUES($1,$2,$3,$4,1,$5,$6,0,0,$7,$8,$8) RETURNING ",
+        META,
+        ",''::text AS content"
     ))
     .bind(owner)
     .bind(&edit.title)
@@ -239,8 +243,10 @@ pub(crate) async fn write_article(
     id: i64,
     mut edit: Edit,
 ) -> Result<Value> {
-    let mut row = sqlx::query_as::<_, Note>(&format!(
-        "SELECT {META},content FROM aster_notes WHERE id=$1 AND owner_id=$2 FOR UPDATE"
+    let mut row = sqlx::query_as::<_, Note>(const_str::concat!(
+        "SELECT ",
+        META,
+        ",content FROM aster_notes WHERE id=$1 AND owner_id=$2 FOR UPDATE"
     ))
     .bind(note_id(id)?)
     .bind(owner)
@@ -252,10 +258,12 @@ pub(crate) async fn write_article(
     }
     edit.normalize()?;
     if row.title != edit.title || row.content != edit.content || row.pinned != edit.pinned {
-        row = sqlx::query_as::<_, Note>(&format!(
+        row = sqlx::query_as::<_, Note>(const_str::concat!(
             "UPDATE aster_notes SET title=$3,content=$4,pinned=$5,
                 title_bytes=$6,content_bytes=$7,excerpt=$8,revision=revision+1,updated=$9
-                WHERE id=$1 AND owner_id=$2 AND revision=$10 RETURNING {META},''::text AS content"
+                WHERE id=$1 AND owner_id=$2 AND revision=$10 RETURNING ",
+            META,
+            ",''::text AS content"
         ))
         .bind(id)
         .bind(owner)

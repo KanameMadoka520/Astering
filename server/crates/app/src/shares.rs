@@ -71,7 +71,7 @@ const SELECT:&str="SELECT s.id,s.hash,COALESCE(s.name,'') name,s.permission,s.sh
     FROM link_shares s LEFT JOIN users u ON u.id=s.shared_by_id WHERE s.project_id=$1";
 
 async fn one(db: &mut sqlx::PgConnection, p: ProjectId, id: i64) -> Result<Share> {
-    sqlx::query_as(&format!("{SELECT} AND s.id=$2"))
+    sqlx::query_as(const_str::concat!(SELECT, " AND s.id=$2"))
         .bind(p)
         .bind(id)
         .fetch_optional(db)
@@ -102,15 +102,18 @@ async fn list(
     // The .81 count accidentally searched hashes instead of names. Apply one
     // filter to both counts and results so page boundaries remain reachable.
     const FILTER: &str = " AND ($2='' OR position(lower($2) IN lower(COALESCE(s.name,'')))>0)";
-    let total = sqlx::query_scalar(&format!(
-        "SELECT count(*) FROM link_shares s WHERE s.project_id=$1{FILTER}"
+    let total = sqlx::query_scalar(const_str::concat!(
+        "SELECT count(*) FROM link_shares s WHERE s.project_id=$1",
+        FILTER
     ))
     .bind(p)
     .bind(search)
     .fetch_one(&mut *tx)
     .await?;
-    let rows = sqlx::query_as::<_, Share>(&format!(
-        "{SELECT}{FILTER} ORDER BY s.id LIMIT $3 OFFSET $4"
+    let rows = sqlx::query_as::<_, Share>(const_str::concat!(
+        SELECT,
+        FILTER,
+        " ORDER BY s.id LIMIT $3 OFFSET $4"
     ))
     .bind(p)
     .bind(search)

@@ -58,11 +58,14 @@ impl Event {
 /// Read the specific recipient and the current inherited project permission
 /// in one statement. The NOTIFY channel has no authority over either.
 async fn delivery(db: &mut PgConnection, uid: i64, id: i64) -> Result<Option<Event>> {
-    let grants = astering_project_core::GRANTS;
-    let mut row = sqlx::query_as::<_, Event>(&format!(
-        "SELECT {FIELDS} FROM notifications n
+    let mut row = sqlx::query_as::<_, Event>(const_str::concat!(
+        "SELECT ",
+        FIELDS,
+        " FROM notifications n
         WHERE n.id=$2 AND n.notifiable_id=$1 AND
-        (n.project_id=0 OR EXISTS(SELECT 1 FROM ({grants}) permitted(pid,permission)
+        (n.project_id=0 OR EXISTS(SELECT 1 FROM (",
+        astering_project_core::GRANTS,
+        ") permitted(pid,permission)
           WHERE pid=n.project_id AND permission BETWEEN 0 AND 2))"
     ))
     .bind(uid)
@@ -101,8 +104,11 @@ async fn events(
     limit: i64,
     offset: i64,
 ) -> Result<Vec<Event>> {
-    let mut batch = sqlx::query_as::<_, Event>(&format!(
-        "SELECT {FIELDS}{VISIBLE} ORDER BY id DESC LIMIT $3 OFFSET $4"
+    let mut batch = sqlx::query_as::<_, Event>(const_str::concat!(
+        "SELECT ",
+        FIELDS,
+        VISIBLE,
+        " ORDER BY id DESC LIMIT $3 OFFSET $4"
     ))
     .bind(uid)
     .bind(ids)
@@ -124,9 +130,10 @@ async fn list(
     let page = Page::parse(q.as_deref(), app.0.page_max)?;
     let (mut tx, acl) = app.snapshot(&actor).await?;
     let ids = acl.ids();
-    let (count, unread): (i64, i64) = sqlx::query_as(&format!(
+    let (count, unread): (i64, i64) = sqlx::query_as(const_str::concat!(
         "SELECT count(*),
-        count(*) FILTER(WHERE read_at IS NULL OR read_at=timestamp '0001-01-01'){VISIBLE}"
+        count(*) FILTER(WHERE read_at IS NULL OR read_at=timestamp '0001-01-01')",
+        VISIBLE
     ))
     .bind(actor.id())
     .bind(&ids)
@@ -209,9 +216,10 @@ async fn mark(
         Access::load(&mut tx, &actor).await?.permission(p)?;
     }
     let read = req.read.unwrap_or_default();
-    let mut item = sqlx::query_as::<_, Event>(&format!(
+    let mut item = sqlx::query_as::<_, Event>(const_str::concat!(
         "UPDATE notifications SET read_at=$4
-        WHERE id=$1 AND notifiable_id=$2 AND project_id=$3 RETURNING {FIELDS}"
+        WHERE id=$1 AND notifiable_id=$2 AND project_id=$3 RETURNING ",
+        FIELDS
     ))
     .bind(id)
     .bind(uid)

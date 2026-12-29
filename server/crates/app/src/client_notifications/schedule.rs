@@ -102,20 +102,25 @@ impl Window<'_> {
     pub async fn tasks(&self, db: &mut PgConnection, tz: Tz) -> Result<(Vec<Value>, bool, Value)> {
         let first = self.now.with_timezone(&tz).date_naive().to_string();
         let last = self.end.with_timezone(&tz).date_naive().to_string();
-        let (open, overdue, due, upcoming) = sqlx::query_as::<_, (i64, i64, i64, i64)>(&format!(
-            "{PERSONAL}{CLASSIFY} SELECT count(*),count(*) FILTER(WHERE overdue),
+        let (open, overdue, due, upcoming) =
+            sqlx::query_as::<_, (i64, i64, i64, i64)>(const_str::concat!(
+                PERSONAL,
+                CLASSIFY,
+                " SELECT count(*),count(*) FILTER(WHERE overdue),
             count(*) FILTER(WHERE due),count(*) FILTER(WHERE upcoming) FROM classified"
-        ))
-        .bind(self.uid)
-        .bind(self.projects)
-        .bind(self.now.naive_utc())
-        .bind(self.end.naive_utc())
-        .bind(&last)
-        .bind(&first)
-        .fetch_one(&mut *db)
-        .await?;
-        let rows = sqlx::query_as::<_, Task>(&format!(
-            "{PERSONAL}{CLASSIFY}
+            ))
+            .bind(self.uid)
+            .bind(self.projects)
+            .bind(self.now.naive_utc())
+            .bind(self.end.naive_utc())
+            .bind(&last)
+            .bind(&first)
+            .fetch_one(&mut *db)
+            .await?;
+        let rows = sqlx::query_as::<_, Task>(const_str::concat!(
+            PERSONAL,
+            CLASSIFY,
+            "
             SELECT * FROM classified WHERE overdue OR due OR upcoming ORDER BY id LIMIT $7"
         ))
         .bind(self.uid)
@@ -141,7 +146,7 @@ impl Window<'_> {
     pub async fn reminders(&self, db: &mut PgConnection) -> Result<(Vec<Reminder>, bool)> {
         let (mut out, mut complete) = self.explicit(db).await?;
         // A saved reminder anywhere on the task disables both fallback dates.
-        let dates=sqlx::query_as::<_,Task>(&format!("{PERSONAL}
+        let dates=sqlx::query_as::<_,Task>(const_str::concat!(PERSONAL, "
             SELECT * FROM personal t WHERE NOT EXISTS (SELECT FROM task_reminders r WHERE r.task_id=t.id)
             AND ((NOT all_day AND start_date>=$3 AND start_date<$4) OR (due_date>=$3 AND due_date<$4))
             ORDER BY id LIMIT $5"))
@@ -183,7 +188,7 @@ impl Window<'_> {
     async fn explicit(&self, db: &mut PgConnection) -> Result<(Vec<Reminder>, bool)> {
         let mut out = Vec::new();
         let mut cursor = 0i64;
-        let query=format!("{PERSONAL}
+        const EXPLICIT:&str=const_str::concat!(PERSONAL, "
             SELECT r.id,r.task_id,t.project_id,t.title,t.updated,r.reminder,
                 r.relative_to IS NOT DISTINCT FROM 'routine_period_end' AS routine,
                 coalesce(r.relative_period,0) AS offset_seconds
@@ -194,7 +199,7 @@ impl Window<'_> {
                  SELECT FROM task_routines tr WHERE tr.task_id=t.id AND tr.enabled AND NOT tr.paused)))
             ORDER BY r.id LIMIT 200");
         loop {
-            let rows = sqlx::query_as::<_, Explicit>(&query)
+            let rows = sqlx::query_as::<_, Explicit>(EXPLICIT)
                 .bind(self.uid)
                 .bind(self.projects)
                 .bind(self.now.naive_utc())

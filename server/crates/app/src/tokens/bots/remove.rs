@@ -69,7 +69,12 @@ pub(super) async fn delete(
         ("shared_by_id", &["link_shares"][..]),
     ] {
         for table in tables {
-            sqlx::query(&format!("DELETE FROM {table} WHERE {column}=$1"))
+            sqlx::QueryBuilder::<sqlx::Postgres>::new("DELETE FROM ")
+                .push(table)
+                .push(" WHERE ")
+                .push(column)
+                .push("=$1")
+                .build()
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;

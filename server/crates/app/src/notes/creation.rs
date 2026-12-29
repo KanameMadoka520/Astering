@@ -10,8 +10,10 @@ pub(super) async fn once(
 ) -> Result<Note> {
     edit.normalize()?;
     if let Some(id) = receipt.claim(db).await? {
-        let current = sqlx::query_as::<_, Note>(&format!(
-            "SELECT {META},content FROM public.aster_notes WHERE owner_id=$1 AND revision=1 AND id=$2"
+        let current = sqlx::query_as::<_, Note>(const_str::concat!(
+            "SELECT ",
+            META,
+            ",content FROM public.aster_notes WHERE owner_id=$1 AND revision=1 AND id=$2"
         ))
         .bind(owner)
         .bind(id)

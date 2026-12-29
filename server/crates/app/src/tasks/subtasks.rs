@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Pass through matching IDs only; long bodies are not materialized in a CTE.
 pub(super) async fn collect(
     conn: &mut PgConnection,
-    mut matching: QueryBuilder<'static, Postgres>,
+    mut matching: QueryBuilder<Postgres>,
     scope: &Access,
     view: Option<ViewId>,
     page: &Page,

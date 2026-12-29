@@ -139,10 +139,12 @@ async fn owner(app: &Application, actor: &Actor, id: i64, write: bool) -> Result
         return Err(Problem::invalid());
     }
     let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
-    let clause = if write { "FOR UPDATE" } else { "FOR SHARE" };
-    sqlx::query_scalar::<_, i64>(&format!(
-        "SELECT id FROM aster_notes WHERE id=$1 AND owner_id=$2 {clause}"
-    ))
+    const SELECT: &str = "SELECT id FROM aster_notes WHERE id=$1 AND owner_id=$2 ";
+    sqlx::query_scalar::<_, i64>(if write {
+        const_str::concat!(SELECT, "FOR UPDATE")
+    } else {
+        const_str::concat!(SELECT, "FOR SHARE")
+    })
     .bind(id)
     .bind(actor.id())
     .fetch_optional(&mut *tx)
@@ -160,21 +162,19 @@ async fn fetch(
     key: i64,
     full: bool,
 ) -> Result<Option<Job>> {
-    let snapshot = if full {
-        "source_article,work"
+    const SELECT: &str = const_str::concat!("SELECT ", JOB_FIELDS, ",");
+    const FILTER: &str = " FROM aster_note_organizations
+        WHERE owner_id=$1 AND note_id=$2 AND ($3::bigint=0 OR id=$3) ORDER BY id DESC LIMIT 1";
+    Ok(sqlx::query_as::<_, Job>(if full {
+        const_str::concat!(SELECT, "source_article,work", FILTER)
     } else {
-        "''::text source_article,''::text work"
-    };
-    let query = format!(
-        "SELECT {JOB_FIELDS},{snapshot} FROM aster_note_organizations
-        WHERE owner_id=$1 AND note_id=$2 AND ($3::bigint=0 OR id=$3) ORDER BY id DESC LIMIT 1"
-    );
-    Ok(sqlx::query_as::<_, Job>(&query)
-        .bind(uid)
-        .bind(id)
-        .bind(key)
-        .fetch_optional(tx)
-        .await?)
+        const_str::concat!(SELECT, "''::text source_article,''::text work", FILTER)
+    })
+    .bind(uid)
+    .bind(id)
+    .bind(key)
+    .fetch_optional(tx)
+    .await?)
 }
 
 pub(super) struct Route<T>(T);

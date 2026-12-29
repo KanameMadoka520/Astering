@@ -74,12 +74,14 @@ pub(super) async fn inspect(db: &mut PgConnection) -> Check<Inventory> {
         .lines()
         .filter_map(|s| s.strip_prefix("CREATE SEQUENCE public."))
     {
-        let (last, called) = sqlx::query_as::<_, (i64, bool)>(&format!(
-            "SELECT last_value,is_called FROM public.\"{name}\""
-        ))
-        .fetch_one(&mut *db)
-        .await
-        .map_err(|_| READ)?;
+        let (last, called) =
+            sqlx::QueryBuilder::<sqlx::Postgres>::new("SELECT last_value,is_called FROM public.\"")
+                .push(name)
+                .push('"')
+                .build_query_as::<(i64, bool)>()
+                .fetch_one(&mut *db)
+                .await
+                .map_err(|_| READ)?;
         sequences += 1;
         seq.update(name);
         seq.update([0]);

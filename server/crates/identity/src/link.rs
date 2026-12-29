@@ -64,11 +64,21 @@ impl Link {
     }
 
     async fn scope(&self, db: &mut PgConnection, lock: bool) -> Result<Scope, AuthError> {
-        let suffix = if lock { " FOR SHARE OF s" } else { "" };
-        let row:Scope=sqlx::query_as(&format!("SELECT s.project_id,s.permission,COALESCE(s.name,'') name,s.created,s.updated
+        const SCOPE: &str =
+            "SELECT s.project_id,s.permission,COALESCE(s.name,'') name,s.created,s.updated
             FROM link_shares s JOIN projects p ON p.id=s.project_id
-            WHERE s.id=$1 AND s.hash=$2 AND s.project_id=$3 AND s.permission BETWEEN 0 AND 2{suffix}"))
-            .bind(self.0.id).bind(&self.0.hash).bind(self.0.project_id).fetch_optional(db).await?.ok_or(REVOKED)?;
+            WHERE s.id=$1 AND s.hash=$2 AND s.project_id=$3 AND s.permission BETWEEN 0 AND 2";
+        let row: Scope = sqlx::query_as(if lock {
+            const_str::concat!(SCOPE, " FOR SHARE OF s")
+        } else {
+            SCOPE
+        })
+        .bind(self.0.id)
+        .bind(&self.0.hash)
+        .bind(self.0.project_id)
+        .fetch_optional(db)
+        .await?
+        .ok_or(REVOKED)?;
         if self.0.exp <= Utc::now().timestamp() {
             return Err(AuthError::TOKEN);
         }
@@ -201,11 +211,18 @@ struct Record {
 }
 
 async fn find(db: &mut PgConnection, hash: &str, lock: bool) -> Result<Record, AuthError> {
-    let suffix = if lock { " FOR SHARE OF s" } else { "" };
-    sqlx::query_as(&format!("SELECT s.id,s.project_id,s.permission,COALESCE(s.name,'') name,s.created,s.updated,
+    const LOOKUP: &str = "SELECT s.id,s.project_id,s.permission,COALESCE(s.name,'') name,s.created,s.updated,
         s.shared_by_id,s.sharing_type,COALESCE(s.password,'') password FROM link_shares s JOIN projects p ON p.id=s.project_id
-        WHERE s.hash=$1 AND s.id>0 AND s.permission BETWEEN 0 AND 2{suffix}"))
-        .bind(hash).fetch_optional(db).await?.ok_or(MISSING)
+        WHERE s.hash=$1 AND s.id>0 AND s.permission BETWEEN 0 AND 2";
+    sqlx::query_as(if lock {
+        const_str::concat!(LOOKUP, " FOR SHARE OF s")
+    } else {
+        LOOKUP
+    })
+    .bind(hash)
+    .fetch_optional(db)
+    .await?
+    .ok_or(MISSING)
 }
 
 pub(super) async fn exchange(

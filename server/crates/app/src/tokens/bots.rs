@@ -37,10 +37,16 @@ impl Bot {
     }
 }
 async fn one(db: &mut PgConnection, uid: i64, id: i64, lock: bool) -> Result<Bot> {
-    let suffix = if lock { " FOR UPDATE" } else { "" };
-    sqlx::query_as(&format!(
-        "SELECT {FIELDS} FROM users WHERE bot_owner_id=$1 AND id=$2{suffix}"
-    ))
+    const SELECT_ONE: &str = const_str::concat!(
+        "SELECT ",
+        FIELDS,
+        " FROM users WHERE bot_owner_id=$1 AND id=$2"
+    );
+    sqlx::query_as(if lock {
+        const_str::concat!(SELECT_ONE, " FOR UPDATE")
+    } else {
+        SELECT_ONE
+    })
     .bind(uid)
     .bind(id)
     .fetch_optional(db)
@@ -62,13 +68,16 @@ async fn list(
         .execute(&mut *tx)
         .await?;
     const FILTER: &str = " FROM users WHERE bot_owner_id=$1 AND ($2='' OR position($2 IN username)>0 OR position($2 IN name)>0)";
-    let n = sqlx::query_scalar(&format!("SELECT count(*){FILTER}"))
+    let n = sqlx::query_scalar(const_str::concat!("SELECT count(*)", FILTER))
         .bind(actor.id())
         .bind(search)
         .fetch_one(&mut *tx)
         .await?;
-    let users = sqlx::query_as::<_, Bot>(&format!(
-        "SELECT {FIELDS}{FILTER} ORDER BY id LIMIT $3 OFFSET $4"
+    let users = sqlx::query_as::<_, Bot>(const_str::concat!(
+        "SELECT ",
+        FIELDS,
+        FILTER,
+        " ORDER BY id LIMIT $3 OFFSET $4"
     ))
     .bind(actor.id())
     .bind(search)
@@ -225,14 +234,15 @@ async fn create(
     available(&mut tx, &username).await?;
     let defaults = app.0.auth.defaults();
     let avatar = defaults.visible_avatar(&mut tx).await?;
-    let bot = sqlx::query_as::<_, Bot>(&format!(
+    let bot = sqlx::query_as::<_, Bot>(const_str::concat!(
         "INSERT INTO users(
             bot_owner_id,username,name,status,password,email,is_admin,issuer,avatar_provider,
             avatar_file_id,email_reminders_enabled,discoverable_by_name,discoverable_by_email,
             overdue_tasks_reminders_enabled,overdue_tasks_reminders_time,default_project_id,
             week_start,timezone,language,created,updated)
         VALUES($1,$2,$3,0,'','',false,'local',$6,$7,false,false,false,false,$8,0,$9,$4,$10,$5,$5)
-        RETURNING {FIELDS}"
+        RETURNING ",
+        FIELDS
     ))
     .bind(actor.id())
     .bind(username)
@@ -326,10 +336,19 @@ async fn save(
     if username != before.username {
         available(&mut tx, username).await?;
     }
-    let bot=sqlx::query_as::<_,Bot>(&format!("UPDATE users SET username=$3,name=$4,status=$5,
-        updated=clock_timestamp() AT TIME ZONE 'UTC' WHERE id=$1 AND bot_owner_id=$2 RETURNING {FIELDS}"))
-        .bind(id).bind(actor.id()).bind(username).bind(req.name).bind(status)
-        .fetch_one(&mut *tx).await.map_err(collision)?;
+    let bot = sqlx::query_as::<_, Bot>(const_str::concat!(
+        "UPDATE users SET username=$3,name=$4,status=$5,
+        updated=clock_timestamp() AT TIME ZONE 'UTC' WHERE id=$1 AND bot_owner_id=$2 RETURNING ",
+        FIELDS
+    ))
+    .bind(id)
+    .bind(actor.id())
+    .bind(username)
+    .bind(req.name)
+    .bind(status)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(collision)?;
     tx.commit().await?;
     app.0
         .auth

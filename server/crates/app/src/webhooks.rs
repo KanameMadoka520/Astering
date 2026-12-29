@@ -215,7 +215,7 @@ const SELECT: &str =
     FROM webhooks w LEFT JOIN users u ON u.id=w.created_by_id WHERE ";
 impl Owner {
     async fn one(&self, db: &mut PgConnection, id: i64) -> Result<Json<Value>> {
-        let row = sqlx::query_scalar(&format!("{SELECT}{SCOPE} AND w.id=$3"))
+        let row = sqlx::query_scalar(const_str::concat!(SELECT, SCOPE, " AND w.id=$3"))
             .bind(self.project)
             .bind(self.user)
             .bind(id)
@@ -232,18 +232,25 @@ async fn list(
 ) -> Result<Json<Value>> {
     let page = Page::parse(q.as_deref(), app.0.page_max)?;
     let (mut tx, scope) = route.scope(&app, &actor, false).await?;
-    let total = sqlx::query_scalar(&format!("SELECT count(*) FROM webhooks w WHERE {SCOPE}"))
-        .bind(scope.project)
-        .bind(scope.user)
-        .fetch_one(&mut *tx)
-        .await?;
-    let rows = sqlx::query_scalar(&format!("{SELECT}{SCOPE} ORDER BY w.id LIMIT $3 OFFSET $4"))
-        .bind(scope.project)
-        .bind(scope.user)
-        .bind(page.size)
-        .bind(page.offset)
-        .fetch_all(&mut *tx)
-        .await?;
+    let total = sqlx::query_scalar(const_str::concat!(
+        "SELECT count(*) FROM webhooks w WHERE ",
+        SCOPE
+    ))
+    .bind(scope.project)
+    .bind(scope.user)
+    .fetch_one(&mut *tx)
+    .await?;
+    let rows = sqlx::query_scalar(const_str::concat!(
+        SELECT,
+        SCOPE,
+        " ORDER BY w.id LIMIT $3 OFFSET $4"
+    ))
+    .bind(scope.project)
+    .bind(scope.user)
+    .bind(page.size)
+    .bind(page.offset)
+    .fetch_all(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(page.response(&app, "PaginatedWebhook", rows, total))
 }
@@ -275,8 +282,10 @@ async fn update(
     changes.validate(route.project.is_none())?;
     let (mut tx, scope) = route.scope(&app, &actor, true).await?;
     let id = route.id()?;
-    if sqlx::query(&format!(
-        "UPDATE webhooks w SET events=to_json($4::text[]),updated=now() WHERE {SCOPE} AND w.id=$3"
+    if sqlx::query(const_str::concat!(
+        "UPDATE webhooks w SET events=to_json($4::text[]),updated=now() WHERE ",
+        SCOPE,
+        " AND w.id=$3"
     ))
     .bind(scope.project)
     .bind(scope.user)
@@ -299,13 +308,17 @@ async fn remove(
     Path(route): Path<Route>,
 ) -> Result<StatusCode> {
     let (mut tx, scope) = route.scope(&app, &actor, true).await?;
-    if sqlx::query(&format!("DELETE FROM webhooks w WHERE {SCOPE} AND w.id=$3"))
-        .bind(scope.project)
-        .bind(scope.user)
-        .bind(route.id()?)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected()
+    if sqlx::query(const_str::concat!(
+        "DELETE FROM webhooks w WHERE ",
+        SCOPE,
+        " AND w.id=$3"
+    ))
+    .bind(scope.project)
+    .bind(scope.user)
+    .bind(route.id()?)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected()
         != 1
     {
         return Err(Problem::denied());

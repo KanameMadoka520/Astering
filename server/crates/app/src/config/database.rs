@@ -252,6 +252,9 @@ impl Returns {
 }
 
 #[cfg(test)]
+mod cancellation;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     #[test]

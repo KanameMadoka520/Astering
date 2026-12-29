@@ -70,10 +70,10 @@ mod tests {
             "UTC",
         )
         .unwrap();
-        assert!(q.sql().contains("entry.container_id <>ALL("));
-        assert!(q.sql().contains("entry.end_time IS NULL"));
+        assert!(q.sql().as_str().contains("entry.container_id <>ALL("));
+        assert!(q.sql().as_str().contains("entry.end_time IS NULL"));
         for val in ["37", "42", "901", "7d"] {
-            assert!(!q.sql().contains(val))
+            assert!(!q.sql().as_str().contains(val))
         }
         for expr in [
             "comment like secret",

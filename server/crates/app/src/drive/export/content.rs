@@ -24,7 +24,12 @@ const GROUPS:&str="SELECT jsonb_build_object('task_id',t.id,'bucket_id',b.bucket
 const POSITIONS:&str="SELECT jsonb_build_object('task_id',t.id,'project_view_id',b.project_view_id,'position',b.position)
     FROM task_positions b JOIN tasks t ON t.id=b.task_id JOIN project_views v ON v.id=b.project_view_id
     WHERE t.project_id=$1 AND t.deleted_at IS NULL AND v.project_id=$1 ORDER BY t.id,v.id";
-async fn records(archive: &Archive, db: &mut PgConnection, sql: &str, id: i64) -> Result<()> {
+async fn records(
+    archive: &Archive,
+    db: &mut PgConnection,
+    sql: &'static str,
+    id: i64,
+) -> Result<()> {
     use futures_util::TryStreamExt;
     let mut rows = sqlx::query_scalar::<_, Value>(sql).bind(id).fetch(db);
     let mut comma = false;

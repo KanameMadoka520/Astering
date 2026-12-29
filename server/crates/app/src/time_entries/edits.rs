@@ -187,8 +187,14 @@ async fn running(
     replacing: bool,
 ) -> Result<Option<Entry>> {
     let user = actor.id();
-    let mut active=sqlx::query_as::<_,Entry>(&format!("SELECT {FIELDS} FROM time_entries WHERE user_id=$1 AND end_time IS NULL ORDER BY id LIMIT 2 FOR UPDATE"))
-        .bind(user).fetch_all(&mut *db).await?;
+    let mut active = sqlx::query_as::<_, Entry>(const_str::concat!(
+        "SELECT ",
+        FIELDS,
+        " FROM time_entries WHERE user_id=$1 AND end_time IS NULL ORDER BY id LIMIT 2 FOR UPDATE"
+    ))
+    .bind(user)
+    .fetch_all(&mut *db)
+    .await?;
     if active.len() > 1 {
         return Err(Problem::conflict());
     }
@@ -221,7 +227,7 @@ async fn running(
     if timer.start_time > now {
         return Err(NEGATIVE);
     }
-    let stopped = sqlx::query_as(&format!("UPDATE time_entries SET end_time=$3,updated=$3 WHERE id=$1 AND user_id=$2 AND end_time IS NULL RETURNING {FIELDS}"))
+    let stopped = sqlx::query_as(const_str::concat!("UPDATE time_entries SET end_time=$3,updated=$3 WHERE id=$1 AND user_id=$2 AND end_time IS NULL RETURNING ", FIELDS))
         .bind(timer.id).bind(user).bind(now.naive_utc()).fetch_one(db).await?;
     Ok(visible.then_some(stopped))
 }
@@ -246,8 +252,8 @@ pub(super) async fn create(
     } else {
         start
     };
-    let entry:Entry=sqlx::query_as(&format!("INSERT INTO time_entries (user_id,task_id,project_id,start_time,end_time,comment,created,updated)
-      VALUES($1,$2,$3,$4,$5,$6,clock_timestamp(),clock_timestamp()) RETURNING {FIELDS}"))
+    let entry:Entry=sqlx::query_as(const_str::concat!("INSERT INTO time_entries (user_id,task_id,project_id,start_time,end_time,comment,created,updated)
+      VALUES($1,$2,$3,$4,$5,$6,clock_timestamp(),clock_timestamp()) RETURNING ", FIELDS))
       .bind(actor.id()).bind(input.task_id).bind(input.project_id).bind(start.naive_utc()).bind(input.end_time.map(|t|t.naive_utc()))
       .bind(input.comment).fetch_one(&mut *tx).await?;
     let data = entry.value()?;
@@ -302,9 +308,10 @@ async fn save(
     if (input.task_id, input.project_id) != (current.task_id, current.project_id) {
         readable(&mut tx, &actor, input.task_id, input.project_id).await?;
     }
-    let updated: Entry = sqlx::query_as(&format!(
+    let updated: Entry = sqlx::query_as(const_str::concat!(
         "UPDATE time_entries SET task_id=$3,project_id=$4,start_time=$5,end_time=$6,comment=$7,
-        updated=clock_timestamp() WHERE id=$1 AND user_id=$2 RETURNING {FIELDS}"
+        updated=clock_timestamp() WHERE id=$1 AND user_id=$2 RETURNING ",
+        FIELDS
     ))
     .bind(id)
     .bind(actor.id())

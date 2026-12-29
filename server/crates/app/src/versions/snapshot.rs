@@ -174,10 +174,14 @@ pub(super) async fn capture(
         if only.is_some_and(|(k, _)| k != kind) {
             continue;
         }
-        let sql = format!(
-            "SELECT r.key::text,(to_jsonb(r)-'key')::text FROM ({columns}) r WHERE ($3='' OR r.key::text=$3)"
+        // columns is one SELECT from the built-in CURRENT catalogue.
+        let mut sql = sqlx::QueryBuilder::<sqlx::Postgres>::new(
+            "SELECT r.key::text,(to_jsonb(r)-'key')::text FROM (",
         );
-        let mut rows = sqlx::query_as::<_, (String, String)>(&sql)
+        let mut rows = sql
+            .push(columns)
+            .push(") r WHERE ($3='' OR r.key::text=$3)")
+            .build_query_as::<(String, String)>()
             .bind(p)
             .bind(parent)
             .bind(needle)
@@ -293,8 +297,11 @@ pub(super) async fn load(
         ..Default::default()
     };
     let (kind, key) = only.unwrap_or(("", &[]));
-    let sql = format!("{OBJECTS} AND ($3='' OR (e.kind=$3 AND e.entity_id=ANY($4)))");
-    let mut rows = sqlx::query_as::<_, Stored>(&sql)
+    const SAVED: &str = const_str::concat!(
+        OBJECTS,
+        " AND ($3='' OR (e.kind=$3 AND e.entity_id=ANY($4)))"
+    );
+    let mut rows = sqlx::query_as::<_, Stored>(SAVED)
         .bind(p)
         .bind(v)
         .bind(kind)

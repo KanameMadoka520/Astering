@@ -49,7 +49,7 @@ pub(crate) async fn stored_board_owner(
     owned.then_some(uid).ok_or_else(Problem::denied)
 }
 
-pub(crate) fn restrict(q: &mut sqlx::QueryBuilder<'static, sqlx::Postgres>, uid: i64) {
+pub(crate) fn restrict(q: &mut sqlx::QueryBuilder<sqlx::Postgres>, uid: i64) {
     q.push(
         " AND EXISTS (SELECT FROM favorites f WHERE f.entity_id=t.id AND f.kind=1 AND f.user_id=",
     )
