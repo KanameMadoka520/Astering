@@ -8,6 +8,7 @@
 	import { projectIndex } from '../core/projects'
 	import { projectURL, type Navigation } from '../core/navigation.svelte'
 	import Modal from '../drive/Modal.svelte'
+	import { copyAudience } from './copyAudience'
 	let {
 		session,
 		lang,
@@ -27,9 +28,20 @@
 		warning = $state(''),
 		unknown = $state(false)
 	let destination = $derived(parents.find((p) => p.id === parent))
+	const audience = createQuery(() => ({
+		...copyAudience(session, original.id!, project.max_permission === 2),
+		enabled: shares && project.id === original.id && !session.guest,
+	}))
+	let checking = $derived(shares && (audience.isPending || audience.isFetching))
+	let canCopy = $derived(
+		!busy && !unknown && !session.guest && project.id === original.id && (!parent || !!destination) && !checking,
+	)
+	function formatCount(count: number) {
+		return count.toLocaleString(lang)
+	}
 	onMount(() => nav.guard(() => !busy))
 	async function copy() {
-		if (busy || unknown || (parent && !destination)) return
+		if (!canCopy) return
 		busy = true
 		warning = ''
 		try {
@@ -99,11 +111,37 @@
 							? '上级项目的成员将按继承权限访问副本。'
 							: 'Members will inherit access from the parent project.'}
 					</p>{/if}
-				{#if shares}<p>
+				{#if shares}
+					<p>
 						{zh
-							? '共享链接将生成新地址。请确认现有成员仍应看到副本。'
-							: 'New share links will be generated. Confirm that existing members should have access.'}
+							? '副本会沿用提交时的直接授权。已有共享链接会生成新地址。'
+							: 'The copy uses the direct shares in place when you submit. Existing share links get new addresses.'}
 					</p>
+					{#if checking}
+						<p role="status">{zh ? '正在核对直接共享授权…' : 'Checking direct shares…'}</p>
+					{:else if audience.isError}
+						<p role="alert">
+							{zh
+								? '暂时无法核对共享数量。继续会复制原项目的直接授权。'
+								: 'Could not verify the share counts. Continuing copies the original project’s direct shares.'}
+						</p>
+						<button class="action audience-retry" disabled={busy} onclick={() => void audience.refetch()}>
+							{zh ? '重新核对' : 'Retry share check'}
+						</button>
+					{:else if audience.data}
+						<dl class="share-counts" aria-label={zh ? '原项目的直接共享' : 'Direct shares of the original project'}>
+							<div><dt>{zh ? '用户' : 'Users'}</dt><dd>{formatCount(audience.data.users)}</dd></div>
+							<div><dt>{zh ? '团队' : 'Teams'}</dt><dd>{formatCount(audience.data.teams)}</dd></div>
+							{#if audience.data.links !== undefined}
+								<div><dt>{zh ? '公开链接' : 'Public links'}</dt><dd>{formatCount(audience.data.links)}</dd></div>
+							{/if}
+						</dl>
+						{#if audience.data.linksEnabled && audience.data.links === undefined}
+							<p>{zh ? '公开链接数量仅项目管理员可查看。' : 'Only project admins can see the public link count.'}</p>
+						{:else if !audience.data.linksEnabled}
+							<p>{zh ? '当前站点已停用公开链接。' : 'Public links are disabled on this site.'}</p>
+						{/if}
+					{/if}
 				{:else if !parent}<p>
 						{zh ? '生成仅你可见的独立副本。' : 'Only you will have access to the copy.'}
 					</p>{/if}
@@ -130,8 +168,8 @@
 			>
 				{zh ? '核对项目' : 'Check projects'}
 			</button>
-		{:else}<button class="action solid" onclick={copy} disabled={busy || (!!parent && !destination)}>
-				<Copy size={16} />{zh ? '创建副本' : 'Create copy'}
+		{:else}<button class="action solid" onclick={copy} disabled={!canCopy}>
+				<Copy size={16} />{shares ? (zh ? '创建共享副本' : 'Create shared copy') : zh ? '创建副本' : 'Create copy'}
 			</button>{/if}
 	{/snippet}
 </Modal>
@@ -184,6 +222,29 @@
 	.audience div {
 		display: grid;
 		gap: 5px;
+	}
+	.share-counts {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(76px, 100%), 1fr));
+		gap: 6px;
+		margin: 4px 0;
+	}
+	.share-counts div {
+		background: var(--surface);
+		padding: 6px 8px;
+		gap: 2px;
+	}
+	.share-counts dt {
+		font-size: 0.8rem;
+		color: var(--muted);
+	}
+	.share-counts dd {
+		margin: 0;
+		font-family: var(--mono);
+		font-weight: 600;
+	}
+	.audience-retry {
+		justify-self: start;
 	}
 	.copy-panel :global(svg) {
 		display: inline-block;
