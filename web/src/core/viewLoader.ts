@@ -1,3 +1,5 @@
+import { publicViewAssets, refillViewAssets, staticPath } from './viewAssets'
+
 // A failed module-map entry may survive until the document is discarded.
 // Recover one public entry without reloading or repeating a business
 // operation. A controlling worker gets the entire initial attempt.
@@ -5,9 +7,11 @@ const recent: number[] = []
 const rebound = new Map<string, Promise<unknown>>()
 const attempts = new Map<string, number>()
 const failed = new Set<string>()
+const manualFailures = new Map<string, string>()
 const blocked = new Set<string>()
 const rejectedByWorker = new Set<string>()
 let watching = false
+let policyOverflow = false
 
 export function viewPath(id: string, registry: string) {
 	if (!/^[\w/-]+$/.test(id)) return
@@ -29,21 +33,6 @@ export function retryKind(error: unknown) {
 		return 'normal'
 }
 
-function staticPath(value: string) {
-	try {
-		const url = new URL(value, location.origin)
-		if (
-			url.origin === location.origin &&
-			!url.search &&
-			!url.hash &&
-			/^\/assets\/[\w-]+-[\w-]{8}\.(?:js|css)$/.test(url.pathname)
-		)
-			return url.pathname
-	} catch {
-		return undefined
-	}
-}
-
 export function recoveryProof(status: number | undefined, redirected: boolean) {
 	if (redirected) return
 	if (status === 502 || status === 503 || status === 504) return 'transient'
@@ -51,7 +40,7 @@ export function recoveryProof(status: number | undefined, redirected: boolean) {
 }
 
 function evidence(path: string) {
-	if (blocked.has(path)) return
+	if (policyOverflow || blocked.has(path)) return
 	const url = location.origin + path
 	const entries = performance.getEntriesByName(url, 'resource') as PerformanceResourceTiming[]
 	const timing = entries.filter((entry) => ['link', 'script'].includes(entry.initiatorType)).at(-1)
@@ -128,15 +117,45 @@ function watch() {
 			const link = event.target
 			if (!(link instanceof HTMLLinkElement) || !['modulepreload', 'stylesheet'].includes(link.rel)) return
 			const path = staticPath(link.href)
-			if (path && failed.size < 96) failed.add(path)
+			if (!path) return
+			if (failed.size < 96) failed.add(path)
+			// A manual body GET requires a native failure as well as a build entry.
+			if (event.isTrusted) {
+				if (manualFailures.size >= 96) manualFailures.delete(manualFailures.keys().next().value!)
+				manualFailures.set(path, location.pathname)
+			}
 		},
 		true,
 	)
 	window.addEventListener('securitypolicyviolation', (event) => {
-		if (event.disposition !== 'enforce') return
+		if (!event.isTrusted || event.disposition !== 'enforce') return
 		const path = staticPath(event.blockedURI)
-		if (path && blocked.size < 96) blocked.add(path)
+		if (!path || blocked.has(path)) return
+		if (blocked.size >= 96) policyOverflow = true
+		else blocked.add(path)
 	})
+}
+
+function viewFailures() {
+	if (!manualFailures.size) return []
+	const registered = publicViewAssets(
+		document.head.querySelector<HTMLMetaElement>('meta[name="astering:views"]')?.content ?? '',
+		document.head.querySelector<HTMLMetaElement>('meta[name="astering:view-assets"]')?.content ?? '',
+	)
+	return [...manualFailures]
+		.filter(([path, page]) => page === location.pathname && registered.has(path) && evidence(path))
+		.map(([path]) => path)
+}
+
+export function hasViewFailures() {
+	return viewFailures().length > 0
+}
+
+export async function recoverViewAssets(signal: AbortSignal) {
+	const selected = viewFailures()
+	const restored = await refillViewAssets(selected, signal, (path) => !!evidence(path))
+	for (const path of restored) manualFailures.delete(path)
+	return restored.length === selected.length
 }
 
 export function openView<T>(id: string, load: () => Promise<T>, manual = false): Promise<T> {

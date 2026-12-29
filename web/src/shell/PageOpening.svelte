@@ -3,6 +3,8 @@
 	import { ArrowRight, CloudOff, RotateCcw, X, ExternalLink } from '@lucide/svelte'
 	import type { Navigation } from '../core/navigation.svelte'
 	import type { Session } from '../core/session'
+	import { viewPageReachable } from '../core/viewAssets'
+	import { hasViewFailures, recoverViewAssets } from '../core/viewLoader'
 	import { chatTransfer } from '../core/chatGuard'
 	import { pages, type PagePath } from './pages'
 
@@ -13,6 +15,9 @@
 	let status = $state<'quiet' | 'slow' | 'failed'>('quiet')
 	let online = $derived(session.site.online)
 	let phase = $state<'idle' | 'confirm' | 'preparing' | 'blocked'>('idle')
+	let restoring = $state(false)
+	let prepared = $state<'ready' | 'failed'>()
+	let repair: AbortController | undefined
 	let wait: number | undefined
 	let limit: number | undefined
 	function clear() {
@@ -21,6 +26,10 @@
 	}
 	export function cancel() {
 		clear()
+		repair?.abort()
+		repair = undefined
+		restoring = false
+		prepared = undefined
 		nav.preparingPage = false
 		phase = 'idle'
 		current = undefined
@@ -72,7 +81,7 @@
 	)
 	const confirming = $derived(!!transfer && (phase === 'confirm' || phase === 'preparing'))
 	async function refresh() {
-		if (!online || !current || !transfer || phase === 'preparing') return
+		if (!current || !transfer || restoring || phase === 'preparing') return
 		if (phase !== 'confirm') {
 			phase = 'confirm'
 			return
@@ -85,8 +94,24 @@
 			ticket.from === nav.url &&
 			session === owner &&
 			!owner.signal.aborted &&
-			online &&
+			phase === 'preparing' &&
 			nav.clean()
+		const restore = new AbortController()
+		repair = restore
+		const request = AbortSignal.any([owner.signal, restore.signal])
+		if (!online && !(await viewPageReachable(request))) {
+			if (repair === restore) {
+				repair = undefined
+				phase = 'blocked'
+			}
+			return
+		}
+		if (valid()) await recoverViewAssets(request)
+		if (repair === restore) repair = undefined
+		if (!valid()) {
+			if (current === ticket) phase = 'blocked'
+			return
+		}
 		const cancelRefresh = await transfer(valid)
 		if (!cancelRefresh || !valid() || !nav.canReload()) {
 			cancelRefresh?.()
@@ -100,8 +125,33 @@
 			phase = 'blocked'
 		}
 	}
-	function retry() {
-		if (current) open(current.path, current.label, current.arrived)
+	async function restoreFiles(inNewTab: boolean) {
+		const ticket = current
+		if (!ticket || restoring) return
+		const controller = (repair = new AbortController())
+		const request = AbortSignal.any([signal, controller.signal])
+		restoring = true
+		prepared = undefined
+		try {
+			const recovered = await recoverViewAssets(request)
+			if (request.aborted || current !== ticket || nav.url !== ticket.from) return
+			if (inNewTab) prepared = recovered ? 'ready' : 'failed'
+			else if (recovered || online) open(ticket.path, ticket.label, ticket.arrived)
+		} finally {
+			if (controller === repair) {
+				repair = undefined
+				restoring = false
+			}
+		}
+	}
+	function newTab(event: MouseEvent) {
+		if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+		if (!restoring && (prepared || !hasViewFailures())) {
+			cancel()
+			return
+		}
+		event.preventDefault()
+		void restoreFiles(true)
 	}
 	onDestroy(cancel)
 	$effect(() => {
@@ -122,7 +172,7 @@
 		}
 		// An edit made while waiting is a stronger signal than a prior click.
 		const input = () => {
-			if (status !== 'failed') cancel()
+			if (status !== 'failed' || repair) cancel()
 			else if (phase !== 'preparing') phase = 'idle'
 		}
 		window.addEventListener('keydown', key)
@@ -151,11 +201,20 @@
 					{#if confirming}{zh ? '保留草稿并刷新此页？' : 'Reload this page with your draft?'}
 					{:else}{problem ? (zh ? '暂时打不开' : 'Couldn’t open') : zh ? '正在打开' : 'Opening'} · {current.label}{/if}
 				</strong>
-				{#if problem && (!online || (!confirming && phase !== 'blocked'))}<p>
+				{#if restoring}<p>{zh ? '正在恢复资源…' : 'Restoring files…'}</p>
+				{:else if prepared === 'ready'}<p>
+						{zh ? '资源已恢复，点击在新标签页打开。' : 'Files restored. Open in a new tab to continue.'}
+					</p>
+				{:else if prepared === 'failed'}<p>
+						{zh
+							? '部分资源仍不可用。可在新标签页继续重试。'
+							: 'Some files are still unavailable. You can try opening them in a new tab.'}
+					</p>
+				{:else if problem && (!online || (!confirming && phase !== 'blocked'))}<p>
 						{!online
 							? zh
-								? '当前离线。联网后可以重试。'
-								: 'You’re offline. Retry when reconnected.'
+								? '设备显示离线。可尝试重新打开页面。'
+								: 'Your device reports it is offline. You can try opening the page again.'
 							: current.tries > 1
 								? zh
 									? '页面资源仍不可用。可在新标签页打开，当前输入会留在这里。'
@@ -188,7 +247,7 @@
 					</p>
 				{/if}
 				{#if current.tries <= 2 && !confirming}
-					<button class="action solid" onclick={retry} disabled={!online}>
+					<button class="action solid" onclick={() => restoreFiles(false)} aria-disabled={restoring}>
 						<RotateCcw size={15} />{zh ? '重试打开页面' : 'Retry navigation'}
 					</button>
 				{/if}
@@ -201,7 +260,7 @@
 					{#if transfer}
 						<button
 							class={['action', { solid: confirming }]}
-							disabled={!online || phase === 'preparing'}
+							disabled={restoring || phase === 'preparing'}
 							onclick={refresh}
 							data-carry-chat
 						>
@@ -223,7 +282,8 @@
 							target="_blank"
 							rel="noopener noreferrer"
 							href={current.path}
-							onclick={cancel}
+							onclick={newTab}
+							aria-disabled={restoring}
 						>
 							<ExternalLink size={15} />{zh ? '新标签页打开' : 'Open in new tab'}
 						</a>{/if}

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createServer, request } from 'node:http'
-import { webkit } from '@playwright/test'
+import { chromium, webkit } from '@playwright/test'
 
 let input = ''
 process.stdin.setEncoding('utf8')
@@ -16,9 +16,10 @@ const dependencies = new Set(config.dependencies.map((file) => '/' + file))
 assert.equal(dependencies.size, 2)
 for (const path of dependencies) assert.match(path, assets)
 
-async function relay() {
+async function relay(targets = dependencies) {
 	const htmlProbes = []
 	const diagnosticGets = new Map()
+	const assetGets = []
 	let readingBack = false
 	const blocked = []
 	const served = new Map()
@@ -47,11 +48,11 @@ async function relay() {
 			return
 		}
 		const headed = method === 'HEAD' && url.pathname === '/'
-		const dependency = dependencies.has(url.pathname)
+		const dependency = targets.has(url.pathname)
 		const document = method === 'GET' && ['/', '/ai'].includes(url.pathname)
 		if (phase === 'armed' && method === 'GET' && dependency) {
 			waiting.set(url.pathname, incoming.socket)
-			if (waiting.size === dependencies.size) {
+			if (waiting.size === targets.size) {
 				blocked.push(...waiting.keys())
 				phase = 'cut'
 				listen.closeAllConnections()
@@ -82,6 +83,13 @@ async function relay() {
 				})
 			}
 			if (phase === 'restored' && assets.test(url.pathname)) {
+				if (method === 'GET')
+					assetGets.push({
+						path: url.pathname,
+						status: response.statusCode,
+						destination: headers['sec-fetch-dest'] ?? '',
+						credentialFree: !headers.cookie && !headers.authorization && !headers.referer,
+					})
 				served.set(url.pathname, response.statusCode)
 				if (dependency && response.statusCode === 200) restored.add(url.pathname)
 			}
@@ -103,6 +111,7 @@ async function relay() {
 		restored,
 		served,
 		diagnosticGets,
+		assetGets,
 		readback(active) {
 			readingBack = active
 		},
@@ -144,7 +153,7 @@ function instrument(context, origin) {
 	return { entries, failures }
 }
 
-const browser = await webkit.launch({ executablePath: process.env.BROWSER_PATH })
+const browser = await { webkit, chromium }[config.engine].launch({ executablePath: process.env.BROWSER_PATH })
 async function exercise(path, action, experiment) {
 	const transport = await relay()
 	const { origin } = transport
@@ -161,7 +170,22 @@ async function exercise(path, action, experiment) {
 		window.webkitRecoveryNetworkEvents = events
 	})
 	const page = await context.newPage()
-	const trace = { path, action, experiment }
+	const trace = {
+		engine: config.engine,
+		path,
+		action,
+		experiment,
+		exceptions: [],
+		interruptedWorkerErrors: 0,
+	}
+	page.on('pageerror', (error) => {
+		const workerTransportError = ['FetchEvent.respondWith received an error', 'Cannot load http'].includes(
+			error.name,
+		)
+		if (experiment === 'worker' && transport.phase === 'cut' && workerTransportError)
+			trace.interruptedWorkerErrors++
+		else trace.exceptions.push(/^[A-Za-z]+Error$/.test(error.name) ? error.name : 'unknown')
+	})
 	let navigations = 0
 	page.on('request', (req) => {
 		if (
@@ -313,10 +337,13 @@ async function exercise(path, action, experiment) {
 			assert.equal(navigations, 2)
 			trace.recovered = (await chat(page).count()) ? 'same tab, explicit reload' : null
 		} else if (action === 'new-tab') {
-			const [tab] = await Promise.all([
-				context.waitForEvent('page'),
-				issue.getByRole('link', { name: 'Open in a new tab', exact: true }).click(),
-			])
+			const link = issue.getByRole('link', { name: 'Open in a new tab', exact: true })
+			if (config.mode === 'product') {
+				await link.click()
+				await issue.getByText('Files restored. Open in a new tab to continue.').waitFor()
+				assert.equal(context.pages().length, 1)
+			}
+			const [tab] = await Promise.all([context.waitForEvent('page'), link.click()])
 			const outcome = tab.locator('.ar-composer textarea:visible,[data-module-issue]').first()
 			await outcome.waitFor()
 			assert.equal(navigations, 1)
@@ -340,6 +367,20 @@ async function exercise(path, action, experiment) {
 				assert.equal((await state()).pathname, '/')
 				assert.equal(await issue.getByRole('link', { name: 'Open in a new tab' }).count(), 0)
 			}
+			if (!trace.recovered && config.mode === 'product' && config.engine === 'chromium') {
+				const link = issue.getByRole('link', { name: 'Open in new tab', exact: true })
+				const popup = context.waitForEvent('page')
+				const prepared = issue.getByText('Files restored. Open in a new tab to continue.')
+				await link.click()
+				if ((await Promise.race([popup, prepared.waitFor().then(() => null)])) === null) await link.click()
+				const tab = await popup
+				await chat(tab).waitFor()
+				assert.equal(new URL(tab.url()).pathname, '/ai')
+				assert.ok(await tab.evaluate(() => window.opener === null && document.referrer === ''))
+				assert.equal((await state()).pathname, '/')
+				await tab.close()
+				trace.recovered = 'native new tab after same-document retry'
+			}
 			if (!trace.recovered) {
 				await issue.getByRole('button', { name: 'Stay here', exact: true }).click()
 				assert.equal((await state()).pathname, '/')
@@ -353,6 +394,19 @@ async function exercise(path, action, experiment) {
 		if (trace.recovered && !trace.readbackCompleteBeforeUI && experiment !== 'worker') {
 			assert.deepEqual(transport.restored, dependencies)
 			assert.ok([...dependencies].every((path) => network.entries.get(path) === 200))
+		}
+		if (config.mode === 'product') {
+			assert.deepEqual(trace.exceptions, [])
+			const naturalGet = transport.assetGets.filter(
+				(item) => item.destination === 'empty' && item.credentialFree,
+			)
+			trace.productResourceReads = naturalGet.map(({ path, status }) => [path, status])
+			assert.ok(naturalGet.every(({ path }) => publication.has(path) && network.failures.has(path)))
+			assert.ok(
+				[...dependencies].every((path) =>
+					naturalGet.some((item) => item.path === path && item.status === 200),
+				),
+			)
 		}
 		assert.equal(transport.writes, 0)
 		assert.ok(transport.htmlProbes.every((probe) => probe.status !== 200 || probe.credentialFree))
@@ -389,6 +443,73 @@ async function exercise(path, action, experiment) {
 	}
 }
 
+async function draftRecovery() {
+	const settings = '/' + config.settings
+	assert.ok(publication.has(settings))
+	const transport = await relay(new Set([settings]))
+	const { origin } = transport
+	const context = await browser.newContext({
+		serviceWorkers: 'block',
+		locale: 'en',
+		viewport: {
+			width: 1366,
+			height: 900,
+		},
+	})
+	context.setDefaultTimeout(7500)
+	const page = await context.newPage()
+	const trace = { engine: config.engine, action: 'draft' }
+	const draft = 'Retain this synthetic unsent text.'
+	let documents = 0
+	page.on('request', (req) => {
+		if (req.isNavigationRequest() && req.resourceType() === 'document') documents++
+	})
+	try {
+		const signIn = await context.request.post(origin + '/api/v2/login', {
+			data: { username: config.user.username, password: config.user.password },
+		})
+		assert.equal(signIn.status(), 200)
+		await page.goto(origin + '/ai', { waitUntil: 'domcontentloaded' })
+		const composer = page.locator('.ar-composer textarea:visible')
+		await composer.fill(draft)
+		await page.getByRole('button', { name: 'Account and display', exact: true }).click()
+		transport.arm()
+		await page.getByRole('button', { name: 'Models & sharing', exact: true }).click()
+		const issue = page.locator('[data-module-issue]')
+		await issue.waitFor()
+		assert.equal(transport.phase, 'cut')
+		transport.restore()
+		await issue.getByRole('button', { name: 'Reload this page', exact: true }).press('Enter')
+		await issue.getByText('This tab has unfinished work.', { exact: false }).waitFor()
+		assert.equal(documents, 1)
+		assert.equal(transport.assetGets.length, 0)
+		assert.equal(transport.htmlProbes.length, 0)
+		trace.originalReloadBlocked = true
+		const link = issue.getByRole('link', { name: 'Open in a new tab', exact: true })
+		const popup = context.waitForEvent('page')
+		const prepared = issue.getByText('Files restored. Open in a new tab to continue.')
+		await link.click()
+		if ((await Promise.race([popup, prepared.waitFor().then(() => null)])) === null) await link.click()
+		const tab = await popup
+		await tab.locator('[data-connection-add]').waitFor()
+		assert.ok(await tab.evaluate(() => window.opener === null && document.referrer === ''))
+		assert.equal(new URL(tab.url()).pathname, '/user/settings/ai')
+		await tab.close()
+		await page.locator('a[href="/ai"]:visible').first().click()
+		assert.equal(await composer.inputValue(), draft)
+		assert.equal(documents, 1)
+		assert.equal(transport.writes, 0)
+		trace.draftPreserved = true
+	} finally {
+		trace.originalNavigations = documents
+		trace.settingsRecovered = transport.restored.has(settings)
+		trace.writes = transport.writes
+		console.log(JSON.stringify(trace))
+		await context.close()
+		await transport.close()
+	}
+}
+
 const cases = {
 	baseline: [
 		['direct', 'reload'],
@@ -404,9 +525,16 @@ const cases = {
 		['link', 'reopen'],
 		['link', 'reopen', 'reload'],
 	],
+	product: [
+		['direct', 'reload'],
+		['direct', 'new-tab'],
+		['link', 'retry'],
+		['link', 'retry', 'worker'],
+	],
 }
 try {
-	for (const [path, action, experiment] of cases[config.mode]) {
+	if (config.mode === 'draft') await draftRecovery()
+	for (const [path, action, experiment] of cases[config.mode] ?? []) {
 		try {
 			await exercise(path, action, experiment)
 		} catch (error) {
@@ -424,6 +552,16 @@ try {
 			process.exitCode = 1
 		}
 	}
+} catch (error) {
+	console.error(
+		config.mode,
+		error.name,
+		error.stack
+			?.split('\n')
+			.find((line) => /restore-webkit\.mjs:\d+:\d+/.test(line))
+			?.trim(),
+	)
+	process.exitCode = 1
 } finally {
 	await browser.close()
 }

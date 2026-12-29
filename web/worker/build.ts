@@ -41,16 +41,34 @@ export function application(version: string): Plugin {
 			// Whitelist only component entries emitted in this build. This small
 			// registry stays in the document and does not add a network lookup.
 			const entries: string[] = []
+			const components = new Set<string>()
+			const files: string[] = []
 			for (const row of Object.values(context.bundle ?? {})) {
+				if (!/^assets\/[\w.-]+-[\w-]{8}\.(?:js|css)$/.test(row.fileName)) continue
+				const name = row.fileName.slice(7)
+				files.push(name)
 				if (row.type !== 'chunk' || !row.isDynamicEntry) continue
 				const id = row.facadeModuleId?.replaceAll('\\', '/').match(/\/src\/([\w/-]+)\.svelte$/)?.[1]
-				if (id && /^assets\/[\w-]+-[\w-]{8}\.js$/.test(row.fileName))
-					entries.push(id + '=' + row.fileName.slice(7))
+				if (id && /^[\w-]+-[\w-]{8}\.js$/.test(name)) {
+					entries.push(id + '=' + name)
+					components.add(name)
+				}
 			}
 			entries.sort()
 			if (!entries.length) this.error('Missing Svelte entry manifest')
 			return [
 				{ tag: 'meta', attrs: { name: 'astering:views', content: entries.join(' ') }, injectTo: 'head' },
+				{
+					tag: 'meta',
+					attrs: {
+						name: 'astering:view-assets',
+						content: files
+							.filter((name) => !components.has(name))
+							.sort()
+							.join(' '),
+					},
+					injectTo: 'head',
+				},
 			]
 		},
 		writeBundle(output, bundle) {

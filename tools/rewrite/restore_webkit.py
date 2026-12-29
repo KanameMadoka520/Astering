@@ -42,7 +42,9 @@ def main():
     print("Rust", candidate_binary().parent.name, digest(candidate_binary()), flush=True)
     print("web", web.name, digest(manifest), "HTML", digest(web / "index.html"), flush=True)
     mode = os.environ.get("RESTORE_WEBKIT_MODE", "baseline")
-    assert mode in ("baseline", "diagnostics", "reopen")
+    assert mode in ("baseline", "diagnostics", "reopen", "product", "draft")
+    engine = os.environ.get("RESTORE_WEBKIT_ENGINE", "webkit")
+    assert engine in ("webkit", "chromium")
     public = sorted(
         {name for row in rows.values() for name in (row["file"], *row.get("css", []))
          if name.startswith("assets/") and name.endswith((".js", ".css"))}
@@ -61,10 +63,11 @@ def main():
             call(base + "/api", "/register", 201, data=user)
             config = dict(
                 base=base, user=user, dependencies=dependencies, mode=mode, public=public,
+                engine=engine, settings=rows["src/conversations/Settings.svelte"]["file"],
             )
             return browser_test(
                 base, "tests/restore-webkit.mjs", cwd=ROOT / "web",
-                env=browser_env(lab, "webkit"), isolated=True,
+                env=browser_env(lab, engine), isolated=True,
                 payload=json.dumps(config), timeout=80,
             )
 
