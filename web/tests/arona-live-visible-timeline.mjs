@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect as baseExpect } from '@playwright/test'
+import { verifyDisplayPreferences } from './arona-live-display.mjs'
 import {
 	api,
 	base,
@@ -172,6 +173,18 @@ try {
 	await page.reload()
 	await expect(page.getByText(answer, { exact: true })).toHaveCount(1)
 	await earlier(page)
+	if (!legacy) {
+		const readPreferences = async () => (await request(api + '/ai/preferences')).revision
+		const prior = await readPreferences()
+		await verifyDisplayPreferences(page, {
+			answer,
+			cards,
+			issues,
+			viewport: { width, height: 900 },
+			isMobile: compact,
+		})
+		assert.equal(await readPreferences(), prior)
+	}
 	await page.setViewportSize({ width: 320, height: 800 })
 	await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 	await page.screenshot({ path: join(evidence, 'timeline-history-at-320.png') })
