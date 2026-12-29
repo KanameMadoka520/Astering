@@ -566,3 +566,12 @@
 
 - 单件永久删除、批量恢复后回到还能操作的文件。空目录回到回收站按钮，当前筛选没有结果时回到清除筛选。删除分页末尾唯一文件后回到更正页首项。若用户主动选中其他控件则保持现有焦点。
 - 使用 `gate343j`、`pw343ci` 与 `web/tests/drive-flow.mjs`。Chromium、Firefox、WebKit 在桌面键盘与 390 宽模拟触摸均通过，包含延迟返回、主动点进搜索和分页。参见 `sol-web343-drive/RESULTS.md`、`chromium-final2.exit`、`firefox-final.exit`、`webkit-final.exit`。桌面浏览器内的焦点检查没有覆盖真机和读屏器。
+
+### 2026 年 12 月 30 日 02:40 · 备份恢复、阅读位置和移动日程
+
+- `11a37829f` 和 `5750f2a28` 修复仅环境变量配置下的原件路径与备份、localhost 监听、纯笔记账号导入和整理记录字段。见 [CLI](CLI.md)、[笔记](NOTES.md)。同一个服务根同时用于上传和 dump。 `cfg-346` 及 `root-346` 复验通过。
+- `b95163e6e` 让取消批量操作后回到原按钮。`fa2b59654` 和 `dd506ce74` 让阿罗娜在浏览历史时恢复原阅读位置，处理原生滚动范围收缩。见 [千轮阅读实测](CONVERSATION-SCALE.md) 和 [四档对话流程](CHAT-CHECKS.md)。
+- `2c672d111` 修复密集日程的多层返回。[浏览器记录](CALENDAR-AGENDA.md)含手机布局与三内核验证。 `pw346b` 通过 146 文件共 1,655 项前端测试和 Svelte 零错误零警告检查。
+- `7d4e5e571` 修复 [旧版任务关系、收藏和编辑器图像迁移](IMPORT-CHECKS.md)。在同一份服务端代码上完成 `zip-relations-348`、`zip-media-348`、`zip-notesonly-348`、`import-http-348`、`import-limits-348`、`import-contract-348`、`export-contract-348`。均为本机隔离合成数据。
+- `bundle-fonts348.checked.json` 核对 277 份过往站点测试字体，按权限保留两份存储，275 条路径改用相同内容的硬链接。减少 4,887,449,600 字节。仅限旧测试目录，原始字体、运行包、已交付资料和在线文件保持不变。
+- 未恢复长稳负载。保留 Android 真机 E037、E146 待验，线上版本未切换。
