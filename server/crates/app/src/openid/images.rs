@@ -2,9 +2,9 @@
 //! tenant user, so never send credentials, follow redirects, or repurpose the
 //! IdP's permission for arbitrary internal GETs.
 use super::{AuthError, UNAVAILABLE, checked_get, private};
-use crate::{Application, Shared};
+use crate::{Application, profile_updates::ProfileUpdates};
 use astering_identity::openid::Picture;
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 use tokio::sync::mpsc;
 
 pub(super) type Sender = mpsc::Sender<Picture>;
@@ -25,16 +25,12 @@ pub(super) fn channel(pin: Option<Arc<private::Pin>>) -> (Sender, Pending) {
 }
 
 impl Pending {
-    pub(crate) fn listen(mut self, app: Weak<Shared>) {
-        tokio::spawn(async move {
-            while let Some(picture) = self.queue.recv().await {
-                let Some(shared) = app.upgrade() else { break };
-                let app = Application(shared);
-                if self.accept(&app, &picture).await.is_err() {
-                    tracing::warn!("OpenID profile image update declined or failed");
-                }
+    pub(crate) async fn listen(mut self, updates: ProfileUpdates) {
+        while let Some((app, picture)) = updates.next(&mut self.queue).await {
+            if self.accept(&app, &picture).await.is_err() {
+                tracing::warn!("OpenID profile image update declined or failed");
             }
-        });
+        }
     }
 
     async fn accept(&self, app: &Application, picture: &Picture) -> Result<(), AuthError> {

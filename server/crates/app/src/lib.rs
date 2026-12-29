@@ -36,6 +36,7 @@ use astering_partial::object;
 mod openid;
 mod operators;
 mod partial;
+mod profile_updates;
 mod projects;
 mod query;
 mod realtime;
@@ -78,6 +79,8 @@ pub struct Application(Arc<Shared>);
 
 struct Shared {
     stopping: tokio_util::sync::CancellationToken,
+    // Login handlers may still enqueue an image while HTTP is draining.
+    finish_profiles: tokio_util::sync::CancellationToken,
     // Work which outlives the originating HTTP response, including upgrades.
     // Axum's graceful shutdown alone cannot wait for an upgraded socket.
     in_flight: tokio_util::task::TaskTracker,
@@ -258,6 +261,7 @@ impl Application {
         let auth = settings.apply(Identity::new(pool.clone(), cfg.auth), &cfg.secret);
         let app = Self(Arc::new(Shared {
             stopping: Default::default(),
+            finish_profiles: Default::default(),
             in_flight: Default::default(),
             readiness: health::Probe::default(),
             features: features::load()?,
@@ -290,10 +294,10 @@ impl Application {
             web_root: cfg.web_root,
         }));
         if serve && let Some(pending) = cfg.openid_images {
-            pending.listen(Arc::downgrade(&app.0))
+            app.0.in_flight.spawn(pending.listen(app.profile_updates()));
         }
         if serve && let Some(pending) = directory {
-            pending.listen(Arc::downgrade(&app.0))
+            app.0.in_flight.spawn(pending.listen(app.profile_updates()));
         }
         Ok(app)
     }
@@ -428,6 +432,7 @@ impl Application {
 
     pub async fn close(&self) {
         self.begin_shutdown();
+        self.0.finish_profiles.cancel();
         self.0.in_flight.close();
         tokio::join!(self.0.in_flight.wait(), self.0.conversations.drain());
         self.0.system.delivery.drain().await;

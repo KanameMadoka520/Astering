@@ -1,4 +1,5 @@
 """One temporary OpenLDAP service on the private fixture network. No published ports."""
+from base64 import b64encode
 from contextlib import contextmanager
 import os
 from pathlib import Path
@@ -45,7 +46,7 @@ def runtime(peer):
         shutil.copyfile(path,peer/path.name)
 
 
-def prepare(work,peer,ip):
+def prepare(work,peer,ip,photo=None):
     manager=secrets.token_urlsafe(27)
     user="ld"+secrets.token_hex(7)
     password=secrets.token_urlsafe(25)
@@ -77,6 +78,7 @@ access to attrs=userPassword
 access to *
  by * read
 """)
+    portrait = "" if photo is None else "jpegPhoto:: " + b64encode(photo).decode("ascii") + "\n"
     (peer/"sample.ldif").write_text(f"""dn: {DN}
 objectClass: domain
 dc: example
@@ -89,7 +91,7 @@ sn: Directory
 displayName: Local Test
 mail: {user}@example.test
 userPassword: {password}
-
+{portrait}
 dn: cn={user},{DN}
 objectClass: groupOfNames
 cn: {user}
@@ -102,11 +104,13 @@ member: uid={user},{DN}
                AUTH_LDAP_USERFILTER="(uid=%s)",AUTH_LDAP_GROUPSYNCENABLED="true",
                AUTH_LDAP_GROUPSYNCUSESERVICEACCOUNT="true",
                AUTH_LDAP_GROUPSYNCFILTER="(&(objectClass=groupOfNames)(member={userdn}))")
+    if photo is not None:
+        flags["AUTH_LDAP_AVATARSYNCATTRIBUTE"] = "jpegPhoto"
     return flags,dict(username=user,password=password)
 
 
 @contextmanager
-def directory(work):
+def directory(work, *, photo=None):
     verify_lab()
     peer=work/"directory"
     peer.mkdir()
@@ -120,7 +124,7 @@ exec /test/loader --library-path /test/lib /test/slapd -d 0 -f /test/directory.c
                   "--tmpfs","/run:size=24m","-v",str(peer)+":/test:ro","-w","/test",IMAGE,"sh","-ec",start)
     try:
         ip=lab["address"](container)
-        flags,login=prepare(work,peer,ip)
+        flags,login=prepare(work,peer,ip,photo)
         (peer/"ready").touch()
         tls=ssl.create_default_context(cafile=str(work/"ca.crt"))
         for _ in range(60):

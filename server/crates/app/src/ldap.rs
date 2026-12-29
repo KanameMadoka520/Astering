@@ -1,16 +1,12 @@
 //! Mapping of the .81 AUTH_LDAP_* settings. The actual bind and directory
 //! queries are performed by identity, not by a service with project access.
-use crate::{Application, Shared, config::setting};
+use crate::{config::setting, profile_updates::ProfileUpdates};
 use astering_identity::{
     AuthError, IdentityConfig,
     ldap::{Host, Settings},
 };
 use sqlx::PgConnection;
-use std::{
-    future::Future,
-    pin::Pin,
-    sync::{Arc, Weak},
-};
+use std::{future::Future, pin::Pin, sync::Arc};
 use tokio::sync::mpsc;
 
 pub(super) struct Pending(mpsc::Receiver<Photo>);
@@ -38,20 +34,16 @@ impl Host for Directory {
 }
 
 impl Pending {
-    pub(super) fn listen(mut self, app: Weak<Shared>) {
-        tokio::spawn(async move {
-            while let Some(photo) = self.0.recv().await {
-                let Some(shared) = app.upgrade() else { break };
-                let app = Application(shared);
-                if app
-                    .directory_avatar(photo.uid, &photo.subject, &photo.data)
-                    .await
-                    .is_err()
-                {
-                    tracing::warn!("Directory avatar refresh failed");
-                }
+    pub(super) async fn listen(mut self, updates: ProfileUpdates) {
+        while let Some((app, photo)) = updates.next(&mut self.0).await {
+            if app
+                .directory_avatar(photo.uid, &photo.subject, &photo.data)
+                .await
+                .is_err()
+            {
+                tracing::warn!("Directory avatar refresh failed");
             }
-        });
+        }
     }
 }
 fn flag(key: &str, default: &str) -> Result<bool, &'static str> {
