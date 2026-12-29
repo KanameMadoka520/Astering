@@ -33,7 +33,7 @@
 	import { listen, limit } from './transfers'
 	import History from './History.svelte'
 	import { chatLink, type Dock } from './companion'
-	import { portrait, useDefaultPortrait } from './portrait'
+	import arona from './arona.png'
 	import Transcript from './Transcript.svelte'
 	import CompactionEvidence from './CompactionEvidence.svelte'
 	import Agent from './Agent.svelte'
@@ -114,7 +114,9 @@
 		enabled: needsHistory,
 	}))
 	let filtering = $derived(filter.trim() !== q)
-	let data = $derived(filtering || result.isLoadingError || denied(result.error) ? undefined : result.data)
+	let data = $derived(
+		filtering || result.isLoadingError || denied(result.error) ? undefined : result.data,
+	)
 	let unnamed = $derived(zh ? '未命名对话' : 'Untitled chat')
 	let chatTitle = $derived(chat?.title || unnamed)
 	let transfers = $state<ReturnType<typeof Transfers>>()
@@ -626,14 +628,7 @@
 				</button>
 			{:else}
 				<strong class="ar-title ar-identity">
-					<img
-						src={portrait}
-						onerror={useDefaultPortrait}
-						referrerpolicy="no-referrer"
-						alt=""
-						width="26"
-						height="26"
-					/>{zh ? '阿罗娜' : 'Arona'}
+					<img src={arona} alt="" width="26" height="26" />{zh ? '阿罗娜' : 'Arona'}
 				</strong>
 			{/if}
 			<button
