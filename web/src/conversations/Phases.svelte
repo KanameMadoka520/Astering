@@ -55,9 +55,11 @@
 							' · ' +
 							seconds(call.duration_ms)}
 					>
-						{#if call.result}<pre>{call.result.slice(0, 512)}{call.result.length > 512
-									? '…'
-									: ''}</pre>{:else}<small>{zh ? '无文本回执' : 'No text receipt'}</small>{/if}
+						{#if call.result}
+							<pre>{call.result}</pre>
+						{:else}
+							<small>{zh ? '无文本回执' : 'No text receipt'}</small>
+						{/if}
 					</PhaseFold>
 				{/each}
 				{#if phase.tools.length > phase.calls.length}

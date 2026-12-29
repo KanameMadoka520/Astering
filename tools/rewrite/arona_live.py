@@ -147,6 +147,10 @@ CHECKPOINTS = {
     "history": ["ready", "first checkpoint", "original model stream held for steering"],
     "unread": ["ready", "original model stream held for steering"],
     "unread-race": ["ready", "first main reply", "held second main reply", "held separate conversation reply"],
+    "visible-timeline": [
+        "ready", "listed the real scoped project", "received two distinct real task results",
+        "the other account's task was refused", "finished the fourth public round",
+    ],
     "long-unread": ["ready", *[f"saved historic turn {index}" for index in range(1, 13)],
                     "new long reply started", "new long reply reached its conclusion"],
     "note-delete": [
@@ -323,7 +327,7 @@ def main(suite):
             "compass-edit", "note-create", "note-delete", "parallel", "web-background",
             "parallel-compact", "board-background", "automation-clock", "steer-recover", "runtime-timeline", "configuration",
             "project-grant", "segment-profile", "unread-race", "list-order", "column-delete", "chat-navigation",
-            "output-speed", "voice-file", "write-retry", "long-unread",
+            "output-speed", "voice-file", "write-retry", "long-unread", "visible-timeline",
         ):
             documents["common"] = program.encode()
             program = Path(__file__).with_name(f"arona_{model_suite.replace('-', '_')}_peer.py").read_text()

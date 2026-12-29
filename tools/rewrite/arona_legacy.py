@@ -55,10 +55,15 @@ def legacy_model(suite):
         program = (Path(__file__).with_name("providers") / "arona_peer.py").read_text()
         key = secrets.token_hex(32)
         documents = {"token": key.encode(), "domain": DOMAIN.encode()}
-        if suite == "chat-navigation":
+        if suite in ("chat-navigation", "visible-timeline"):
             documents["common"] = program.encode()
-            program = Path(__file__).with_name("arona_chat_navigation_peer.py").read_text()
-            replies = ["returned the link to the second conversation", "returned the link to the first conversation"]
+            program = Path(__file__).with_name(f"arona_{suite.replace('-', '_')}_peer.py").read_text()
+            if suite == "visible-timeline":
+                from arona_live import CHECKPOINTS
+
+                replies = CHECKPOINTS[suite][1:]
+            else:
+                replies = ["returned the link to the second conversation", "returned the link to the first conversation"]
         else:
             replies = ["original model stream held for steering"] * 2
         with private_peer(root, DOMAIN, program, documents) as (host, events, mode):
@@ -78,19 +83,20 @@ def main(evidence_name, suite="controls"):
     verify_lab()
     lab = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True)
     assert evidence_name.startswith("arona-legacy-") and Path(evidence_name).name == evidence_name
-    assert suite in ("controls", "dock", "pending-draft", "compass-edit", "unread", "site-menu", "chat-navigation")
+    assert suite in ("controls", "dock", "pending-draft", "compass-edit", "unread", "site-menu", "chat-navigation",
+                     "visible-timeline")
     evidence = lab / evidence_name
     evidence.mkdir()
     engine = "chromium"
     with ExitStack() as stack:
         env = browser_env(lab, engine)
-        use_model = suite in ("unread", "chat-navigation")
+        use_model = suite in ("unread", "chat-navigation", "visible-timeline")
         if use_model:
             base, db, mode, key = stack.enter_context(legacy_model(suite))
             env["ARONA_PRIVATE_MODE"] = str(mode)
         else:
             base, db = stack.enter_context(app_copy("legacy", None))
-        names = ("reader", "mapper") if suite == "unread" else ("reader",)
+        names = ("reader", "mapper") if suite in ("unread", "visible-timeline") else ("reader",)
         users = [
             {"username": name, "password": os.environ["LAB_LOGIN"],
              "uid": int(sql(db, "SELECT id FROM users WHERE username='" + name + "'"))}
@@ -104,8 +110,12 @@ def main(evidence_name, suite="controls"):
                               disable_auto_compact=True)
             call(base + "/api", "/ai/settings", token=token,
                  data=dict(connections=[connection], assistant=connection["id"]))
+        script = f"arona-legacy-{suite}"
+        if suite == "visible-timeline":
+            script = "arona-live-visible-timeline"
+            env["ARONA_LEGACY_TIMELINE"] = "1"
         subprocess.run(
-            ["node", f"tests/arona-legacy-{suite}.mjs"], cwd=ROOT / "web",
+            ["node", f"tests/{script}.mjs"], cwd=ROOT / "web",
             input=json.dumps(dict(base=base, users=users, evidence=str(evidence), engine=engine)),
             env=env, text=True, timeout=100, check=True,
         )
