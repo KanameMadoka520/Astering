@@ -4,14 +4,13 @@ import { appendFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chromium, expect as baseExpect } from '@playwright/test'
 
-const { origin, proxyPort, credentials, evidence, note, chat, rounds } = JSON.parse(readFileSync(0, 'utf8'))
+const { origin, maps, credentials, evidence, note, chat, rounds } = JSON.parse(readFileSync(0, 'utf8'))
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/)
 assert.match(evidence, /\/assistive-perf-[a-z0-9-]+$/)
-assert.ok(Number.isInteger(proxyPort) && proxyPort > 1024 && [2, 20].includes(rounds))
+assert.ok([2, 20].includes(rounds))
 assert.ok(!process.env.DATABASE_URL)
 const browser = await chromium.launch({
 	executablePath: process.env.BROWSER_PATH,
-	args: [`--proxy-server=http://127.0.0.1:${proxyPort}`, `--proxy-bypass-list=<-loopback>;${origin}`],
 })
 const expect = baseExpect.configure({ timeout: 10_000 })
 const buttonVoice = 'button[aria-label="语音控制"]'
@@ -123,7 +122,16 @@ function installMeasure({ label, target, key, trace, mobile }) {
 				if (ready >= 3 && !motion) {
 					clearTimeout(timeout)
 					if (trace) performance.mark('assistive:' + key + ':end')
-					resolve({ feedback, committed, candidate, effective, settled: now - start, frames, motionFrames })
+					resolve({
+						at: start,
+						feedback,
+						committed,
+						candidate,
+						effective,
+						settled: now - start,
+						frames,
+						motionFrames,
+					})
 				} else frameId = requestAnimationFrame(step)
 			}
 			frameId = requestAnimationFrame(step)
@@ -241,6 +249,7 @@ async function journey(width) {
 	const context = await browser.newContext(contextOptions(width))
 	const page = await context.newPage()
 	const cdp = await context.newCDPSession(page)
+	let subscribed = false
 	let stage = 'login',
 		documents = 0,
 		watch = false,
@@ -274,7 +283,16 @@ async function journey(width) {
 	})
 	page.on('websocket', (socket) => {
 		const address = new URL(socket.url())
-		if (address.pathname !== '/api/v2/ws') liveAudio.push(address.pathname)
+		if (address.href !== origin.replace('http:', 'ws:') + '/api/v2/ws') {
+			liveAudio.push(address.pathname)
+			return
+		}
+		socket.on('framereceived', ({ payload }) => {
+			if (typeof payload !== 'string' || !payload.includes('auth.success')) return
+			const event = JSON.parse(payload)
+			if (event.action === 'auth.success' && event.subscribed?.includes('ai.connections.changed'))
+				subscribed = true
+		})
 	})
 	page.setDefaultTimeout(10_000)
 	const voice = page.getByRole('button', { name: '语音控制', exact: true })
@@ -326,6 +344,7 @@ async function journey(width) {
 		assert.equal((await reply).status(), 200, 'interactive login')
 		await expect(page).toHaveURL(origin + '/ai')
 		await expect(selectorFor('ai')).toBeVisible()
+		await expect.poll(() => subscribed).toBe(true)
 		const openedDocument = await page.evaluate(() => window.assistiveDocument)
 		const openedDocuments = documents
 		watch = true
@@ -333,11 +352,18 @@ async function journey(width) {
 		await phase(`${width}-warmup-start`)
 		for (const label of paces.slice(1)) await sample(label, 'warmup', 0)
 		for (const label of paces) await sample(label, 'warmup', 1)
+		const finish = maps
+			? await (await import('./route-profile.mjs')).startProfile(cdp, origin, maps)
+			: undefined
 		await phase(`${width}-hot-start`)
 		for (let cycle = 1; cycle <= rounds; cycle++) {
 			for (const label of paces) await sample(label, 'hot', cycle)
 		}
 		await phase(`${width}-hot-end`)
+		if (finish) {
+			const totals = await finish(rows.map(({ label: path, at, effective: ms }) => ({ path, at, ms })))
+			await writeFile(join(evidence, `${width}-profile.json`), JSON.stringify(totals, null, 2) + '\n')
+		}
 		const summary = Object.fromEntries(
 			paces.map((label) => {
 				const steps = rows.filter((row) => row.label === label)
@@ -431,6 +457,7 @@ async function journey(width) {
 					width,
 					browser: browser.version(),
 					documentsDuringJourney: documents - openedDocuments,
+					subscribed,
 					pageErrors: errors.length,
 					httpFailures: httpFailures.length,
 					businessWrites: writes.length,
