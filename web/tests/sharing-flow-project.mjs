@@ -10,7 +10,13 @@ const access = (actor, path, status = 200) => call(actor.client, path, { headers
 const send = (actor, path, data, status = 201, method = 'POST') =>
 	call(actor.client, path, { headers: actor.headers, status, method, data })
 
-await flow('project sharing grants, live search and revocation', async (context) => {
+if (process.env.SHARING_PROJECT_CASE?.startsWith('grant-conflict')) {
+	await flow('stale project permissions do not replace newer grants', grantConflict)
+} else {
+	await flow('project sharing grants, live search and revocation', projectSharing)
+}
+
+async function projectSharing(context) {
 	const owner = await context(1440, users[0])
 	const member = await context(390, users[1])
 	const other = await context(320, users[2])
@@ -228,4 +234,164 @@ await flow('project sharing grants, live search and revocation', async (context)
 		ownWarning && ownRemoveWarning,
 		'Own role and removal should explain the effect on the current identity',
 	)
-})
+}
+
+async function grantConflict(context) {
+	const zh = process.env.SHARING_PROJECT_CASE === 'grant-conflict-zh'
+	const owner = await context(zh ? 320 : 390, users[0], zh ? 'zh-CN' : 'en')
+	const manager = await context(1440, users[1])
+	const individual = await context(1440, users[2])
+	const teammate = await context(1440, users[3])
+	const { id } = await send(owner, '/projects', {
+		title: zh ? '观测站 · 秋季项目' : 'Editors share this project',
+	})
+	const project = `/projects/${id}`
+	const userBody = { username: users[2].username }
+	const team = await send(owner, '/teams', { name: zh ? '观测工作组' : 'Members of the second grant' })
+	await send(owner, `/teams/${team.id}/members`, { username: users[3].username, admin: false })
+	await send(owner, project + '/users', { username: users[1].username, permission: 2 })
+	assert.equal((await access(manager, project)).max_permission, 2)
+	const recipients = [
+		{
+			label: 'user',
+			tab: zh ? '用户' : 'Users',
+			list: project + '/users',
+			path: project + '/users/' + users[2].username,
+			name: users[2].username,
+			body: userBody,
+			actor: individual,
+		},
+		{
+			label: 'team',
+			tab: zh ? '团队' : 'Teams',
+			list: project + '/teams',
+			path: project + '/teams/' + team.id,
+			name: team.name,
+			body: { team_id: team.id },
+			actor: teammate,
+		},
+	]
+	const page = owner.page
+	for (const recipient of recipients) {
+		await send(owner, recipient.list, { ...recipient.body, permission: 0 })
+		for (const method of ['PUT', 'DELETE']) {
+			await page.goto(project + '/settings/share')
+			await button(page, recipient.tab).click()
+			const entry = row(page, recipient.name)
+			await expect(entry.locator('.role')).toHaveText(zh ? '查看' : 'View')
+			assert.equal((await access(recipient.actor, project)).max_permission, 0)
+			const edit = method === 'PUT'
+			const action = edit ? (zh ? '调整权限' : 'Edit role') : zh ? '撤销' : 'Revoke'
+			const submit = edit ? (zh ? '确认修改' : 'Apply changes') : zh ? '撤销权限' : 'Revoke access'
+			await button(entry, action).click()
+			const dialog = page.getByRole('dialog', {
+				name: edit
+					? zh
+						? '调整权限'
+						: 'Change permission'
+					: zh
+						? '撤销直接权限'
+						: 'Revoke direct permission',
+			})
+			if (edit) await dialog.getByRole('radio', { name: zh ? '管理' : 'Manage', exact: true }).check()
+			const route = (url) => url.pathname === api + recipient.path
+			let competingWrite = false
+			const interleave = async (handler) => {
+				if (handler.request().method() !== method) return handler.fallback()
+				await send(manager, recipient.path, { ...recipient.body, permission: 1 }, 200, 'PUT')
+				assert.equal((await access(recipient.actor, project)).max_permission, 1)
+				competingWrite = true
+				await handler.continue()
+			}
+			await page.route(route, interleave)
+			const reply = response(page, method, api + recipient.path)
+			await button(dialog, submit).tap()
+			const result = await reply
+			await page.unroute(route, interleave)
+			assert.ok(competingWrite)
+			assert.match(await result.request().headerValue('if-match'), /^"[0-9a-f]{64}"$/)
+			const status = result.status()
+			const list = (await access(owner, recipient.list)).items
+			const permission = list.find((item) =>
+				recipient.label === 'user' ? item.username === recipient.name : item.id === team.id,
+			)?.permission
+			console.log('RESULT', recipient.label, method, status, 'remaining permission', permission ?? 'none')
+			assert.equal(status, 412)
+			assert.equal(permission, 1)
+			assert.equal((await access(recipient.actor, project)).max_permission, 1)
+			await expect(dialog.getByRole('alert')).toContainText(zh ? '本次操作没有生效' : 'The record changed')
+			await expect(button(dialog, submit)).toHaveCount(0)
+			assert.ok(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth + 1))
+			assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1))
+			await owner.screenshot(`stale-${recipient.label}-${method.toLowerCase()}`)
+			await button(dialog, zh ? '关闭并刷新' : 'Close and refresh').tap()
+			await expect(dialog).toHaveCount(0)
+			await expect(entry.locator('.role')).toHaveText(zh ? '编辑' : 'Edit')
+			if (method === 'PUT') {
+				await send(manager, recipient.path, { ...recipient.body, permission: 0 }, 200, 'PUT')
+			}
+		}
+	}
+	for (const recipient of recipients) {
+		await concurrentDecisions(
+			owner,
+			manager,
+			recipient,
+			recipients.find((r) => r !== recipient),
+		)
+	}
+}
+
+async function concurrentDecisions(owner, manager, target, other) {
+	const entry = (items) =>
+		items.find((item) =>
+			target.label === 'user' ? item.username === target.name : item.id === target.body.team_id,
+		)
+	const latest = async () => {
+		const { items } = await access(owner, target.list + '?expand=grant_revision')
+		const grant = entry(items)
+		assert.ok(grant)
+		assert.match(grant.grant_revision, /^"[0-9a-f]{64}"$/)
+		return grant
+	}
+	const submit = async (actor, tag, permission) => {
+		const reply = await actor.client.request.fetch(api + target.path, {
+			headers: { ...actor.headers, 'If-Match': tag },
+			method: permission === null ? 'DELETE' : 'PUT',
+			data: permission === null ? undefined : { ...target.body, permission },
+			maxRedirects: 0,
+		})
+		const status = reply.status()
+		await reply.dispose()
+		return status
+	}
+	// Legacy .81 lists keep their exact shape. Another recipient changing
+	// cannot invalidate this grant. Only one of two concurrent changes wins.
+	assert.equal('grant_revision' in entry((await access(owner, target.list)).items), false)
+	const original = await latest()
+	await send(manager, other.path, { ...other.body, permission: 0 }, 200, 'PUT')
+	assert.equal((await latest()).grant_revision, original.grant_revision)
+	const choices = [0, 2].filter((n) => n !== original.permission)
+	if (choices.length === 1) choices.push(1)
+	const outcomes = await Promise.all(
+		[owner, manager].map((actor, i) => submit(actor, original.grant_revision, choices[i])),
+	)
+	assert.deepEqual([...outcomes].sort(), [200, 412])
+	const winner = await latest()
+	assert.equal(winner.permission, choices[outcomes.indexOf(200)])
+	assert.notEqual(winner.grant_revision, original.grant_revision)
+	// Reverting to the prior level, then deleting and recreating that level,
+	// must never make either old review current again.
+	assert.equal(await submit(owner, winner.grant_revision, original.permission), 200)
+	const reverted = await latest()
+	assert.equal(reverted.permission, original.permission)
+	assert.notEqual(reverted.grant_revision, original.grant_revision)
+	assert.equal(await submit(owner, original.grant_revision, null), 412)
+	assert.equal(await submit(owner, reverted.grant_revision, null), 204)
+	assert.equal(await submit(manager, reverted.grant_revision, 2), 412)
+	await send(owner, target.list, { ...target.body, permission: original.permission })
+	assert.notEqual((await latest()).grant_revision, reverted.grant_revision)
+	assert.equal(await submit(manager, reverted.grant_revision, null), 412)
+	assert.equal((await latest()).permission, original.permission)
+	console.log('PASS', target.label, 'independent recipients, single winner, revert and recreate')
+}

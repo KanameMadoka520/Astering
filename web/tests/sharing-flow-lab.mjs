@@ -41,12 +41,12 @@ export async function flow(suite, exercise) {
 		executablePath: process.env.BROWSER_PATH,
 	})
 	const issues = []
-	const context = async (width = 1440, user) => {
+	const context = async (width = 1440, user, locale = 'en') => {
 		const isolated = await browser.newContext({
 			baseURL: base,
 			ignoreHTTPSErrors: base.startsWith('https:'),
 			serviceWorkers: 'block',
-			locale: 'en',
+			locale,
 			hasTouch: width < 500,
 			viewport: { width, height: width < 500 ? 780 : 900 },
 		})
@@ -59,10 +59,13 @@ export async function flow(suite, exercise) {
 		const headers = user ? await signIn(isolated, user) : undefined
 		const page = await isolated.newPage()
 		if (user) {
-			await page.addInitScript((uid) => {
-				for (const suffix of ['auto', 'zh-CN', 'en'])
-					localStorage.setItem(`astering.ui.person.${uid}.lang.${suffix}`, 'en')
-			}, user.uid)
+			await page.addInitScript(
+				({ uid, locale }) => {
+					for (const suffix of ['auto', 'zh-CN', 'en'])
+						localStorage.setItem(`astering.ui.person.${uid}.lang.${suffix}`, locale)
+				},
+				{ uid: user.uid, locale },
+			)
 		}
 		page.on('pageerror', (error) => issues.push(`${error.name}: ${error.message}`))
 		return {

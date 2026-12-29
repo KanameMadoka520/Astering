@@ -23,7 +23,10 @@ def main():
     parser.add_argument("bundle", type=Path)
     parser.add_argument("evidence", type=Path)
     parser.add_argument("engine", choices=("chromium", "firefox", "webkit"))
+    parser.add_argument("--project-case", choices=("grant-conflict", "grant-conflict-zh"))
     args = parser.parse_args()
+    if args.project_case and args.suite != "project":
+        parser.error("--project-case requires the project suite")
     os.umask(0o077)
     verify_lab()
     lab = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True)
@@ -61,9 +64,12 @@ def main():
                 value = dict(
                     base=origin if account_host else base, evidence=str(evidence), users=users, engine=args.engine,
                 )
+                env = browser_env(lab, args.engine)
+                if args.project_case:
+                    env["SHARING_PROJECT_CASE"] = args.project_case
                 result = subprocess.run(
                     ["node", f"tests/sharing-flow-{args.suite}.mjs"],
-                    input=json.dumps(value), text=True, env=browser_env(lab, args.engine),
+                    input=json.dumps(value), text=True, env=env,
                     cwd=ROOT / "web", timeout=240, check=False,
                 )
                 return result.returncode

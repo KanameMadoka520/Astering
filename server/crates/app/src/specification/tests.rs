@@ -91,6 +91,41 @@ fn docs_preserve_wire_names_and_remove_obsolete_product_claims() {
 }
 
 #[test]
+fn conditional_grant_edits_have_an_opt_in_read_and_two_guarded_writes() {
+    let doc = native::catalog(CANONICAL).unwrap();
+    for (name, schema) in [
+        ("user", "UserWithPermission"),
+        ("team", "TeamWithPermission"),
+    ] {
+        let tag = &doc["components"]["schemas"][schema]["properties"]["grant_revision"];
+        assert_eq!(tag["readOnly"], true);
+        let path = format!("/projects/{{project}}/{name}s");
+        let list = &doc["paths"][&path]["get"];
+        assert!(
+            list["parameters"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v["name"] == "expand" && v["schema"]["enum"][0] == "grant_revision")
+        );
+        let item = &doc["paths"][format!("{path}/{{{name}}}")];
+        for verb in ["put", "delete"] {
+            let op = &item[verb];
+            assert!(op["responses"]["412"].is_object());
+            assert!(
+                op["parameters"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|v| v["name"] == "If-Match"
+                        && v["in"] == "header"
+                        && v["required"] == false)
+            );
+        }
+    }
+}
+
+#[test]
 fn time_conditions_and_published_references_match_both_dialects() {
     let mut doc = native::catalog(CANONICAL).unwrap();
     let item = &doc["paths"]["/time-entries/{id}"];

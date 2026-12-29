@@ -1,5 +1,6 @@
 use crate::object::NamedJson;
 pub(crate) mod agent;
+pub(super) mod revision;
 use super::{
     MISSING_TEAM, READ_ACCESS, cleanup, member_ids, person, project_tx, public_teams, user,
 };
@@ -11,10 +12,11 @@ use crate::{
 use axum::{
     Json,
     extract::{Path, RawQuery, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
 use chrono::{NaiveDateTime, Utc};
+use revision::Roster;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
@@ -47,14 +49,15 @@ pub(super) async fn users(
     let (mut tx, scope) = app.snapshot(&actor).await?;
     scope.permission(p).map_err(|_| READ_ACCESS)?;
     let search = page.get("q");
-    let rows=sqlx::query("SELECT u.id,COALESCE(u.name,'') AS name,u.username,u.created,u.updated,u.bot_owner_id,p.permission
-        FROM users_projects p JOIN users u ON u.id=p.user_id
-        WHERE p.project_id=$1 AND position(lower($2) in lower(u.username))>0 ORDER BY u.id LIMIT $3 OFFSET $4")
+    let roster = Roster::Users.relation(page.get("expand") == "grant_revision");
+    let rows=sqlx::query(&format!("SELECT u.id,COALESCE(u.name,'') AS name,u.username,u.created,u.updated,u.bot_owner_id,p.permission,p.revision
+        FROM {roster} p JOIN users u ON u.id=p.user_id
+        WHERE position(lower($2) in lower(u.username))>0 ORDER BY u.id LIMIT $3 OFFSET $4"))
         .bind(p).bind(search).bind(page.size).bind(page.offset).fetch_all(&mut *tx).await?;
-    let total: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM users_projects p JOIN users u ON u.id=p.user_id
-        WHERE p.project_id=$1 AND position(lower($2) in lower(u.username))>0",
-    )
+    let total: i64 = sqlx::query_scalar(&format!(
+        "SELECT COUNT(*) FROM {roster} p JOIN users u ON u.id=p.user_id
+        WHERE position(lower($2) in lower(u.username))>0",
+    ))
     .bind(p)
     .bind(search)
     .fetch_one(&mut *tx)
@@ -64,6 +67,9 @@ pub(super) async fn users(
         .iter()
         .map(|row| {
             let mut u = person(row)?;
+            if let Some(state) = row.try_get::<Option<&str>, _>("revision")? {
+                u["grant_revision"] = Roster::Users.tag(p, row.try_get("id")?, state).into();
+            }
             u["permission"] = row.try_get::<i64, _>("permission")?.into();
             Ok(u)
         })
@@ -202,6 +208,7 @@ pub(super) async fn share_user(
         p,
         Recipient::User(body.username),
         Change::Grant(body.permission),
+        None,
     )
     .await
 }
@@ -217,6 +224,7 @@ pub(super) async fn share_team(
         p,
         Recipient::Team(body.team_id),
         Change::Grant(body.permission),
+        None,
     )
     .await
 }
@@ -226,23 +234,26 @@ pub(super) async fn update_search_user(
     app: State<Application>,
     actor: AccountActor,
     Path(p): Path<ProjectId>,
+    headers: HeaderMap,
     input: NamedJson<UserGrant>,
 ) -> Result<Response> {
-    update_user(app, actor, Path((p, "search".into())), input).await
+    update_user(app, actor, Path((p, "search".into())), headers, input).await
 }
 
 pub(super) async fn remove_search_user(
     app: State<Application>,
     actor: AccountActor,
     Path(p): Path<ProjectId>,
+    headers: HeaderMap,
 ) -> Result<Response> {
-    remove_user(app, actor, Path((p, "search".into()))).await
+    remove_user(app, actor, Path((p, "search".into())), headers).await
 }
 
 pub(super) async fn update_user(
     State(app): State<Application>,
     actor: AccountActor,
     Path((p, name)): Path<(ProjectId, String)>,
+    headers: HeaderMap,
     NamedJson(body): NamedJson<UserGrant>,
 ) -> Result<Response> {
     change(
@@ -251,6 +262,7 @@ pub(super) async fn update_user(
         p,
         Recipient::User(name),
         Change::Update(body.permission),
+        Some(&headers),
     )
     .await
 }
@@ -258,6 +270,7 @@ pub(super) async fn update_team(
     State(app): State<Application>,
     actor: AccountActor,
     Path((p, id)): Path<(ProjectId, i64)>,
+    headers: HeaderMap,
     NamedJson(body): NamedJson<TeamGrant>,
 ) -> Result<Response> {
     change(
@@ -266,6 +279,7 @@ pub(super) async fn update_team(
         p,
         Recipient::Team(id),
         Change::Update(body.permission),
+        Some(&headers),
     )
     .await
 }
@@ -273,15 +287,33 @@ pub(super) async fn remove_user(
     State(app): State<Application>,
     actor: AccountActor,
     Path((p, name)): Path<(ProjectId, String)>,
+    headers: HeaderMap,
 ) -> Result<Response> {
-    change(&app, &actor, p, Recipient::User(name), Change::Revoke).await
+    change(
+        &app,
+        &actor,
+        p,
+        Recipient::User(name),
+        Change::Revoke,
+        Some(&headers),
+    )
+    .await
 }
 pub(super) async fn remove_team(
     State(app): State<Application>,
     actor: AccountActor,
     Path((p, id)): Path<(ProjectId, i64)>,
+    headers: HeaderMap,
 ) -> Result<Response> {
-    change(&app, &actor, p, Recipient::Team(id), Change::Revoke).await
+    change(
+        &app,
+        &actor,
+        p,
+        Recipient::Team(id),
+        Change::Revoke,
+        Some(&headers),
+    )
+    .await
 }
 
 async fn allowed_team(db: &mut PgConnection, id: i64, uid: i64, create: bool) -> Result<()> {
@@ -307,9 +339,10 @@ async fn change(
     p: ProjectId,
     recipient: Recipient,
     change: Change,
+    headers: Option<&HeaderMap>,
 ) -> Result<Response> {
     let mut tx = project_tx(app, actor, p).await?;
-    let (result, event) = change_in(&mut tx, actor, p, recipient, change).await?;
+    let (result, event) = change_in(&mut tx, actor, p, recipient, change, headers).await?;
     actor.revalidate(&mut tx).await?;
     tx.commit().await?;
     if let Some(event) = event {
@@ -323,6 +356,7 @@ async fn change_in(
     p: ProjectId,
     recipient: Recipient,
     change: Change,
+    headers: Option<&HeaderMap>,
 ) -> Result<(Response, Option<Activity>)> {
     let permission = match change {
         Change::Grant(level) | Change::Update(level) if !(0..=2).contains(&level) => {
@@ -337,7 +371,7 @@ async fn change_in(
     };
     let create = matches!(change, Change::Grant(_));
 
-    let (table, key, id, duplicate, missing, mut body) = match &recipient {
+    let (roster, id, duplicate, missing, mut body) = match &recipient {
         Recipient::User(name) => {
             let account = user(db, name).await?;
             let uid = account.id;
@@ -370,8 +404,7 @@ async fn change_in(
                 return Err(USER_EXISTS);
             }
             (
-                "users_projects",
-                "user_id",
+                Roster::Users,
                 uid,
                 USER_EXISTS,
                 NO_USER,
@@ -381,8 +414,7 @@ async fn change_in(
         Recipient::Team(team) => {
             allowed_team(db, *team, actor.id(), create).await?;
             (
-                "team_projects",
-                "team_id",
+                Roster::Teams,
                 *team,
                 TEAM_EXISTS,
                 NO_TEAM,
@@ -390,6 +422,10 @@ async fn change_in(
             )
         }
     };
+    if let Some(headers) = headers {
+        roster.check(db, p, id, headers).await?;
+    }
+    let (table, key) = roster.columns();
     let event = create.then_some(match &recipient {
         Recipient::User(_) => Activity::SharedWithUser {
             project: p.0,
@@ -429,7 +465,9 @@ async fn change_in(
             )
         } else {
             (
-                format!("UPDATE {table} SET permission=$3,updated=$4 WHERE {condition}"),
+                format!(
+                    "UPDATE {table} SET permission=$3,updated=GREATEST($4,updated + INTERVAL '1 microsecond') WHERE {condition}"
+                ),
                 StatusCode::OK,
             )
         };

@@ -131,10 +131,10 @@ async fn grant(
     db: &mut PgConnection,
     p: ProjectId,
     uid: i64,
-) -> Result<(i64, Option<i64>, Option<i64>)> {
-    let direct=sqlx::query_as::<_,(i64,i64)>("SELECT id,permission::bigint FROM users_projects WHERE project_id=$1 AND user_id=$2 ORDER BY id LIMIT 2 FOR SHARE")
+) -> Result<(i64, Option<i64>, Option<i64>, Option<NaiveDateTime>)> {
+    let direct=sqlx::query_as::<_,(i64,i64,Option<NaiveDateTime>)>("SELECT id,permission::bigint,updated FROM users_projects WHERE project_id=$1 AND user_id=$2 ORDER BY id LIMIT 2 FOR SHARE")
        .bind(p).bind(uid).fetch_all(&mut *db).await?;
-    if direct.len() > 1 || direct.iter().any(|(_, level)| !(0..=2).contains(level)) {
+    if direct.len() > 1 || direct.iter().any(|(_, level, _)| !(0..=2).contains(level)) {
         return Err(Problem::conflict());
     }
     let effective = Access::for_user(db, uid).await?.permission(p).ok();
@@ -142,6 +142,7 @@ async fn grant(
         direct.first().map_or(0, |r| r.0),
         direct.first().map(|r| r.1),
         effective,
+        direct.first().and_then(|r| r.2),
     ))
 }
 async fn locked(app: &Application, actor: &Actor, name: &str, args: &Value) -> Result<Locked> {
@@ -168,7 +169,7 @@ async fn locked(app: &Application, actor: &Actor, name: &str, args: &Value) -> R
     if ids.binary_search(&p.0).is_err() {
         return Err(Problem::conflict());
     }
-    let (link, prior, effective) = grant(&mut tx, p, uid).await?;
+    let (link, prior, effective, updated) = grant(&mut tx, p, uid).await?;
     if (name == "share_project") != prior.is_none() {
         return Err(Problem::conflict());
     }
@@ -200,7 +201,7 @@ async fn locked(app: &Application, actor: &Actor, name: &str, args: &Value) -> R
     let after = json!({"permission":permission(level),"may_notify":name=="share_project","request_review":args["request_review"]==true});
     let version = format!(
         "{:x}",
-        Sha256::digest(json!([actor.id(), name, args, before, after, ids]).to_string())
+        Sha256::digest(json!([actor.id(), name, args, before, after, ids, updated]).to_string())
     );
     Ok(Locked {
         tx,
@@ -248,10 +249,17 @@ pub(crate) async fn execute(
     if op.is_nil() || *approved != plan {
         return Err(ToolError::Conflict);
     }
-    let (_, event) = change_in(&mut tx, actor, p, Recipient::User(target.clone()), change)
-        .await
-        .map_err(map_error)?;
-    let (_, actual, effective) = grant(&mut tx, p, uid).await.map_err(map_error)?;
+    let (_, event) = change_in(
+        &mut tx,
+        actor,
+        p,
+        Recipient::User(target.clone()),
+        change,
+        None,
+    )
+    .await
+    .map_err(map_error)?;
+    let (_, actual, effective, _) = grant(&mut tx, p, uid).await.map_err(map_error)?;
     if actual != level {
         return Err(ToolError::Conflict);
     }

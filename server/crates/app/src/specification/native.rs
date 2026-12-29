@@ -98,6 +98,7 @@ pub(super) fn catalog(source: &str) -> Result<Value, StatusCode> {
     }
     admin::describe(&mut doc, v2)?;
     if v2 {
+        grant_revisions(&mut doc)?;
         let calendar = &mut doc["paths"]["/tasks/calendar"]["get"];
         calendar["parameters"].as_array_mut().ok_or(ERROR)?.push(json!({
             "name":"X-Astering-Calendar-Pages","in":"header",
@@ -159,6 +160,42 @@ pub(super) fn catalog(source: &str) -> Result<Value, StatusCode> {
     // paths, component refs, operation IDs and attribution must survive.
     copy_edit(&mut doc, v2);
     Ok(doc)
+}
+
+fn grant_revisions(doc: &mut Value) -> Result<(), StatusCode> {
+    for (name, schema) in [
+        ("user", "UserWithPermission"),
+        ("team", "TeamWithPermission"),
+    ] {
+        let fields = &mut doc["components"]["schemas"][schema]["properties"];
+        if !fields["permission"].is_object() {
+            return Err(ERROR);
+        }
+        fields["grant_revision"] = json!({
+            "type":"string","readOnly":true,
+            "description":"Optional opaque version of this direct project grant. Pass the entire quoted value unchanged as If-Match when updating or revoking it."
+        });
+        let path = format!("/projects/{{project}}/{name}s");
+        let list = &mut doc["paths"][&path]["get"];
+        list["parameters"].as_array_mut().ok_or(ERROR)?.push(json!({
+            "name":"expand","in":"query","required":false,
+            "description":"Include grant_revision and group duplicate historical rows for the same recipient using the highest direct permission.",
+            "schema":{"type":"string","enum":["grant_revision"]}
+        }));
+        let item = &mut doc["paths"][format!("{path}/{{{name}}}")];
+        for verb in ["put", "delete"] {
+            let op = &mut item[verb];
+            op["parameters"].as_array_mut().ok_or(ERROR)?.push(json!({
+                "name":"If-Match","in":"header","required":false,
+                "description":"Restrict this operation to the direct grant reviewed in the expanded list. Older clients may omit the condition.",
+                "schema":{"type":"string"}
+            }));
+            op["responses"]["412"] = json!({
+                "description":"The grant changed or no longer exists. No change was applied. Reload and verify access before retrying."
+            });
+        }
+    }
+    Ok(())
 }
 
 fn copy_edit(node: &mut Value, v2: bool) {

@@ -1,3 +1,4 @@
+use super::grants::revision::Roster;
 use super::{
     MISSING_TEAM, READ_ACCESS, cleanup, lock_scope, member_ids, person, public_teams, user,
 };
@@ -177,13 +178,14 @@ pub(super) async fn for_project(
     let page = Page::parse(q.as_deref(), app.0.page_max)?;
     let (mut tx, scope) = app.snapshot(&actor).await?;
     scope.permission(p).map_err(|_| READ_ACCESS)?;
-    let rows=sqlx::query(
-        "WITH candidates AS (SELECT t.id,tp.permission,t.name,
+    let roster = Roster::Teams.relation(page.get("expand") == "grant_revision");
+    let rows=sqlx::query(&format!(
+        "WITH candidates AS (SELECT t.id,tp.permission,t.name,tp.revision,
           (($2 AND t.is_public) OR EXISTS(SELECT FROM team_members WHERE team_id=t.id AND user_id=$3)) AS visible
-          FROM teams t JOIN team_projects tp ON tp.team_id=t.id WHERE tp.project_id=$1),
+          FROM teams t JOIN {roster} tp ON tp.team_id=t.id),
         filtered AS (SELECT * FROM candidates WHERE $4='' OR (visible AND position(lower($4) IN lower(name))>0))
-        SELECT s.id,s.permission,s.visible,c.n FROM (SELECT COUNT(*) AS n FROM filtered)c
-        LEFT JOIN (SELECT * FROM filtered ORDER BY id LIMIT $5 OFFSET $6)s ON TRUE")
+        SELECT s.id,s.permission,s.visible,s.revision,c.n FROM (SELECT COUNT(*) AS n FROM filtered)c
+        LEFT JOIN (SELECT * FROM filtered ORDER BY id LIMIT $5 OFFSET $6)s ON TRUE"))
         .bind(p).bind(public_teams()).bind(actor.id()).bind(page.get("q")).bind(page.size).bind(page.offset)
         .fetch_all(&mut *tx).await?;
     let mut grants = Vec::new();
@@ -195,20 +197,26 @@ pub(super) async fn for_project(
             if row.try_get::<bool, _>("visible")? {
                 visible.push(id)
             }
-            grants.push((id, row.try_get::<i64, _>("permission")?));
+            let revision = row
+                .try_get::<Option<&str>, _>("revision")?
+                .map(|s| Roster::Teams.tag(p, id, s));
+            grants.push((id, row.try_get::<i64, _>("permission")?, revision));
         }
     }
     let mut details = load(&mut tx, &visible).await?;
     tx.commit().await?;
     let items = grants
         .into_iter()
-        .map(|(id, permission)| {
+        .map(|(id, permission, revision)| {
             let mut team = details.remove(&id).unwrap_or_else(|| {
                 json!({
             "id":id,"name":"","description":"","external_id":"","created_by":null,"members":null,
             "created":stamp(None),"updated":stamp(None),"is_public":false})
             });
             team["permission"] = permission.into();
+            if let Some(tag) = revision {
+                team["grant_revision"] = tag.into();
+            }
             team
         })
         .collect();

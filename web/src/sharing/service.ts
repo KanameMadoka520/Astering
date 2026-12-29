@@ -72,7 +72,7 @@ export function project(s: Session, id: number) {
 	}
 }
 export function grants(s: Session, project: number, tab: Tab, q: string, page: number) {
-	const query = paging(page, q)
+	const query = tab === 'link' ? paging(page, q) : { ...paging(page, q), expand: 'grant_revision' }
 	return {
 		...defaults,
 		queryKey: ['sharing', 'access', project, tab, query],
@@ -229,10 +229,39 @@ export async function membership(s: Session, id: number, person: TeamUser, toggl
 		changed(s)
 	}
 }
-export async function grant(s: Session, p: Project, c: Candidate, permission: number | null, create = false) {
+class MissingRevision extends Error {}
+class StaleGrant extends Error {}
+
+function grantHeaders({ item }: Grant) {
+	// Keep the revision from the row that opened the dialog. Looking it up
+	// again here could make an old decision overwrite a more recent edit.
+	const tag = 'grant_revision' in item && item.grant_revision
+	if (typeof tag !== 'string' || !/^"[0-9a-f]{64}"$/.test(tag)) throw new MissingRevision()
+	return { 'If-Match': tag }
+}
+
+type GrantChange = { add: Candidate; permission: number } | { direct: Grant; permission: number | null }
+export async function grant(s: Session, p: Project, change: GrantChange) {
+	try {
+		await writeGrant(s, p, change)
+	} catch (error) {
+		if (error instanceof Failure && error.status === 412) throw new StaleGrant()
+		throw error
+	}
+	changed(s)
+}
+
+async function writeGrant(s: Session, p: Project, change: GrantChange) {
 	const project = p.id!
-	const opts = { client: s.client, signal: s.signal }
 	if (!(project > 0) || p.is_archived || p.max_permission !== 2) throw new Failure(403)
+	const create = 'add' in change
+	const c = create ? change.add : change.direct
+	const { permission } = change
+	const opts = {
+		client: s.client,
+		signal: s.signal,
+		headers: create ? undefined : grantHeaders(change.direct),
+	}
 	if (c.kind === 'user') {
 		const user = c.item.username
 		if (!user || c.item.id === p.owner?.id) throw new Failure(400)
@@ -250,7 +279,6 @@ export async function grant(s: Session, p: Project, c: Candidate, permission: nu
 			await sdk.projectTeamsCreate({ ...opts, path: { project }, body: { team_id: team, permission } })
 		else await sdk.projectTeamsUpdate({ ...opts, path, body: { team_id: team, permission } })
 	}
-	changed(s)
 }
 export async function readLink(s: Session, project: number, share: number, signal: AbortSignal) {
 	const { data } = await sdk.sharesRead({ client: s.client, path: { project, share }, signal })
@@ -269,6 +297,14 @@ export async function revokeLink(s: Session, project: number, share: number) {
 	s.check()
 }
 export function describe(error: unknown, zh: boolean) {
+	if (error instanceof StaleGrant)
+		return zh
+			? '共享权限已被修改或撤销。本次操作没有生效。请关闭并刷新，核对最新权限。'
+			: 'The record changed. Your changes were not applied. Close and refresh to review the latest access.'
+	if (error instanceof MissingRevision)
+		return zh
+			? '无法确认当前权限版本，未提交更改。请刷新后重试，若仍有问题请联系管理员检查服务版本。'
+			: 'The permission version is unavailable. Nothing was sent. Refresh or ask an administrator to check the server version.'
 	const e = error instanceof Failure ? error : null
 	if (e?.code === 6005 || e?.code === 7002 || e?.code === 6004)
 		return zh

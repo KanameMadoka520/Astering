@@ -149,7 +149,7 @@
 					? '仅取消本项目的直接授权。其他团队或上级授权可能仍有效。如果不再有权限，相关任务指派、订阅和 Webhook 将被清理。'
 					: 'Only this direct grant is removed. Other team or inherited access may remain. Assignments, subscriptions and webhooks will be cleaned up if no access remains.'),
 			execute: async () => {
-				await grant(session, project, item, null)
+				await grant(session, project, { direct: item, permission: null })
 				ownAccessChanged = mine
 				done = true
 			},
@@ -351,7 +351,11 @@
 		{existing}
 		{editing}
 		submit={async (target, level) => {
-			await grant(session, project, target, level, !editing)
+			await grant(
+				session,
+				project,
+				editing ? { direct: editing, permission: level } : { add: target, permission: level },
+			)
 			ownAccessChanged = isSelf(target)
 		}}
 		{finish}

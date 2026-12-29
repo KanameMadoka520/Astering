@@ -85,6 +85,21 @@ pub fn stamp(t: Option<chrono::NaiveDateTime>) -> String {
     .unwrap_or_else(|| "0001-01-01T00:00:00Z".into())
 }
 
+pub(crate) fn matches_etag(
+    headers: &axum::http::HeaderMap,
+    key: axum::http::HeaderName,
+    tag: &str,
+    weak: bool,
+) -> bool {
+    headers
+        .get_all(key)
+        .iter()
+        .filter_map(|h| h.to_str().ok())
+        .flat_map(|h| h.split(','))
+        .map(str::trim)
+        .any(|s| s == "*" || s == tag || weak && s.strip_prefix("W/") == Some(tag))
+}
+
 /// Evaluate only after authentication, resource permissions and the complete
 /// authorized projection. A shared resource can change without updated_at
 /// changing, for example after a grant, attachment or related task changes.
@@ -99,15 +114,7 @@ pub(crate) fn conditional(
     use sha2::{Digest, Sha256};
     let bytes = serde_json::to_vec(&data).map_err(|_| Problem::invalid())?;
     let tag = format!("\"{:x}\"", Sha256::digest(&bytes));
-    let matches = |key, weak: bool| {
-        headers
-            .get_all(key)
-            .iter()
-            .filter_map(|h| h.to_str().ok())
-            .flat_map(|h| h.split(','))
-            .map(str::trim)
-            .any(|s| s == "*" || s == tag || weak && s.strip_prefix("W/") == Some(&tag))
-    };
+    let matches = |key, weak| matches_etag(headers, key, &tag, weak);
     let mut res = if headers.contains_key(header::IF_MATCH) && !matches(header::IF_MATCH, false) {
         StatusCode::PRECONDITION_FAILED.into_response()
     } else if matches(header::IF_NONE_MATCH, true) {
