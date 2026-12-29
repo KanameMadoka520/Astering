@@ -47,6 +47,7 @@
 		tidy,
 		held,
 		promptOnly = false,
+		settingsRequest = 0,
 		check,
 		onclose,
 	}: {
@@ -58,6 +59,7 @@
 		tidy?: import('./tidy.svelte').Tidier
 		held?: import('./hold.svelte').Hold
 		promptOnly?: boolean
+		settingsRequest?: number
 		check?: Promise<NavigationCapabilities | undefined>
 		onclose: () => void
 	} = $props()
@@ -75,13 +77,14 @@
 	let zh = $derived(lang === 'zh-CN')
 	let locale = $derived(zh ? 0 : 1)
 	let heading = $derived(ondictate ? (zh ? '语音输入' : 'Dictation') : zh ? '语音控制' : 'Voice control')
-	let show = $state(false),
+	let show = $state(untrack(() => settingsRequest > 0)),
 		small = $state(false)
 	let book = $state.raw<VoiceAliasBook>()
 	let recognizers = $state.raw<Recognizer[]>([]),
 		profiles = $state.raw<VoiceChoice[]>([])
 	let mode = $state<Mode>(pref.mode),
 		narrate = $state(pref.narrate)
+	let rememberSpeech = $state(pref.rememberSpeech)
 	let source = $state(''),
 		profile = $state(''),
 		local = $state(false)
@@ -244,6 +247,16 @@
 	)
 	let resumeRevision = $state<number>()
 	let stoppedByUser = false
+	let sourceSelect = $state<HTMLSelectElement>()
+	$effect(() => {
+		if (!settingsRequest) return
+		untrack(() => {
+			if (busy || reviewing) return
+			show = true
+			small = typingAgain = false
+			void tick().then(() => sourceSelect?.focus())
+		})
+	})
 	function stop() {
 		stoppedByUser = true
 		capture?.stop()
@@ -259,6 +272,7 @@
 		result = undefined
 		pref.profile = profile
 		pref.source = source
+		pref.rememberSpeech = rememberSpeech
 		pref.mode = mode
 		pref.narrate = narrate
 		pref.delay = delay
@@ -316,7 +330,9 @@
 			recognizers = list
 			const selectedId = choices?.defaultSpeech
 			const match = selectedId && list.find((item) => item.id === selectedId)
-			const preferred = match && (ondictate || !local) ? key(match) : local ? 'site/balanced' : ''
+			// A dictation default must never opt voice control into a remote
+			// service, even on a site that has no local recognition worker.
+			const preferred = match && ondictate ? key(match) : local ? 'site/balanced' : ''
 			// A grant appearing, expiring, or being renamed must never
 			// redirect audio, change the assistant or discard an alias draft.
 			const saved = ondictate || refresh ? undefined : restoreChoice(session, list, profiles)
@@ -988,7 +1004,10 @@
 			})
 		void load().then(async () => {
 			if (signal.aborted) return
-			if (promptOnly) {
+			if (settingsRequest) {
+				await tick()
+				if (!signal.aborted && !document.hidden) sourceSelect?.focus()
+			} else if (promptOnly) {
 				await tick()
 				if (!signal.aborted && !document.hidden) commandBox?.focus({ preventScroll: true })
 			} else if (held?.active && ondictate) start(held)
@@ -1294,10 +1313,12 @@
 					<label>
 						{zh ? '语音识别' : 'Speech recognition'}
 						<select
+							bind:this={sourceSelect}
 							value={source}
 							disabled={refreshing}
 							onchange={(e) => {
 								source = e.currentTarget.value
+								rememberSpeech = false
 								problem = ''
 								save()
 							}}
@@ -1310,6 +1331,36 @@
 								</option>{/each}
 						</select>
 					</label>
+					{#if !ondictate && current && !current.engine}
+						<label class="v-check">
+							<input
+								type="checkbox"
+								data-remember-speech
+								checked={rememberSpeech}
+								disabled={refreshing}
+								onchange={(e) => {
+									rememberSpeech = e.currentTarget.checked
+									save()
+								}}
+							/>
+							{zh ? '在此设备上记住这个连接' : 'Remember this connection on this device'}
+						</label>
+						<small>
+							{zh
+								? '仅对你的账号生效。每次打开仍需手动录音。更换连接后需重新勾选。'
+								: 'Only for your account. Recording still starts manually. Switching connections clears this choice.'}
+						</small>
+					{:else if !ondictate && !current && recognizers.length}
+						<small role="status">
+							{source
+								? zh
+									? '上次选择的识别服务不可用，请重新选择。'
+									: 'Your previous speech service is unavailable. Choose another one.'
+								: zh
+									? '本站识别暂不可用。请选择一个连接，或直接输入指令。'
+									: 'Site recognition is unavailable. Choose a connection or type a command.'}
+						</small>
+					{/if}
 					{#if ondictate && current}
 						<small class="v-hold-hint">
 							{zh

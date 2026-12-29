@@ -246,6 +246,7 @@
 		if (masked) meter.close()
 	})
 	let dockHost = $state<HTMLDivElement>()
+	let voiceControl = $state<ReturnType<typeof Control>>()
 	let menu = $state<HTMLDialogElement>(),
 		account = $state<HTMLDialogElement>()
 	let desktopMenuButton = $state<HTMLButtonElement>()
@@ -857,7 +858,7 @@
 	{#if !session.guest && !masked && !(route.name === 'ai' && showLinks)}
 		{@render notificationBell()}
 	{/if}
-	<Control {session} {lang} {nav} shortcut={!masked && !session.guest} />
+	<Control bind:this={voiceControl} {session} {lang} {nav} shortcut={!masked && !session.guest} />
 	{#if !masked && !session.guest && route.name !== 'ai'}
 		<div class="board-companion" bind:this={dockHost}></div>
 	{/if}
@@ -986,7 +987,7 @@
 			{#await openView('conversations/Settings', () => import('../conversations/Settings.svelte'))}
 				<div role="status" class="stage">{zh ? '正在打开模型与共享…' : 'Opening models and sharing…'}</div>
 			{:then page}
-				<page.default {session} {lang} {nav} />
+				<page.default {session} {lang} {nav} onvoicesettings={() => voiceControl?.openSettings()} />
 			{:catch}<ModuleIssue {zh} {nav} />{/await}
 		{:else if route.name === 'labels'}
 			{#await pages['/labels']()}<div role="status" class="stage">

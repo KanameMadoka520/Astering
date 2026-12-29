@@ -30,6 +30,13 @@
 	let launch: AbortController | undefined
 	let condition = $state<'loading' | 'failed' | 'idle'>('idle')
 	let promptOnly = $state(false)
+	let settingsRequest = $state(0)
+	export function openSettings() {
+		if (ondictate || disabled || session.signal.aborted) return
+		if (condition === 'failed') dismiss()
+		settingsRequest++
+		if (!panel) load()
+	}
 	const trail = new VoiceTrail()
 	$effect(() => {
 		if (!ondictate && nav) trail.visit(nav.url, session.signal)
@@ -70,6 +77,7 @@
 		panel = undefined
 		held = undefined
 		promptOnly = false
+		settingsRequest = 0
 	}
 	const button = new HoldButton(
 		() => !!ondictate && !panel && !disabled && !session.signal.aborted,
@@ -167,6 +175,7 @@
 			{tidy}
 			{held}
 			{promptOnly}
+			{settingsRequest}
 			{check}
 			onclose={dismiss}
 		/>

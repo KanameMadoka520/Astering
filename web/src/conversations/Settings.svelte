@@ -47,7 +47,12 @@
 	import OutgoingShares from './OutgoingShares.svelte'
 	import McpSettings from './McpSettings.svelte'
 	import './settings.css'
-	let { session, lang, nav }: { session: Session; nav: Navigation; lang: 'zh-CN' | 'en' } = $props()
+	let {
+		session,
+		lang,
+		nav,
+		onvoicesettings,
+	}: { session: Session; nav: Navigation; lang: 'zh-CN' | 'en'; onvoicesettings: () => void } = $props()
 	let zh = $derived(lang === 'zh-CN')
 	let snapshot = $state.raw<Revision>()
 	let incoming = $state.raw<NonNullable<Revision['data']['shared_connections']>>()
@@ -448,10 +453,13 @@
 					{:else}
 						<p class="ar-disclosure">
 							{zh
-								? '默认连接用于阿罗娜和语音控制。写笔记时，请选择标有「连续听写」的连接。'
-								: 'Arona and voice control use the default. In Notes, choose a connection marked “Live dictation”.'}
+								? '默认连接用于阿罗娜听写。笔记可用标有「连续听写」的连接。语音控制可单独设置。'
+								: 'Arona uses the default for dictation. Notes supports “Live dictation” connections. Voice control has its own settings.'}
 						</p>
 					{/if}
+					<button class="action" data-voice-settings onclick={onvoicesettings}>
+						{zh ? '语音控制设置' : 'Voice control settings'}
+					</button>
 				{/if}
 				{#if shared.length}
 					<h2><Users size={18} />{zh ? '与我共享' : 'Shared with me'}</h2>

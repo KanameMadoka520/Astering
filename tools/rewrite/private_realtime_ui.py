@@ -96,13 +96,15 @@ def journey(options, site, note, flow, shared, guest, call):
         try:
             proc.stdin.write(json.dumps(params))
             proc.stdin.close()
-            if flow in {"control", "note-stop"}:
+            if flow == "note-stop":
                 assert proc.wait(timeout=110) == 0
                 assert not proc.stdout.read()
                 call(SHARES + "/" + shared.removeprefix("shared-"), code=204, method="DELETE")
                 return
-            assert select.select([proc.stdout], [], [], 55)[0], "no caption signal"
-            assert proc.stdout.readline() == "partial\n", "browser failed before first partial"
+            request = "revoke\n" if flow == "control" else "partial\n"
+            wait = 125 if flow == "control" else 55
+            assert select.select([proc.stdout], [], [], wait)[0], "no revoke signal"
+            assert proc.stdout.readline() == request, "browser failed before revocation"
             call(SHARES + "/" + shared.removeprefix("shared-"), code=204, method="DELETE")
             assert proc.wait(timeout=45) == 0
             assert not proc.stdout.read()

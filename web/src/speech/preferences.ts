@@ -6,6 +6,7 @@ export type Pause = 'adaptive' | 0.5 | 0.8 | 1.2
 type Local = {
 	mode: Mode
 	source?: string
+	rememberSpeech: boolean
 	profile?: string
 	// Sending unfinished speech is opt-in for one signed-in model binding.
 	// It is deliberately absent from the durable .81 preference record.
@@ -18,6 +19,7 @@ type Local = {
 const local = new WeakMap<Session, Partial<Record<'command' | 'dictation', Local>>>()
 const defaults = (): Local => ({
 	mode: 'once',
+	rememberSpeech: false,
 	narrate: false,
 	review: false,
 	auto: false,
@@ -48,6 +50,7 @@ export function preferences(session: Session, dictation: boolean): Local {
 	if (values.command) return values.command
 	const data = read(session)
 	return (values.command = {
+		rememberSpeech: !!id(data.preferredSpeech) && data.preferredSpeech === data.speechID,
 		mode: data.mode === 'manual' || data.mode === 'continuous' ? data.mode : 'once',
 		delay:
 			data.pause === 0.5 || data.pause === 1.2 || (data.pause === 0.8 && data.fixedPause === true)
@@ -99,8 +102,11 @@ export function persist(session: Session, choice: Local, current?: Recognizer, p
 	// Changing end-of-turn detection must not erase a temporarily missing pin.
 	if (current) {
 		if (current.engine) data.siteEngine = current.engine
-		else data.speechID = current.id
-		data.preferredSpeech = current.engine ? '' : current.id
+		// A temporary choice belongs to the login, not to the device.
+		// Keep the two .81 fields in sync so a rollback cannot re-arm a pin.
+		const pin = !current.engine && choice.rememberSpeech ? current.id : ''
+		data.preferredSpeech = pin
+		data.speechID = pin
 	}
 	if (!choice.profile || profile) {
 		data.assistant = !!profile

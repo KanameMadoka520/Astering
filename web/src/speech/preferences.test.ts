@@ -91,6 +91,39 @@ describe('voice command device settings', () => {
 			profileConnection: 'retired',
 		})
 	})
+	it('keeps temporary services out of device storage and binds an explicit choice to one account', () => {
+		const s = account()
+		const p = preferences(s, false)
+		p.source = key(another)
+		persist(s, p, another)
+		expect(preferences(s, false).source).toBe(key(another))
+		expect(map.get(field)).not.toContain('other')
+		expect(restoreChoice(account(), [another], []).source).toBeUndefined()
+		p.rememberSpeech = true
+		persist(s, p, another)
+		expect(preferences(account(), false).rememberSpeech).toBe(true)
+		expect(restoreChoice(account(), [another], []).source).toBe(key(another))
+		expect(restoreChoice(account(), [clear], []).source).toBe('missing')
+		expect(restoreChoice(account(52), [another], []).source).toBeUndefined()
+		expect(preferences(account(), true).rememberSpeech).toBe(false)
+		expect(map.get(field)).not.toContain('preset')
+		p.rememberSpeech = false
+		persist(s, p, another)
+		expect(pinnedProvider(account())).toBe(false)
+		expect(map.get(field)).not.toContain('other')
+	})
+	it('retains a matching .81 pin until the user chooses the site engine', () => {
+		map.set(field, JSON.stringify({ preferredSpeech: another.id, speechID: another.id }))
+		const s = account()
+		const p = preferences(s, false)
+		expect(p.rememberSpeech).toBe(true)
+		persist(s, p, another)
+		expect(restoreChoice(account(), [another, clear], []).source).toBe(key(another))
+		persist(s, p, clear)
+		expect(pinnedProvider(account())).toBe(false)
+		expect(restoreChoice(account(), [another, clear], []).source).toBe(key(clear))
+		expect(map.get(field)).not.toContain('other')
+	})
 	it('does not activate a microphone or a service from malformed flags', () => {
 		for (const v of ['{', '[true]', '{"autoStart":"true","assistant":[],"announce":1}']) {
 			map.set(field, v)

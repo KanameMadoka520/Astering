@@ -84,6 +84,9 @@ await context.addInitScript(
 			src.frequency.value = 270
 			level.gain.value = 0.46
 			if (controlled) {
+				// Keep the generated input graph alive while the test changes
+				// the amplitude between phrases, including across WebKit GC.
+				window.toneSource = { ac, src, level }
 				window.voiceLevel = level.gain
 				level.gain.value = 0
 			}
@@ -138,7 +141,8 @@ const input = page.locator('.ar-composer textarea')
 page.setDefaultTimeout(11500)
 page.on('pageerror', (e) => issues.push(e.name))
 const stats = () => page.evaluate(() => window.speechStats)
-const shot = (stage) => page.screenshot({ path: join(output, flow + '-' + stage + '.png') })
+const shot = (stage) =>
+	page.screenshot({ path: join(output, flow + '-' + stage + '.png'), animations: 'disabled' })
 try {
 	await page.goto(site + where, { waitUntil: 'domcontentloaded' })
 	await page.locator('input[autocomplete=username]').fill('reader')
@@ -157,6 +161,11 @@ try {
 		issues,
 		await page.evaluate(() => [
 			window.source?.ac.state,
+			window.toneSource && [
+				window.toneSource.ac.state,
+				window.toneSource.ac.currentTime,
+				window.toneSource.level.gain.value,
+			],
 			window.tracks?.map((t) => t.readyState),
 			window.isSecureContext,
 			typeof AudioWorkletNode,
