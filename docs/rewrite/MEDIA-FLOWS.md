@@ -48,6 +48,12 @@
 
 `task-upload-rate-c5` 按原 1440 与 390 用例从实际看板打开详情，两版 Chromium 均退出 0。按 32 KiB/s 真实上传 256 KiB，上传时的进度和速率未被其他元素遮挡，上传后显示 100% 和平均速率。退出限速、整页重载原详情，文件仍可见，独立下载字节与原件一致。`task-upload-direct-c6` 补原第三个用例，两版从 1440 的任务直达地址进入，首个 POST 在服务端前收到注入的 500，手动重试实际 201，随后整页重载仍看到同一附件。没有自动重跑上传。用 `--board-rate` 或 `--direct-retry` 复验。两组覆盖原上传套件的三个用户操作，移动为浏览器触屏模拟。
 
+## E131 · 看板上的任务附件移除
+
+按[旧版附件用例](../../frontend/tests/e2e/task/task.spec.ts#L1134)在 1440 及 320 像素从真实看板打开详情，上传一次文本附件，回看板即显示纸夹。重新打开后取消移除，零次删除，独立读取仍有原件。明确确认后服务端只收到一次 DELETE，返回 204，旧任务附件地址返回 404。再次回看板纸夹立即消失，原文档保留。刷新和重新打开详情仍显示相同结果。另一个真正只有读权限的成员能读取同样的字节，没有移除按钮，直接删除返回 403。候选移除任务上的引用后，仍能从自己的网盘下载原件，字节完全相同。
+
+隔离 .81 和 gate217 的 `task-attachment-detach-final3` 在双版 Chromium 退出 0，候选 `task-attachment-detach-webkit1` 在同两宽度的 WebKit 也退出 0。用隔离启动器的 `--detach` 复验，候选可加 `--engine webkit --version candidate`。证明截图为 `$L/task-attachment-detach-final3/{legacy,candidate}/task-attachment-{detach-confirmation,detached}-{1440,320}.png` 和对应的 WebKit 目录。此次没有删除网盘原件或连接实体设备。
+
 ## E131 · 预览任务附件里的 PDF
 
 `task-pdf-baseline-b2` 实际将同一测试 PDF 上传到两版。旧版可打开 PDF。候选原构建只有泛型附件下载，文件同时可经有权 API 原样读回。候选恢复附件区的预览。与图片一样，PDF 由当前任务的授权附件地址读取，在关闭预览、文件解除关联或离开任务时释放临时地址。不具备内联查看器的浏览器可主动下载原件。

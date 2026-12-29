@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { chromium, expect as baseExpect } from '@playwright/test'
+import { chromium, webkit, expect as baseExpect } from '@playwright/test'
 
 const {
 	LAB_ORIGIN: base,
@@ -13,8 +13,10 @@ const {
 	UPLOAD_DIRECT_RETRY: directRetry,
 	UPLOAD_PDF_PREVIEW: pdfPreview,
 	UPLOAD_BOARD_RATE: boardRate,
+	UPLOAD_DETACH: detach,
 	SYNTHETIC_LAB_LOGIN: password,
 	BROWSER_PATH: executablePath,
+	BROWSER_ENGINE: engine,
 } = process.env
 assert.match(base, /^http:\/\/127\.0\.0\.1:[1-9]\d+$/)
 assert.match(database, /^rehearsal_[0-9a-f]{12}_b$/)
@@ -22,7 +24,7 @@ assert(password && !process.env.DATABASE_URL)
 const api = base + '/api/v2'
 const legacy = version === 'legacy'
 const expect = baseExpect.configure({ timeout: 10000 })
-const browser = await chromium.launch({
+const browser = await (engine === 'webkit' ? webkit : chromium).launch({
 	executablePath,
 	channel: pdfPreview === '1' ? 'chromium' : undefined,
 })
@@ -768,6 +770,102 @@ async function attachmentPdf(width) {
 	}
 }
 
+async function detachAttachment(width) {
+	const owner = await actor(width, 'reader', width === 320 ? 740 : 900)
+	const viewer = await actor(width, 'visitor', width === 320 ? 740 : 900)
+	const { page, send, press, shot } = owner
+	try {
+		const project = await send('/projects', 'POST', { title: 'Attachment removal ' + width }, 201)
+		const projectPath = '/projects/' + project.id
+		await send(projectPath + '/users', 'POST', { username: 'visitor', permission: 0 }, 201)
+		const { views } = await send(projectPath)
+		const view = views.find(({ view_kind }) => view_kind === 'kanban')
+		const task = await send(projectPath + '/tasks', 'POST', {
+			title: 'Move a file off its task',
+			bucket_id: view.default_bucket_id,
+		}, 201)
+		const path = '/tasks/' + task.id
+		const files = path + '/attachments'
+		const boardUrl = base + projectPath + '/' + view.id
+		const detail = taskDrawer(page)
+		const card = boardCard(page, task)
+		const filename = note.name
+		const findAttachment = (scope) => attachmentName(scope, filename)
+		const remove = (scope) => legacy
+			? scope.locator('.attachment-info-meta-button:has(svg[data-icon="trash-can"])').first()
+			: button(scope, 'Detach ' + filename)
+		const close = () => {
+			if (legacy && width >= 500) return page.goBack()
+			return press(legacy ? detail.locator('.task-view .task-properties .close') : button(detail, 'Close'))
+		}
+		const paperclip = legacy
+			? page.locator(`.kanban .task[data-task-id="${task.id}"] .footer svg.fa-paperclip`)
+			: page.locator(`[data-card="${task.id}"] [title="Attachments"]`)
+		await page.goto(boardUrl)
+		await readyToOpen(page, press, card)
+		await page.evaluate(() => (window.detachBoardDocument = true))
+		await press(card)
+		const success = page.waitForResponse((response) => response.request().method() === 'POST' &&
+			new URL(response.url()).pathname === '/api/v2' + files && response.status() === 201)
+		const upload = await choose(owner, 'files', note)
+		await success
+		if (!legacy) await press(button(upload, 'Done'))
+		await expect(findAttachment(detail)).toBeVisible()
+		if (legacy) await clearLegacyTransfer(page, press)
+		const [linked] = (await send(path)).attachments
+		const file = files + '/' + linked.id
+		const original = '/drive/files/' + linked.file.id
+		await close()
+		await expect(paperclip).toBeVisible()
+		assert.equal(await page.evaluate(() => window.detachBoardDocument), true)
+		await press(card)
+		await expect(findAttachment(detail)).toBeVisible()
+		await viewer.page.goto(base + path)
+		await expect(findAttachment(viewer.page)).toBeVisible()
+		await expect(remove(viewer.page)).toHaveCount(0)
+		assert.deepEqual(await (await viewer.file(file)).body(), note.buffer)
+		await viewer.send(file, 'DELETE', undefined, 403)
+		const deletes = []
+		page.on('response', (response) => {
+			if (response.request().method() === 'DELETE' && new URL(response.url()).pathname === '/api/v2' + file)
+				deletes.push(response.status())
+		})
+		await press(remove(detail))
+		const confirmation = legacy ? page.locator('dialog[open] .modal-content').filter({ has: button(page, 'Do it!') })
+			: page.getByRole('dialog', { name: 'Detach from task', exact: true })
+		await expect(confirmation).toBeVisible()
+		await shot('task-attachment-detach-confirmation')
+		await press(button(confirmation, 'Cancel'))
+		await expect(confirmation).toBeHidden()
+		assert.deepEqual(deletes, [])
+		assert.equal((await send(path)).attachments.length, 1)
+		await press(remove(detail))
+		await press(button(confirmation, legacy ? 'Do it!' : 'Detach'))
+		await expect(findAttachment(detail)).toHaveCount(0)
+		assert.deepEqual(deletes, [204])
+		assert.deepEqual((await send(path)).attachments ?? [], [])
+		assert.equal((await owner.file(file)).status(), 404)
+		if (!legacy) {
+			const preserved = await owner.file(original + '/download')
+			assert.equal(preserved.status(), 200)
+			assert.deepEqual(await preserved.body(), note.buffer)
+		}
+		await close()
+		await expect(paperclip).toHaveCount(0)
+		assert.equal(await page.evaluate(() => window.detachBoardDocument), true)
+		await page.reload()
+		await expect(card).toBeVisible()
+		await expect(paperclip).toHaveCount(0)
+		await press(card)
+		await expect(detail).toBeVisible()
+		await expect(findAttachment(detail)).toHaveCount(0)
+		await shot('task-attachment-detached')
+		console.log(version, width, 'one detach, cancel and reader guard, attachment marker and reload agree PASS')
+	} finally {
+		await Promise.all([owner.context.close(), viewer.context.close()])
+	}
+}
+
 try {
 	if (phoneRetry === '1') {
 		for (const width of [320, 390]) await retryUpload(width)
@@ -777,6 +875,8 @@ try {
 		for (const width of [1440, 390]) await attachmentPdf(width)
 	} else if (boardRate === '1') {
 		for (const width of [1440, 390]) await measured(width, true)
+	} else if (detach === '1') {
+		for (const width of [1440, 320]) await detachAttachment(width)
 	} else {
 		for (const width of [1440, 390]) await flow(width)
 		if (!legacy && observe !== '1') await accountIsolation()
