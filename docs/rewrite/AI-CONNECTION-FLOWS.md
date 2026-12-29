@@ -121,3 +121,15 @@ gate224 和 `model-drafts-ui2` 的 `model-drafts-live5/6` 分别为 320 中文 C
 tools/rewrite/lab run python3 -Bu tools/rewrite/model_drafts_ui.py \
   "$ASTERING_LAB_DIR/model-drafts-ui2-web" "$ASTERING_LAB_DIR/model-drafts-new" chromium 320
 ```
+
+## E164 试听和测试 OpenAI 识别
+
+旧版 `tcy-ai.spec.ts:256` 在 1440 和 320 像素中文页选择 OpenAI 连接、设置默认、试听合成 WAV、查看结果、替换音频并停用连接。`arona-legacy-speech-diagnostic245a` 复验这两个尺寸，实际保存和重载读取 .81。依原用例用同源测试接口夹具，确认 16 kHz 单声道 WAV 在浏览器转换为 24 kHz 后才提交。真实候选旧构建 `pw258-web` 的 `arona-speech-diagnostic245b-base` 也重验两宽，选择同一文件没有试听控件，原采样率未经转换，Rust 返回 422，私网识别端未收到握手。
+
+候选以浏览器本地播放器预览已选文件，替换音频或关闭面板时释放对象 URL。按下测试后，流式连接才将音频转换为服务商所需的单声道 PCM。OpenAI 实时为 24 kHz，其余受支持的流式连接为 16 kHz。使用通用文件名提交，保留实际格式后缀。结果区显示从服务端获得的测试耗时及有回报时的音频时长。换文件清除上一份的结果，转换失败可换文件重试。
+
+`arona-speech-diagnostic245c-live` 使用 gate245 和两位隔离账户在 Chromium 1440 及 320 完成上述流程，退出 0。选定默认时接口只返回密钥已保存状态，试听由浏览器实际播放。两次通过真实诊断接口测试，各向私网 WSS 替身提交一次并收到 200 毫秒的结果。连续换文件、无效音频、真实停用后 404 及重载都通过。无效音频和停用均未产生新的私网握手。复用同一转换函数的聊天文件转写回归 `arona-speech-diagnostic245b-chat-file` 和普通站内语音控制 `arona-speech-diagnostic245d-site-control` 均退出 0。全局语音回归使用本地合成语句、真实浏览器录音链路及本地识别，覆盖连续导航、双语未发送草稿、断网和切换聊天。
+
+语音预设匹配内置服务地址及协议时，编辑界面提供服务商的官方 HTTPS 密钥页。链接使用新标签页并禁用来源转发，任何自定义接口地址都不会成为链接。候选 `arona-speech-diagnostic245key-live` 在上述两种宽度完成相同的诊断流程，并核对 OpenAI 官方地址、标签页隔离、改填自定义接口时隐藏入口、恢复官方地址后再次显示，以及同源目录夹具中的 HTTP 链接和伪造域名均被拒绝。测试没有打开外站。网页构建、整站类型和浏览器均退出 0，见 `arona-speech-diagnostic245key-{bundle,type,live}`。
+
+候选使用 `tools/rewrite/lab run python3 -Bu tools/rewrite/arona_live.py speech-diagnostic` 复跑，需指定实验室内的 `A3_WEB`、`ARONA_EVIDENCE` 并使用 Chromium。旧版入口为 `tools/rewrite/lab run python3 -Bu tools/rewrite/arona_legacy.py arona-legacy-speech-diagnostic-recheck speech-diagnostic`。

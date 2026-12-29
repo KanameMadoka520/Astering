@@ -84,7 +84,7 @@ def main(evidence_name, suite="controls"):
     lab = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True)
     assert evidence_name.startswith("arona-legacy-") and Path(evidence_name).name == evidence_name
     assert suite in ("controls", "dock", "pending-draft", "compass-edit", "unread", "site-menu", "chat-navigation",
-                     "visible-timeline")
+                     "visible-timeline", "speech-diagnostic")
     evidence = lab / evidence_name
     evidence.mkdir()
     engine = "chromium"
@@ -96,12 +96,14 @@ def main(evidence_name, suite="controls"):
             env["ARONA_PRIVATE_MODE"] = str(mode)
         else:
             base, db = stack.enter_context(app_copy("legacy", None))
-        names = ("reader", "mapper") if suite in ("unread", "visible-timeline") else ("reader",)
+        names = ("reader", "mapper") if suite in ("unread", "visible-timeline", "speech-diagnostic") else ("reader",)
         users = [
             {"username": name, "password": os.environ["LAB_LOGIN"],
              "uid": int(sql(db, "SELECT id FROM users WHERE username='" + name + "'"))}
             for name in names
         ]
+        if suite == "speech-diagnostic":
+            sql(db, "UPDATE users SET language='zh-CN' WHERE username='reader'")
         if use_model:
             sql(db, "UPDATE users SET language='en' WHERE username='reader'")
             token = call(base + "/api", "/login", data={k: users[0][k] for k in ("username", "password")})["token"]

@@ -48,7 +48,7 @@ export function outputLength(rate: number, duration: number, seconds: number) {
 	if (44 + size * 2 > maximum) throw new AudioIssue('size')
 	return size
 }
-async function convert(file: File, rate: number, seconds: number, signal: AbortSignal) {
+export async function convertAudio(file: File, rate: number, seconds: number, signal: AbortSignal) {
 	if (!rate) return file
 	const bytes = await file.arrayBuffer()
 	signal.throwIfAborted()
@@ -116,7 +116,7 @@ export async function upload(
 ) {
 	const generation = session.connectionChanges
 	const { rate, seconds, filename } = preparation(file, speech, protocol)
-	const converted = await convert(file, rate, seconds, signal)
+	const converted = await convertAudio(file, rate, seconds, signal)
 	signal.throwIfAborted()
 	const result = await recognize(session, signal, speech, true, converted, filename, () => {
 		if (generation !== session.connectionChanges) throw new AudioIssue('connection')

@@ -4,6 +4,7 @@
 	import type { Connection, AiTextResponseBody } from '@sdk/types.gen'
 	import { onDestroy } from 'svelte'
 	import type { Session } from '../core/session'
+	import { AudioIssue, convertAudio } from '../speech/file'
 	import { asBase64 } from '../speech/language/utterance'
 	import { diagnose, modal } from './model-settings'
 
@@ -32,6 +33,14 @@
 	let file = $state.raw<File>(),
 		result = $state.raw<AiTextResponseBody>()
 	const invalid = $derived(file && (file.size < 1 || file.size > 16 * 1024 * 1024))
+	let preview = $state('')
+	$effect(() => {
+		const url = file && !invalid ? URL.createObjectURL(file) : ''
+		preview = url
+		return () => {
+			if (url) URL.revokeObjectURL(url)
+		}
+	})
 	onDestroy(() => request?.abort())
 	async function run() {
 		if (busy || invalid || (voice && !file && !probe)) return
@@ -42,22 +51,34 @@
 		busy = true
 		result = undefined
 		try {
-			const audio = file ? await asBase64(file) : undefined
+			const selected = file
+			const format = wav
+				? 'wav'
+				: selected?.name.match(
+						/\.(aac|aif|aiff|amr|au|caf|flac|m4a|mp3|mp4|mpeg|mpga|oga|ogg|opus|wav|webm|3gp)$/i,
+					)?.[1]
+			const filename = selected ? (format ? `recording.${format.toLowerCase()}` : 'recording') : undefined
+			const rate = connection.protocol === 'openai-realtime' ? 24000 : 16000
+			const converted = selected && wav ? await convertAudio(selected, rate, 600, signal) : selected
+			const audio = converted ? await asBase64(converted) : undefined
 			owner.check()
 			if (signal.aborted || owner !== session) return
 			const { data } = await tcyAiTest({
 				client: owner.client,
 				signal,
-				body: {
-					connection_id: connection.id,
-					audio,
-					filename: file?.name,
-				},
+				body: { connection_id: connection.id, audio, filename },
 			})
 			owner.check()
 			if (!signal.aborted && owner === session) result = data
 		} catch (e) {
-			if (!signal.aborted && owner === session) error = diagnose(e, zh)
+			if (!signal.aborted && owner === session) {
+				error =
+					e instanceof AudioIssue
+						? zh
+							? '无法转换音频。请选择一段较短的 WAV 文件后重试。'
+							: 'Could not convert the audio. Try a shorter WAV file.'
+						: diagnose(e, zh)
+			}
 		} finally {
 			if (!signal.aborted && owner === session) busy = false
 		}
@@ -80,7 +101,7 @@
 				<input
 					type="file"
 					data-speech-file
-					accept={wav ? '.wav,audio/wav' : 'audio/*'}
+					accept="audio/*"
 					disabled={busy}
 					onchange={(e) => {
 						file = e.currentTarget.files?.[0]
@@ -89,6 +110,16 @@
 					}}
 				/>
 			</label>
+			{#if preview}
+				{#key preview}
+					<audio
+						aria-label={zh ? '预览测试音频' : 'Preview audio sample'}
+						controls
+						preload="metadata"
+						src={preview}
+					></audio>
+				{/key}
+			{/if}
 			{#if invalid}<span class="issue" role="alert">
 					{zh ? '请选择小于等于 16 MiB 的非空音频。' : 'Choose a non-empty audio file of up to 16 MiB.'}
 				</span>{/if}
@@ -99,8 +130,8 @@
 				</p>{/if}
 			{#if wav}<p>
 					{zh
-						? '此协议需要单声道 16 位 PCM WAV 音频。'
-						: 'This protocol requires a mono 16-bit PCM WAV file.'}
+						? '测试前会将选中的音频转为服务商所需的单声道 PCM。'
+						: 'The selected audio is converted to the provider’s required mono PCM format before testing.'}
 				</p>{/if}
 			<p>
 				{zh
@@ -138,6 +169,9 @@
 					<p>{zh ? '模拟工具调用和结果回传成功。' : 'Synthetic tool call and result accepted.'}</p>
 				{/if}
 				{#if result.first_text_ms}<small>{zh ? '首字' : 'First text'} {result.first_text_ms} ms</small>{/if}
+				{#if result.audio_duration_ms}<small>
+						{zh ? '音频时长' : 'Audio duration'} · {result.audio_duration_ms} ms
+					</small>{/if}
 				{#if result.text}<div class="ar-output">{result.text}</div>{/if}
 				<small>{result.endpoint}</small>
 			</div>
@@ -167,6 +201,11 @@
 </dialog>
 
 <style>
+	audio {
+		display: block;
+		width: 100%;
+		min-width: 0;
+	}
 	.ar-result {
 		display: grid;
 		gap: 8px;

@@ -85,6 +85,7 @@ CHECKPOINTS = {
     "dictation-timeline-dash": ["ready"],
     "dictation-overlap": ["ready"],
     "dictation-site-unavailable": ["ready"],
+    "speech-diagnostic": ["ready"],
     "profile-model": ["ready"],
     "aloud": ["ready", "open reply running", "open reply completed", "hidden reply running", "hidden reply completed"],
     "shared-chat": ["ready", "initial shared reply", "revoked stream running", "newly granted reply"],
@@ -289,9 +290,11 @@ def main(suite):
     assert suite in CHECKPOINTS
     site_unavailable = suite == "dictation-site-unavailable"
     overlap = suite == "dictation-overlap"
+    speech_diagnostic = suite == "speech-diagnostic"
+    speech_baseline = speech_diagnostic and os.environ.get("ARONA_SPEECH_DIAGNOSTIC_BASELINE") == "1"
     speech_provider = {"dictation-boundaries": "qwen", "dictation-timeline": "openai",
                        "dictation-overlap": "openai", "dictation-timeline-dash": "dash",
-                       "dictation-site-unavailable": "openai"}.get(suite)
+                       "dictation-site-unavailable": "openai", "speech-diagnostic": "openai"}.get(suite)
     assert engine in ("chromium", "firefox", "webkit")
     assert web != lab and web.is_relative_to(lab) and (web / ".vite/manifest.json").is_file()
     assert not any(path.is_symlink() for path in web.rglob("*"))
@@ -315,6 +318,10 @@ def main(suite):
     if suite == "list-order" and os.environ.get("ARONA_LIST_ORDER_SCOPED") == "1":
         env["ARONA_LIST_ORDER_SCOPED"] = "1"
     language = os.environ.get("ARONA_LIST_ORDER_LANGUAGE", "en") if suite == "list-order" else "en"
+    if speech_diagnostic:
+        language = "zh-CN"
+    if speech_baseline:
+        env["ARONA_SPEECH_DIAGNOSTIC_BASELINE"] = "1"
     assert language in ("en", "zh-CN")
     if suite == "list-order":
         env["ARONA_LIST_ORDER_LANGUAGE"] = language
@@ -451,13 +458,15 @@ def main(suite):
                 options = dict(connections=connections, assistant=CONNECTION)
                 if model_suite == "voice-file":
                     options.update(transcription=audio["id"], cleanup=CONNECTION)
-                if speech_provider and not site_unavailable:
+                if speech_provider and not (site_unavailable or speech_diagnostic):
                     options["transcription"] = speech_owner["id"]
-                if suite == "dictation-boundaries":
+                if suite == "dictation-boundaries" or speech_diagnostic:
                     who = users[1]
                     reader = call(base + "/api", "/login", data={key: who[key] for key in ("username", "password")})
-                    call(base + "/api", "/ai/settings", token=reader["token"],
-                         data=dict(connections=[speech_guest], transcription=speech_guest["id"]))
+                    guest_options = dict(connections=[speech_guest])
+                    if not speech_diagnostic:
+                        guest_options["transcription"] = speech_guest["id"]
+                    call(base + "/api", "/ai/settings", token=reader["token"], data=guest_options)
                 call(base + "/api", "/ai/settings", token=token, data=options)
                 if suite == "configuration":
                     call(base + "/api", "/user/settings/tcy-ai/mcp", token=token, method="PUT",
@@ -510,6 +519,14 @@ def main(suite):
                     print("PASS exposed cloud connection received no authentication, PCM or recognition calls", flush=True)
                 elif overlap:
                     check_overlap(speech_events)
+                elif speech_diagnostic:
+                    expected_speech = ["ready"]
+                    if not speech_baseline:
+                        expected_speech.extend(["handshake openai", "configured openai", "commit openai 9600",
+                                                "caption openai", "closed"] * 2)
+                    assert speech_events() == expected_speech, speech_events()
+                    print("PASS 16 kHz baseline WAV never reached the provider" if speech_baseline else
+                          "PASS each saved connection received exactly one 200 ms OpenAI WAV diagnostic", flush=True)
                 elif speech_provider in ("openai", "dash"):
                     check_continuous_dictation(speech_events, speech_provider)
                 if suite == "files":

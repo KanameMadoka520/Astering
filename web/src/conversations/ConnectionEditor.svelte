@@ -109,6 +109,38 @@
 					? 'workspace'
 					: 'custom',
 	)
+	const keyHosts = new Map([
+		['aliyun', 'bailian.console.aliyun.com'],
+		['volcengine', 'console.volcengine.com'],
+		['mimo', 'platform.xiaomimimo.com'],
+		['openai', 'platform.openai.com'],
+		['elevenlabs', 'elevenlabs.io'],
+		['soniox', 'console.soniox.com'],
+	])
+	let keyURL = $derived.by(() => {
+		if (!voice || !endpoint) return
+		const active = models.find(({ model, provider }) =>
+			model.protocol === form.protocol &&
+			(endpoint === endpointOf(model.base_url) || (provider.id === 'aliyun' && region !== 'custom')),
+		)
+		const provider = active?.provider
+		const host = keyHosts.get(provider?.id ?? '')
+		if (!host || !provider?.key_url) return
+		try {
+			const url = new URL(provider.key_url)
+			if (
+				url.protocol === 'https:' &&
+				url.host === host &&
+				!url.username &&
+				!url.password &&
+				!url.search &&
+				!url.hash
+			)
+				return url.href
+		} catch {
+			return
+		}
+	})
 	let requestURL = $derived(connectionEndpoint(form, speech.workspace_id))
 	let endpointInput = $state<HTMLInputElement>()
 	const keyTarget = () =>
@@ -382,6 +414,13 @@
 						}}
 					/>
 				</label>
+				{#if keyURL}
+					<div class="ar-wide">
+						<a href={keyURL} target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">
+							{zh ? '获取 API 密钥' : 'Get an API key'}
+						</a>
+					</div>
+				{/if}
 				{#if !voice || ['openai-transcription', 'openai-audio', 'gemini'].includes(form.protocol ?? '')}
 					<ModelList
 						{form}
