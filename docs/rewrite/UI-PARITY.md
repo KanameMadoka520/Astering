@@ -503,6 +503,7 @@ E132 的 `task-description-final3` 在 .81 和 gate194 的 Chromium 双版 1440�
 - E085、E086、E087 与 W070 补查了三个旧用例文件。`board-parents-after1` 双版在 Chromium 1440 与 390 验证第二个可见上级名称及隐藏偏好，第三个私有上级服务端拒绝且无名称。`board-long-groups5` 双版在 1440 复验四栏、28 个直属子项、跨分页折叠、聚焦范围、双 Escape、实际移动保序与重载，390 复验长中文标题、触点与无横向溢出。`board-lanes-after4` 双版核对正常建栏，候选实际写入后丢回执时先核对不重发，延迟读取期间切视图、桌面切号或窄屏撤权均未误写。[旧用例和剩余差异](BOARD-FLOWS.md)
 - E086、E087 和 W070 以 `board-lifecycle7` 在双版 1440／390 验证第六栏建改删、容量和原任务回默认栏。390 再核对 25→31、删除后刷新 403 即隐藏旧卡、主动重试只剩五栏。`board-lifecycle-readonly2` 双版 390 可切栏且写入拒绝。`board-deletion2` 双版 1440／390 按旧搜索地址从指定栏删任务，取消零写、确认一次 204，确认后返回、重载及浏览器后退保留地址和五栏。[看板流程](BOARD-FLOWS.md)
 - W065 的 `project-views-order-after2` 双版和候选 `project-views-order-webkit2` 验证桌面从第七项直接拖到首位，实际写入一次且重载保持。候选另验取消和未保存输入、保存后回执丢失时禁止重拖、人工重读、键盘焦点、390 相邻移动和真实只读拒绝。[项目视图](PROJECT-VIEWS.md)
+- E090、W054、W069 已按原 15 个场景在 [项目视图与设置返回](PROJECT-VIEWS.md#e090--项目视图与设置返回) 索引。双版 Chromium 1440／390 的 `project-view-return-settings-final2`、`project-lifecycle-c9` 和 `project-archive-c9` 覆盖看板及表格返回、项目直达设置、改名、归档和删除。候选另验同文档账号隔离、真实撤权及删视图后受限存储回落。目录两版在 `project-catalogue-c11` 读回全部十个实际项目。背景使用本机图片，第三方图源另见 W059。
 - E110 的 `task-dates-final3` 在双版核对九种日期格式和两种时制，en、de-DE、zh-CN 截止提示、320 跨午夜及真实跨账号读取拒绝。候选按账户时区显示，浏览器在纽约。[任务日期](TASK-DATES.md)
 - E132 的 `task-related-final2` 核对 1440 同项目、390 跨项目打开关联前写回来源正文。候选 `task-related-recovery2` 保留服务端成功但回执丢失的来源草稿，重复点击未重发。[任务工作流](TASK-FOLLOW.md)
 
@@ -518,6 +519,7 @@ E132 的 `task-description-final3` 在 .81 和 gate194 的 Chromium 双版 1440�
 - W051、E105 与 W052、E117 的 `calendar-flow-{schedule,upcoming}-verified` 通过双版真实选时段、权限和夏令时边界。候选关闭新建弹窗回出发时间格的焦点，手机可明确开启拖选。`calendar-flow-density-readable` 双版验证 320 中文缩放下的两组拥挤日程和两分钟任务。390 双版实际转换并清除全天日期，独立截止日期保留。候选离线切换未缓存的日期时等待连接，重连只读一次，后续 503 可主动重读。近期任务双版实际从 51 到 50，末页完成仅一次写入、范围保留、只读写入实际 403。[日历流程](CALENDAR-UX.md)
 - W051、E105 补 390 中文高级表单双版实际保存及另一时区读回，覆盖独立截止、优先级、带特殊字符的地点备注、精确提醒和每日重复。旧 `calendar-flow-dates-c`、候选 `calendar-flow-mixed-week-d` 分别通过纽约混合周 25／24 小时刻度，候选 `calendar-flow-month-focus-f` 实测中文键盘跨月后焦点复位和读回期间不抢回已主动移开的焦点。实际提醒配送及旧 500 条全部组合仍未复演。[日历旧用例对照](CALENDAR-UX.md)
 - W051、E105 的 `calendar-continuity-e` 双版 Chromium 1440 键盘、390 触屏在 250% 验证开关任务详情，保持同文档、准确滚动位置及零范围读取。冷重载直接读到真实正文，关闭回原周且缩放保留。月视图显示完成筛选跨重载，跨午夜分段和独立截止标记准确，零业务写入。[日历连续性](CALENDAR-UX.md)
+- W051、E105 的 `calendar-toolbar-h`、`calendar-wall-time-h`、`calendar-civil-create-h` 在 .81 和 gate224 均退出 0。七种工具栏宽度、冷启 320 默认项目、390 三筛选、缩放偏好和独立任务链接通过。纽约春季缺失时刻禁止写入，秋季明确选两个偏移后实际保存、读回 30 分钟。1440／390 从全天行新建三日安排，切换到 Apia 后民用日期保留。390 中文在月视图另建定时安排并重载核对。生产提醒配送、实体 Android 和原固定 500 条的全部组合未复验。[逐项日历对照](CALENDAR-UX.md)
 - W006、E034 的 `calendar-flow-workspace-verified` 与 `workspace-deadline-after` 分别通过账号主题覆盖、抽屉键盘返焦和候选窄屏截止日期完整显示。`calendar-flow-workspace-empty-h` 在 320 双版实际新建项目，第一条任务后隐藏导入。场景使用 Chromium 模拟触屏，未执行导入。[工作台流程](DASHBOARD-CHECKS.md)
 - E006、E014 补候选 1440 Chromium 与 390 WebKit 星图读写审批、真实私有条目拒绝与双客户端 409 保稿。.81 Chromium 同两宽度使用回执夹具配合真实读取和 409。E015 补候选两引擎跨标签历史未读复核，真实回执和草稿均保留。`arona-legacy-unread1` 的 .81 真实后台回复和回执均通过，跨标签返回的旧角标要重载才消失。可见性事件由测试驱动。E064 补两版 320 首发中编辑下一稿，候选在回执不明后用真实 SSE 和查询核对原稿只送一次。[阿罗娜联测](ARONA-LIVE.md)、[横屏未读](ARONA-LANDSCAPE.md)、[连续编辑](ARONA-PENDING-DRAFT.md)
 - E010 的 `arona-note-create-live{1,2}` 在候选 1440 Chromium 与 390 WebKit 验证空库真实创建。拒绝不写不重读，批准只重读一次并显示首篇，原文档保留。`arona-note-delete-live{3,4}` 在 390 两引擎验证实际删除、未提交文字恢复与 Markdown 下载、普通 404、换号和越权拒绝。干净编辑器关闭，邻记录没有冗余读取。`arona-note-off-live{2,3}` 在候选桌面和触屏验证新草稿默认只读，关闭时六项笔记工具均从真实模型目录消失，直接读写被拒且零审批。旧版用例的模型审批使用夹具。[阿罗娜联测](ARONA-LIVE.md)
@@ -616,6 +618,7 @@ E018 的 `compass-flow-core-chain-a` 双版 320 实际新建、遭遇另端写�
 - W040、E131 的 `task-scroll-details-c4` 双版通过 1280 长正文和真实长讨论的尾部跳转、短任务及 375 模拟触屏浏览；候选支持 Shift+Tab、Enter 到尾部并给焦点到达提示。涉及原任务主套件的其他步骤维持逐项范围。[详情尾部跳转](TASK-FOLLOW.md)
 - W041、W043、E023 的 `compass-flow-library-tails-contrast-d` 在 390 对照两版，候选所选标签文字与计数亮色 17.78∶1、暗色 13.27∶1。E060 的 `notebook-parity-recording-prefs-d.log` 四项验证实际转录与服务端偏好，W005、E061 的 `notebook-parity-article-viewport-g` 补 320×640 及 1120 正文、焦点和录音控件。实体软键盘和语音设备未测。[星图逐项对照](COMPASS-LEGACY-CASES.md) · [笔记逐项对照](NOTEBOOK-LEGACY-CASES.md)
 - W020、E153、E164、E166、E167 的 gate220 和 gate224 候选复验包括 320 中文、360 英文和 390 英文的独立场景。真实连接授权集中查看及按人撤销，目录支持键盘并忽略旧地址迟到响应。OpenAI 实时模型选择只走站点保存与回读。独立联网端点、MCP 切换地址及逐项工具授权均使用隔离 TLS。[连接设置逐项对照](AI-CONNECTION-CASES.md)
+- W020、E164、E166 在 gate224 补 `model-drafts-live5/6`、`model-compaction-live1/2` 和 `model-search-live7/8`。实际保存 422 后保留草稿，明确暂存清除密钥和含凭据地址，切换账号后隔离。两个连接分别保存和恢复压缩阈值及容量。搜索供应商没有提供检索证明时显示原因。WebKit 390 `model-mcp-revocation-live2` 实测工具流中撤权、409 留稿、重选仍拒绝旧工具；Chromium 320 `model-mcp-conversation-live2` 实测刷新保留模板，临时连接权限需重新勾选。模型服务为隔离 TLS。[连接实测与差异](AI-CONNECTION-FLOWS.md)
 - E054 至 E057 的 `v-flow-222mix`、`v-flow-222dev` 和 `v-flow-222recB` 以浏览器音源和实际站点识别验证连续中英文、切页中止、模糊候选、设备释放、键盘和触屏进入笔记。语料准确率、实体设备和实际 Android WebView 不计入这一轮。[语音操作复验](VOICE.md)
 
 ## 迁移来源与回调
