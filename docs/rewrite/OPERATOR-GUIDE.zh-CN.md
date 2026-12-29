@@ -14,14 +14,14 @@
 
 ## 1. 核对运行包
 
-从可信的本地来源取得归档，并从独立留存的交付记录取得源码提交和预期 SHA-256。在与该包匹配的源码检出中运行下列命令。`ARCHIVE` 为本地归档的绝对路径，`REVISION` 和 `ARCHIVE_SHA256` 分别是交付记录的提交与摘要。先核对来源，再验证摘要和清单。
+从可信的本地来源取得归档，并从独立留存的交付记录取得源码提交和预期 SHA-256。解开自用交付 ZIP，在根目录用 Python 3.11 或更高版本运行下列命令。校验器只依赖标准库，也能在匹配的源码检出中运行。仅持有可信的 tar.gz 时，用第 2 节的独立摘要核对，另从交付记录确认对应提交。`ARCHIVE` 为本地归档的绝对路径，`REVISION` 和 `ARCHIVE_SHA256` 分别是交付记录的提交与摘要。先核对来源，再验证摘要和清单。
 
 ```bash
 python3 -B tools/rewrite/distribution/package.py "$ARCHIVE" \
   --commit "$REVISION" --sha256 "$ARCHIVE_SHA256"
 ```
 
-可用 Docker 和 Compose 在本地已缓存的构建和数据库镜像上运行完整封包探针。它使用随机实验项目和私有网络，数据库与应用均无宿主端口映射。预期结果包括版本一致、空库初始化成功、网页和静态资源可用，以及替换应用后任务和原始附件仍可读取。
+以下是可选的开发验收。需要匹配的 Git 工作树、Python 的 requests 依赖、Docker、Compose 和本地已缓存的构建与数据库镜像。仅使用交付 ZIP 时可直接进入第 2 节。它使用随机实验项目和私有网络，数据库与应用均无宿主端口映射。预期结果包括版本一致、空库初始化成功、网页和静态资源可用，以及替换应用后任务和原始附件仍可读取。
 
 ```bash
 python3 -B tools/rewrite/distribution/rehearse.py "$ARCHIVE" \
@@ -30,17 +30,20 @@ python3 -B tools/rewrite/distribution/rehearse.py "$ARCHIVE" \
 
 ## 2. 从空库安装并打开网页
 
-下列是同一已校验包的本机前台用法。准备与运行包匹配的 Linux 主机、`openssl`、可用的回环端口和专用的本地 PostgreSQL 实例。隔离演练使用 PostgreSQL 18.7，见[容器演练记录](HANDOVER.md)。数据库服务的管理员先建一个空库，由独立的非超级用户应用角色拥有，赋予该角色在 `public` 中创建和管理应用对象的权限。把 `LAB_PG_PORT`、`LAB_PG_NAME`、`LAB_PG_USER` 和 `LAB_PG_PASSWORD_FILE` 设置为这个空库的参数。最后一项是只含数据库口令的受保护本地文件绝对路径。
+下列是同一已校验包的本机前台用法。准备 Linux x86-64 主机（本包依赖 GNU 动态加载器、glibc 2.34 或更高版本和 `libgcc_s.so.1`）、GNU `sha256sum`、`openssl`、可用的回环端口和专用的本地 PostgreSQL 实例。隔离演练使用 PostgreSQL 18.7，见[容器演练记录](HANDOVER.md)。数据库服务的管理员先建一个空库，由独立的非超级用户应用角色拥有，赋予该角色在 `public` 中创建和管理应用对象的权限。把 `LAB_PG_PORT`、`LAB_PG_NAME`、`LAB_PG_USER` 和 `LAB_PG_PASSWORD_FILE` 设置为这个空库的参数。最后一项是只含数据库口令的受保护本地文件绝对路径。
 
-在没有站点环境变量的专用 Bash 会话内执行。把归档放在由当前账户控制的目录中，校验和解包使用同一个文件。以下命令使用环境变量配置。若使用配置文件，给相关命令一致传入 `--config /absolute/path/to/lab-config.yml`。以普通账户运行，保留状态目录直到演练与备份核验结束。
+在没有站点环境变量的交互式 Bash 终端内执行。先把命令保存成脚本，再用 Bash 运行，避免粘贴多行时后面的指令落入口令输入。此处需要第 1 节的 `ARCHIVE` 和 `ARCHIVE_SHA256`。程序解包到新目录，示例的状态、密钥和文件放在当前普通账户的个人目录中。把归档放在由当前账户控制的目录中，校验和解包使用同一个文件。以下命令使用环境变量配置。若使用配置文件，给相关命令一致传入 `--config /absolute/path/to/lab-config.yml`。以普通账户运行，保留状态目录直到演练与备份核验结束。
 
 ```bash
 set -e
 umask 077
-STATE=$(mktemp -d)
+[[ "${ARCHIVE_SHA256:?}" =~ ^[0-9a-f]{64}$ ]] || exit 1
+[[ "${ARCHIVE:?}" = /* && -f "$ARCHIVE" ]] || exit 1
+actual=$(sha256sum < "$ARCHIVE")
+[[ "${actual%% *}" == "$ARCHIVE_SHA256" ]] || { echo "SHA-256 mismatch" >&2; exit 1; }
+STATE=$(mktemp -d "$HOME/astering-lab.XXXXXXXX")
+printf 'STATE=%s\n' "$STATE"
 mkdir "$STATE/runtime" "$STATE/files"
-python3 -B tools/rewrite/distribution/package.py "$ARCHIVE" \
-  --commit "$REVISION" --sha256 "$ARCHIVE_SHA256"
 tar -xzf "$ARCHIVE" -C "$STATE/runtime"
 APP="$STATE/runtime/astering"
 openssl rand -hex 32 >"$STATE/service-secret"
@@ -58,6 +61,10 @@ export ASTERING_SERVICE_ENABLEREGISTRATION=false
 export ASTERING_SERVICE_TIMEZONE=Etc/UTC
 export ASTERING_FILES_BASEPATH="$STATE/files"
 export ASTERING_WEB_ROOT="$STATE/runtime/site"
+export ASTERING_SERVICE_ROOTPATH="$STATE"
+export ASTERING_MAILER_ENABLED=false ASTERING_WEBHOOKS_ENABLED=false
+export ASTERING_JOBS_AUTOMATIONS=0 ASTERING_JOBS_REMINDERS=0 ASTERING_JOBS_MAIL=0
+export ASTERING_JOBS_NOTIFICATION_MAIL=0 ASTERING_JOBS_BARK=0
 
 "$APP" version
 if [[ $("$APP" migrate status) == empty ]]; then
@@ -68,11 +75,17 @@ else
 fi
 "$APP" migrate status
 "$APP" doctor
-"$APP" user create -u lab-operator -e lab-operator@example.test --language zh-CN
+(
+  before=$(stty -g)
+  trap 'stty "$before"' EXIT
+  stty -echo
+  "$APP" user create -u lab-operator -e lab-operator@example.test --language zh-CN
+  "$APP" user create -u lab-peer -e lab-peer@example.test --language zh-CN
+)
 "$APP" web
 ```
 
-`migrate status` 初始化后应报告 `base=.81 revisions=N/N action=status`，其中数字取自当前包。`doctor` 会在指定文件目录短暂创建探针，本例只在专用新目录执行。创建账户时终端会要求输入和确认密码，屏幕不回显。记录 CLI 返回的数字账户 ID。保持注册关闭。应用在前台运行，从同一台机器打开 `http://127.0.0.1:13458/`。可在第二个终端运行本机探针，之后用 Ctrl+C 让前台实例正常退出。
+`migrate status` 初始化后应报告 `base=.81 revisions=N/N action=status`，其中数字取自当前包。`doctor` 会在指定文件目录短暂创建探针，本例只在专用新目录执行。创建账户时终端会要求输入和确认密码，示例在提示前用 `stty` 关闭回显，创建结束后恢复原终端设置。请勿让自动化程序向交互提示抢先输入，非交互供给请用 CLI 的 `--password-stdin` 配合受控管道。示例为后续协作验证创建两个普通账户，各自使用独立口令。仅需单人试用可以跳过第二条 `user create`。记录 CLI 返回的数字账户 ID，记下运行时输出的状态目录。保持注册关闭。应用在前台运行，从同一台机器打开 `http://127.0.0.1:13458/`。可在第二个终端运行本机探针，之后用 Ctrl+C 让前台实例正常退出。
 
 ```bash
 curl --noproxy '*' -fsS http://127.0.0.1:13458/ready
@@ -84,7 +97,7 @@ curl --noproxy '*' -fsS http://127.0.0.1:13458/web-version.json
 1. 用刚建的临时账户登录。在「账户与显示」→「常规与偏好」选择显示语言、时区和默认视图；修改后保存。建议先把工作台、日历和提醒约定在同一时区核对。
 2. 在工作台选「新建项目」，进入项目列表或看板，新增一件合成任务并打开详情。填写说明和截止时间；需要主动提醒时，另外添加明确的提醒时间。回到看板移动任务，在日历日程中读回日期，重载后核对持久化结果。
 3. 附加一份合成文本，在任务或网盘打开并核对原件。笔记可以先创建纯文字并保存；录音、阿罗娜、外部图片和联网连接都可留待单独的受控测试。
-4. 新建第二个实验账户，换一个浏览器配置文件单独登录。先确认无法读取第一个账户的私有项目和附件，再用项目共享授予最小所需的读、写或管理角色。验证授权和撤回，最后退出实验账户。在「账户与显示」→「登录设备」核对会话，需要时撤销指定设备。启用了两步验证且使用本地账户时，可在同一处的「两步验证」配置。
+4. 换一个浏览器配置文件，用刚才在终端创建的第二个实验账户 `lab-peer` 登录。先确认无法读取第一个账户的私有项目和附件，再用项目共享授予最小所需的读、写或管理角色。验证授权和撤回，最后退出实验账户。在「账户与显示」→「登录设备」核对会话，需要时撤销指定设备。启用了两步验证且使用本地账户时，可在同一处的「两步验证」配置。
 
 ## 4. 站点角色、配置和提醒
 

@@ -14,14 +14,14 @@ Match the archive's commit and digest to the [package records](DISTRIBUTION.md),
 
 ## 1. Verify the archive
 
-Obtain the archive from a trusted local source, and obtain its expected commit and SHA-256 from the independently retained delivery record. Use a matching source checkout for the commands below. Set `ARCHIVE` to the archive's absolute local path, `REVISION` to the recorded commit and `ARCHIVE_SHA256` to the recorded digest. Establish the source's provenance before checking the digest and manifest.
+Obtain the archive from a trusted local source, and obtain its expected commit and SHA-256 from the independently retained delivery record. Run the first command in the extracted private kit or a matching source checkout. The verifier uses the Python 3.11+ standard library. If you have only the trusted tar.gz, use the independent digest check in section 2 and confirm the matching revision in the delivery record. Set `ARCHIVE` to the archive's absolute local path, `REVISION` to the recorded commit and `ARCHIVE_SHA256` to the recorded digest. Establish the source's provenance before checking the digest and manifest.
 
 ```bash
 python3 -B tools/rewrite/distribution/package.py "$ARCHIVE" \
   --commit "$REVISION" --sha256 "$ARCHIVE_SHA256"
 ```
 
-With Docker, Compose and the required images already cached, run the package rehearsal. It creates a randomly named project and a private network with no published database or app ports. Expect a matching version, successful initialization, a working web entry point and static assets, and the same task and original attachment after replacing the app.
+The optional rehearsal below requires the matching Git checkout, Python requests, Docker, Compose and cached images. Skip to section 2 when using only the private kit. It creates a randomly named project and a private network with no published database or app ports. Expect a matching version, successful initialization, a working web entry point and static assets, and the same task and original attachment after replacing the app.
 
 ```bash
 python3 -B tools/rewrite/distribution/rehearse.py "$ARCHIVE" \
@@ -30,17 +30,20 @@ python3 -B tools/rewrite/distribution/rehearse.py "$ARCHIVE" \
 
 ## 2. Install into an empty database and open the web client
 
-This example runs the verified archive in the foreground on the host. Use a matching Linux host, `openssl`, a free loopback port and a dedicated local PostgreSQL instance. The isolated rehearsal uses PostgreSQL 18.7, as recorded in the [container rehearsal](HANDOVER.md). Have the database administrator create an empty database owned by a dedicated, non-superuser application role with permission to create and manage application objects in `public`. Set `LAB_PG_PORT`, `LAB_PG_NAME`, `LAB_PG_USER` and `LAB_PG_PASSWORD_FILE` for that database. The last variable is the absolute path to a protected local file containing just the database password.
+This example runs the verified archive in the foreground on the host. Use Linux x86-64 with the GNU loader, glibc 2.34 or later and `libgcc_s.so.1`, GNU `sha256sum`, `openssl`, a free loopback port and a dedicated local PostgreSQL instance. The isolated rehearsal uses PostgreSQL 18.7, as recorded in the [container rehearsal](HANDOVER.md). Have the database administrator create an empty database owned by a dedicated, non-superuser application role with permission to create and manage application objects in `public`. Set `LAB_PG_PORT`, `LAB_PG_NAME`, `LAB_PG_USER` and `LAB_PG_PASSWORD_FILE` for that database. The last variable is the absolute path to a protected local file containing just the database password.
 
-Run these commands in a dedicated Bash session free of existing site variables. Keep the archive in a directory you control and verify and extract the same file. The example uses environment variables. If you use a configuration file, pass `--config /absolute/path/to/lab-config.yml` consistently to the relevant commands. Run under an ordinary OS account and retain the state directory until you have verified the rehearsal and backup.
+Save the block as a script. Run it with Bash in an interactive terminal free of existing site variables so pasted commands cannot land in a password prompt. Set `ARCHIVE` and `ARCHIVE_SHA256` as in section 1. This example keeps the runtime, keys and files in a new directory under your home directory. Keep the archive in a directory you control and verify and extract the same file. The example uses environment variables. If you use a configuration file, pass `--config /absolute/path/to/lab-config.yml` consistently to the relevant commands. Run under an ordinary OS account and retain the state directory until you have verified the rehearsal and backup.
 
 ```bash
 set -e
 umask 077
-STATE=$(mktemp -d)
+[[ "${ARCHIVE_SHA256:?}" =~ ^[0-9a-f]{64}$ ]] || exit 1
+[[ "${ARCHIVE:?}" = /* && -f "$ARCHIVE" ]] || exit 1
+actual=$(sha256sum < "$ARCHIVE")
+[[ "${actual%% *}" == "$ARCHIVE_SHA256" ]] || { echo "SHA-256 mismatch" >&2; exit 1; }
+STATE=$(mktemp -d "$HOME/astering-lab.XXXXXXXX")
+printf 'STATE=%s\n' "$STATE"
 mkdir "$STATE/runtime" "$STATE/files"
-python3 -B tools/rewrite/distribution/package.py "$ARCHIVE" \
-  --commit "$REVISION" --sha256 "$ARCHIVE_SHA256"
 tar -xzf "$ARCHIVE" -C "$STATE/runtime"
 APP="$STATE/runtime/astering"
 openssl rand -hex 32 >"$STATE/service-secret"
@@ -58,6 +61,10 @@ export ASTERING_SERVICE_ENABLEREGISTRATION=false
 export ASTERING_SERVICE_TIMEZONE=Etc/UTC
 export ASTERING_FILES_BASEPATH="$STATE/files"
 export ASTERING_WEB_ROOT="$STATE/runtime/site"
+export ASTERING_SERVICE_ROOTPATH="$STATE"
+export ASTERING_MAILER_ENABLED=false ASTERING_WEBHOOKS_ENABLED=false
+export ASTERING_JOBS_AUTOMATIONS=0 ASTERING_JOBS_REMINDERS=0 ASTERING_JOBS_MAIL=0
+export ASTERING_JOBS_NOTIFICATION_MAIL=0 ASTERING_JOBS_BARK=0
 
 "$APP" version
 if [[ $("$APP" migrate status) == empty ]]; then
@@ -68,11 +75,17 @@ else
 fi
 "$APP" migrate status
 "$APP" doctor
-"$APP" user create -u lab-operator -e lab-operator@example.test --language en
+(
+  before=$(stty -g)
+  trap 'stty "$before"' EXIT
+  stty -echo
+  "$APP" user create -u lab-operator -e lab-operator@example.test --language en
+  "$APP" user create -u lab-peer -e lab-peer@example.test --language en
+)
 "$APP" web
 ```
 
-After initialization, expect `migrate status` to report `base=.81 revisions=N/N action=status` with the revision count for the archive. `doctor` briefly creates a probe in the files directory, which the example reserves just for this rehearsal. The terminal prompts twice for the password and masks the input. Record the numeric account ID reported by the CLI and keep registration closed. With the app running in the foreground, open `http://127.0.0.1:13458/` from the same machine. Use a second terminal for the loopback probes. Press Ctrl+C in the first terminal for a normal shutdown when you finish.
+After initialization, expect `migrate status` to report `base=.81 revisions=N/N action=status` with the revision count for the archive. `doctor` briefly creates a probe in the files directory, which the example reserves just for this rehearsal. Each account prompts twice. The script disables echo with `stty` before prompting and restores the terminal settings afterward. For unattended operation use a protected pipe with `--password-stdin`. Avoid scripting replies to interactive prompts. This example creates two ordinary accounts for sharing tests. Choose a separate password for each. Skip the second `user create` line for a single-user trial. Record the numeric IDs and the printed state directory. Keep registration closed. With the app running in the foreground, open `http://127.0.0.1:13458/` from the same machine. Use a second terminal for the loopback probes. Press Ctrl+C in the first terminal for a normal shutdown when you finish.
 
 ```bash
 curl --noproxy '*' -fsS http://127.0.0.1:13458/ready
@@ -84,7 +97,7 @@ curl --noproxy '*' -fsS http://127.0.0.1:13458/web-version.json
 1. Sign in with the temporary account. Under **Account and display → General**, select the language, time zone and default view, then save. Start by using the same time zone when checking the dashboard, calendar and reminders.
 2. Select **New project** from the dashboard. Open its list or board, add a synthetic task and open the task details. Add a description and due time. For an explicit notification, set a reminder time as well. Move the task on the board, read its dates back in the calendar agenda, then reload to verify the changes persisted.
 3. Attach a synthetic text file and verify its original content from the task or Drive. Start with a text-only note and save it. Recording, Arona, remote images and connected services can wait for separate controlled tests.
-4. Create a second test account and sign it in through a separate browser profile. Confirm it cannot read the first account's private project and attachment. Give it only the necessary project role for reading, writing or administration, then verify access and revocation. Sign out of the test accounts when finished. Use **Account and display → Sessions** to review and revoke sessions. For local accounts where the site has enabled it, use **Two-factor** to configure two-factor authentication.
+4. Use a separate browser profile to sign in as the second test account, `lab-peer`, created above. Confirm it cannot read the first account's private project and attachment. Give it only the necessary project role for reading, writing or administration, then verify access and revocation. Sign out of the test accounts when finished. Use **Account and display → Sessions** to review and revoke sessions. For local accounts where the site has enabled it, use **Two-factor** to configure two-factor authentication.
 
 ## 4. Set site roles, configuration and reminders
 
