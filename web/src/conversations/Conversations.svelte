@@ -113,6 +113,7 @@
 	})
 	let chat = $derived(record?.id === id && !denied(detailError) ? record : undefined)
 	let totalTurns = $derived(reader.head?.total_turns ?? chat?.turns?.length ?? 0)
+	let turnLabel = $derived(zh ? '轮' : totalTurns === 1 ? 'turn' : 'turns')
 	$effect(() => {
 		const selected = reader
 		untrack(() => {
@@ -702,7 +703,7 @@
 			{#if chat}
 				<button class="ar-title" onclick={() => show('details')}>
 					<span>{chatTitle}</span>
-				<small>{totalTurns} {zh ? '轮' : 'turns'} · {size(chat.storage?.total_bytes)}</small>
+					<small>{totalTurns} {turnLabel} · {size(chat.storage?.total_bytes)}</small>
 				</button>
 				{#if chat.pinned}<Pin size={15} />{/if}
 				{#if chat.archived}<Archive size={16} />{/if}
@@ -995,11 +996,10 @@
 				bind:this={transfers}
 			/>
 		{:else if command === 'details' && chat}
+			{@const attachments = chat.storage?.attachment_count ?? 0}
 			<p>{stamp(chat.created)}</p>
 			<p>
-				{totalTurns}
-				{zh ? '轮' : 'turns'} · {chat.storage?.attachment_count ?? 0}
-				{zh ? '个附件' : 'files'}
+				{totalTurns} {turnLabel} · {attachments} {zh ? '个附件' : attachments === 1 ? 'file' : 'files'}
 			</p>
 			<p>
 				{zh ? '记录' : 'Transcript'} · {size(chat.storage?.record_bytes)}<br />{zh ? '附件' : 'Attachments'} · {size(
