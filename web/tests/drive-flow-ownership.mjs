@@ -1,5 +1,90 @@
 import assert from 'node:assert/strict'
 
+export async function driveSurfaces({ owner, actor, button, row, shot, visit, expect, legacy }) {
+	const fileName = 'details-surface.txt'
+	await owner.upload({
+		name: fileName,
+		mimeType: 'text/plain',
+		buffer: Buffer.from('Synthetic Drive details'),
+	})
+	for (const width of [1440, 360]) {
+		const { page, context, request, errors, external } = await actor('mapper', width, 720)
+		const theme = (color_schema) =>
+			request('/user/settings/general', { frontend_settings: { color_schema } }, 'PATCH', [200, 204, 304], {
+				'content-type': 'application/merge-patch+json',
+			})
+		await theme('light')
+		await visit(page, '/drive')
+		const card = row(page, fileName)
+		const open = legacy ? button(card, 'Details and usages') : card
+		await open.click()
+		const dialog = page.getByRole('dialog', {
+			name: legacy ? 'Details and usages' : 'Details and references',
+		})
+		const close = button(dialog, legacy ? 'Close dialog' : 'Close')
+		const field = dialog.getByLabel(legacy ? 'File name' : 'Name', { exact: true })
+		const surface = legacy ? dialog.locator('.drive-details') : dialog
+		await expect(dialog).toHaveCSS('opacity', '1')
+		await assertSurface(dialog, close, width, legacy)
+		const light = await surface.evaluate((node) => getComputedStyle(node).backgroundColor)
+		await shot(page, `${width}-details-light`)
+		await page.evaluate((oldClient) => {
+			const root = document.documentElement
+			if (oldClient) root.classList.replace('light', 'dark')
+			else root.dataset.tone = 'dark'
+		}, legacy)
+		await expect(surface).not.toHaveCSS('background-color', light)
+		const dark = await surface.evaluate((node) => getComputedStyle(node).backgroundColor)
+		await expect(field).toHaveCSS('background-color', dark)
+		await expect(field).toHaveValue(fileName)
+		await assertSurface(dialog, close, width, legacy)
+		await theme('dark')
+		await visit(page, '/drive')
+		await open.click()
+		await expect(surface).toHaveCSS('background-color', dark)
+		await expect(field).toHaveCSS('background-color', dark)
+		const colors = await field.evaluate((node) => {
+			const { color, backgroundColor } = getComputedStyle(node)
+			return [color, backgroundColor]
+		})
+		assert.ok(contrast(...colors) >= 4.5, 'file name remains readable at its real dark settings')
+		await assertSurface(dialog, close, width, legacy)
+		await shot(page, `${width}-details-dark`)
+		await close.click()
+		await expect(dialog).not.toBeVisible()
+		const search = page.getByRole('searchbox')
+		await search.fill('nothing-matches')
+		await expect(card).toHaveCount(0)
+		await button(page, 'Clear filters').click()
+		await expect(card).toHaveCount(1)
+		await expect(search).toHaveValue('')
+		assert.deepEqual(errors, [])
+		assert.equal(external.size, 0)
+		await context.close()
+		console.log(
+			'PASS',
+			width,
+			'opaque and centered details; panel and file input share the dark surface',
+			dark,
+		)
+	}
+}
+
+function contrast(foreground, background) {
+	const luminance = (color) => {
+		const [red, green, blue] = color
+			.match(/\d+/g)
+			.slice(0, 3)
+			.map((component) => {
+				const sRGB = Number(component) / 255
+				return sRGB <= 0.04045 ? sRGB / 12.92 : ((sRGB + 0.055) / 1.055) ** 2.4
+			})
+		return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+	}
+	const [lighter, darker] = [luminance(foreground), luminance(background)].sort((a, b) => b - a)
+	return (lighter + 0.05) / (darker + 0.05)
+}
+
 export async function driveOwnership({
 	owner,
 	actor,

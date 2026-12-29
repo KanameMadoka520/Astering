@@ -35,6 +35,8 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/drive_flow.py \
 | `bulknetwork` | 390 px 下选择满页 60 项，模拟限流、回执丢失和并发修订，刷新后只重选剩余两项。该场景使用 Chromium |
 | `ownership` | 1440 英文与 360 中文检查详情、所有权、引用和独立账号撤权。保留真实原件字节，确认回收前重读引用 |
 | `ownershipretry` | 候选另模拟通过授权引用打开任务时项目列表返回一次 503，检查只在明确点击后重读，保持原文档 |
+| `surfaces` | 1440 与 360 的原详情断言，检查暗色文件名输入与面板背景逐值相同、关闭位置及空搜索恢复 |
+| `referencechain` | 一个网盘原件同时成为项目背景、任务附件和私人聊天材料。验证真实账号授权撤回、累计原件字节及最后一次永久删除 |
 | `uploadbatch` | 390 英文取消网盘与任务附件队列，两图一文只问一次，逐件下载核对原件 |
 
 浏览器的 HTTP 缓存使用原生 Vary 规则。同一个应用会话从网盘到存储再返回会销毁预览组件并保留当前授权，适合测量 304。完整导航后如果会话换发授权，浏览器按新的授权重新下载并验证权限。任务场景先关闭任务正文，再在同一会话重开。
@@ -84,7 +86,7 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/drive_flow.py pw185 drive-flow-c
 | 38、51、305 | `drive-uploadbatch-c.log` 双版检查首图确认取消后网盘与任务附件均无上传请求，服务端查无两件文件。两张原图和一份文本只经过一次图片处理确认，服务各收三次写入，独立下载三份原件核对字节。截图为 `drive-flow-uploadbatch-c/{legacy,candidate}/390-{single-image-choice,mixed-upload-complete}.png`。 |
 | 67、92 | `drive-flow-network-d` 双版复现写入后回执丢失和取消离开，候选再模拟第二件明确失败，单独重试且不重发未知结果。旧版在站内导航显示专用对话框，候选在该证据中通过浏览历史触发确认。旧脚本的 HTTP 500 在候选按不确定结果处理，提示先核对网盘，候选的可明确重试分支用 413 验证。 |
 | 121 | `drive-uploadbatch-c.log` 双版以没有历史的新账号打开阿罗娜。旧版再点「Conversations」触发目录读取，候选进入页面后主动读取。目录真实返回空列表，页面无连接或轮询提示，也未读取任何会话或建立会话 SSE。截图为 `drive-flow-uploadbatch-c/{legacy,candidate}/390-assistant-without-conversation.png`。 |
-| 128–159 | `drive-ownership-d.log` 在 1440 英文和 360 中文检查不透明详情、长所有者名字无横向溢出、移动面板居中、关闭图标在触点中央。`drive-flow-browser-d` 另证空搜索与清除筛选。旧用例将主题切换后输入与面板背景逐值相等作为断言，本轮只测了界面不透明和窄屏可操作。 |
+| 128–159 | `drive-ownership-d.log` 检查不透明详情、长所有者名字无横向溢出、移动面板居中、关闭图标在触点中央。`drive-surfaces-c.log` 在原 1440 和 360 切换暗色状态，并真实写入同账户的暗色偏好后重载。两种情况下双版输入与详情表面逐值相等，持久暗色的文件名与其底色对比至少 4.5:1。关闭后搜索无结果，清除筛选恢复同一文件。真实暗色截图见 `drive-flow-surfaces-c/{legacy,candidate}/{1440,360}-details-dark.png`。 |
 | 193–301 | 独立账户拥有项目并把操作权授给原件所有者。原件被任务实际引用后，项目拥有者能下载任务附件，但无权浏览网盘原件或引用接口。回收复核在真正的引用 GET 暂缓期间收起旧空态并禁止确认。撤销项目权限后引用保留匿名占位，标题、链接和已勾选确认从页面消失，原件和任务附件仍可按权限原样下载。 |
 
 `.81` 对照通过关闭并重开回收复核刷新权限。候选基线 `drive-ownership-b.log` 中，服务已经拒绝打开任务且实际返回脱敏引用，旧前端仍保留可点击的标题。修订后的 `drive-ownership-d.exit` 为 0，候选在保持当前文档时收到测试派发的前台事件后清空旧结果和确认，然后读取服务。对应截图在 `drive-flow-ownership-d/{legacy,candidate}/`，包含 `1440-owner-and-detail.png`、`360-dark-owner-and-detail.png`、`360-live-reference-protects-trash.png`、`360-revoked-reference-redacted.png`。浏览器测试模拟手机视口和前台事件，实体设备切回未实测。
@@ -96,4 +98,16 @@ export ASTERING_TEST_PROFILE=gate193
 tools/rewrite/lab run python3 -Bu tools/rewrite/drive_flow.py pw205 drive-flow-ownership-repro chromium ownership
 tools/rewrite/lab run python3 -Bu tools/rewrite/drive_flow.py pw205 drive-flow-ownership-retry-repro chromium ownershipretry --version candidate
 tools/rewrite/lab run python3 -Bu tools/rewrite/drive_flow.py pw205 drive-flow-uploadbatch-repro chromium uploadbatch
+```
+
+## 一原件同时成为背景、附件和聊天材料
+
+`drive-referencechain-c.log` 在 390 × 844、.81 与 gate224 使用真实浏览器从背景设置选择网盘图片，候选选中只预览，用户明确应用才创建项目引用。之后将相同网盘 ID 实际用于任务和私人聊天，网盘统计只增加一件及 683 字节，独立附件用量保持原值。另一个账号获真实只读授权后，可按项目路径读回相同的原始背景和任务附件字节，不能查到私人聊天、原件或用途。撤销授权后，项目背景和附件请求也真实被拒绝。当次 .81 的只读导航遇 `ERR_NETWORK_CHANGED`，重新加载成功，未重发写入。
+
+在回收站里，原件仍保留已授权引用并禁止复用，683 字节列入回收站，原件总量不减。删除项目背景、任务附件后，唯一剩下的聊天引用仍使「永久删除」禁用。删除聊天只解除最后一个引用，原件仍能完整下载。直到用户正确输入文件全名并确认，原件才消失且下载返回 404，原件和回收站用量回到基线。在 `drive-flow-referencechain-c/{legacy,candidate}/` 保存三处引用、仅聊天保护和最终确认画面。用量只反映逻辑原件与回收站；云存储与物理磁盘回收时点未测。
+
+```sh
+export ASTERING_TEST_PROFILE=gate224
+flock "$L/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu \
+  tools/rewrite/drive_flow.py drive-backdrop-c drive-flow-chain-local chromium referencechain
 ```

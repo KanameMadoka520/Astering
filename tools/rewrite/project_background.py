@@ -17,6 +17,7 @@ def main():
     parser.add_argument('output', type=Path)
     parser.add_argument('web', type=Path)
     parser.add_argument('--observe', action='store_true')
+    parser.add_argument('--case', choices=('writes', 'revocation'), default='writes')
     args = parser.parse_args()
     verify_lab()
     os.umask(0o077)
@@ -31,7 +32,8 @@ def main():
     with app_copy('candidate', web) as (origin, db):
         env = browser_env(lab, 'chromium')
         env.update(LAB_ORIGIN=origin, LAB_DATABASE=db, APP_EVIDENCE=str(output),
-                   BACKGROUND_OBSERVE=str(int(args.observe)), SYNTHETIC_LAB_LOGIN=os.environ['LAB_LOGIN'])
+                   BACKGROUND_OBSERVE=str(int(args.observe)), BACKGROUND_CASE=args.case,
+                   SYNTHETIC_LAB_LOGIN=os.environ['LAB_LOGIN'])
         result = subprocess.run(['node', 'tests/' + script.name], cwd=ROOT / 'web', env=env, timeout=160)
     return result.returncode
 

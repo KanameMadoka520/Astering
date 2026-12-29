@@ -35,8 +35,10 @@
 		return error instanceof Failure && [401, 403, 404].includes(error.status)
 	}
 	let unavailable = $derived(inaccessible(record.error))
+	let checkingAccess = $state(false)
+	let concealed = $derived(unavailable || checkingAccess || (record.isError && !!record.data))
 	let allowed = $derived(
-		!session.guest && writable(existing) && writable(project) && !record.isError && !!record.data,
+		!session.guest && writable(existing) && writable(project) && !concealed && !!record.data,
 	)
 	let supported = $derived(info.data?.enabled_background_providers ?? [])
 	let upload = $derived(supported.includes('upload'))
@@ -75,7 +77,14 @@
 							zh ? '离开将放弃尚未应用的背景。' : 'Leave without applying the chosen background?',
 						))),
 		)
+		const resume = () => {
+			if (!document.hidden && !busy && !waiting && !session.guest) void verifyAccess()
+		}
+		document.addEventListener('visibilitychange', resume)
+		window.addEventListener('online', resume)
 		return () => {
+			document.removeEventListener('visibilitychange', resume)
+			window.removeEventListener('online', resume)
 			release()
 			life.abort()
 			operation?.abort()
@@ -90,6 +99,23 @@
 		selected = undefined
 		image = false
 		webp = false
+	}
+	async function verifyAccess() {
+		waiting = checkingAccess = true
+		try {
+			const { data } = await record.refetch({ cancelRefetch: false, throwOnError: true })
+			if (life.signal.aborted || session.signal.aborted) return
+			if (data && !writable(data.project)) clearChoices()
+		} catch (error) {
+			if (!life.signal.aborted && !session.signal.aborted && inaccessible(error)) clearChoices()
+		} finally {
+			checkingAccess = waiting = false
+		}
+	}
+	function clearChoices() {
+		clear()
+		picker = false
+		erase = undefined
 	}
 	function choose(choice: Source, data: Blob, before: Snapshot, plate?: Plate) {
 		if (life.signal.aborted || session.signal.aborted || unavailable) return
@@ -157,8 +183,9 @@
 		notice = issue = ''
 		waiting = true
 		try {
-			await record.refetch({ throwOnError: true })
+			const { data } = await record.refetch({ throwOnError: true })
 			if (life.signal.aborted || session.signal.aborted) return
+			if (data && !writable(data.project)) clearChoices()
 			if (recovery) {
 				clear()
 				notice = zh
@@ -173,7 +200,7 @@
 			await refresh(session, project.id!, false)
 		} catch (error) {
 			if (life.signal.aborted || session.signal.aborted) return
-			if (inaccessible(error)) clear()
+			if (inaccessible(error)) clearChoices()
 			else
 				issue = zh
 					? '无法核对当前背景。请重试读取。'
@@ -252,7 +279,7 @@
 	<div class="page">
 		<header>
 			<div>
-				{#if !unavailable}<span class="digits">ASTERING / {project.identifier || '#' + project.id}</span>{/if}
+				{#if !concealed}<span class="digits">ASTERING / {project.identifier || '#' + project.id}</span>{/if}
 				<h1>{zh ? '项目背景' : 'Project background'}</h1>
 			</div>
 			<button
@@ -271,12 +298,22 @@
 		<div class="layout">
 			<section class="live" bind:this={previewBox}>
 				<h2 bind:this={currentHeading} tabindex="-1">
-					{source && !unavailable ? (zh ? '预览' : 'Preview') : zh ? '当前背景' : 'Current background'}
+					{source && !concealed ? (zh ? '预览' : 'Preview') : zh ? '当前背景' : 'Current background'}
 				</h2>
 				<div class="hero">
 					{#if unavailable}
 						<div class="empty" role="status">
 							{zh ? '当前无法访问此项目背景。' : 'This project background is unavailable.'}
+						</div>
+					{:else if concealed}
+						<div class="empty" role="status">
+							{checkingAccess
+								? zh
+									? '正在核对访问权限…'
+									: 'Checking project access…'
+								: zh
+									? '未能核对访问权限。'
+									: 'Could not verify project access.'}
 						</div>
 					{:else if object}
 						{#key object}
@@ -305,13 +342,13 @@
 							</b>
 						</div>
 					{/if}
-					{#if !unavailable}
+					{#if !concealed}
 						<div class="caption">
 							<strong>{project.title}</strong><span class="digits">#{project.id}</span>
 						</div>
 					{/if}
 				</div>
-				{#if !unavailable && source?.kind === 'upload'}
+				{#if !concealed && source?.kind === 'upload'}
 					<p class="hint"><bdi>{source.file.name}</bdi> · {size(source.file.size)}</p>
 					{#if imageInput(source.file)}
 						<label class="check">
@@ -333,16 +370,16 @@
 										: 'Keep the original file and metadata, which may include location.'}
 						</p>
 					{/if}
-				{:else if !unavailable && source?.kind === 'drive'}
+				{:else if !concealed && source?.kind === 'drive'}
 					<p class="hint">
 						<bdi>{source.item.file.name}</bdi> · {zh
 							? '复用网盘原件，预览为缩略图。'
 							: 'Uses the original Drive file. Thumbnail shown.'}
 					</p>
-				{:else if !unavailable && now}<a href={now.url} rel="noreferrer noopener" target="_blank">
+				{:else if !concealed && now}<a href={now.url} rel="noreferrer noopener" target="_blank">
 						{now.name} · Unsplash ↗
 					</a>
-				{:else if !unavailable && by}<a href={by.url} rel="noreferrer noopener" target="_blank">
+				{:else if !concealed && by}<a href={by.url} rel="noreferrer noopener" target="_blank">
 						{by.name} · Unsplash ↗
 					</a>{/if}
 				{#if busy}
@@ -378,7 +415,7 @@
 						<RefreshCw size={16} />{zh ? '核对当前背景' : 'Check current background'}
 					</button>
 				{/if}
-				{#if allowed || (!unavailable && recovery && source)}
+				{#if allowed || (!concealed && recovery && source)}
 					<p class="hint">
 						{zh
 							? '背景对项目成员可见，成员可以查看原图。替换或移除背景会保留网盘原件。'
@@ -415,7 +452,7 @@
 					</div>
 				{/if}
 			</section>
-			<section class="materials" hidden={unavailable}>
+			<section class="materials" hidden={concealed}>
 				{#if record.isError}
 					<p class="notice critical" role="alert">{message(record.error, zh)}</p>
 				{:else if !writable(project) || !writable(existing)}
@@ -479,7 +516,7 @@
 		</div>
 	</div>
 </section>
-{#if picker}
+{#if picker && !concealed}
 	{#await openView('drive/DrivePicker', () => import('../drive/DrivePicker.svelte')) then modal}
 		<modal.default {session} {lang} images onpick={fromDrive} onclose={() => (picker = false)} />
 	{:catch}
@@ -493,7 +530,7 @@
 		</Modal>
 	{/await}
 {/if}
-{#if erase}
+{#if erase && !concealed}
 	<Modal
 		{lang}
 		title={zh ? '移除当前项目背景？' : 'Remove this background?'}

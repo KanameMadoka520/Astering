@@ -6,7 +6,7 @@ import { chromium, expect as baseExpect } from '@playwright/test'
 
 const {
 	LAB_ORIGIN: base, LAB_DATABASE: database, APP_EVIDENCE: folder,
-	BACKGROUND_OBSERVE: observe, SYNTHETIC_LAB_LOGIN: password, BROWSER_PATH: executablePath,
+	BACKGROUND_OBSERVE: observe, BACKGROUND_CASE: scenario, SYNTHETIC_LAB_LOGIN: password, BROWSER_PATH: executablePath,
 } = process.env
 assert.match(base, /^http:\/\/127\.0\.0\.1:[1-9]\d+$/)
 assert.match(database, /^rehearsal_[0-9a-f]{12}_b$/)
@@ -142,7 +142,8 @@ async function missingReceipt(width) {
 		})
 		await press(check)
 		await expect(p.getByRole('alert').filter({ hasText: 'Could not check the current background.' })).toBeVisible()
-		await expect(apply).toBeDisabled()
+		await expect(apply).toHaveCount(0)
+		await expect(p.getByRole('img', { name: 'Selected image' })).toHaveCount(0)
 		const actual = p.waitForResponse((response) => response.url() === api + path && response.status() === 200)
 		await check.focus()
 		await check.press('Enter')
@@ -227,9 +228,88 @@ async function revokedWriter() {
 	}
 }
 
+async function revokeOnResume() {
+	const owner = await actor(390)
+	const editor = await actor(390, 'reader')
+	const { p, send, press, shot } = editor
+	const title = 'Private access audit'
+	const path = await prepare(owner, 390, title)
+	const membership = path + '/users'
+	assert.equal((await owner.send(membership, { method: 'POST', data: { username: 'reader', permission: 1 } })).status(), 201)
+	await replace(owner, path, second)
+	await begin(editor, path)
+	await expect(p.getByRole('img', { name: 'Project background', exact: true })).toBeVisible()
+	await upload(editor, first)
+	const source = p.getByRole('img', { name: 'Selected image', exact: true })
+	await expect(source).toBeVisible()
+	const oldUrl = await source.getAttribute('src')
+	assert.ok(oldUrl.startsWith('blob:'))
+	assert.equal(await p.evaluate((url) => fetch(url).then((response) => response.ok), oldUrl), true)
+	const reads = []
+	const writes = []
+	const changed = new Set([api + path, api + path + '/background', api + path + '/backgrounds/upload'])
+	p.on('request', (request) => {
+		if (changed.has(request.url()) && request.method() !== 'GET') writes.push(request.method())
+	})
+	p.on('response', (response) => {
+		if (response.url() === api + path && response.request().method() === 'GET') reads.push(response.status())
+	})
+	const resume = () => p.evaluate(() => {
+		document.dispatchEvent(new Event('visibilitychange'))
+		document.dispatchEvent(new Event('visibilitychange'))
+	})
+	let failOnce = true
+	await p.route(api + path, (route) => {
+		if (route.request().method() !== 'GET' || !failOnce) return route.continue()
+		failOnce = false
+		return route.fulfill({ status: 503, json: { message: 'Temporary read failure' } })
+	})
+	await resume()
+	await expect(p.getByText('Could not verify project access.')).toBeVisible()
+	assert.deepEqual(reads, [503])
+	await expect(source).toHaveCount(0)
+	await expect(p.getByRole('button', { name: 'Apply background' })).toHaveCount(0)
+	await shot('candidate-recheck-after-interruption')
+	await press(p.getByRole('button', { name: 'Check current background' }))
+	await expect(source).toHaveAttribute('src', oldUrl)
+	await expect(p.getByRole('button', { name: 'Apply background' })).toBeEnabled()
+	assert.equal(reads[1], 200)
+	reads.length = 0
+	await p.unroute(api + path)
+	assert.equal((await owner.send(membership + '/reader', { method: 'DELETE' })).status(), 204)
+	assert.equal((await send(path)).status(), 403)
+	assert.equal((await send(path + '/background')).status(), 403)
+	await p.evaluate(() => {
+		window.sameBackgroundDocument = true
+	})
+	await resume()
+	try {
+		await expect(p.getByText('This project background is unavailable.')).toBeVisible({ timeout: 5000 })
+	} catch (error) {
+		console.log('After withdrawing membership and returning to the editor:', reads.length, 'project reads and', writes.length, 'writes')
+		await shot('candidate-revoked-stale-preview')
+		throw error
+	}
+	assert.deepEqual(reads, [403])
+	assert.deepEqual(writes, [])
+	assert.equal(await p.evaluate(() => window.sameBackgroundDocument), true)
+	await expect(p.getByRole('button', { name: 'Apply background' })).toHaveCount(0)
+	await expect(p.getByText(title, { exact: false })).toHaveCount(0)
+	await expect(source).toHaveCount(0)
+	assert.equal(await p.evaluate((url) => fetch(url).then(() => true, () => false), oldUrl), false)
+	await hasBytes(owner, path, second)
+	await shot('candidate-revoked-on-resume')
+	console.log('390 resumed after authorized access was revoked; one real 403, no writes, and the object URL was released')
+	await editor.ctx.close()
+	await owner.ctx.close()
+}
+
 try {
-	for (const width of [1440, 390]) await missingReceipt(width)
-	if (observe !== '1') await revokedWriter()
+	if (scenario === 'revocation') await revokeOnResume()
+	else {
+		for (const width of [1440, 390]) await missingReceipt(width)
+		if (observe !== '1') await revokedWriter()
+	}
 	assert.deepEqual(remote, [])
 } finally {
 	await browser.close()

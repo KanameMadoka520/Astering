@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chromium, firefox, webkit, expect as baseExpect } from '@playwright/test'
-import { driveOwnership } from './drive-flow-ownership.mjs'
+import { driveOwnership, driveSurfaces } from './drive-flow-ownership.mjs'
+import { driveReferenceChain } from './drive-flow-reference-chain.mjs'
 import { uploadBatch } from './drive-flow-upload-batch.mjs'
 
 const {
@@ -1382,6 +1383,9 @@ const scenarios = {
 	storagechat,
 	network,
 	bulknetwork,
+	surfaces: (owner) => driveSurfaces({ owner, actor, button, row, shot, visit, expect, legacy }),
+	referencechain: (owner) =>
+		driveReferenceChain({ owner, actor, button, row, shot, visit, expect, legacy, picture }),
 	ownership: (owner) => driveOwnership({ owner, actor, button, row, shot, visit, expect, legacy }),
 	ownershipretry: (owner) =>
 		driveOwnership({ owner, actor, button, row, shot, visit, expect, legacy, retryCatalog: true }),
