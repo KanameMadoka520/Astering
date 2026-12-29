@@ -94,11 +94,15 @@ try {
 		}
 		await expect(field(page)).toBeVisible()
 	}
-	async function open(page) {
+	async function showScenarios(page) {
 		await button(page, 'Choose profile and model').click()
 		await config(page).locator('[data-scenarios]').click()
+	}
+	async function open(page) {
+		await showScenarios(page)
 		await editor(page).locator('[data-scenario]').selectOption(scenario)
-		for (const [name, value] of Object.entries(selectedModules)) await expect(module(page, name)).toHaveValue(value)
+		for (const [name, value] of Object.entries(selectedModules))
+			await expect(module(page, name)).toHaveValue(value)
 	}
 	async function apply(page) {
 		await editor(page).locator('[data-apply]').click()
@@ -182,6 +186,22 @@ try {
 		const current = await call(preferences)
 		assert.ok(current.revision > before.revision)
 		assert.deepEqual(current.profiles.find((item) => item.id === scenario).options.tool_modules, narrow)
+		const defaultName = 'Compass writes and note reading'
+		await editor(second).locator('[data-profile-name]').fill(defaultName)
+		const created = nextSave(second)
+		await editor(second).locator('[data-create]').click()
+		assert.equal((await created).status(), 200)
+		const defaultScenario = (await call(preferences)).profiles.find((item) => item.name === defaultName)
+		assert.ok(defaultScenario && defaultScenario.id !== scenario)
+		const savedDefault = nextSave(second)
+		await editor(second).locator('[data-default]').click()
+		assert.equal((await savedDefault).status(), 200)
+		const afterDefault = await call(preferences)
+		assert.equal(afterDefault.default_profile, defaultScenario.id)
+		assert.deepEqual(
+			afterDefault.profiles.find((item) => item.id === defaultScenario.id).options.tool_modules,
+			narrow,
+		)
 		await apply(second)
 		await expect(field(second)).toHaveValue('An independent draft in the second conversation.')
 		assert.equal(await second.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
@@ -223,6 +243,21 @@ try {
 		assert.equal(((await call(`${api}/projects/${project.id}/tasks`)).items ?? []).length, 0)
 		assert.equal((await call(`${chats}/${nextChat.id}`)).turns?.length ?? 0, 0)
 		await expect(field(second)).toHaveValue('An independent draft in the second conversation.')
+
+		stages.push('load the saved default after wiping storage, without applying a tab-specific profile')
+		const fresh = await context.newPage()
+		fresh.on('pageerror', (error) => issues.push(error.name))
+		await enter(fresh, nextChat)
+		await fresh.evaluate(() => sessionStorage.clear())
+		await fresh.reload()
+		await expect(field(fresh)).toHaveValue('')
+		await showScenarios(fresh)
+		await expect(editor(fresh).locator('[data-scenario]')).toHaveValue(defaultScenario.id)
+		await expect(editor(fresh).locator('[data-default]')).toBeDisabled()
+		for (const [name, value] of Object.entries(narrow)) await expect(module(fresh, name)).toHaveValue(value)
+		assert.deepEqual((await call(`${chats}/${nextChat.id}`)).turns, [])
+		await fresh.screenshot({ path: join(evidence, 'module-authoritative-default.png') })
+		await fresh.close()
 	}
 
 	if (direct) await applyWithStaleRevision()

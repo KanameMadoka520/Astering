@@ -141,9 +141,15 @@ try {
 	if (width === 390) await directory.getByRole('button', { name: 'Close history', exact: true }).click()
 	await expect(compose(watch)).toHaveValue(draft)
 	await expect(watch).toHaveURL(new RegExp(`chat=${current}$`))
+	await reader.bringToFront()
+	await reader.reload()
+	await expect(reader.getByText(final, { exact: true })).toBeVisible()
+	assert.equal((await record()).unread, false)
+	assert.ok(await reader.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+	assert.deepEqual(receipts, [reply])
 	assert.deepEqual(issues, [])
 	console.log(
-		'PASS another tab acknowledged a real reply and the filtered directory reflects it on return',
+		'PASS a real reply stays read after reload without another acknowledgement or page overflow',
 		engine,
 		width,
 	)
