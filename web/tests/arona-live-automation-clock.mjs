@@ -2,7 +2,18 @@ import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
-import { api, base, browser, chats, engine, english, evidence, login, sameOrigin, users } from './arona-flow-lab.mjs'
+import {
+	api,
+	base,
+	browser,
+	chats,
+	engine,
+	english,
+	evidence,
+	login,
+	sameOrigin,
+	users,
+} from './arona-flow-lab.mjs'
 
 const automations = api + '/ai/automations'
 const taskTitle = 'Created by the scheduled fixture automation'
@@ -23,6 +34,36 @@ context.on('request', (request) => {
 	const path = new URL(request.url()).pathname
 	if (request.method() === 'POST' && path.startsWith(automations + '/') && path.endsWith('/run')) manualRuns++
 })
+// Only record the public URL path of static assets, with no request data.
+function observedAsset(address) {
+	const url = new URL(address)
+	return url.origin === base && /^\/assets\/[A-Za-z0-9_.-]+[.](?:js|css)$/.test(url.pathname)
+		? url.pathname
+		: null
+}
+
+const assets = { responses: 0, failures: [] }
+context.on('response', (response) => {
+	const pathname = observedAsset(response.url())
+	if (!pathname) return
+	assets.responses++
+	const contentType = response.headers()['content-type']?.split(';')[0]
+	const mismatched =
+		response.ok() &&
+		!(pathname.endsWith('.css')
+			? contentType === 'text/css'
+			: ['text/javascript', 'application/javascript'].includes(contentType))
+	if (response.status() >= 400 || mismatched) {
+		assets.failures.push({ pathname, status: response.status(), mismatched })
+	}
+})
+context.on('requestfailed', (request) => {
+	const pathname = observedAsset(request.url())
+	if (!pathname) return
+	const error = request.failure()?.errorText
+	assets.failures.push({ pathname, error: /^net::[A-Z_]+$/.test(error) ? error : 'other' })
+})
+
 await sameOrigin(context, issues)
 
 let page = await context.newPage()
@@ -123,10 +164,13 @@ try {
 	stages.push('real clock executes with all browser tabs closed')
 	let run
 	await expect
-		.poll(async () => {
-			run = (await history(plan)).items[0]
-			return run?.status
-		}, { timeout: 55_000, intervals: [300, 600, 1500] })
+		.poll(
+			async () => {
+				run = (await history(plan)).items[0]
+				return run?.status
+			},
+			{ timeout: 55_000, intervals: [300, 600, 1500] },
+		)
 		.toBe('succeeded')
 	assert.equal(run.trigger, 'schedule')
 	assert.equal(Date.parse(run.scheduled_for), due)
@@ -148,7 +192,10 @@ try {
 	assert.equal(accepted.success, true)
 	assert.equal(JSON.parse(accepted.result).verified, true)
 	const created = await tasks(allowed)
-	assert.deepEqual(created.map((task) => task.title), [taskTitle])
+	assert.deepEqual(
+		created.map((task) => task.title),
+		[taskTitle],
+	)
 	assert.equal(JSON.parse(accepted.result).id, created[0].id)
 	assert.deepEqual(await tasks(removed), [])
 
@@ -182,12 +229,16 @@ try {
 	await expect(page.getByText(reply, { exact: true })).toBeVisible()
 	assert.equal(manualRuns, 0)
 	assert.deepEqual(issues, [])
-	console.log('PASS due Rust automation runs once without a browser, honors tightened scope and leaves paused plan untouched', engine)
+	console.log(
+		'PASS due Rust automation runs once without a browser, honors tightened scope and leaves paused plan untouched',
+		engine,
+	)
 } catch (error) {
 	console.log('Scheduled automation stages:', stages)
 	if (!page.isClosed()) await page.screenshot({ path: join(evidence, 'automation-clock-failure.png') })
 	throw error
 } finally {
+	console.log('Public module resources:', JSON.stringify(assets))
 	await context.close()
 	await browser.close()
 }
