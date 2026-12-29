@@ -1043,6 +1043,19 @@ try {
 			await voiceDraft({ ...actor, base, width, zh, legacy, expect, inside })
 			await actor.finish('explicit unsent draft, optional visible link, no action and no hidden page content')
 		}
+	} else if (mode === 'spoken-aliases') {
+		const { spokenAliases } = await import('./voice-aliases.mjs')
+		const owner = await signedIn(1440, 900, false, {}, 'aliasowner')
+		const created = await owner.api('/projects', { title: '星海独立课堂' })
+		const project = await owner.api('/projects/' + created.id)
+		const widths = process.env.APP_ALIAS_WIDTH ? [Number(process.env.APP_ALIAS_WIDTH)] : [1440, 390, 320]
+		for (const width of widths) {
+			const zh = width !== 320
+			const actor = await signedIn(width, width === 320 ? 670 : 840, zh, {}, `alias${width}`)
+			await spokenAliases({ actor, owner, project, base, width, zh, legacy, expect, inside })
+			await actor.finish('personal project shortcut, cold reload, revocation and concurrent revisions')
+		}
+		await owner.finish('private voice-shortcut project created through its real project API')
 	} else if (mode === 'spoken-opening') {
 		const { opening } = await import('./voice-opening.mjs')
 		for (const width of [1366, 320]) {

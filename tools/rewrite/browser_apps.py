@@ -41,6 +41,7 @@ FLOWS = {
     "spoken": "appearance-pages.mjs",
     "spoken-examples": "appearance-pages.mjs",
     "spoken-shortcuts": "appearance-pages.mjs",
+    "spoken-aliases": "appearance-pages.mjs",
     "spoken-opening": "appearance-pages.mjs",
     "spoken-draft": "appearance-pages.mjs",
     "spoken-preferences": "appearance-pages.mjs",
@@ -129,12 +130,18 @@ def main():
     parser.add_argument("engine", choices=("chromium", "firefox", "webkit"))
     parser.add_argument("--version", choices=("legacy", "candidate", "both"), default="both")
     parser.add_argument("--isolated", action="store_true", help="use a private Linux loopback network")
+    parser.add_argument(
+        "--alias-width", type=int, choices=(320, 390, 1360, 1440),
+        help="shortcut viewport (default 390 for .81 comparisons, all design widths for candidate-only)",
+    )
     args = parser.parse_args()
+    if args.alias_width and args.flow != "spoken-aliases":
+        parser.error("--alias-width requires spoken-aliases")
     if args.isolated and (
         args.engine != "chromium"
         or args.flow not in (
             "start-reload", "dayBoard", "draft-reload", "shell", "workspace-recent", "spoken", "spoken-draft", "spoken-notes", "spoken-preferences",
-            "spoken-recordings", "spoken-opening", "spoken-examples", "spoken-shortcuts",
+            "spoken-recordings", "spoken-opening", "spoken-examples", "spoken-shortcuts", "spoken-aliases",
         )
     ):
         parser.error("--isolated is limited to Chromium functional tests using one loopback origin")
@@ -176,6 +183,9 @@ def main():
                     profiles.append(("atlasvoice", "en"))
                 if args.flow == "driveAccess":
                     profiles.extend((f"archive{size}", "en") for size in (320, 390, 1440))
+                if args.flow == "spoken-aliases":
+                    profiles.append(("aliasowner", "en"))
+                    profiles.extend((f"alias{size}", "en" if size == 320 else "zh-CN") for size in (320, 390, 1360, 1440))
                 for who, locale in profiles:
                     assert (
                         sql(
@@ -212,6 +222,11 @@ def main():
                 APP_FLOW=args.flow,
                 SYNTHETIC_LAB_LOGIN=os.environ["LAB_LOGIN"],
             )
+            if args.flow == "spoken-aliases":
+                # The .81 login limiter caps unauthenticated requests across the widths.
+                width = args.alias_width or (390 if args.version != "candidate" else None)
+                if width:
+                    env["APP_ALIAS_WIDTH"] = str(width)
             with TemporaryDirectory() as work:
                 download = Path(work) / "download.zip"
                 env["LAB_EXPORT"] = str(download)
