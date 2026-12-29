@@ -1,5 +1,5 @@
 // Real isolated Svelte and Rust over HTTPS. Only Android WebMessage and OS
-// callbacks are simulated. No ADB, microphones, model endpoints or credentials.
+// callbacks are simulated. No ADB, microphones, provider requests or production credentials.
 import { chromium, expect as baseExpect } from '@playwright/test'
 import { randomBytes } from 'node:crypto'
 import assert from 'node:assert/strict'
@@ -7,8 +7,10 @@ import assert from 'node:assert/strict'
 const { LAB_ORIGIN: home } = process.env
 assert.ok(/^https:\/\/127\.0\.0\.1:\d+$/.test(home) && process.env.NODE_EXTRA_CA_CERTS)
 const expect = baseExpect.configure({ timeout: 8000 })
+const previousEndpoint = 'https://previous-speech.example.invalid/v1'
+const defaultEndpoint = 'https://default-speech.example.invalid/v1'
 
-async function fixture() {
+async function fixture(withSpeech = false) {
 	const username = 'device' + randomBytes(6).toString('hex')
 	const password = randomBytes(20).toString('hex')
 	async function post(path, body, expected, token) {
@@ -28,7 +30,33 @@ async function fixture() {
 	const { id } = await post('/register', { username, password, email: username + '@example.test' }, 201)
 	const { token } = await post('/login', { username, password }, 200)
 	const note = await post('/notes', { title: '隔离实验笔记' }, 201, token)
-	return { username, password, id, note: note.id }
+	const account = { username, password, id, note: note.id }
+	if (withSpeech) {
+		const speech = {
+			kind: 'transcription', protocol: 'openai-realtime', model: 'gpt-live-transcribe',
+			api_key: randomBytes(24).toString('hex'),
+		}
+		await post('/ai/settings', {
+			connections: [
+				{ ...speech, id: 'previous', name: 'Previous acquisition', base_url: previousEndpoint },
+				{ ...speech, id: 'current', name: 'Account default acquisition', base_url: defaultEndpoint },
+			],
+			transcription: 'current',
+		}, 200, token)
+		const response = await fetch(home + '/api/v2/notes/live-connections', {
+			headers: { Origin: home, Authorization: 'Bearer ' + token }, redirect: 'error',
+		})
+		assert.equal(response.status, 200)
+		const offered = await response.json()
+		const selected = offered.find((row) => row.default && row.id === 'current')
+		const previous = offered.find((row) => row.id === 'previous' && !row.default)
+		assert.ok(selected?.connection_version?.length === 64 && selected.endpoint && previous?.endpoint)
+		account.speech = {
+			id: selected.id, version: selected.connection_version, rate: selected.sample_rate,
+			endpoint: selected.endpoint, previousEndpoint: previous.endpoint,
+		}
+	}
+	return account
 }
 
 function android() {
@@ -37,7 +65,10 @@ function android() {
 		token,
 		active,
 		background = false,
-		previousStart
+		previousStart,
+		restoredRecording,
+		expectedOnline,
+		engine = 'local'
 	let sequence = 0,
 		pending = 1,
 		hidden = false,
@@ -66,7 +97,7 @@ function android() {
 		...identity,
 		sequence,
 		note_id: note,
-		engine: 'local',
+		engine,
 		state,
 		allow_background: background,
 		...changes,
@@ -99,7 +130,15 @@ function android() {
 		open(note) {
 			send({ event: 'openNote', ...identity, note_id: note })
 		},
-		prior(note) {
+		restoreOnline(note, selection, endpoint) {
+			engine = 'online'
+			background = true
+			sequence++
+			active = snapshot('recording', note, { model: 'gpt-live-transcribe', endpoint, elapsed: 420 })
+			restoredRecording = active
+			expectedOnline = selection
+		},
+		prior(note, currentNote) {
 			if (!previous || previous.user_id === identity.user_id || previous.sid === identity.sid)
 				failures.push('missing distinct prior session')
 			send({ event: 'openNote', ...previous, note_id: note })
@@ -109,6 +148,12 @@ function android() {
 				event: 'recording',
 				snapshot: snapshot('recording', note, { ...previous, sequence: sequence + 100 }),
 			})
+			if (restoredRecording) {
+				send({
+					event: 'recording',
+					snapshot: { ...restoredRecording, note_id: currentNote, sequence: sequence + 100 },
+				})
+			}
 		},
 		refreshPending() {
 			send({ event: 'offline', ...identity, status: status() })
@@ -173,19 +218,23 @@ function android() {
 				case 'recordingStatus':
 					return reply(active)
 				case 'startRecording': {
+					const offline = cmd.engine === 'local'
+					const chosen = offline
+						? cmd.sample_rate === 16000 && cmd.connection_id === '' && cmd.language === 'auto' &&
+							!Object.hasOwn(cmd, 'connection_version')
+						: cmd.engine === 'online' && expectedOnline && cmd.sample_rate === expectedOnline.rate &&
+							cmd.connection_id === expectedOnline.id && cmd.connection_version === expectedOnline.version
 					if (
 						!identity ||
 						cmd.token !== token ||
-						cmd.sample_rate !== 16000 ||
-						cmd.engine !== 'local' ||
 						!cmd.note_id ||
-						cmd.connection_id !== '' ||
-						cmd.language !== 'auto' ||
+						!chosen ||
 						hidden
 					)
 						failures.push('start payload')
 					if (mode !== 'allow' && mode !== 'pending') return error(mode)
 					background = cmd.allow_background
+					engine = cmd.engine
 					// MainActivity acknowledges the launch with the CURRENT snapshot sequence.
 					const ack = snapshot('connecting', cmd.note_id)
 					if (mode === 'pending') {
@@ -220,7 +269,7 @@ function android() {
 	}
 }
 
-const first = await fixture(),
+const first = await fixture(true),
 	second = await fixture()
 const browser = await chromium.launch()
 const context = await browser.newContext({
@@ -257,12 +306,17 @@ const phase = page.locator('.recorder .state'),
 const options = btn(page, '录音选项与连接详情')
 const count = (name) => page.evaluate((name) => window.checks.actions.filter((a) => a === name).length, name)
 const seen = (name, number) => expect.poll(() => count(name)).toBeGreaterThanOrEqual(number)
-async function login(account) {
+async function login(account, restoreSpeech = false) {
 	const sessions = await count('session')
 	await page.locator('input[autocomplete=username]:visible').fill(account.username)
 	await page.locator('#password').fill(account.password)
 	await page.locator('button[type=submit]').click()
 	await seen('session', sessions + 1)
+	if (restoreSpeech) {
+		await page.evaluate(({ note, speech }) => window.checks.restoreOnline(note, speech, speech.previousEndpoint), {
+			note: account.note, speech: account.speech,
+		})
+	}
 	await page.evaluate((note) => window.checks.open(note), account.note)
 	await page.waitForURL('**/notes/' + account.note + '?section=transcript')
 	await options.waitFor()
@@ -293,17 +347,40 @@ async function verify() {
 }
 async function check() {
 	await page.goto(home + '/notes')
-	await login(first)
-	await configure(false)
+	await login(first, true)
+	await expect(phase).toContainText('听写中')
+	await options.click()
+	const recordingSource = popup.getByRole('status').filter({ hasText: '当前录音来源' })
+	await expect(recordingSource).toContainText(first.speech.previousEndpoint)
+	await expect(recordingSource).not.toContainText(first.speech.endpoint)
+	await expect(popup.getByRole('combobox', { name: '实时识别连接' })).toHaveCount(0)
 	assert.equal(await count('startRecording'), 0)
+	assert.equal(await count('stopRecording'), 0)
+	await btn(popup, '完成').click()
+	await end.click()
+	await expect(begin).toBeEnabled()
+	await options.click()
+	await expect(popup.getByRole('combobox', { name: '实时识别连接' })).toHaveValue('current')
+	await expect(popup.locator('.hint').filter({ hasText: first.speech.endpoint })).toBeVisible()
+	await btn(popup, '完成').click()
+	await start('allow')
+	await expect(phase).toContainText('连接中')
+	await page.evaluate(() => window.checks.publish('idle'))
+	await expect(begin).toBeEnabled()
+	await verify()
+	console.log('PASS restored Android online note shows the previous source; a new recording submits the current directory version')
+	const initialStarts = await count('startRecording')
+	const initialStops = await count('stopRecording')
+	await configure(false)
+	assert.equal(await count('startRecording'), initialStarts)
 	await start('permission')
 	await expect(alert).toContainText('麦克风权限被拒绝')
 	await start('cancelled')
 	await expect(alert).toHaveCount(0)
 	await start('pending')
 	await expect(phase).toContainText('等待授权')
-	await end.click()
-	await seen('stopRecording', 1)
+	await btn(page, '取消').click()
+	await seen('stopRecording', initialStops + 1)
 	await page.evaluate(() => window.checks.lateAck())
 	await expect(begin).toBeEnabled()
 	await start('allow')
@@ -323,7 +400,7 @@ async function check() {
 		window.checks.visibility(false)
 	})
 	await expect(begin).toBeEnabled()
-	assert.equal(await count('stopRecording'), 1)
+	assert.equal(await count('stopRecording'), initialStops + 1)
 	const before = await count('startRecording')
 	await page.evaluate(() => window.checks.visibility(true))
 	await begin.click()
@@ -343,12 +420,14 @@ async function check() {
 		window.checks.visibility(false)
 	})
 	await expect(page.locator('.recorder .digits')).toHaveText('2:20:20')
-	await expect(phase).toContainText('19 段已保存')
-	assert.equal(await count('stopRecording'), 1)
+	await expect(phase).toContainText('0 段原始转录')
+	assert.equal(await count('stopRecording'), initialStops + 1)
 	await page.evaluate(() => window.checks.stale())
 	await expect(page.locator('body')).not.toContainText('串入字幕')
 	await options.click()
 	await expect(popup).not.toContainText('此账户待同步 · 99')
+	await popup.getByText('本次诊断', { exact: true }).click()
+	await expect(popup.getByText('本次实时回执', { exact: true }).locator('xpath=following-sibling::dd[1]')).toHaveText('19')
 	await btn(popup, '完成').click()
 	await end.click()
 	await expect(begin).toBeEnabled()
@@ -360,7 +439,7 @@ async function check() {
 	for (const [code, label] of [
 		['notification_permission', '通知权限'],
 		['foreground_required', '回到客户端前台'],
-		['authentication', '联网确认当前账户'],
+		['authentication', '语音授权已失效'],
 	]) {
 		await start(code)
 		await expect(alert).toContainText(label)
@@ -399,16 +478,24 @@ async function check() {
 	console.log('PASS stale equal-count offline confirmation cancelled, explicit new confirmation clears once')
 
 	await page.evaluate(() => window.checks.notify())
-	await page.waitForURL('**/notifications')
+	const inbox = page.getByRole('dialog', { name: '通知' })
+	await expect(inbox).toBeVisible()
+	assert.ok(page.url().endsWith('/notes/' + first.note + '?section=transcript'))
 	await seen('notificationsReadChanged', 1)
+	await btn(inbox, '关闭').click()
+	await expect(inbox).toHaveCount(0)
 	const clears = await count('clearSession')
 	await btn(page, '账户与显示').click()
 	await btn(popup, '退出登录').click()
 	await seen('clearSession', clears + 1)
 	await login(second)
-	await page.evaluate((note) => window.checks.prior(note), first.note)
+	await page.evaluate(({ oldNote, currentNote }) => window.checks.prior(oldNote, currentNote), {
+		oldNote: first.note, currentNote: second.note,
+	})
 	await options.click()
 	await expect(popup).not.toContainText('此账户待同步 · 99')
+	await expect(popup).not.toContainText(first.speech.previousEndpoint)
+	await expect(popup).not.toContainText('当前录音来源')
 	await btn(popup, '完成').click()
 	assert.ok(page.url().endsWith('/notes/' + second.note + '?section=transcript'))
 	await verify()

@@ -706,8 +706,6 @@ public final class MainActivity extends Activity {
         SessionIdentity supplied = SessionIdentity.parse(command.optString("token"));
         long noteID = command.getLong("note_id");
         int sampleRate = command.getInt("sample_rate");
-        String connection = command.optString("connection_id");
-        String connectionVersion = command.optString("connection_version");
         String language = command.optString("language");
         String engine = command.optString("engine", "online");
         String defaultTimezone = java.time.ZoneId.systemDefault().getId();
@@ -720,9 +718,9 @@ public final class MainActivity extends Activity {
             reply(proxy, page, id, null, "authentication");
             return;
         }
-        if (noteID <= 0 || (sampleRate != 16000 && sampleRate != 24000) || connection.length() > 80 || language.length() > 40
-            || (!engine.equals("online") && !engine.equals("local")) || engine.equals("local") && sampleRate != 16000
-            || !connectionVersion.isEmpty() && (!engine.equals("online") || !connectionVersion.matches("[0-9a-f]{64}"))
+        RecordingTarget target = RecordingTarget.fromBridge(command);
+        if (noteID <= 0 || (sampleRate != 16000 && sampleRate != 24000) || language.length() > 40
+            || engine.equals("local") && sampleRate != 16000
             || startOffset < 0 || startOffset > 315360000000L || timezone.length() > 100) {
             reply(proxy, page, id, null, "invalid_request");
             return;
@@ -736,12 +734,12 @@ public final class MainActivity extends Activity {
             showOfflineModels();
             return;
         }
-        pendingStart = new PendingStart(id, page, proxy, owner, noteID, sampleRate, connection, connectionVersion, language,
-            command.optBoolean("allow_background"), command.optBoolean("keep_awake"), engine, timezone,
+        pendingStart = new PendingStart(id, page, proxy, owner, noteID, sampleRate, target, language,
+            command.optBoolean("allow_background"), command.optBoolean("keep_awake"), timezone,
             startOffset, command.optBoolean("append_to_article"));
         startDialog = new AlertDialog.Builder(this)
             .setTitle(R.string.recording_start)
-            .setMessage(pendingStart.engine.equals("local") ? R.string.recording_local
+            .setMessage(pendingStart.target.engine.equals("local") ? R.string.recording_local
                 : pendingStart.background ? R.string.recording_background : R.string.recording_foreground)
             .setNegativeButton(R.string.cancel, (dialog, which) -> cancelPending("cancelled"))
             .setPositiveButton(R.string.start, (dialog, which) -> continueStart())
@@ -779,12 +777,10 @@ public final class MainActivity extends Activity {
         intent.putExtra("sid", request.owner.owner.sid);
         intent.putExtra("note_id", request.noteID);
         intent.putExtra("sample_rate", request.sampleRate);
-        intent.putExtra("connection_id", request.connection);
-        if (!request.connectionVersion.isEmpty()) intent.putExtra("connection_version", request.connectionVersion);
+        request.target.putExtras(intent);
         intent.putExtra("language", request.language);
         intent.putExtra("allow_background", request.background);
         intent.putExtra("keep_awake", request.keepAwake);
-        intent.putExtra("engine", request.engine);
         intent.putExtra("timezone", request.timezone);
         intent.putExtra("start_offset_ms", request.startOffset);
         intent.putExtra("append_to_article", request.appendToArticle);
@@ -794,7 +790,7 @@ public final class MainActivity extends Activity {
             reply(request.proxy, request.page, request.id,
                 AsteringApplication.object("state", "connecting", "user_id", request.owner.owner.userID,
                     "sid", request.owner.owner.sid, "note_id", request.noteID, "allow_background", request.background,
-                    "server_origin", request.owner.origin, "session_epoch", request.owner.epoch, "engine", request.engine,
+                    "server_origin", request.owner.origin, "session_epoch", request.owner.epoch, "engine", request.target.engine,
                     "sequence", app.snapshot().optLong("sequence")), null);
         } catch (RuntimeException ignored) {
             app.approvedRecording = null;
@@ -1171,31 +1167,27 @@ public final class MainActivity extends Activity {
         final SessionFence.Ticket owner;
         final long noteID;
         final int sampleRate;
-        final String connection;
-        final String connectionVersion;
+        final RecordingTarget target;
         final String language;
         final boolean background;
         final boolean keepAwake;
-        final String engine;
         final String timezone;
         final long startOffset;
         final boolean appendToArticle;
 
         PendingStart(String id, long page, JavaScriptReplyProxy proxy, SessionFence.Ticket owner,
-            long noteID, int sampleRate, String connection, String connectionVersion, String language, boolean background, boolean keepAwake,
-            String engine, String timezone, long startOffset, boolean appendToArticle) {
+            long noteID, int sampleRate, RecordingTarget target, String language, boolean background, boolean keepAwake,
+            String timezone, long startOffset, boolean appendToArticle) {
             this.id = id;
             this.page = page;
             this.proxy = proxy;
             this.owner = owner;
             this.noteID = noteID;
             this.sampleRate = sampleRate;
-            this.connection = connection;
-            this.connectionVersion = connectionVersion;
+            this.target = target;
             this.language = language;
             this.background = background;
             this.keepAwake = keepAwake;
-            this.engine = engine;
             this.timezone = timezone;
             this.startOffset = startOffset;
             this.appendToArticle = appendToArticle;

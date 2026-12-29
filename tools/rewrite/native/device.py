@@ -21,7 +21,8 @@ def java(work, home, folder):
     assert classpath and "bundleDebugClassesToRuntimeJar" in classpath
     env = {"PATH": os.environ["PATH"], "HOME": str(work), "LANG": "C.UTF-8"}
     sp.run(["javac", "-J-XX:ActiveProcessorCount=1", "--release", "17", "-proc:none",
-            "-cp", classpath, "-d", str(work), str(HERE / "DeviceClient.java")],
+            "-cp", classpath, "-d", str(work), str(HERE / "DeviceClient.java"),
+            str(HERE / "desktop/android/content/Intent.java")],
            cwd=work, env=env, check=True, timeout=60)
     sp.run(["java", "-ea", "-XX:ActiveProcessorCount=2", "-Xmx192m",
             "-cp", str(work) + os.pathsep + classpath, "space.tcymc.astering.DeviceClient",

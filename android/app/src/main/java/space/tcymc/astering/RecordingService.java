@@ -29,7 +29,6 @@ import okhttp3.Response;
 import okhttp3.WebSocket;
 import okhttp3.WebSocketListener;
 import okio.ByteString;
-import org.json.JSONException;
 import org.json.JSONObject;
 
 public final class RecordingService extends Service {
@@ -52,8 +51,7 @@ public final class RecordingService extends Service {
     private String generation = "";
     private long noteID;
     private int rate;
-    private String connection;
-    private String connectionVersion;
+    private RecordingTarget target;
     private String language;
     private boolean background;
     private boolean keepAwake;
@@ -153,19 +151,20 @@ public final class RecordingService extends Service {
         generation = intent.getStringExtra("generation");
         noteID = intent.getLongExtra("note_id", 0);
         rate = intent.getIntExtra("sample_rate", 0);
-        connection = intent.getStringExtra("connection_id");
-        connectionVersion = intent.getStringExtra("connection_version");
+        try { target = RecordingTarget.fromIntent(intent); }
+        catch (IllegalArgumentException ignored) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         language = intent.getStringExtra("language");
         background = intent.getBooleanExtra("allow_background", false);
         keepAwake = intent.getBooleanExtra("keep_awake", false);
-        asrEngine = intent.getStringExtra("engine");
-        if (asrEngine == null) asrEngine = "online";
+        asrEngine = target.engine;
         timezone = intent.getStringExtra("timezone");
         startOffset = intent.getLongExtra("start_offset_ms", 0);
         appendToArticle = intent.getBooleanExtra("append_to_article", false);
         recordingStartedAt = java.time.Instant.now().toString();
         if (noteID <= 0 || generation == null || (rate != 16000 && rate != 24000)
-            || (!asrEngine.equals("local") && !asrEngine.equals("online"))
             || asrEngine.equals("local") && (rate != 16000 || !app.session.verified(owner))
             || checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             stopSelf();
@@ -229,6 +228,10 @@ public final class RecordingService extends Service {
     }
 
     private void openWire() {
+        if (target == null || !target.engine.equals("online")) {
+            fail("protocol");
+            return;
+        }
         if (stoppingRequested && audio.isEmpty() || !app.session.current(owner)) {
             finish();
             return;
@@ -260,16 +263,8 @@ public final class RecordingService extends Service {
                             ws.cancel();
                             return;
                         }
-                        JSONObject start = AsteringApplication.object("action", "start", "token", token, "note_id", noteID,
-                            "connection_id", connection, "language", language, "offset_ms", offset,
-                            "recording_id", generation, "recording_started_at", recordingStartedAt,
-                            "recording_offset_ms", totalSent * 1000L / (rate * 2L),
-                            "timezone", timezone, "append_to_article");
-                        if (connectionVersion != null) {
-                            try { start.put("connection_version", connectionVersion); }
-                            catch (JSONException ignored) { fail("protocol"); return; }
-                        }
-                        ws.send(start.toString());
+                        ws.send(target.start(token, noteID, language, offset, generation, recordingStartedAt,
+                            totalSent * 1000L / (rate * 2L), timezone, appendToArticle).toString());
                         armDeadline(currentWire, 20, "connection_timeout");
                     });
                 }

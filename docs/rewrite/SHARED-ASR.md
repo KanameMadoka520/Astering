@@ -49,7 +49,7 @@ flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu
 - `arona-version281-expiry.log` 退出 0。真实授权先出现在接收者目录中，在临时数据库设置的时间自然到期后消失。接收者使用已取得的旧版本请求录音，私网识别端点没有收到握手。
 - `arona-version281-active-chromium.log`（390 英文）和 `arona-version281-active-320zh.log`（320 中文）均退出 0。第二标签页改默认时，原面板无录音入口，点击确认后才开启麦克风。录音中再次改默认会停止并丢弃未确认语句，未发草稿保留且没有自动开启另一条流。确认后实际发送的源、界面选择及私网端点一致。手选后可返回账号默认，撤权或重新授权后仍须选择，语音控制保持独立。两轮均为 Chromium 移动视口。
 
-换地址用例使用两个相互独立的隔离 TLS 识别器，各阶段只配置对应目标的合成证书和服务地址。浏览器用例用同一隔离识别器的两个不同协议路径辨认实际来源。两组都通过真实 Rust 服务和临时数据库读取目录、保存设置、打开 WebSocket 并计数实际音频。浏览器音源由程序合成，日志只记录是否携带连接版本、帧数等脱敏统计。Android 源码重新接回运行中的联机笔记录音时，根据原生服务的回执显示当前录音来源。这个分支尚待客户端安装和实体麦克风复验。
+换地址用例使用两个相互独立的隔离 TLS 识别器，各阶段只配置对应目标的合成证书和服务地址。浏览器用例用同一隔离识别器的两个不同协议路径辨认实际来源。两组都通过真实 Rust 服务和临时数据库读取目录、保存设置、打开 WebSocket 并计数实际音频。浏览器音源由程序合成，日志只记录是否携带连接版本、帧数等脱敏统计。
 
 ```bash
 export ASTERING_TEST_PROFILE=gate281
@@ -57,4 +57,20 @@ web_root="$ASTERING_LAB_DIR/arona-version281-web"
 flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu tools/rewrite/arona_version_flow.py
 flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu tools/rewrite/shared_asr_flow.py "$web_root" chromium 390 --verify-open --verify-active
 flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu tools/rewrite/shared_asr_flow.py "$web_root" chromium 320 --zh --verify-open --verify-active
+```
+
+## Android 联机录音和重新接回
+
+- `arona-android282-jvm.log` 退出 0。离线构建了独立 Debug APK 并通过 13 套 82 项单元测试。JVM 验收通过本机 Intent 容器替身调用 APK 对应的录音目标类，使用实际应用首帧编码，经真实 OkHttp、隔离 TLS 和 gate282 验证带版本和旧式省略版本的两种请求均进入连接授权。另一账号收到笔记访问拒绝。单元测试还验证录音续接复用原版本、错误格式拒绝以及本地模式无法生成联网录音首帧。未配置的合成连接使这一组在服务商调用前结束。
+- `arona-android282-browser-f.log` 退出 0。Chromium 通过真实 HTTPS 应用和 Android WebMessage 门面接回正在运行的录音。两个连接使用相同模型名和不同服务地址，录音弹窗显示旧连接的实际地址。结束后选择器显示新默认，新的联机开始请求携带真实目录的连接版本，离线开始请求省略该字段。退出后切换到另一个真实合成账户，在新账户的当前笔记上送入同源但属于先前会话的迟到回执，页面仍停在新笔记，未显示旧录音来源和待同步文字。
+
+保留了较早的 `arona-android282-browser-a.log` 至 `arona-android282-browser-e.log`，均退出 1。对应的验收断言先后按实际 HTTPS/WSS 地址、待授权时的取消按钮、已保存分段与本次回执计数、授权失效文案和同页通知面板作了校准。
+
+Android 安装、系统权限弹窗、实体麦克风和设备后台收音仍列为真机待验。JVM 和 Chromium 用例使用合成账户与回执，测试过程未调用上游模型。
+
+```bash
+export ASTERING_TEST_PROFILE=gate282
+export A3_WEB="$ASTERING_LAB_DIR/arona-version281-final-web"
+flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu tools/rewrite/android_acceptance.py --evidence-name android-speech-rerun
+flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu tools/rewrite/native/device.py --browser
 ```

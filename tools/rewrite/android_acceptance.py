@@ -1,4 +1,5 @@
 """Rebuild the Android baseline offline in a private scratch tree, inspect, and exercise it."""
+import argparse
 import hashlib
 import os
 from pathlib import Path
@@ -104,6 +105,9 @@ def desktop(work, apk, env):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--evidence-name", help="keep this run under a separate evidence directory")
+    args = parser.parse_args()
     assert __debug__ and not os.getenv("PYTHONOPTIMIZE")
     os.umask(0o077)
     lab = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True)
@@ -117,6 +121,11 @@ def main():
     assert int(re.search(r"^MemAvailable:\s+(\d+)", Path("/proc/meminfo").read_text(), re.M)[1]) >= 3 * 1024**2
     evidence = lab / "board/android-acceptance"
     evidence.mkdir(parents=True, exist_ok=True)
+    if args.evidence_name:
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", args.evidence_name):
+            parser.error("--evidence-name must be a short lowercase run identifier")
+        evidence /= args.evidence_name
+        evidence.mkdir()
     with tempfile.TemporaryDirectory(dir=evidence, prefix="scratch-") as directory:
         work = Path(directory)
         apk, env = build(work, sdk, gradle)

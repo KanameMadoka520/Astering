@@ -2,6 +2,7 @@ package space.tcymc.astering;
 
 import static space.tcymc.astering.AsteringApplication.object;
 
+import android.content.Intent;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -172,18 +173,24 @@ public final class DeviceClient {
         System.out.println("PASS JVM outbox ciphertext, 8420s offset, other owner denied, replay keeps one receipt and article");
     }
 
-    private void live(Login login, long note, String expected) throws Exception {
+    private void live(Login login, long note, String version, String expected) throws Exception {
+        var command = object("engine", "online", "connection_id", "synthetic-unconfigured",
+            "connection_version", version);
+        var intent = new Intent();
+        RecordingTarget.fromBridge(command).putExtras(intent);
+        assert java.util.Objects.equals(intent.getStringExtra("connection_version"), version);
+        var target = RecordingTarget.fromIntent(intent);
+        var frame = target.start(login.token, note, "auto", 420000, UUID.randomUUID().toString(),
+            Instant.now().minusSeconds(430).toString(), 420000, "UTC", false);
+        assert frame.getString("connection_id").equals("synthetic-unconfigured");
+        assert frame.has("connection_version") == (version != null);
+        assert version == null || version.equals(frame.getString("connection_version"));
         var result = new CompletableFuture<String>();
         var request = new Request.Builder().url(SitePolicy.parseServer(origin).liveURL())
             .header("Origin", origin).build();
         WebSocket socket = http.newWebSocket(request, new WebSocketListener() {
             @Override public void onOpen(WebSocket ws, Response response) {
-                // Same resume payload as RecordingService.openWire. No audio or external model.
-                ws.send(object("action", "start", "note_id", note, "token", login.token,
-                    "connection_id", "synthetic-unconfigured", "language", "auto", "offset_ms", 420000,
-                    "recording_id", UUID.randomUUID().toString(),
-                    "recording_started_at", Instant.now().minusSeconds(430).toString(),
-                    "recording_offset_ms", 420000, "timezone", "UTC", "append_to_article", false).toString());
+                ws.send(frame.toString());
             }
             @Override public void onMessage(WebSocket ws, String text) {
                 JSONObject event = new JSONObject(text);
@@ -279,9 +286,12 @@ public final class DeviceClient {
             var two = test.register();
             long note = test.exchange("/notes", one.token, object("title", TITLE), 201).getLong("id");
             var next = test.session(one, two, note);
-            test.live(next, note, "connection");
-            test.live(two, note, "note_unavailable");
-            System.out.println("PASS JVM WSS 420s resume frame, model unavailable and private note denied");
+            test.live(next, note, null, "connection");
+            System.out.println("PASS JVM legacy WSS 420s resume omits the optional version and reaches connection authorization");
+            String selected = "af".repeat(32);
+            test.live(next, note, selected, "connection");
+            test.live(two, note, selected, "note_unavailable");
+            System.out.println("PASS production Java carries the version through bridge, Intent and TLS first frame; other account denied");
             test.segments(next, two, note);
             test.notifications(next, two);
         } finally {
