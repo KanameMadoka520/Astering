@@ -12,6 +12,19 @@
 
 按包的提交与摘要对应[分发记录](DISTRIBUTION.md)、[容器演练证据](HANDOVER.md)、[依赖与资源来源](DEPENDENCIES.md)和[当前状态](STATUS.md)。历史证据适用于各自记录的版本。
 
+## 交付 ZIP 快速试用
+
+在解压后的根目录执行以下命令。使用 Linux x86-64 普通账户，准备 Python 3.11+、Bash、GNU tar、coreutils、cmp、flock、OpenSSL 和专用的本地 PostgreSQL 空库。库和角色的创建示例在[私有安装第 1 节](PRIVATE-INSTALL.md)。在单独的受保护文件中保存**这个测试库**的口令。下例端口、库名、角色和口令文件路径请按本机实际值替换。
+
+```bash
+bash start-local.sh verify
+bash start-local.sh init 5432 astering_lab astering_lab "$HOME/.astering-lab-db-password"
+```
+
+使用提示分别设置 `lab-operator` 和 `lab-peer` 的口令。注册、邮件、Webhook 和后台投递默认关闭。用本机浏览器打开 <http://127.0.0.1:13458/>，按第 3 节试用。Ctrl+C 退出。再次启动时，使用首次运行输出的 `STATE` 绝对路径，例如 `bash start-local.sh open "/home/me/astering-lab.ABC12345"`。保留这个目录、原库、口令文件和解压的交付包。示例是本机隔离试用，包含凭据的个人状态目录不能加入分享包。
+
+启动入口先验证归档和已安装文件，再检查数据库。已占用的实例和非空的初装库都会拒绝继续。进入迁移后即使操作中断也会保留状态目录。若已完成迁移但尚未创建两个账户，`open` 会继续提示。需要排查时参阅第 6 节。以下第 1、2 节为手动安装方式，请勿对同一库重复初始化。
+
 ## 1. 核对运行包
 
 从可信的本地来源取得归档，并从独立留存的交付记录取得源码提交和预期 SHA-256。解开自用交付 ZIP，在根目录用 Python 3.11 或更高版本运行下列命令。校验器只依赖标准库，也能在匹配的源码检出中运行。仅持有可信的 tar.gz 时，用第 2 节的独立摘要核对，另从交付记录确认对应提交。`ARCHIVE` 为本地归档的绝对路径，`REVISION` 和 `ARCHIVE_SHA256` 分别是交付记录的提交与摘要。先核对来源，再验证摘要和清单。

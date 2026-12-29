@@ -12,6 +12,19 @@ Use this guide to run the Rust service and its bundled Svelte web client on your
 
 Match the archive's commit and digest to the [package records](DISTRIBUTION.md), [container rehearsal](HANDOVER.md), [dependency and asset inventory](DEPENDENCIES.md) and [current status](STATUS.md). Each record applies to its stated revision.
 
+## Quick trial from the private ZIP
+
+Run the following commands in the extracted kit as an ordinary Linux x86-64 user. Prepare Python 3.11+, Bash, GNU tar, coreutils, cmp, flock, OpenSSL and an empty local PostgreSQL database owned by a dedicated role. See the [SQL example](PRIVATE-INSTALL.md). Keep this test role's password in a protected file. Replace the port, database, role and password path with your local values.
+
+```bash
+bash start-local.sh verify
+bash start-local.sh init 5432 astering_lab astering_lab "$HOME/.astering-lab-db-password"
+```
+
+Set separate passwords for `lab-operator` and `lab-peer`. Registration, email, webhooks and background deliveries start disabled. Open <http://127.0.0.1:13458/> on this machine and follow section 3. Press Ctrl+C to stop. Use the absolute `STATE` path printed during setup to reopen the trial, for example `bash start-local.sh open "/home/me/astering-lab.ABC12345"`. Keep that directory private. Retain the database, password file and extracted kit.
+
+The launcher verifies both the archive and installed files. It refuses to open an already running instance or initialize a nonempty database. It keeps the state directory once migration begins. If account creation was interrupted after migration, `open` prompts for pending accounts. See section 6 for diagnostics. Sections 1 and 2 provide the manual alternative. Initialize each database only once.
+
 ## 1. Verify the archive
 
 Obtain the archive from a trusted local source, and obtain its expected commit and SHA-256 from the independently retained delivery record. Run the first command in the extracted private kit or a matching source checkout. The verifier uses the Python 3.11+ standard library. If you have only the trusted tar.gz, use the independent digest check in section 2 and confirm the matching revision in the delivery record. Set `ARCHIVE` to the archive's absolute local path, `REVISION` to the recorded commit and `ARCHIVE_SHA256` to the recorded digest. Establish the source's provenance before checking the digest and manifest.
