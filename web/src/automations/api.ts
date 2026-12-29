@@ -1,6 +1,7 @@
 import * as sdk from '@sdk/sdk.gen'
 import type { Automation, AutomationSpecWritable } from '@sdk/types.gen'
 import { receiptRoute } from '../core/creation'
+import { instanceKey, supportsCreationReceipt } from '../core/instanceInfo'
 import { Failure, type Session } from '../core/session'
 const root = ['automations']
 export function list(session: Session, page: number, q: string) {
@@ -63,28 +64,11 @@ export function receipt(session: Session, id: string, run: string) {
 	}
 }
 const account = (s: Session) => ({ client: s.client, signal: s.signal })
-const capabilities = ['settings', 'capabilities']
-export async function creationReceipts(s: Session, fresh: boolean) {
-	const load = async (signal: AbortSignal) => (await sdk.info({ client: s.client, signal, cache: 'no-store' })).data
-	// An in-flight instance query may have started before the first submission.
-	const info = fresh
-		? await load(s.signal)
-		: await s.cache.fetchQuery({
-				queryKey: capabilities,
-				queryFn: ({ signal }) => load(signal),
-				staleTime: 60000,
-				retry: false,
-			})
-	s.check()
-	return (
-		'creation_receipt_paths' in info &&
-		info.creation_receipt_paths === true &&
-		'automation_creation_receipts' in info &&
-		info.automation_creation_receipts === true
-	)
+export function creationReceipts(s: Session, fresh: boolean) {
+	return supportsCreationReceipt(s, 'automation_creation_receipts', fresh)
 }
 export function refreshCreationCapabilities(s: Session) {
-	return s.cache.invalidateQueries({ queryKey: capabilities })
+	return s.cache.invalidateQueries({ queryKey: instanceKey })
 }
 export async function createWithReceipt(s: Session, body: AutomationSpecWritable, key: string) {
 	// An older server must reject this path if it receives the POST after the

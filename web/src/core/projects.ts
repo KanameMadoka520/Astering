@@ -1,5 +1,6 @@
 import { checkTaskScope, revokeTaskRead } from './taskAccess'
 import { receiptRoute } from './creation'
+import { instanceQuery, supportsCreationReceipt } from './instanceInfo'
 import { ownsFilter, sourceWritable } from '../filters/access'
 import { projectPages } from './projectPages'
 import { completed } from '../board/cards'
@@ -347,27 +348,9 @@ export function boardSource(
 			}
 		}
 	}
-	async function taskReceiptSupported(fresh: boolean) {
-		const load = async (signal: AbortSignal) => (await api.info({ client, signal, cache: 'no-store' })).data
-		const info = fresh
-			? await load(session.signal)
-			: await cache.fetchQuery({
-					queryKey: ['settings', 'capabilities'],
-					queryFn: ({ signal }) => load(signal),
-					staleTime: 60000,
-					retry: false,
-				})
-		session.check()
-		return (
-			'task_creation_receipts' in info &&
-			info.task_creation_receipts === true &&
-			'creation_receipt_paths' in info &&
-			info.creation_receipt_paths === true
-		)
-	}
 	const actions = {
 		session,
-		ontaskreceipts: taskReceiptSupported,
+		ontaskreceipts: (fresh: boolean) => supportsCreationReceipt(session, 'task_creation_receipts', fresh),
 		async oncheckin(task: Task) {
 			const done = !completed(task)
 			const current = task.routine
@@ -378,10 +361,7 @@ export function boardSource(
 				current.current_amount !== undefined &&
 				current.completed_at
 			) {
-				const info = await cache.ensureQueryData({
-					queryKey: ['settings', 'capabilities'],
-					queryFn: async ({ signal }) => (await api.info({ client, signal })).data,
-				})
+				const info = await cache.ensureQueryData(instanceQuery(session))
 				if ('routine_check_in_guards' in info && info.routine_check_in_guards === true)
 					expected = {
 						expected_current_amount: current.current_amount,
