@@ -254,6 +254,130 @@ async function gantt() {
 	}
 }
 
+async function tableLinks() {
+	const owner = await actor(1440, 'editor')
+	const reader = await actor(1440, 'reader')
+	const sourceTitle = 'Shared source for table navigation'
+	const title = 'Table navigation task'
+	const sourcePath = (await project(owner, sourceTitle)).path
+	const sourceId = Number(sourcePath.split('/').at(-1))
+	const task = await owner.create(sourcePath + '/tasks', { title })
+	const taskPath = '/tasks/' + task.id
+	await owner.create(sourcePath + '/users', { username: 'reader', permission: 0 })
+	const rule = await reader.create('/filters', {
+		title: 'Tasks from my shared project', filters: { filter: 'project = ' + sourceId },
+	})
+	const filterPath = '/projects/' + (-rule.id - 1)
+	const filter = await reader.read(filterPath)
+	const tablePath = filterPath + '/' + filter.views.find((item) => item.view_kind === 'table').id
+	const { p, ctx } = reader
+	const row = p.getByRole('row').filter({ hasText: title })
+	const columnButton = p.getByRole('button', { name: 'Columns', exact: true })
+	const sourceLink = row.getByRole('link', { name: sourceTitle, exact: true })
+	const taskLink = row.getByRole('link', { name: title, exact: true })
+	const taskButton = row.getByRole('button', { name: title, exact: true })
+	const writes = []
+	p.on('request', (request) => {
+		const url = new URL(request.url())
+		if (/^\/api\/v2\/(?:projects|tasks|filters)(?:\/|$)/.test(url.pathname) && request.method() !== 'GET')
+			writes.push(`${request.method()} ${url.pathname}`)
+	})
+	await openPage(p, base + tablePath, row)
+	await expect(row).toBeVisible()
+	await columnButton.click()
+	const projectColumn = p.getByRole('checkbox', { name: 'Project', exact: true })
+	if (!(await projectColumn.isChecked())) await p.locator('label').filter({ has: projectColumn }).first().click()
+	await expect(projectColumn).toBeChecked()
+	if (legacy) await columnButton.click()
+	else await p.keyboard.press('Escape')
+	await expect(projectColumn).toBeHidden()
+	await expect(row.getByText(sourceTitle, { exact: true })).toBeVisible()
+	if (!legacy && observe === '1') {
+		await expect(taskButton).toBeVisible()
+		await expect(sourceLink).toHaveCount(0)
+		await expect(taskLink).toHaveCount(0)
+		await reader.shot('table-links-plain-title-and-source')
+		await taskButton.click()
+		const dialog = p.locator('dialog[open]')
+		await expect(dialog.getByText('Source project · ' + sourceTitle, { exact: false })).toBeVisible()
+		await expect(dialog.getByRole('link', { name: sourceTitle, exact: true })).toHaveCount(0)
+		assert.deepEqual(writes, [])
+		console.log(version, 'table task is a button, source project is plain text in table and detail')
+		return
+	}
+	await expect(sourceLink).toHaveAttribute('href', new RegExp('^' + sourcePath + '(?:/\\d+)?$'))
+	await expect(taskLink).toHaveAttribute('href', taskPath)
+	await expect(row.locator(`a[href="${taskPath}"]`)).toHaveCount(2)
+	for (const options of [{ modifiers: ['Control'] }, { button: 'middle' }]) {
+		await p.bringToFront()
+		await expect.poll(() => p.evaluate(() => document.hasFocus())).toBe(true)
+		const [tab] = await Promise.all([
+			ctx.waitForEvent('page', { timeout: 8000 }),
+			(legacy ? taskLink : taskLink.getByText(title, { exact: true })).click(options),
+		]).catch(async (error) => {
+			console.log(version, 'task link activation failed', options, new URL(p.url()).pathname)
+			await reader.shot('table-links-activation-failure')
+			throw error
+		})
+		await expect(tab.getByRole('heading', { name: title, exact: true })).toBeVisible()
+		assert.equal(new URL(tab.url()).origin, base)
+		await expect(p).toHaveURL(base + tablePath)
+		await expect(p.locator('dialog[open]')).toHaveCount(0)
+		await tab.close()
+	}
+	await reader.shot('table-links-before-click')
+	await p.evaluate(() => (window.tableLinksDocument = true))
+	await taskLink.press('Enter')
+	if (legacy) {
+		await expect(p).toHaveURL(base + taskPath)
+		await expect(p.getByRole('heading', { name: title, exact: true })).toBeVisible()
+		await p.goBack()
+	} else {
+		const dialog = p.locator('dialog[open]')
+		await expect(dialog.getByRole('heading', { name: title, exact: true })).toBeVisible()
+		assert(await p.evaluate(() => window.tableLinksDocument))
+		await expect(dialog.getByRole('link', { name: sourceTitle, exact: true })).toBeVisible()
+		await p.keyboard.press('Escape')
+		await expect(dialog).toHaveCount(0)
+		await expect(taskLink).toBeFocused()
+		const mask = p.getByRole('button', { name: 'Mask for screenshot', exact: true })
+		if (!(await mask.isVisible())) await p.getByRole('button', { name: 'Display settings' }).press('Enter')
+		await mask.press('Enter')
+		await expect(p.locator('main')).not.toContainText(new RegExp(`${sourceTitle}|${title}`))
+		await expect(p.locator(`main a[href^="${sourcePath}"], main a[href="${taskPath}"]`)).toHaveCount(0)
+		await p.getByRole('button', { name: 'Exit privacy mode', exact: true }).press('Enter')
+	}
+	await sourceLink.click()
+	await expect(p).toHaveURL(new RegExp('^' + base + sourcePath + '(?:/\\d+)?$'))
+	await expect(p.getByText(sourceTitle, { exact: true }).first()).toBeVisible()
+	assert(await p.evaluate(() => window.tableLinksDocument))
+	if (!legacy) {
+		const phone = await actor(390, 'reader')
+		const mobileTable = phone.p.getByRole('table').first()
+		await openPage(phone.p, base + tablePath, mobileTable)
+		const titleLink = mobileTable.getByRole('link', { name: title, exact: true })
+		await titleLink.tap()
+		const heading = phone.p.locator('dialog[open]').getByRole('heading', { name: title, exact: true })
+		await expect(heading).toBeVisible()
+		const detailSource = phone.p.locator('dialog[open]').getByRole('link', { name: sourceTitle, exact: true })
+		await expect(detailSource).toBeVisible()
+		await phone.shot('table-links-touch-detail')
+		await detailSource.tap()
+		await expect(phone.p).toHaveURL(new RegExp('^' + base + sourcePath + '(?:/\\d+)?$'))
+		await phone.ctx.close()
+	}
+	await owner.send(sourcePath + '/users/reader', { method: 'DELETE', status: 204 })
+	await reader.send(taskPath, { status: 403 })
+	await p.goto(base + tablePath)
+	await expect(p.getByRole('table').or(p.getByText(/No tasks|No matching tasks|There are no tasks/i)).first()).toBeVisible()
+	await expect(row).toHaveCount(0)
+	await expect(sourceLink).toHaveCount(0)
+	assert.deepEqual(writes, [])
+	await reader.ctx.close()
+	await owner.ctx.close()
+	console.log(version, 'project links, Ctrl/middle new tabs, keyboard default action, and access revocation passed')
+}
+
 async function table() {
 	const writer = await actor(1440, 'reader')
 	const { path, view } = await project(writer, 'Table expedition')
@@ -312,7 +436,7 @@ async function table() {
 	await expect(result(p).nth(1)).toContainText('Alpine paper')
 	await expect(result(p).nth(2)).toContainText('Midway echo')
 	await writer.shot('table-combined')
-	const title = row(p).getByRole(legacy ? 'link' : 'button', { name: document.title, exact: true })
+	const title = row(p).getByRole('link', { name: document.title, exact: true })
 	await title.click()
 	if (legacy) {
 		await expect(p).toHaveURL(base + endpoint)
@@ -1486,7 +1610,7 @@ async function mobilePages() {
 
 try {
 	await {
-		gantt, table, list, listperf, privacy, catalogue, background, layouts, virtualcatalogue: virtualCatalogue,
+		gantt, table, 'table-links': tableLinks, list, listperf, privacy, catalogue, background, layouts, virtualcatalogue: virtualCatalogue,
 		filterrail: filterRail, hierarchy: savedHierarchy, projection: savedProjection, 'mobile-pages': mobilePages,
 	}[suite]()
 	assert.deepEqual(external, [])

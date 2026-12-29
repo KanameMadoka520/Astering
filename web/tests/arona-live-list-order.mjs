@@ -148,7 +148,7 @@ try {
 		await selectView.selectOption(String(table.id))
 		await expect(page).toHaveURL(base + `/projects/${project.id}/${table.id}`)
 		const sibling = page.locator('[data-view="table"]')
-		await expect(sibling.getByRole('button', { name: target.title, exact: true })).toBeVisible()
+		await expect(sibling.getByRole('link', { name: target.title, exact: true })).toBeVisible()
 		const siblingPath = `${projectPath}/views/${table.id}/tasks`
 		page.on('request', (request) => {
 			if (request.method() === 'GET' && new URL(request.url()).pathname === siblingPath)

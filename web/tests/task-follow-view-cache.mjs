@@ -34,7 +34,7 @@ export async function taskViewCache(ctx) {
 						.getByRole('link', { name: task.title, exact: true })
 				}
 				if (kind === 'table') return p.locator('tr[data-row="' + task.id + '"]')
-					.getByRole('button', { name: task.title, exact: true })
+					.getByRole('link', { name: task.title, exact: true })
 				return p.locator('[data-open="' + task.id + '"]').filter({ hasText: task.title })
 			}
 			const closeDetail = async (kind) => {

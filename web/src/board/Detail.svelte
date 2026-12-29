@@ -57,6 +57,7 @@
 	import Cover from './Cover.svelte'
 	import { dateLabel } from '../tasks/due'
 	import { epoch, lastAllDayDate, type DateKey } from '../views/schedule'
+	import { followLink } from '../views/links'
 
 	let {
 		board,
@@ -359,7 +360,13 @@
 			{#if board.owned}
 				{const source = $derived(board.props.scope?.sources.get(current.project_id!))}
 				<p class="path">
-					{board.props.lang === 'zh-CN' ? '所属项目' : 'Source project'} · {source?.title || '—'}
+					{board.props.lang === 'zh-CN' ? '所属项目' : 'Source project'} ·
+					{#if source?.id && source.id > 0 && source.title && board.props.onproject}
+						<a
+							href={'/projects/' + source.id}
+							onclick={(event) => followLink(event, () => board.props.onproject?.(source.id!))}
+						>{source.title}</a>
+					{:else}{source?.title || '—'}{/if}
 					{#if !writable}
 						· {t(source?.is_archived ? 'archived' : 'read')}{/if}
 				</p>
@@ -700,6 +707,10 @@
 		color: var(--muted);
 		text-align: start;
 		font-size: 0.875rem;
+	}
+	.path a {
+		color: var(--blue);
+		text-decoration: underline;
 	}
 	.tools {
 		margin-bottom: 1.25rem;

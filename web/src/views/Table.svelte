@@ -5,7 +5,7 @@
 	import { dueTime, completed, safeColor } from '../board/cards'
 	import { ordered, fieldFor, columns, columnKeys, type Params, type Column, type Field } from './filters'
 	import { epoch, lastAllDayDate } from './schedule'
-	import { projectLabel } from './tree'
+	import { followLink } from './links'
 	import { priorities } from '../tasks/properties'
 	import State from './State.svelte'
 	import Subtasks from '../board/Subtasks.svelte'
@@ -51,6 +51,7 @@
 	let dateKeys = ['created', 'updated', 'doneAt', 'startDate', 'endDate', 'dueDate']
 	let direct = $derived(active.includes('title') || active.includes('index'))
 	let offset = $derived(active.includes('title') ? 'title' : active[0])
+	let account = $derived(board.props.session && !board.props.session.guest)
 	function formatted(value?: string) {
 		const t = epoch(value)
 		return t === undefined ? '—' : fmt.format(t)
@@ -75,6 +76,30 @@
 		if (root) root.scrollTop = 0
 	})
 </script>
+
+{#snippet taskOpening(task: Card, field: 'title' | 'index', focus: boolean)}
+	{#snippet label()}
+		{#if field === 'title'}
+			{const path = $derived(trail(board.index, task.id))}
+			{#if path}<small><GitBranch size={13} /> {path}</small>{/if}
+			<b>{task.title}</b>
+		{:else}{task.identifier || '#' + task.index}{/if}
+	{/snippet}
+	{#if account}
+		<a
+			class={field}
+			href={'/tasks/' + task.id}
+			target="_blank"
+			rel="noopener"
+			data-open={focus ? task.id : undefined}
+			onclick={(event) => followLink(event, () => open(task))}
+		>{@render label()}</a>
+	{:else}
+		<button class={field} data-open={focus ? task.id : undefined} onclick={() => open(task)}>
+			{@render label()}
+		</button>
+	{/if}
+{/snippet}
 
 <div class="table-wrap">
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex (keyboard users need a focus target for native scrolling) -->
@@ -140,23 +165,11 @@
 								}}
 							>
 								{#if !board.mask && !direct && column === offset}
-									<button data-open={task.id} class="index" onclick={() => open(task)}>
-										{task.identifier || '#' + task.index}
-									</button>
+									{@render taskOpening(task, 'index', true)}
 								{/if}
 								{#if board.mask}<span class="mask">••••</span>
 								{:else if column === 'title' || column === 'index'}
-									<button
-										data-open={column === offset ? task.id : undefined}
-										class={column}
-										onclick={() => open(task)}
-									>
-										{#if column === 'title'}
-											{const path = $derived(trail(board.index, task.id))}
-											{#if path}<small><GitBranch size={13} /> {path}</small>{/if}
-											<b>{task.title}</b>
-										{:else}{task.identifier || '#' + task.index}{/if}
-									</button>
+									{@render taskOpening(task, column, column === offset)}
 									{#if column === 'title' && board.index.progress.has(task.id)}
 										<Subtasks
 											{board}
@@ -168,11 +181,19 @@
 										/>
 									{/if}
 								{:else if column === 'done'}<State {board} {task} />
-								{:else if column === 'project'}{projectLabel(
-										task,
-										board.props.project,
-										board.props.scope?.sources,
+								{:else if column === 'project'}
+									{const source = $derived(
+										task.project_id === board.props.project.id
+											? board.props.project
+											: board.props.scope?.sources.get(task.project_id!),
 									)}
+									{#if source?.id && source.id > 0 && source.title && board.props.onproject}
+										<a
+											class="source"
+											href={'/projects/' + source.id}
+											onclick={(event) => followLink(event, () => board.props.onproject?.(source.id!))}
+										>{source.title}</a>
+									{:else}{source?.title || '—'}{/if}
 								{:else if column === 'assignees'}{task.assignees
 										?.map((u) => u.name || u.username)
 										.join(' · ') || '—'}
@@ -309,6 +330,11 @@
 		padding-block: 4px;
 		overflow-wrap: anywhere;
 	}
+	a.title {
+		display: flex;
+		flex-direction: column;
+		justify-content: center;
+	}
 	.fixed {
 		position: sticky;
 		left: 0;
@@ -325,7 +351,8 @@
 		text-decoration: line-through;
 	}
 	.title:hover b,
-	.index:hover {
+	.index:hover,
+	.source:hover {
 		color: var(--blue);
 		text-decoration: underline;
 	}
@@ -334,6 +361,13 @@
 		color: var(--blue);
 		white-space: nowrap;
 		min-height: 42px;
+	}
+	a.index {
+		display: inline-flex;
+		align-items: center;
+	}
+	.source {
+		color: var(--blue);
 	}
 	.late {
 		color: var(--error);

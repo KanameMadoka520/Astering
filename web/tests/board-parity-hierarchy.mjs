@@ -251,7 +251,7 @@ async function relationLinks() {
 		await page.goto(tablePath)
 		await expect(tableChild).toBeVisible()
 		if (legacy) await expect(tableChild).toContainText('Parent: Launch plan')
-		else await expect(tableChild.locator('button.title small')).toContainText('Launch plan')
+		else await expect(tableChild.locator('a.title small')).toContainText('Launch plan')
 		await press(preview(tableChild).locator('summary'))
 		await expect(preview(tableChild)).toContainText('Review draft')
 		await expect(page).toHaveURL(tablePath)

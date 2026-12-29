@@ -158,6 +158,7 @@
 		guard: nav.guard,
 		clean: nav.clean,
 		canReload: nav.canReload,
+		onproject: session.guest ? undefined : (id: number) => nav.go('/projects/' + id),
 		onlinked: (id: number) => (session.guest ? nav.select(id, true) : nav.go('/tasks/' + id)),
 		privateMode: masked,
 		onprivacy: (value) => (masked = value),
