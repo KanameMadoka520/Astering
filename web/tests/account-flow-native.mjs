@@ -78,6 +78,7 @@ const setting = (page) =>
 	legacy
 		? page.locator('[data-cy="nativeClientSettings"]')
 		: page.getByRole('button', { name: zh ? '客户端设置' : 'App settings', exact: true })
+const settingsCommand = { action: 'openClientSettings', keys: ['action', 'id'] }
 const commands = (page, action) =>
 	page.evaluate(
 		(action) => window.nativeJourney?.calls.filter((call) => call.action === action) ?? [],
@@ -132,26 +133,51 @@ async function draftSettings({ page, call, network, id, sid }) {
 	await composer.fill(draft)
 	const element = await composer.elementHandle()
 	const start = await page.evaluate(() => performance.timeOrigin)
+	const address = page.url()
 	await accountMenu(page)
 	await expect(setting(page)).toBeVisible()
 	await page.screenshot({ path: join(output, '01-native-settings.png'), animations: 'disabled' })
 	if (!legacy && zh) {
+		const drawer = page.locator('#mobile-menu')
 		await page.keyboard.press('Escape')
+		await expect(drawer.getByRole('button', { name: '账户与显示', exact: true })).toBeFocused()
+		await page.keyboard.press('Escape')
+		await expect(drawer).not.toBeVisible()
 		await expect(page.getByRole('button', { name: '打开导航', exact: true })).toBeFocused()
 		await accountMenu(page)
+	}
+	if (!legacy) {
+		await page.evaluate(() => window.nativeJourney.failNextSettings())
+		await setting(page).click()
+		const failure = page.getByRole('alert').filter({
+			hasText: zh ? '请将客户端切回前台，再打开设置。' : 'Return to the app and reopen settings.',
+		})
+		await expect(failure).toBeVisible()
+		await expect(setting(page)).toBeEnabled()
+		await expect(page).toHaveURL(address)
+		assert.ok(await element.evaluate((node) => node.isConnected && node.value === 'Unsent calibration notes'))
+		await expect.poll(() => commands(page, 'openClientSettings')).toEqual([settingsCommand])
+		await page.screenshot({
+			path: join(output, '05-settings-foreground-required.png'),
+			animations: 'disabled',
+		})
 	}
 	await setting(page).click()
 	await expect
 		.poll(() => commands(page, 'openClientSettings'))
-		.toEqual([{ action: 'openClientSettings', keys: ['action', 'id'] }])
+		.toEqual(legacy ? [settingsCommand] : [settingsCommand, settingsCommand])
+	await expect(page).toHaveURL(address)
 	if (legacy && zh) await page.locator('.menu-hide-button').click()
-	else if (!legacy && (await page.locator('dialog[open]').count())) await page.keyboard.press('Escape')
+	if (!legacy) await expect(setting(page)).toHaveCount(0)
+	if (!legacy && zh) await page.keyboard.press('Escape')
 	await expect(composer).toHaveValue(draft)
 	assert.ok(await element.evaluate((node) => node.isConnected && node.value === 'Unsent calibration notes'))
 	assert.equal(await page.evaluate(() => performance.timeOrigin), start)
 	assert.equal((await commands(page, 'clientInfo')).length, 1)
 	assert.deepEqual(sent, [])
 	console.log(version, width, 'PASS app settings keep the document and unsent conversation draft')
+	if (!legacy)
+		console.log(version, width, 'PASS settings foreground error can be retried without losing the draft')
 	if (!legacy && zh) {
 		await composer.focus()
 		await notify(page, eventFor(id, sid, 'notifications'))
@@ -182,6 +208,10 @@ async function notifications() {
 	})
 	assert.ok(task.ok())
 	const taskId = (await task.json()).id
+	const documents = []
+	page.on('request', (request) => {
+		if (request.isNavigationRequest() && request.frame() === page.mainFrame()) documents.push(request.url())
+	})
 	await page.goto(home + '/projects')
 	await expect(page.getByText('Bridge test project', { exact: true }).first()).toBeVisible()
 	const taskURL = '/tasks/' + taskId
@@ -229,6 +259,7 @@ async function notifications() {
 	await expect(popup(page)).toHaveCount(0)
 	await expect(taskTitle).toBeVisible()
 	assert.equal(await page.evaluate(() => performance.timeOrigin), initial)
+	assert.deepEqual(documents, [home + '/projects'])
 	console.log(version, width, 'PASS native notification inbox preserves the mounted task and opens once')
 	if (!legacy && !probe) {
 		await page.keyboard.press('Escape')
@@ -268,6 +299,10 @@ async function notifications() {
 		if (mode === 'unsupported')
 			await expect.poll(async () => (await commands(inactive.page, 'clientInfo')).length).toBe(1)
 		await expect(setting(inactive.page)).toHaveCount(0)
+		await inactive.page.keyboard.press('Escape')
+		await accountMenu(inactive.page)
+		await expect(setting(inactive.page)).toHaveCount(0)
+		assert.equal((await commands(inactive.page, 'clientInfo')).length, mode === 'unsupported' ? 1 : 0)
 		assert.equal((await commands(inactive.page, 'openClientSettings')).length, 0)
 		assert.deepEqual(inactive.errors, [])
 		await inactive.context.close()
@@ -279,11 +314,88 @@ async function notifications() {
 	)
 }
 
+async function switchIdentity() {
+	const { context, page, id, sid, errors } = await actor('supported')
+	const owner = () => page.evaluate(() => window.nativeJourney.owner())
+	const account = () => page.getByRole('dialog', { name: /^(账户与显示|Account and display)$/ })
+	const inbox = () => page.getByRole('dialog', { name: /^(通知|Notifications)$/ })
+	const theme = page.locator('html')
+	const openAccount = () => page.locator('.identity').click()
+	const visitLogin = async () => {
+		await openAccount()
+		await account()
+			.getByRole('button', { name: /^(记住此账号并切换|Remember and switch)$/ })
+			.click()
+		await expect(page.locator('input[autocomplete=username]')).toBeVisible()
+		await expect.poll(owner).toBeUndefined()
+	}
+	const capture = (name) => page.screenshot({ path: join(output, name + '.png'), animations: 'disabled' })
+	try {
+		await page.goto(home + '/projects')
+		await expect.poll(async () => (await owner())?.user_id === id).toBe(true)
+		const entry = await page.evaluate(() => performance.timeOrigin)
+		await openAccount()
+		await account().getByRole('combobox').selectOption('dark')
+		await expect(theme).toHaveAttribute('data-tone', 'dark')
+		await page.keyboard.press('Escape')
+		await visitLogin()
+		await expect(page.locator('.remember')).toHaveCount(1)
+		await page.locator('input[autocomplete=username]').fill('visitor')
+		await page.locator('input[autocomplete=current-password]').fill(password)
+		const login = page.waitForResponse(
+			(response) =>
+				new URL(response.url()).pathname === '/api/v2/login' && response.request().method() === 'POST',
+		)
+		await page.locator('form button[type=submit]').click()
+		assert.equal((await login).status(), 200)
+		await expect.poll(async () => !!(await owner())?.sid && (await owner())?.user_id !== id).toBe(true)
+		const next = await owner()
+		assert.ok(next.sid !== sid)
+		await expect(theme).not.toHaveAttribute('data-tone', 'dark')
+		const route = page.url()
+		await notify(page, eventFor(id, sid, 'notifications'))
+		await settled(page)
+		await expect(inbox()).toHaveCount(0)
+		await expect(page).toHaveURL(route)
+		await notify(page, eventFor(next.user_id, next.sid, 'notifications'))
+		await expect(inbox()).toBeVisible()
+		await page.keyboard.press('Escape')
+		await openAccount()
+		await account().getByRole('combobox').selectOption('light')
+		await expect(theme).toHaveAttribute('data-tone', 'light')
+		await capture('06-second-account-light-display')
+		await page.keyboard.press('Escape')
+		await visitLogin()
+		await expect(page.locator('.remember')).toHaveCount(2)
+		await page
+			.locator('.remember')
+			.filter({ has: page.getByRole('button', { name: /(?:Forget|从此设备移除) mapper/i }) })
+			.getByRole('button')
+			.first()
+			.click()
+		await expect.poll(async () => (await owner())?.sid === sid).toBe(true)
+		await expect(theme).toHaveAttribute('data-tone', 'dark')
+		await openAccount()
+		await capture('07-remembered-account-dark-display')
+		assert.equal(await page.evaluate(() => performance.timeOrigin), entry)
+		assert.deepEqual(errors, [])
+		console.log(version, width, 'PASS native owner, notification and display follow the selected account')
+	} catch (error) {
+		await capture('failure-switch-identity').catch(() => {})
+		throw error
+	} finally {
+		await context.close()
+	}
+}
+
 try {
 	if (layout) {
 		const { androidLayout } = await import('./android-layout.mjs')
 		await androidLayout(await actor('supported'), { width, home, legacy, output })
-	} else await notifications()
+	} else {
+		await notifications()
+		if (!legacy && !probe && width === 390) await switchIdentity()
+	}
 } finally {
 	await browser.close()
 }

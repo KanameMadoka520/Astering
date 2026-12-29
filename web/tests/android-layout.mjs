@@ -49,6 +49,9 @@ export async function androidLayout(
 		const header = node(legacy ? '.navbar' : '.mast'),
 			target = node(selector)
 		await viewport(header)
+		// Android supplies the available WebView rectangle after native insets.
+		// The website header should start at its top edge on a fresh page.
+		await expect.poll(async () => Math.round((await header.boundingBox())?.y ?? Infinity)).toBe(0)
 		await viewport(target)
 		const offset = await gap(header, target, 24)
 		await expect(node('.add-to-home-screen,[data-home-install=home]')).toHaveCount(0)
@@ -116,6 +119,27 @@ export async function androidLayout(
 		await article.blur()
 		await viewport(article)
 		await capture('article')
+		if (width === 390) {
+			phase = 'rotation'
+			const original = await article.elementHandle()
+			const address = page.url()
+			for (const size of [
+				{ width: 844, height: 390 },
+				{ width: 390, height: 844 },
+			]) {
+				await page.setViewportSize(size)
+				// Measure the top of the page, independently of the editor's scroll on focus.
+				await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }))
+				await shell(notebook)
+				await viewport(article)
+				await expect(page).toHaveURL(address)
+				assert.ok(await article.evaluate((element, before) => element === before, original))
+				await article.tap()
+				await expect(article).toBeFocused()
+				await article.blur()
+				await capture('article-after-resize-' + size.width)
+			}
+		}
 		phase = 'board'
 		const project = await request('/projects', { title: 'NORTH / Viewport study' })
 		const path = '/projects/' + project.id
