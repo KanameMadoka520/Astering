@@ -120,3 +120,11 @@ export ASTERING_TEST_PROFILE=gate224
 flock "$L/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu \
   tools/rewrite/drive_flow.py drive-backdrop-c drive-flow-chain-local chromium referencechain
 ```
+
+## 2026-12-29　选用文件、设为封面和反向定位的连续录像
+
+通过 `tools/rewrite/lab run python3 -Bu tools/rewrite/drive_preview_session.py "$L/drive-preview-session-film-recheck" --web "$L/board/bundles/pw293b" --video` 在隔离库运行。先设置 `ASTERING_LAB_DIR` 和 `ASTERING_TEST_PROFILE=opt291`。视频场景独立生成三个账户、三个项目和三份各四张的合成日出照片，账户与样本只在临时环境中有效。对照 [选择与引用脚本](../../web/tests/drive-reference-video.mjs)。
+
+从进入任务详情开始记录真实浏览器操作。打开网盘选择器、选图、附加、设为封面。关闭详情，通过站内导航到网盘，打开原图文件详情，从任务引用回到正确的详情页。各档从头到尾保持同一文档。全程网盘仅一次 attach 写入，未出现第二次上传。回读项目任务仅一个附件，附件 ID 与封面字段一致。下载任务附件和网盘原件的每个字节都与初始图片相同，列表仍为四张。
+
+`drive-preview-session-film293b` 和内层 `checks.exit` 均退出 0。三份 WebM 分别为 390 × 844、1366 × 844、320 × 640，每份另存六张停留画面和 JSON 摘要。Chromium 两档触屏模拟与桌面点击，录制中的阅读停留不参加性能统计。构建用 `opt291` 和 `pw293b`，前端为 `608ecaac3` 加 `cdba75073` 的四处详情界面变化，三份录像均未使用真实文件或生产账户。
