@@ -53,16 +53,20 @@
 - W018 与 E070 核对独立发信角色、版本冲突及回环 SMTP 实际收信。W019 与 E154 另验 320 换服务器清空手填密钥、两种次序的百分号编码地址拦截、真实保存和节流、390 独立账户。Bark 受理使用本地替身，实体设备与外部 SMTP 未联调。[邮件和 Bark](NOTICE-FLOWS.md)
 - W019、E154 与 W028、E152 分别在 `settings-receipts-bark-reread-final`、`settings-receipts-general-reread` 验双版真写后浏览器接到 HTML 408，候选只读核对、遇只读 503 后主动重试。另一个实际会话的较新设置保留，Bark 真 409 后可读最新目标，密钥不回显，零试发或投递。[Bark 并发复验](NOTICE-FLOWS.md) · [常规设置复验](ACCOUNT-FLOWS.md)
 - 同组的 `settings-receipts-bark-gateway-final` 和 `settings-receipts-general-gateway-final` 另用双版真实保存后被网关 HTML 503 遮挡。候选由用户明确核对读取结果，常规设置保持另一端较新的名称和周首日，Bark 期间零试发与投递。候选还对普通写前 JSON 503 验证保稿及主动保存。[Bark 并发复验](NOTICE-FLOWS.md) · [常规设置复验](ACCOUNT-FLOWS.md)
+- W019、E154 的 `account-views-a-bark-form` 在双版 1440、390、320 各真实保存一次并独立读回。重载后密钥不回显，试发入口可用；修改尚未保存的地址后试发被禁用，全程零试发。真实外部服务和实体接收单列。[Bark 原用例对照](NOTICE-FLOWS.md)
 - E016、E054–E057 的 `voice-journey-ui1-final` 在 Chromium 和本站识别服务合跑六项。真实 PCM 覆盖键盘启动、断网或退出释放、持续模式切页及下一句、同一文档换号、真实 409 刷新口令且保留草稿，以及中英语句追加未发送的对话。测试使用模拟设备和本机模型。Android WebView、系统中断、第三方识别和其余旧定位组合尚未覆盖。[语音联测](VOICE-JOURNEY.md)
 - W017 与 E173 通过双版真实用量快照、只读角色隔离、错误恢复及真实撤权。60 秒刷新与前后台由浏览器时钟和合成可见性事件触发，候选另验断线后隐藏与重连。无外部计费证据。[用量复核](ADMIN-UX.md)
 - E142 的双版网盘验证批量字段保留、并发修订、引用保护、末页与回执丢失。W014 与 E175 验证双版真实清理、跨页及删除会话后原件字节保留，320 中文另有候选证据。数据库和文件都使用短期本机实例。[网盘与存储联测](DRIVE-FLOWS.md)
 - E039 的 `drive-flow-cache186a` 在双版 390 Chromium 核对真实图片从 200 到浏览器自动附带验证标记后的 304，两次身份读取仍为 JSON 和 `no-store`。同一凭据永久删除另一张图后，原地址直接读取即返回 404 和非图片内容。换号后持有旧 ETag 也不能读取。任务正文另验成员权限和撤权后清理，前后台事件由脚本派发。[浏览器私有缓存](DRIVE-FLOWS.md)
 - E066 与 W002 的 `drive-flow-bulknetwork-c` 通过双版 390 像素弱网测试。首轮各发 60 次真实回收，分别有一项失回执、限流、并发冲突，其余 57 项收到确认。无自动重放。按实况重新选取剩余两项，回收站恰有 60 个唯一文件，第二页文件和并发分类保留。使用 Chromium CDP 模拟 70 毫秒延迟和上下行限速。真机、无线和 Android WebView 未测。[网盘弱网批量操作](DRIVE-FLOWS.md)
 - E066 的 `drive-ownership-d` 双版验证真实引用和撤权、360 中文和 1440 英文面板及字节一致。候选前台刷新清除旧标题和确认框，匿名引用仍保护原件。`deep-drive-205a` 与 `drive-ownership-retry-a` 分别验证重新授权后同文档打开，以及目录 503 后仅主动重读、零写。`drive-uploadbatch-c` 双版取消整批无请求，两图一文只一次确认并读回三个原件。旧版暗色背景逐值相等、物理手机及 WebView 未实测。[旧网盘用例逐项对照](DRIVE-FLOWS.md#e066-旧用例逐项对照)
+- E066 的 `drive-uploadnav-b` 双版用 1440 实际点击站内「近期」，先保留正在上传的文件，收到成功后可切页。第二批第一件已收到服务端写入，回执暂缓，明确停止后可切页，下一件零请求、原件各只有一份。新版的 500 或失回执要求先核对网盘，可确认失败的 413 仍支持单件重试。[上传退出与单项恢复](DRIVE-FLOWS.md#e066-旧用例逐项对照)
 
 ## 阿罗娜组合权限、附件与回执
 
 - E014、E064、E065、E134 和 W003 在普通 Rust 站点验证组合权限。星图写入需真实批准，笔记只读和关闭的项目写入均被拒绝。无人值守模板可以给授权项目写一次，禁用的模块及无权项目不会写入。切换聊天保持原回合的审批，重载后的下一轮使用账户默认。旧 .81 另外复验了组合权限的保存与回读。[权限与审批](ARONA-SCOPE.md)
+- E006 和 E010 的原定义均有对应流程。`arona-compass-library224-1` 在 1440 与 390 用真实批准新增星图，原清单与计数在当前文档更新，重载后保留且未重读任务；`arona-compass-edit-live3/4` 实测保留未提交内容与真实 409。笔记的 `arona-note-create-live1/2` 核对同两宽的空目录、一次核验写与无关任务零读取，`arona-note-off-live2/3` 核对默认关闭及六工具拒绝，另有具名回执与更新、删除、干净／脏编辑器的测试。旧版模型回执用脚本生成，候选通过实际 Rust 与隔离模型。[阿罗娜逐项对照](ARONA-CASES.md)
+- E012 的 `arona-list-language245-live1/2/3` 在原 390 中文、390 英文、1440 英文验证审批更新。目标以外表格零额外读取，原标题顺序、第二页与过滤仍在，只有明确点手动排序后才切换。第一页完整 50 个编号和冷重载顺序一致。另一原用例经 `arona-board-narrow-live1/2` 真实把第三页末项移首，只读目标列相关页，原栏目与纵向滚动保留。[阿罗娜逐项对照](ARONA-CASES.md)
 - E005 与 E063 在同一 390 像素会话验证 WebP 批量、单个 503 后重传、粘贴、键盘引用真实网盘图片、重载与原始字节。实际 ZIP 和 PDF 均生成，删除会话后网盘原件仍在，另一账户被拒绝。系统打印宿主与 Android 未测。[附件与导出](ARONA-PACKAGE.md)
 - E005、E063 与 W003 的 `arona-files-trash2` 另用候选 Chromium 320 验证回收状态。旧引用仍可阅读和导出，另一个对话尝试引用会被拒绝。删除原会话后，可恢复网盘文件并读回原字节。此次未永久删除网盘原件。[附件与导出](ARONA-PACKAGE.md)
 - E005、E063 与 W003 再以 gate196 的 `arona-package-live-chromium1` 和 `arona-package-live-webkit1` 验证 320 触屏条件下的重传、回收、引用与字节。`arona-pdf-live4/5` 在 Chromium 与 WebKit 320 检查直接下载、中文检索、图文顺序、缺图、字体 503 重试和离开会话或切号中止。gate224 的 `arona-package224-wide2` Chromium 1440 与 `arona-package224-narrow3` 模拟触屏 WebKit 390 补原双宽包流程。真实附件草稿重载仍能打开原网盘图，实际私网 TLS 模型确认桌面必选搜索及触屏关闭，发送后两端恢复模板。下载的 PDF 含三张嵌入图片和可检索中文，ZIP 逐个比对四份原件字节。Android 宿主下载及实体打印未测。[附件与导出](ARONA-PACKAGE.md) · [直接下载 PDF](ARONA-PDF.md)
@@ -86,6 +90,7 @@
 - E064 与 W003 用 `arona-compact-diagnostic-live4/5` 核对隔离 TLS 模型两次长度耗尽。WebKit 320 与 Chromium 1440 均显示安全故障诊断并保留原回合及草稿。重载后仍能区分已报告用量和未知量，手动重试实际采用摘要。其他协议是 Rust 回归范围。[阿罗娜旧用例对照](ARONA-EVIDENCE.md) · [实际联测](ARONA-LIVE.md)
 - E064 与 W003 的 `arona-output-speed-live1`、`arona-output-speed-mobile390` 与 `arona-output-speed-live3` 覆盖候选 Chromium 1440／390、WebKit 320。完成后依据隔离 TLS 模型实报的用量和真实请求时间显示流式及非流式口径，区分缺报输出与零，在途不显示速率。键盘可展开解释，硬重载保留，发送、停止、插话和菜单图标有测量。[阿罗娜回复速率](ARONA-OUTPUT-SPEED.md)
 - E166 与 W020 的 `mcp-revoke-ui3` 在候选 390 实测两标签撤销免审信任后，流式回合报连接已改变。切换模板后旧修订仍被拒绝并保留草稿，重选新连接后同工具仍被拒绝，两轮均未向私网 MCP 站点发出工具调用。旧版此次未重跑，目的地为隔离 TLS 测试服务。[MCP 联测](AI-CONNECTION-FLOWS.md)
+- E166 原第 98 行使用 `arona-mcp-draft245b-live1/2` 和 `arona-mcp-draft245b-legacy1/2` 验证同页保存预设和保留独立自定义草稿。恢复相同目标后可读取实际隔离 TLS 工具目录，明确换目标后清除原密钥与授权，另一端更新后原草稿不能直接覆盖。Wallos 公网未请求。[MCP 连接逐项对照](AI-CONNECTION-CASES.md)
 - E177–E179、W006、W040 和 W080 已补真实双版隔离复验。邀请通知与目录回读、普通套接字的认证和真实短期令牌续期、评论与工时断线后的 HTTP 复核分别通过。评论突发时旧版 4 次 GET 有 3 次重叠，候选 2 次无重叠。候选跨标签评论冲突保留草稿并要求确认。场景仅使用单实例与 Chromium 模拟触屏。[普通事件复验](REALTIME-JOURNEY.md)
 
 ## E045、E046、E049、E058 弱网与断线恢复
@@ -230,6 +235,7 @@ W012、W080–084、E001–004、E138 区分原 .81 的关闭状态与新模块�
 
 - W010、W011 与 E149 使用 `account-flow-recovery-e`，双版实际发送本机邮件并消费重置链接，拒绝复用，注销旧会话。候选另测空路径回登录、畸形链接提示以及从地址移除已使用凭证。W027 与 E159 采用 `account-flow-email-e`，验证密码有误、待确认旧地址、等待重发、取消与新地址确认。候选模拟系统可见状态变化，用真实读请求更新原设置页并保留草稿。两组均退出 0，SMTP 收件限本机合成地址。[个人设置对照](ACCOUNT-FLOWS.md)
 - W021 与 E152 的 `account-flow-avatar-j` 双版验证上传原件、显式裁剪生成的 WebP、顶栏同步更新。候选还检查访客、脱敏、503 后首字母及按账号清除旧对象地址。候选另有 `account-flow-avatar-firefox-j` 和 `account-flow-avatar-webkit-j` 退出 0。W028、E043、E152 与 E174 的 `account-flow-general-d` 双版通过名称、周首日、星辰主题、语言及并发写入保留。项目背景、第三方头像服务和实体 Android WebView 在这组之外。[个人设置对照](ACCOUNT-FLOWS.md)
+- W021、W028 和 E152 的 `account-views-b-avatar-modes` 双版补 390 默认不裁切的 WebP，以及 320 明确裁切后保留 PNG。真实上传与独立下载原件一致，顶栏地址更换且冷重载后可见。`account-views-b-general` 双版验证真实名称同文档更新顶栏、周首日以及保留另一设备的侧栏宽 422，返回或重载仍保持。[头像与常规设置](ACCOUNT-FLOWS.md)
 - W029 与 E161 的 `account-flow-password-b` 双版验证错误当前密码、两台会话凭证失效、旧密码拒绝、新密码登录及另一个账号仍可访问。W030 与 E170 的 `account-flow-factor-f` 双版验证错误六位码、正确启用、重新登录与关闭，候选五位码不能提交、重开设置不再显示密钥或二维码。两组退出 0，动态码由本机隔离工具生成。[个人设置对照](ACCOUNT-FLOWS.md)
 
 - W022、E156 和 W025 双版用独立客户端实际读取 CalDAV 与 Atom，并通过另账号、项目撤权或令牌撤销确认访问范围。候选有权的 CalDAV 条件读取返回 304，.81 返回 200。W026 与 E158 双版实测回环邮件、身份、72 小时排期与撤销，候选再验 390 首屏和账号时区。W032、E162 验证失败保留确认、手动重试、旧设备凭据失效、地址后退及末页收窄。W028、E152 增补常规设置未保存的继续或放弃，以及从设备页返回已保存内容。[账户协议与设备联测](ACCOUNT-FLOWS.md)
@@ -461,6 +467,8 @@ W070 的 `board-perf-flow-a6` 对照两个 gate217 前端构建，390 模拟触�
 
 在首页项目索引的「最近查看」按最新到最早核对七次访问仅显示最新六项。经设置关闭时访问不再记录，恢复设置后新访问重新出现。另一个账号仅看到自己最近访问的项目。
 
+E078 的 `dual-workspace-recent-live1` 双版 Chromium 1440，以及候选 WebKit 1440 和 Chromium 390，从有真实读权的共享项目回首页后直接显示最近访问。候选手动选择的索引或最近查看状态随账户在刷新和往返时保留。另一账号的私人项目始终未出现。拥有者撤权后，两版重新加载均没有旧共享项目。候选关闭展示期间会停止记录访问，旧版期间仍记录。[首页项目入口](DASHBOARD-CHECKS.md#项目名称和首页最近查看)
+
 ### W006、E174 独立快速新建窗口
 
 `quick-window-legacy4` 与 `quick-window-final5` 通过 680 像素透明窗口、默认项目、输入焦点、真实写入与回读。候选额外验证 320 两次关闭确认交互和实际丢回执后只写一次、390 真撤权 403、普通网页返回和另一标签退出清草稿。桌面宿主调用使用浏览器桥接，未验证操作系统全局按键。[独立快速新建](QUICK-WINDOW.md)
@@ -519,7 +527,8 @@ E132 的 `task-description-final3` 在 .81 和 gate194 的 Chromium 双版 1440�
 ### 品牌、主题与账户补验
 
 - E038 的 `dual-brand164b-chromium` 覆盖双版 1440／320、中英登录和桌面或抽屉、清单及仓库链接。E174 的 `night`、`paper` 分别验证两版主题和自动模式、项目与星图照片及打印隐藏。候选另有跨引擎启动提示复验；快速新建窗的透明和受控桥接见独立验收。[外观联测](APPEARANCE-FLOWS.md)、[快速新建窗](QUICK-WINDOW.md)
-- E146 两版浏览器都在真实 HTTPS 会话验证设置指令、通知抽屉保稿、账号与 SID、站点、重复及退出边界。Android 实体设备和模拟器未验。E152 的 320／1440 目录头像使用隔离 HTTPS 发行方，确认仅后端读取、同源像素、匿名拒绝与原件归属。[原生桥接](ANDROID.md)、[账户工作流](ACCOUNT-FLOWS.md)
+- E146 两版浏览器都在真实 HTTPS 会话验证设置指令、通知抽屉保稿、账号与 SID、站点、重复及退出边界。E152 的 320／1440 目录头像使用隔离 HTTPS 发行方，确认仅后端读取、同源像素、匿名拒绝与原件归属。[原生桥接](ANDROID.md) · [账户工作流](ACCOUNT-FLOWS.md)
+- E037、E146 的隔离调试 APK 已在软件仿真的 Android 15 ARM64 与 Android 14 x86_64 核对启动、选服务器、原生设置和真实 HTTPS 入口。WebView 渲染器随后失败，孤立无脚本页也复现。应用内登录、通知回跳、设备画面和实体触控仍待独立验收。[模拟器的实际验证范围](ANDROID.md#2026-12-29-原生设备实验与未通过项)
 - E164、E167 的 320 Chromium 和 390 WebKit 均验证实际 TLS 模型目录分页、四种文字协议界面、键盘触屏选择及失败恢复。E016 另核对合成触屏和本站识别下，松手只追加已确认听写，上滑或迟到授权则关闭通道。[模型连接](AI-CONNECTION-FLOWS.md)、[语音工作流](VOICE-JOURNEY.md)
 - E040 双版核对 320 的 IPv6 与 390 中文表格平移。日历和语音设置在 320／768／1280 的 Chromium 双版、候选 WebKit 复验 125% 字号及返回焦点。W002 双版核对网盘首次使用和选择，旧版 390 有一次以键盘完成选择，候选 Chromium 与 WebKit 三宽均可以点击。E041 的 `dual-{wide,fit390-,fit320-}170a-chromium` 覆盖旧六组宽度、明暗、语言，使用两版真实页面与相应主题。巡检包含 15 个共同入口，候选另查 6 个入口。[外观联测](APPEARANCE-FLOWS.md)
 - E040 的 `dual-dayboard176c-chromium` 用 Chromium 1440 复验双版英文亮色和中文暗色。项目列表切看板、进入任务，再依次返回原看板和列表，全程维持同一文档和账户主题。候选还按每一站的实测对比度核对前景与底色。[外观联测](APPEARANCE-FLOWS.md)
@@ -559,7 +568,7 @@ E018 与 E022 的 `compass-flow-orphan-after-a` 双版在 320 核对原条目真
 
 E022 的 `compass-writer-scope-a/b` 补验真实两账号编辑产生的 409。旧版通过，原候选遗漏队友署名，候选修复后对照两份正文，取消保留草稿，主动采用才替换，恢复焦点且不新增修订。另查两个无权写作深链和既有条目模拟 503 后重试成功。[星图旧用例](COMPASS-LEGACY-CASES.md)
 
-E057 的 `dual-draft208a-chromium` 双版和候选 `dual-draft208b-webkit`、`dual-draft208c-firefox` 用真实笔记复验小屏候选。320 英文按明确选择附上当前笔记链接，390 中文保留并连续追加到未发草稿，敏感命令不回显或转交，零模型请求与任务写入。候选常规强刷后的未发草稿恢复与旧版不同。输入为已转写文本。[语音草稿复验](VOICE.md#手动转交与可见位置--e057)
+E057 的 `dual-draft208a-chromium` 双版和候选 `dual-draft208b-webkit`、`dual-draft208c-firefox` 用真实笔记复验小屏候选。320 英文按明确选择附上当前笔记链接，390 中文保留并连续追加到未发草稿，敏感命令不回显或转交，零模型请求与任务写入。冷重载的短期恢复由后续的 251 组复验。输入为已转写文本。[语音草稿复验](VOICE.md#手动转交与可见位置--e057)
 
 E023 的 `compass-library-restore-b` 在 320 双版以普通成员直接从回收卡片恢复，只读回收视图内留驻，正文、分类与修订一致，永久删除拒绝，候选 409 后需主动重试且等待时重复 Enter 不多写。E024 的 `compass-history-pages-b` 在 390 双版实际跨历史分页，第二页 503 后只手动重读，到最早修订核对正文、地址和焦点，全程零写入。[星图旧用例](COMPASS-LEGACY-CASES.md)
 
@@ -636,12 +645,14 @@ E018 的 `compass-flow-core-chain-a` 双版 320 实际新建、遭遇另端写�
 - W040 与 E131 的明确关闭正文按原第 378 行，`task-description-close-final1` 和 `task-description-close-webkit1` 核对双版 Chromium、候选 WebKit 的 1440／390，正文保存一次且实际重开读回。输入法组合、写前 503、重复触屏点击及取消离线离开均保留原稿。原第 286、396、407、418、1749 与 1771 行在双版 `task-body-dual5` 和候选 `task-body-webkit2` 验 1440／320 真读空白、纯文、HTML、语义清单、带旧路径的原附件和无权拒读。候选打开空正文时用明确编辑入口，已读正文图片以授权的临时地址展示。[任务原套件逐项复验](TASK-LEGACY-CASES.md)
 - W040 与 E131 在 `task-date-noon-dual1` 核对双版选空日期格默认当地 12:00、修改已有日期保留时刻、快捷列表首尾和分别改小时与分钟。候选 Chromium、WebKit 在 390 英文／320 中文模拟触屏显示选择前的默认与保存后的准确时间，快捷默认仍为 23:59，明确输入的时刻单独保存。原任务用例的核心业务操作均已有证据，详情与 E131 核到流程。候选直接点按和键盘 `d` 分别进入立即选日或带确认的快速模式。[任务原套件逐项复验](TASK-LEGACY-CASES.md)
 - W051 的日历入口已按流程记录。E105 的 `calendar-flow-short-c` 补第 177 行原四宽在 100% 与 25% 的可读性及重叠组，另有 320 的 250%。`calendar-flow-short-continuity` 双版验证放大后打开和关闭详情保持原滚动位置。`calendar-reminder-b` 双版在 390 以真实站内调度给仍授权的所有者一条到期提醒，原已订阅但随后撤权的账号为零。第 1027 行原 500 条用例在 1440，另见该尺寸的双版证据。E105 个别原语言与宽度组合按专项保留，实体设备和出站通知单列。[日历原断言与到期提醒](CALENDAR-UX.md)
+- E105 第 277 行的真实周视图导航、重载及月筛选在 `calendar-tap-e-continuity` 双版三宽通过。原步骤从月工具栏新建后冷读回仍待三宽复验。第 1127、1184 行的三宽双版均通过。第 596 行的实际全天转换和清除由 `calendar-civil-widths-lang-d` 覆盖候选 1440 英文、390 中文、320 英文及旧版 1440／390。D 轮末次旧登录受限，`calendar-civil-320-legacy-e` 单独通过旧版 320。独立读取确认两条安排的状态和原截止日期。[逐项日历对照](CALENDAR-UX.md)
 - E016 的站内听写补 `arona-site-dictation-live2` 真实站内 WSS。320 英文浮窗可用键盘开始、停止和取消，已确认草稿保留；390 中文全页连续三句各自定稿，跨对话与断网隔离临时文字。`arona-dictation-timeline-live5/6` 的 Chromium 320 和模拟触屏 WebKit 390 另验 OpenAI 兼容私网 WSS 短静默复用、长静默重建以及下一句开头不丢。两组合成音源，无实体设备或厂商连接。[听写专项](ARONA-DICTATION.md) · [对话用例逐项复核](ARONA-CASES.md)
 - E006 与 E010 的 gate224 候选复验包括 `arona-compass-scope-live1/2` 对独立条目零重读、原地址与草稿保持，`arona-note-create224-live1` 对笔记空库真实拒绝与审批首篇，及 `arona-note-delete224-live1` 对触屏 390 迟到删除确认、正文恢复仅限本机稿及账号隔离。模型经私网 TLS 替身。[阿罗娜逐项对照](ARONA-EVIDENCE.md)
 - E022 的 `compass-writer-focus-e` 与 `compass-writer-receipt-c` 验双版焦点、归档置顶正文断线后主动保存，候选在真写后丢回执时只核对并保留后续输入。E023 的 `compass-export-access-c` 验双版 320 权限撤销发生在 53 条授权导出的最后一批，候选中止下载并清除旧标题。[星图逐项对照](COMPASS-LEGACY-CASES.md)
 - W041、W043、E023 的 `compass-flow-library-tails-contrast-d` 在 390 对照两版，候选所选标签文字与计数亮色 17.78∶1、暗色 13.27∶1。[星图逐项对照](COMPASS-LEGACY-CASES.md)
 - W005 与 E060–E062 逐项核对原 5 个录音、5 个正文及 3 个整理组合。双版 `notebook-cases-recording-prefs-f` 在 1440／320 真保存录音偏好，真实 AudioWorklet 发出 16／24 kHz 合成 PCM，合成协议响应在停止前后各触发一段真实原文保存，录制期间零正文读写。双版 `notebook-cases-handoff-390-a` 验证 390 中文触屏下载、时间、来源和未发草稿。陌生账号的 `notebook-cases-private-link-a` 只发送详情请求便被拒。双版 `notebook-cases-jobs-b` 与共享模型组覆盖实际 HTTPS 流、用户明确采用、修订、清理及权限。`notebook-cases-apply-408-c` 源站 201 后向浏览器返回 HTML 408，候选主动核对已落盘结果且无自动重发。供应商为隔离替身，真设备常亮、后台与外部识别未测。[笔记逐项对照](NOTES-CASES.md)
 - W020、E153、E164、E166、E167 的 gate220 和 gate224 候选复验包括 320 中文、360 英文和 390 英文的独立场景。真实连接授权集中查看及按人撤销，目录支持键盘并忽略旧地址迟到响应。OpenAI 实时模型选择只走站点保存与回读。独立联网端点、MCP 切换地址及逐项工具授权均使用隔离 TLS。[连接设置逐项对照](AI-CONNECTION-CASES.md)
+- E153 的 `arona-ai-revoke245-live1/2` 用 Chromium 320 中文与 WebKit 390 英文验证真实撤权。当收件人仍在编辑时，卡片及失效的共享默认提示随即更新，草稿与焦点保留，已撤授权不能再次设为默认，其他收件人及当前账号的语音授权不受影响。隔离 .81 `legacy2/3` 通过 390 与 1366 的旧路径。仅共享连接尚无默认和个人语音来源两条旧路径继续逐项核对。[连接设置逐项对照](AI-CONNECTION-CASES.md)
 - W020、E164、E166 在 gate224 补 `model-drafts-live5/6`、`model-compaction-live1/2` 和 `model-search-live7/8`。实际保存 422 后保留草稿，明确暂存清除密钥和含凭据地址，切换账号后隔离。两个连接分别保存和恢复压缩阈值及容量。搜索供应商没有提供检索证明时显示原因。WebKit 390 `model-mcp-revocation-live2` 实测工具流中撤权、409 留稿、重选仍拒绝旧工具；Chromium 320 `model-mcp-conversation-live2` 实测刷新保留模板，临时连接权限需重新勾选。模型服务为隔离 TLS。[连接实测与差异](AI-CONNECTION-FLOWS.md)
 - E054 至 E057 的 `v-flow-222mix`、`v-flow-222dev` 和 `v-flow-222recB` 以浏览器音源和实际站点识别验证连续中英文、切页中止、模糊候选、设备释放、键盘和触屏进入笔记。语料准确率、实体设备和实际 Android WebView 不计入这一轮。[语音操作复验](VOICE.md)
 - W003、E011 和 E013 的 gate224 真实执行补证覆盖 Chromium 1440 与模拟触屏 WebKit 320。`arona-column-budget-live1/2` 用两次真实模型请求用尽预算，保留已经移动的三个任务，暂停时显示两类额度，明确继续同一回合不重复操作。`arona-usage-scopes-live3/4` 实测九次已结算与第十次在途请求，明确零输出、未报告或不完整的计量，累计只结算一次。对话使用隔离 TLS 模型，旧版在途用量由夹具预置。[原阿罗娜用例逐项对照](ARONA-CASES.md)
@@ -651,6 +662,7 @@ E018 的 `compass-flow-core-chain-a` 双版 320 实际新建、遭遇另端写�
 - E022 的 `compass-create-safe-final-b` 用真实新建 201 后的失回执核对重复提交。旧版显式重试得到第二个条目。候选遇到 503、429 后保留原稿和同一请求，完成后原 ID 唯一，另验别端修改产生 409、私有空间拒绝、超时和重载无自动写入。`compass-writer-details-b` 用双版 390 原宽复验第 19 条。折叠详情字段有误时自动展开并聚焦，零错误 POST，改正后仅一次 201，独立读取分类和正文。十九项旧网页操作及 W045、W047 的新建和编辑路径可逐项查验。手机系统输入法、选图和实体长按选区仍另行验证。[星图逐项对照](COMPASS-LEGACY-CASES.md)
 - E016 的 `arona-dictation-dash-live1/2` 和 `arona-dictation-timeline-live8/9` 用触屏 Chromium 320、WebKit 390 核对 OpenAI 和 DashScope 的真实 Rust WSS。两句共用连接，长静默后复用设备并完整接住下一句。DashScope 的迟到与重复定稿未入稿，显式启用站点提前理解后也只追加会话草稿。模型和语音协议替身均为隔离 TLS。[双协议听写](ARONA-DICTATION.md)
 - E054 第 565 行和 E056 新增 `v-early-246b/c/d`，三引擎各走真实浏览器录音、站内 WS 及私网 TLS 模型，核对改口、默认关闭、人工取消、同次复用及另一端真实改绑。候选 `dual-vnotes246a-chromium` 和 `dual-vnotes246b-webkit` 另验 390 连续键入和焦点，设置收起后不遮笔记读区。识别词和录音受控，实体键盘和第三方语音质量另验。[语音操作复验](VOICE.md)
+- E054 第 205、515、565、812、844 行的 `v-early-248a/c/d` 补 Chromium 320、Firefox 1440、WebKit 390，实际音频图和站内语音 WS 覆盖打开设置、收起时核对、修改、停录、未完口令续接、可疑开头与定稿后发现撤权。E057 第 315、464 行的 `dual-draft251a-chromium`、`251b-webkit`、`251c-firefox` 验 390 整页离返和冷重载、两次明确追加、主动清除，以及 320 只附当前可见的笔记链接。候选在同一标签和同次登录的短期保护内恢复，零任务、会话或模型写入。[语音原断言](VOICE.md) · [草稿短期保护](WEAK-NAVIGATION.md)
 - E064 原第 629 行的 `arona-task-dialog-live5/6` 核对当前详情中打开、收起和重开浮窗，实际审批后当前任务只重读一次，邻任务零次。关任务详情后再发送无旧任务关联，当前回合和未发稿保留。E065 原第 330 行的 `arona-task-display-live1/2` 用真实四轮验证公开执行记录显示切换、同浏览器双标签和独立浏览器隔离，恢复默认不改服务端模板或回复。两组均在 Chromium 1440 及触屏 WebKit 390 通过。[对话旧断言逐项对照](ARONA-CASES.md)
 - E034 工作台原十二条浏览器定义已逐项核对，W006 对应首页入口。`dual-workspace-controls-final1` 双版和 `dual-workspace-controls-webkit1` 候选验证最近项目、回顾、`g o` 和 Tab 依次到达录入、范围及任务。`dual-workspace-agenda-final2` 双版 1440 核对真实完成、范围外录入、标签深链、空今日与 55 条分页。`workspace-surface-mobile1` 双版在 320／390 浅深四组确认账号主题、抽屉和键盘回焦。候选保留地形、显式录入预览和每页八项的布局。[工作台逐项对照](DASHBOARD-CHECKS.md)
 - E044 的七个旧定义已在 Chromium、WebKit 和 Firefox 双版核对。额外的 `dual-shell-resize-final2` 双版、`dual-shell-resize-webkit2` 候选验证触摸打开后从 375 加宽到 1024，遮罩消失且焦点转往桌面开关。抽屉内另开的搜索保有焦点和输入。旧 .81 完整七组补跑 `dual-shell-surface4` 也通过。[侧栏流程](SHELL-FLOWS.md)
