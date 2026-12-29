@@ -106,7 +106,7 @@
 						<button
 							class={['event', { done: item.done }]}
 							style:--signal={theme(item)}
-							onclick={(e) => display.inspect(event.taskId, single ? undefined : e.currentTarget)}
+							onclick={(e) => display.inspect(event.taskId, e.currentTarget)}
 							data-task-id={event.taskId}
 						>
 							<time

@@ -3,8 +3,9 @@ import { readFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chromium, expect, firefox, webkit } from '@playwright/test'
+import { calendarTaskReturn } from './calendar-agenda-task-return.mjs'
 
-const { origin, password, output, record } = JSON.parse(readFileSync(0, 'utf8'))
+const { origin, password, output, record, taskReturn } = JSON.parse(readFileSync(0, 'utf8'))
 const engine = process.env.ENGINE
 assert.match(origin, /^http:\/\/127\.0\.0\.1:[1-9]\d+$/)
 assert(!process.env.DATABASE_URL)
@@ -312,16 +313,20 @@ async function changedClock(project) {
 }
 
 try {
-	const project = await seed()
-	for (const [width, height, language, scale] of [
-		[1366, 900, 'en', 100],
-		[390, 844, 'zh-CN', 100],
-		[320, 844, 'en', 200],
-		[667, 320, 'en', 100],
-	])
-		await journey(project, width, height, language, scale)
-	await changedClock(project)
-	if (!record) assert.deepEqual(issues, [])
+	if (taskReturn)
+		reports.push(await calendarTaskReturn({ browser, engine, login, origin, screenshot, watch }))
+	else {
+		const project = await seed()
+		for (const [width, height, language, scale] of [
+			[1366, 900, 'en', 100],
+			[390, 844, 'zh-CN', 100],
+			[320, 844, 'en', 200],
+			[667, 320, 'en', 100],
+		])
+			await journey(project, width, height, language, scale)
+		await changedClock(project)
+		if (!record) assert.deepEqual(issues, [])
+	}
 } finally {
 	await writeFile(join(output, 'summary.json'), JSON.stringify({ engine, reports, issues }, null, 2))
 	console.log(engine, reports.length, 'agenda scenarios,', issues.length, 'findings')

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { localize } from '../i18n/messages.svelte'
-	import { onMount, type Snippet } from 'svelte'
+	import type { Snippet } from 'svelte'
 	import { X } from '@lucide/svelte'
 	import type { Lang } from '../board/types'
 	import './controls.css'
@@ -14,6 +14,7 @@
 		locked = false,
 		wide = false,
 		bodyOnly = false,
+		suspended = false,
 	}: {
 		title: string
 		kicker: string
@@ -24,11 +25,14 @@
 		locked?: boolean
 		wide?: boolean
 		bodyOnly?: boolean
+		suspended?: boolean
 	} = $props()
 	let node: HTMLDialogElement
-	onMount(() => {
-		node.showModal()
-		return () => node.close()
+	$effect(() => {
+		if (suspended) return
+		const dialog = node
+		dialog.showModal()
+		return () => dialog.close()
 	})
 </script>
 

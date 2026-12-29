@@ -18,7 +18,9 @@ def main():
     parser.add_argument("bundle")
     parser.add_argument("evidence")
     parser.add_argument("engine", choices=("chromium", "firefox", "webkit"))
-    parser.add_argument("--record", action="store_true", help="save before-state findings without requiring the repair")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--record", action="store_true", help="save before-state findings without requiring the repair")
+    mode.add_argument("--task-return", action="store_true", help="run the mobile task return regression")
     args = parser.parse_args()
     verify_lab()
     os.umask(0o077)
@@ -33,10 +35,12 @@ def main():
             "password": os.environ["LAB_LOGIN"],
             "output": str(output),
             "record": args.record,
+            "taskReturn": args.task_return,
         })
         return browser_test(
             origin, "tests/calendar-agenda.mjs", cwd=ROOT / "web",
             env=browser_env(lab, args.engine), isolated=True, payload=payload,
+            timeout=100 if args.task_return else 220,
         )
 
 

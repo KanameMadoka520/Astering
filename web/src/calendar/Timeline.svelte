@@ -46,7 +46,7 @@
 		focusNow: number
 		filtered: boolean
 		landscape: boolean
-		show: (date: string, group?: CalendarSegment[]) => void
+		show: (date: string, group?: CalendarSegment[], trigger?: HTMLButtonElement) => void
 	} = $props()
 	let zh = $derived(display.lang === 'zh-CN')
 	let rtl = $derived(display.rtl)
@@ -400,7 +400,7 @@
 							: '')}
 					aria-pressed={day.date === display.selected}
 					onclick={() => display.choose(day.date)}
-					ondblclick={() => show(day.date)}
+					ondblclick={(e) => show(day.date, undefined, e.currentTarget)}
 				>
 					<b>{Number(day.date.slice(8))}</b>
 					<span>{calendarDateLabel(day.date, lang, { weekday: 'short' })}</span>
@@ -417,12 +417,15 @@
 							<button
 								class={['pill', { before: first.continuesBefore, after: first.continuesAfter }]}
 								style:--swatch={theme(first.item)}
-								onclick={() => display.inspect(first.taskId)}
+								onclick={(event) => display.inspect(first.taskId, event.currentTarget)}
 								title={first.item.title}
 							>
 								<span>{first.item.title}</span>
 							</button>
-							{#if holiday.length > 1}<button class="others" onclick={() => show(day.date)}>
+							{#if holiday.length > 1}<button
+									class="others"
+									onclick={(e) => show(day.date, undefined, e.currentTarget)}
+								>
 									+{holiday.length - 1}
 								</button>{/if}
 						{/if}
@@ -551,7 +554,7 @@
 							style:--mark={Math.max(3, event.durationMinutes * px) + 'px'}
 							style:inset-inline-start={'calc(' + (event.column / event.columnCount) * 100 + '% + 2px)'}
 							style:width={'calc(' + 100 / event.columnCount + '% - 4px)'}
-							onclick={() => display.inspect(event.taskId)}
+							onclick={(e) => display.inspect(event.taskId, e.currentTarget)}
 						>
 							{#if wide}<span class="event-caption">{@render caption()}</span>{:else}{@render caption()}{/if}
 						</button>
@@ -572,7 +575,7 @@
 							style:height={group.visualDurationMinutes * px - 2 + 'px'}
 							style:inset-inline-start={'calc(' + (group.column / group.columnCount) * 100 + '% + 2px)'}
 							style:width={'calc(' + 100 / group.columnCount + '% - 4px)'}
-							onclick={() => show(day.date, group.segments)}
+							onclick={(e) => show(day.date, group.segments, e.currentTarget)}
 						>
 							<span class="group-label">
 								<b dir="auto">{group.segments[0].item.title}</b>

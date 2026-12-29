@@ -111,15 +111,73 @@
 		})
 	})
 
+	type ReturnPoint = {
+		trigger: HTMLButtonElement
+		previous: Element | null
+		scope: string
+		scroll?: { viewport: HTMLElement; top: number }
+	}
+	let calendarScope = $derived(link(nav.url, { task: null }))
 	let day = $state('')
+	let dayScope = $state('')
+	let dayTrigger: ReturnPoint | undefined
 	let selectedGroup = $state.raw<Set<string>>()
-	function showDay(date: string, group?: CalendarSegment[]) {
+	function returnPoint(trigger: HTMLButtonElement): ReturnPoint {
+		const viewport = trigger.closest<HTMLElement>('dialog[open] .inner')
+		return {
+			trigger,
+			previous: document.activeElement,
+			scope: calendarScope,
+			scroll: viewport ? { viewport, top: viewport.scrollTop } : undefined,
+		}
+	}
+	async function returnFocus(point?: ReturnPoint) {
+		if (!point) return
+		const owner = session
+		await tick()
+		const { trigger, previous, scope, scroll } = point
+		if (
+			owner !== session ||
+			owner.signal.aborted ||
+			nav.current.task ||
+			scope !== calendarScope ||
+			!trigger.isConnected
+		)
+			return
+		const active = document.activeElement
+		const dialog = trigger.closest('dialog[open]')
+		// A resumed agenda can open with its close button focused.
+		const resumed = scroll && dialog?.querySelector(':scope > header > button')
+		if (
+			active !== trigger &&
+			active !== previous &&
+			active !== document.body &&
+			active !== dialog &&
+			active !== resumed
+		)
+			return
+		trigger.focus({ preventScroll: true })
+		if (scroll?.viewport.isConnected) scroll.viewport.scrollTop = scroll.top
+	}
+	function showDay(date: string, group?: CalendarSegment[], trigger?: HTMLButtonElement) {
+		if (trigger) dayTrigger = returnPoint(trigger)
 		day = date
+		dayScope = calendarScope
 		selectedGroup = group ? new Set(group.map((g) => g.id)) : undefined
 	}
+	function closeDay(restore = true) {
+		const point = dayTrigger
+		day = ''
+		selectedGroup = undefined
+		dayTrigger = undefined
+		if (restore) void returnFocus(point)
+	}
+	$effect(() => {
+		if (day && calendarScope !== dayScope) closeDay(false)
+	})
 	let draft = $state.raw<Slot>()
 	let scheduleTrigger: HTMLElement | undefined
-	let inspectTrigger: HTMLButtonElement | undefined
+	let inspectTrigger: ReturnPoint | undefined
 	let content = $state<HTMLElement>()
 	let keyboardDate = $state.raw<{ date: string; href: string; source: HTMLButtonElement }>()
 	let known = $derived(projects.filter((p) => p.id && p.id > 0 && !p.is_archived))
@@ -163,12 +221,12 @@
 		segments,
 		choose,
 		inspect: (id, trigger) => {
-			day = ''
+			const point = trigger ? returnPoint(trigger) : undefined
 			nav.select(id)
-			if (nav.current.task === id) inspectTrigger = trigger
+			if (nav.current.task === id) inspectTrigger = point
 		},
 		create: (slot) => {
-			day = ''
+			closeDay(false)
 			const focused = document.activeElement
 			scheduleTrigger = focused instanceof HTMLElement && focused !== document.body ? focused : undefined
 			draft = { ...slot }
@@ -176,11 +234,9 @@
 	})
 	$effect(() => {
 		if (nav.current.task || !inspectTrigger) return
-		const trigger = inspectTrigger
+		const point = inspectTrigger
 		inspectTrigger = undefined
-		void tick().then(() => {
-			if (!nav.current.task && trigger.isConnected) trigger.focus({ preventScroll: true })
-		})
+		void returnFocus(point)
 	})
 	async function closeSchedule() {
 		const trigger = scheduleTrigger
@@ -294,7 +350,7 @@
 		class="action summary"
 		title={opts.selected}
 		aria-label={minimal ? (zh ? '当天安排' : 'Day agenda') : undefined}
-		onclick={() => showDay(opts.selected)}
+		onclick={(e) => showDay(opts.selected, undefined, e.currentTarget)}
 	>
 		<CalendarRange size={15} />
 		<span>{zh ? '当天安排' : 'Day agenda'}</span>
@@ -628,8 +684,15 @@
 			</button>{/snippet}
 	</Modal>
 {/if}
-{#if visible(day)}
-	<Modal {lang} title={fullDay(day, lang)} kicker={'CAL / ' + zone} close={() => (day = '')}>
+{#if visible(day) && dayScope === calendarScope}
+	<!-- Keep the expanded list mounted while the task owns the native dialog. -->
+	<Modal
+		{lang}
+		title={fullDay(day, lang)}
+		kicker={'CAL / ' + zone}
+		close={() => closeDay()}
+		suspended={!!nav.current.task}
+	>
 		<Agenda display={groupDisplay} dates={[day]} single />
 		{#snippet footer()}
 			{#if selectedGroup}<button class="action frame" onclick={() => showDay(day)}>

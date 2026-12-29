@@ -26,3 +26,9 @@ flock "$L/interactive.lock" nice -n18 tools/rewrite/lab run \
 flock "$L/interactive.lock" nice -n18 tools/rewrite/lab run \
   python3 -Bu tools/rewrite/calendar_agenda.py agenda282e calendar-agenda-candidate-repeat chromium
 ```
+
+## 从任务详情回到日程
+
+从日程进入任务时，只保留一个已打开的原生弹窗。日期清单保留挂载，返回时恢复原先的分组、展开范围、焦点和滚动位置。再关闭日期清单，焦点回到原时段的按钮。已切换登录会话、日期或筛选条件，或用户已移动焦点时，不再抢回焦点。
+
+`gate347` 与 `pw346b` 在 Chromium、WebKit 和 Firefox 都通过 `calendar_agenda.py pw346b calendar-agenda-task-return-346b-<引擎> <引擎> --task-return`。覆盖一分钟日程、九项跨午夜组、展开后深处的第 41 项、按 Esc 回到触发按钮、筛选与日期不变、打开及返回零额外范围读取。原缺陷在 Chromium 390 px 和 WebKit 320 px 复现，两份修复对照中完整日清单分别恢复到 2378 和 2611 px。另用同一候选通过 `calendar_flow.py` 的 `continuity`、`dense-work` 与 `short-events`，500 项数据在本地缩放及展开时没有新增范围请求。原始观察见实验目录 `sol-web345/RESULTS.md`、`cal-346b-*.log` 和对应的退出码。
