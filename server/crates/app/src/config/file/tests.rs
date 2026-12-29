@@ -3,6 +3,26 @@ use std::io::Write;
 use tempfile::tempdir;
 
 #[test]
+fn configured_root_anchors_local_paths_but_not_object_keys() {
+    let dir = tempdir().unwrap();
+    let file = dir.path().join("settings.yaml");
+    std::fs::write(
+        &file,
+        "service: {rootpath: data}\nfiles: {basepath: media}\n",
+    )
+    .unwrap();
+    let settings = load(Some(&file), false).unwrap();
+    for (name, value) in [
+        ("SERVICE_ROOTPATH", "data"),
+        ("FILES_BASEPATH", "data/media"),
+        ("LOG_PATH", "data/logs"),
+    ] {
+        assert_eq!(Path::new(settings[name].as_str()), dir.path().join(value));
+    }
+    assert_eq!(settings["S3_RAW_PREFIX"].as_str(), "media");
+}
+
+#[test]
 fn explicit_paths_and_keys_are_unambiguous() {
     for values in [
         vec!["--config", "one.yaml", "migrate", "status"],

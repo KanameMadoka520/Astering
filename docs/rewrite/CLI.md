@@ -52,7 +52,7 @@ S3 写入、读回和删除各有 8 秒上限，失败返回非零。`cleanup=no
 
 ## 部署配置
 
-[185 项配置清单](CONFIG.csv)来自 [Go 声明](../../pkg/config/config.go)。[白名单](../../server/crates/app/src/config/keys.txt)中 47 项有读取路径，126 项依赖额外条件或语义有变化，11 项只兼容停用状态或 PostgreSQL 下的无效参数。1 项测试凭据不进入生产认证。[独立 HTTPS](AUTOTLS.md) 已接入，代理和旧插件等启用状态仍未等效，详见[旧版出站配置与定向 MCP](EGRESS.md)。这些是静态映射数字，不能替代逐项行为验证。生成清单时不会读取任何实际部署配置。
+[185 项配置清单](CONFIG.csv)来自 [Go 声明](../../pkg/config/config.go)。[白名单](../../server/crates/app/src/config/keys.txt)中 46 项有读取路径，126 项依赖额外条件或语义有变化，11 项只兼容停用状态或 PostgreSQL 下的无效参数。1 项测试凭据不进入生产认证，旧许可证字段仅兼容解析。[独立 HTTPS](AUTOTLS.md) 已接入，代理和旧插件等启用状态仍未等效，详见[旧版出站配置与定向 MCP](EGRESS.md)。这些是静态映射数字，不能替代逐项行为验证。生成清单时不会读取任何实际部署配置。
 
 只从明确选择的配置文件启动。相同文件可用于各子命令。例如，先在隔离环境执行以下检查。
 
@@ -62,7 +62,7 @@ astering migrate list --config /srv/isolated/site.yml
 ```
 
 - [参数和路径解析](../../server/crates/app/src/config/file.rs)发生在连接数据库和初始化后台作业之前。可用 `--config=PATH` 或 `--config PATH`，一次只能指定一份。没有显式文件时继续从环境读取，不自动扫描工作目录、用户主目录或系统目录。提供无法读取的文件会立即报错。
-- 相对的 `service.rootpath` 以所选文件的父目录为基准，未指定时采用该目录。文件存储相对路径、审计文件和引用的密钥路径再基于根目录解析。`.81` 镜像内置的 `VIKUNJA_SERVICE_ROOTPATH` 也可能覆盖 YAML。更换启动方式时请检查最终挂载。目录不存在时诊断不会自行创建。
+- 相对的 `service.rootpath` 以所选文件的父目录为基准，未指定时采用该目录。仅使用环境变量时，相对根目录以进程工作目录为基准。显式配置服务根后，省略文件目录和日志目录时分别采用根下的 `files` 和 `logs`，S3 对象前缀保持原值。文件存储相对路径、审计文件和引用的密钥路径再基于根目录解析。`.81` 镜像内置的 `VIKUNJA_SERVICE_ROOTPATH` 也可能覆盖 YAML。更换启动方式时请检查最终挂载。目录不存在时诊断不会自行创建。
 - 普通值由 `ASTERING_` 环境优先，其次为 `VIKUNJA_`，最后为 YAML。对同一键，显式文件引用先于普通值，优先使用环境的 `_FILE`，其次为 YAML 的 `.file`。例如 `database.password.file: keys/database`。路径支持 `$NAME` 和 `${NAME}`，不会对读取的密钥内容进行替换。禁止用文件间接定义配置根。使用 `DATABASE_URL` 会覆盖单独的 PostgreSQL 连接选项。服务密钥在首次部署和切换时都要显式提供，不能重新生成。
 - [布尔兼容表](../../server/crates/app/src/config/compatibility.rs)限定 49 个旧开关，可用 Go 支持的 `1/0`、`t/f`、`T/F`、`True/False`、`TRUE/FALSE` 和原小写形式。凭据、端口、用户名、公告文本和数值不参与转换。非法的公开团队或共享成员搜索设置会阻止启动。
 - 与 .81 一样，服务密钥优先使用 `service.secret`。仅当该键未设置或值为字面空字符串时回落到 `service.jwtsecret`。全空白、类型错误、无法读取或内容为空的凭据文件直接拒绝。未提供稳定密钥时拒绝生成替代密钥，以免遗留的会话和加密文件无法读取。先在隔离副本验证两代签发的令牌可以互认。
@@ -101,7 +101,7 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/schema_http.py
 本机执行 `tools/rewrite/lab run python3 -B tools/rewrite/archive_http.py` 时，测试工具独立创建三套临时数据库和文件目录。先让 .81 写入任务、笔记、录音分段和 PNG，用原版命令导出包含 68 张表的 ZIP，再用候选程序试恢复和正式恢复到新库。新版读取后写入第二组记录，迁移过的数据库和包含隐藏子目录的文件树一起导出，再次恢复。逐表比对行摘要，逐个核对序列值和使用状态，再核对文件路径与内容。只允许本地迁移账本的安装时间变化。最后回退增量迁移，用原版读取两组记录，核验无权账号仍看不到内容。
 
 - 操作前停止所有写入和定时作业。需要单独保全服务配置、加密密钥和服务器快照。ZIP 包含私人业务数据，应在受控目录或加密卷保管。只接收来源可信、校验通过的归档。SHA-256 清单用于发现内容损坏，无法验证归档来源。
-- `astering dump -p /private/backup -f site` 输出新文件 site.zip，权限 0600。目录必须在文件根目录外。覆盖、不支持的文件名、缺少原件、无法识别的表与部分迁移会导致失败。新版导出不包含运行配置。支持 .81 基线及完成当前全部增量迁移的 PostgreSQL 库。
+- `astering dump -p /private/backup -f site` 输出新文件 site.zip，权限 0600。省略 `-p` 时输出到服务根目录，没有指定服务根或配置文件时使用当前目录。目录必须在文件根目录外。覆盖、不支持的文件名、缺少原件、无法识别的表与部分迁移会导致失败。新版导出不包含运行配置。支持 .81 基线及完成当前全部增量迁移的 PostgreSQL 库。
 - 用配置指向另一个空库和全新的绝对文件路径。先用 `astering restore /private/backup/site.zip --preserve-config --dry-run`。数据库执行后回滚，临时文件夹自动清理。正式恢复去掉 `--dry-run`。只允许在可信的已存在父目录下新建文件根目录。正式恢复先原子发布新目录，再提交新库。若断电或提交状态未知，保留该副本，先核查新库，再选择新的空目标重试。
 - .81 的 ZIP 使用 JSON 数组，旧包可能含密钥，程序跳过内含配置，不会覆盖本机配置。旧版包缺少独立序列状态，按现有 ID 最大值恢复。需要保留已删除记录的序列高位时使用 PostgreSQL 原生备份。此 CLI 只接受 .81 或相同版本的原生包，当前上限为一百万项、展开总量 1 TiB、清单 64 MiB 以内、旧格式单行 64 MiB 以内。
 - 当前结果适用于隔离的本地文件后端。外部对象存储、生产规模的停写窗口和线上还原均需单独验收。正式切换条件见 [迁移](MIGRATION.md) 和 [回滚](ROLLBACK.md)。
@@ -152,3 +152,10 @@ astering repair import-uploads STATUS_ID --confirm TOKEN
 .81 示例在关闭 Redis 时也会填写主机、数据库号和空密码。加载配置按最终生效的开关与实际存储选择执行。仅填写这些参数时不启用 Redis，也不会发起 Redis 连接。启用却仍选择内存限流、非法布尔值以及无法读取的密钥文件仍会报错。启用 Redis 存储时继续经过原有的地址、开关和连接校验。
 
 在 `gate343a` 上 `tools/rewrite/config_http.py` 退出 0，两版使用同一份含完整停用配置的 YAML 启动，验证环境覆盖优先级、账户与文件互读。首次独立运行 Rust 测试时，构建用的源码归档不含 11 个仅测试使用的旧导入样本。补入相同 Git 版本的样本后在 `gate343c` 执行 `cargo test --locked --offline -p astering --lib config::`，13 项通过、1 项按源代码标记忽略。包括未填开关、显式关闭、开启冲突及非法开关。
+
+
+## 根目录与回环监听复验
+
+`tools/rewrite/lab run python3 -B tools/rewrite/config_env_paths.py` 在隔离库中切换工作目录、显式服务根、默认及相对文件目录，同时对照 .81 的文件与会话。覆盖两种环境变量前缀，比较归档内的原始密文字节。未修复的 gate344 会漏掉无附件会话的密文，即使 dump 返回成功。gate345 通过相同断言，配置与整库恢复脚本 `config_http.py`、`archive_http.py` 也通过。复核记录保存在实验目录的 `sol-gates344/config-cover/regression-gate345.log`、`config-path345.log` 和 `archive-root345.log`。
+
+服务监听接受 `localhost:3456` 并固定使用 IPv4 回环。需要 IPv6 回环时请写 `[::1]:3456`。监听测试同时发起 HTTP 请求并调用 CLI 健康检查。

@@ -86,6 +86,18 @@ fn positive(key: &str, default: u32) -> Result<u32, &'static str> {
     }
 }
 
+fn service_address(mut address: String) -> Result<SocketAddr, &'static str> {
+    if address.starts_with(':') {
+        address.insert_str(0, "0.0.0.0");
+    } else if let Some((host, port)) = address.split_once(':')
+        && host.eq_ignore_ascii_case("localhost")
+    {
+        // Preserve the loopback-only listener without a DNS lookup.
+        address = format!("127.0.0.1:{port}");
+    }
+    address.parse().map_err(|_| "Invalid service address")
+}
+
 impl Config {
     pub fn load() -> Result<Self, &'static str> {
         policy::check()?;
@@ -95,11 +107,7 @@ impl Config {
         crate::resources::branding::validate()?;
         let public_url = setting("SERVICE_PUBLICURL", "http://127.0.0.1:13457/");
         let address = if setting("SERVICE_UNIXSOCKET", "").is_empty() {
-            let mut address = setting("SERVICE_INTERFACE", "127.0.0.1:13457");
-            if address.starts_with(':') {
-                address.insert_str(0, "0.0.0.0");
-            }
-            address.parse().map_err(|_| "Invalid service address")?
+            service_address(setting("SERVICE_INTERFACE", "127.0.0.1:13457"))?
         } else {
             // The Unix listener overrides and never opens a TCP interface.
             SocketAddr::from(([127, 0, 0, 1], 0))
@@ -224,4 +232,39 @@ pub(crate) fn redis_client() -> Result<redis::Client, &'static str> {
         .map_err(|_| INVALID)?
         .set_redis_settings(options);
     Client::open(info).map_err(|_| INVALID)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn localhost_remains_local_and_other_names_are_not_resolved() {
+        for value in ["localhost:3456", "LOCALhost:3456", "127.0.0.1:3456"] {
+            assert_eq!(
+                service_address(value.into()),
+                Ok(SocketAddr::from(([127, 0, 0, 1], 3456)))
+            );
+        }
+        assert!(
+            service_address("[::1]:3456".into())
+                .unwrap()
+                .ip()
+                .is_loopback()
+        );
+        assert!(
+            service_address(":3456".into())
+                .unwrap()
+                .ip()
+                .is_unspecified()
+        );
+        for value in [
+            "localhost",
+            "localhost:65536",
+            "localhost.example:3456",
+            "host:80",
+        ] {
+            assert!(service_address(value.into()).is_err());
+        }
+    }
 }

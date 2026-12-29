@@ -31,7 +31,7 @@ fn filename(opts: &[String]) -> Outcome<PathBuf> {
         name.push_str(".zip")
     }
     Ok(folder
-        .unwrap_or_else(|| PathBuf::from("."))
+        .unwrap_or_else(|| PathBuf::from(crate::config::setting("SERVICE_ROOTPATH", ".")))
         .canonicalize()?
         .join(name))
 }

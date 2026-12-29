@@ -51,7 +51,9 @@ impl Config {
                     || s.starts_with("VIKUNJA_AUTH_OPENID_PROVIDERS_")
             })
         });
-        if path.is_none() && !indirect && !nested {
+        // Even installations with only environment variables can have a
+        // storage root different from the service's working directory.
+        if path.is_none() && !indirect && !nested && environment("SERVICE_ROOTPATH").is_none() {
             return Ok(());
         }
         let repair = matches!(args.as_slice(), [name,job,..] if name=="repair" && job=="attachment-previews");
@@ -102,7 +104,9 @@ fn load(path: Option<&Path>, repair: bool) -> Result<Overlay> {
     if environment("SERVICE_ROOTPATH_FILE").is_some() {
         return Err("The configuration root must be a directory path");
     }
-    let root = match environment("SERVICE_ROOTPATH") {
+    let configured_root = environment("SERVICE_ROOTPATH");
+    let root_defaults = path.is_some() || configured_root.is_some();
+    let root = match configured_root {
         Some(value) => base.join(value),
         None => match input.remove("service.rootpath") {
             None => base,
@@ -111,6 +115,10 @@ fn load(path: Option<&Path>, repair: bool) -> Result<Overlay> {
         },
     };
     let mut overlay = Overlay::new();
+    overlay.insert(
+        "SERVICE_ROOTPATH".into(),
+        Zeroizing::new(root.to_str().ok_or(VALUE)?.to_owned()),
+    );
     for key in KEYS.lines().filter(|s| *s != "service.rootpath") {
         let name = variable(key);
         let value = input.remove(key);
@@ -146,8 +154,8 @@ fn load(path: Option<&Path>, repair: bool) -> Result<Overlay> {
                 Some(Value::String(s)) => s,
                 Some(Value::Bool(b)) => b.to_string(),
                 Some(Value::Number(n)) if n.is_i64() || n.is_u64() => n.to_string(),
-                None if path.is_some() && key == "files.basepath" => "files".into(),
-                None if path.is_some() && key == "log.path" => "logs".into(),
+                None if root_defaults && key == "files.basepath" => "files".into(),
+                None if root_defaults && key == "log.path" => "logs".into(),
                 None => continue,
                 _ => return Err(VALUE),
             }

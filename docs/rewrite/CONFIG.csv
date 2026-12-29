@@ -4,13 +4,13 @@ service.jwtsecret,pkg/config/config.go:45,ASTERING_SERVICE_JWTSECRET,VIKUNJA_SER
 service.jwtttl,pkg/config/config.go:46,ASTERING_SERVICE_JWTTTL,VIKUNJA_SERVICE_JWTTTL,已读取,接入,server/crates/app/src/config.rs,仍需对照默认值、边界及组合。
 service.jwtttllong,pkg/config/config.go:47,ASTERING_SERVICE_JWTTTLLONG,VIKUNJA_SERVICE_JWTTTLLONG,已读取,接入,server/crates/app/src/config.rs,仍需对照默认值、边界及组合。
 service.jwtttlshort,pkg/config/config.go:48,ASTERING_SERVICE_JWTTTLSHORT,VIKUNJA_SERVICE_JWTTTLSHORT,已读取,接入,server/crates/app/src/config.rs,仍需对照默认值、边界及组合。
-service.interface,pkg/config/config.go:49,ASTERING_SERVICE_INTERFACE,VIKUNJA_SERVICE_INTERFACE,条件映射,接入,server/crates/app/src/config.rs,默认监听回环，显式 Unix socket 优先。
+service.interface,pkg/config/config.go:49,ASTERING_SERVICE_INTERFACE,VIKUNJA_SERVICE_INTERFACE,条件映射,接入,server/crates/app/src/config.rs,默认监听回环，localhost:端口固定为 IPv4 回环。显式 Unix socket 优先。
 service.unixsocket,pkg/config/config.go:50,ASTERING_SERVICE_UNIXSOCKET,VIKUNJA_SERVICE_UNIXSOCKET,条件映射,接入,server/crates/app/src/config.rs,应用服务器使用单个 Unix 路径，启动时不删除已存在的文件。
 service.unixsocketmode,pkg/config/config.go:51,ASTERING_SERVICE_UNIXSOCKETMODE,VIKUNJA_SERVICE_UNIXSOCKETMODE,条件映射,接入,server/crates/app/src/listener.rs,默认 0o660，拒绝无属主写权限或所有人可写的模式。
 service.publicurl,pkg/config/config.go:52,ASTERING_SERVICE_PUBLICURL,VIKUNJA_SERVICE_PUBLICURL,已读取,接入,server/crates/app/src/config.rs,仍需对照默认值、边界及组合。
 service.apiurl,pkg/config/config.go:53,ASTERING_SERVICE_APIURL,VIKUNJA_SERVICE_APIURL,条件映射,接入,server/crates/app/src/drive.rs,用于识别已有富文本中本站图片的地址。
 service.enablecaldav,pkg/config/config.go:54,ASTERING_SERVICE_ENABLECALDAV,VIKUNJA_SERVICE_ENABLECALDAV,已读取,接入,server/crates/app/src/config.rs,仍需对照默认值、边界及组合。
-service.rootpath,pkg/config/config.go:55,ASTERING_SERVICE_ROOTPATH,VIKUNJA_SERVICE_ROOTPATH,条件映射,接入,server/crates/app/src/config/file.rs,相对根目录以显式配置文件所在目录为基准。
+service.rootpath,pkg/config/config.go:55,ASTERING_SERVICE_ROOTPATH,VIKUNJA_SERVICE_ROOTPATH,条件映射,接入,server/crates/app/src/config/file.rs,相对根目录以显式配置文件所在目录为基准。仅有环境变量时以工作目录为基准。dump 默认在此写入。
 service.maxitemsperpage,pkg/config/config.go:56,ASTERING_SERVICE_MAXITEMSPERPAGE,VIKUNJA_SERVICE_MAXITEMSPERPAGE,已读取,接入,server/crates/app/src/config.rs,仍需对照默认值、边界及组合。
 service.demomode,pkg/config/config.go:57,ASTERING_SERVICE_DEMOMODE,VIKUNJA_SERVICE_DEMOMODE,已读取,接入,server/crates/app/src/features.rs,仍需对照默认值、边界及组合。
 service.motd,pkg/config/config.go:58,ASTERING_SERVICE_MOTD,VIKUNJA_SERVICE_MOTD,已读取,接入,server/crates/app/src/features.rs,仍需对照默认值、边界及组合。
@@ -110,7 +110,7 @@ ratelimit.store,pkg/config/config.go:161,ASTERING_RATELIMIT_STORE,VIKUNJA_RATELI
 ratelimit.noauthlimit,pkg/config/config.go:162,ASTERING_RATELIMIT_NOAUTHLIMIT,VIKUNJA_RATELIMIT_NOAUTHLIMIT,条件映射,接入,server/crates/app/src/config.rs,每分钟鉴权、常规 WS 和语音 WS 分开计数。已通过授权的连接转入个人额度。
 ratelimit.tokenrefreshlimit,pkg/config/config.go:163,ASTERING_RATELIMIT_TOKENREFRESHLIMIT,VIKUNJA_RATELIMIT_TOKENREFRESHLIMIT,条件映射,接入,server/crates/app/src/config.rs,每分钟会话续期、OAuth 交换额度，独立于登录。
 ratelimit.basicauthlimit,pkg/config/config.go:164,ASTERING_RATELIMIT_BASICAUTHLIMIT,VIKUNJA_RATELIMIT_BASICAUTHLIMIT,条件映射,接入,server/crates/app/src/traffic/settings.rs,按分钟预占，验证成功归还；DAV 与 Atom 共用。
-files.basepath,pkg/config/config.go:166,ASTERING_FILES_BASEPATH,VIKUNJA_FILES_BASEPATH,已读取,接入,server/crates/app/src/config.rs,仍需对照默认值、边界及组合。
+files.basepath,pkg/config/config.go:166,ASTERING_FILES_BASEPATH,VIKUNJA_FILES_BASEPATH,条件映射,接入,server/crates/app/src/config.rs,相对路径从服务根目录解析，绝对路径保持不变。S3 对象前缀使用原值。
 files.maxsize,pkg/config/config.go:167,ASTERING_FILES_MAXSIZE,VIKUNJA_FILES_MAXSIZE,已读取,接入,server/crates/app/src/drive.rs,仍需对照默认值、边界及组合。
 files.type,pkg/config/config.go:168,ASTERING_FILES_TYPE,VIKUNJA_FILES_TYPE,条件映射,接入,server/crates/app/src/drive/object.rs,本地文件或显式 S3，账户数据与临时文件仍依赖私有本地目录。
 files.s3.endpoint,pkg/config/config.go:171,ASTERING_FILES_S3_ENDPOINT,VIKUNJA_FILES_S3_ENDPOINT,条件映射,接入,server/crates/app/src/drive/object.rs,仅显式 S3 提供商。需要单独验证存储迁移、权限和恢复。
