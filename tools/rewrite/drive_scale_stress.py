@@ -28,7 +28,8 @@ MAX_CORPUS = 240 * MIB
 
 def browser_env():
     allowed = ("PATH", "HOME", "TMPDIR", "LANG", "PLAYWRIGHT_BROWSERS_PATH", "LD_LIBRARY_PATH",
-               "XDG_DATA_DIRS", "XDG_RUNTIME_DIR", "LIBGL_ALWAYS_SOFTWARE", "EGL_PLATFORM")
+               "XDG_DATA_DIRS", "XDG_RUNTIME_DIR", "GIO_EXTRA_MODULES", "GST_PLUGIN_PATH_1_0",
+               "__EGL_VENDOR_LIBRARY_DIRS", "LIBGL_DRIVERS_PATH", "LIBGL_ALWAYS_SOFTWARE", "EGL_PLATFORM")
     return {key: os.environ[key] for key in allowed if key in os.environ}
 
 
@@ -290,6 +291,19 @@ def run(args, output, binary):
             if args.preview_sets:
                 from drive_preview_sets import verify
                 verify(client(site, "mapper"), client(site, "visitor"), count, trash, sql)
+            if args.browser_cache:
+                # Only small functional runs. Cold measurements must never
+                # share a browser cache or SQL interval with these probes.
+                from drive_preview_session import rejecting_proxy
+                with rejecting_proxy() as proxy:
+                    check = {"output": str(output), "site": site, "auth": os.environ["LAB_LOGIN"],
+                             "proxy": proxy, "active": count}
+                    browser = browser_env()
+                    launcher = Path(os.environ["ASTERING_LAB_DIR"]) / "wk-browser"
+                    if launcher.is_file():
+                        browser["WEBKIT_EXECUTABLE"] = str(launcher)
+                    subprocess.run(["node", ROOT / "web/tests/drive-preview-cache.mjs"], cwd=ROOT / "web",
+                                   env=browser, input=json.dumps(check), text=True, check=True, timeout=132)
             (output / "after.json").write_text(json.dumps(latest, indent=2) + "\n")
 
 
@@ -308,8 +322,11 @@ def main():
     parser.add_argument("--web", type=Path, required=True)
     parser.add_argument("--smoke", action="store_true")
     parser.add_argument("--preview-sets", action="store_true", help="Require private preview groups and validate every part.")
+    parser.add_argument("--browser-cache", action="store_true", help="Verify decoded groups and browser cache validation.")
     parser.add_argument("--width", type=int, action="append", choices=(320, 390, 1366))
     args = parser.parse_args()
+    if args.browser_cache and not (args.smoke and args.preview_sets):
+        parser.error("--browser-cache requires --smoke and --preview-sets")
     os.umask(0o077)
     signal.signal(signal.SIGTERM, interrupted)
     verify_lab()

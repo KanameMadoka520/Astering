@@ -53,3 +53,10 @@ printf '%s\n' "$status" > "$run.exit"
 每次冷导航只采一份。主线程长任务、输入到内容帧与滚动帧间隔分别统计。本轮没有逐帧主线程和 GPU 预算、连续锁等待、系统浏览器 RSS 与 24 小时增长数据。触摸设备的滚动、其他引擎、弱网和完整 101 页遍历仍以对应专项的各自边界为准。[大目录遍历专项](DRIVE-DENSE.md)
 
 证据保存在 `/opt/astering/worklogs/a3/drive-stress-opt278-b/`，三宽完整退出且 `checks.exit` 和同名外层 `.exit` 均为 `0`。`drive-stress-opt278-a/` 保留第一次完整测量。中间预检 `drive-stress-smoke-b.exit` 为 `1`，当时要求详情引用在首屏已可见，实测 320 px 需要向下滚。调整探针摘要和截图，分开记录引用进入 DOM 与滚动后完整可见，用 `drive-stress-smoke-c.exit=0` 预检后再完成全量复跑。
+
+## 多引擎分组缓存核对
+
+在带有 `--smoke --preview-sets` 的功能测试额外指定 `--browser-cache`。限一次性样本，测试结束独立记录 `browser-{chromium,webkit,firefox}.json`。无浏览器路由劫持，不注入响应。真实页面读取目录、分组、解码和显示，随后同一页面连续两次读取四个指定的中尺寸预览。每次各取四个部分，逐一对照单图 API 所得的 SHA-256。再显式提交原本的 ETag，要求 304 且无正文。
+
+- `drive-stress-browsers292a` 中 Chromium 和 Firefox 完成，WebKit 未找到两项动态库。保留该轮退出 1。复用隔离实验室的 WebKit 启动包装器和图库路径后，`drive-stress-browsers292b` 退出 0。gate291 调试版与 pw292r 的 390 px Chromium 153、320 px WebKit 26.6、390 px Firefox 155 均通过。Chromium 的真实网络记录为 200、304、304，其中第二次为浏览器自行条件请求。其余两引擎已确认最终解码内容与显式 304，没有采集浏览器内部重验证的线路状态。
+- 此处为功能核对。预览原件与浏览器会话均属隔离生成的临时账户，观测脚本不会持久化登录令牌、请求头或原始文件。
