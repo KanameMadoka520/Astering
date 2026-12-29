@@ -23,7 +23,7 @@
 		type Kind,
 		type Entity as EntityPath,
 	} from './model'
-	import { entityName, fieldName, operationName, kindName } from './labels'
+	import { entityName, fieldName, operationName, kindName, snapshotTitle } from './labels'
 	import { selected, index, impact, errorText } from './service'
 	import Issue from '../shell/Issue.svelte'
 	import Pager from '../sharing/Pager.svelte'
@@ -99,7 +99,7 @@
 			<span>{formatDate(detail.created, lang, zone, true)}</span>
 			{#if detail.created_by?.username}<span class="row-name">@{detail.created_by.username}</span>{/if}
 		</div>
-		<h2 class="row-name">{detail.name}</h2>
+		<h2 class="row-name">{snapshotTitle(detail, zh)}</h2>
 		<div class="counts">
 			{#each [{ kind: 'task', count: detail.task_count }, { kind: 'view', count: detail.view_count }, { kind: 'bucket', count: detail.bucket_count }, { kind: 'attachment', count: detail.attachment_count }] as metric (metric.kind)}
 				<button onclick={() => jump(true, 1, metric.kind as Kind)}>

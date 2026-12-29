@@ -1,3 +1,5 @@
+import type { Snapshot } from './model'
+
 // Field names and public messages adapted from the .81 projectVersions locale tables.
 const fields = {
 	id: ['编号', 'ID'],
@@ -253,6 +255,19 @@ function pick(set: Labels, key: string | undefined, zh: boolean) {
 }
 export const kindName = (kind: string | undefined, zh: boolean) =>
 	pick(kinds, kind, zh) ?? (zh ? '保存点' : 'Snapshot')
+
+// Both .81 and 3.0 store a stable, machine-generated prefix. Only translate
+// that outer prefix. The source name can itself be handwritten in any language.
+export function snapshotTitle(
+	point: Pick<Snapshot, 'name' | 'kind' | 'restored_from_version_id'>,
+	zh: boolean,
+) {
+	const { name, kind, restored_from_version_id: source } = point
+	if (!zh || !source || source < 1) return name
+	if (kind === 'restored') return name.replace(/^Restored(?= · #[1-9]\d* · )/, '已恢复')
+	if (kind === 'before_restore') return name.replace(/^Before restore(?= · #[1-9]\d* · )/, '恢复前')
+	return name
+}
 export const entityName = (kind: string | undefined, zh: boolean) =>
 	pick(entities, kind, zh) ?? (zh ? '其他' : 'Other')
 export const operationName = (name: string | undefined, zh: boolean) =>

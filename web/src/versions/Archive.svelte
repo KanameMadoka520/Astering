@@ -15,7 +15,7 @@
 	import { zoneFor } from '../history/dates'
 	import { archive } from './service'
 	import { readURL, address, type Context, type Intent, type Outcome } from './model'
-	import { kindName } from './labels'
+	import { kindName, snapshotTitle } from './labels'
 	import Confirm from './Confirm.svelte'
 	import Daily from './Daily.svelte'
 	import Detail from './Detail.svelte'
@@ -130,7 +130,7 @@
 												{kindName(point.kind, zh)}
 											</span><ArrowRight size={14} />
 										</span>
-										<strong class="row-name">{point.name}</strong>
+										<strong class="row-name">{snapshotTitle(point, zh)}</strong>
 										<span class="when">
 											{formatDate(point.created, lang, zone, true)}{point.created_by?.username
 												? ' · @' + point.created_by.username

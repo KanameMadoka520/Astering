@@ -5,6 +5,7 @@
 	import { validName, eligible, type Intent, type Context, type Outcome } from './model'
 	import { errorText, save, remove, restore } from './service'
 	import Impact from './Impact.svelte'
+	import { snapshotTitle } from './labels'
 	let {
 		nav,
 		session,
@@ -139,7 +140,11 @@
 				: 'Only this snapshot’s references are released. Drive originals and active tasks remain. A removed task losing its last protected snapshot can later be purged with comments and check-ins under the normal 30-day policy. This snapshot cannot be recovered.'}
 		</p>
 		<label class="field">
-			{zh ? '输入完整的保存点名称确认删除' : 'Enter the exact snapshot name to confirm'}
+			{zh
+				? snapshotTitle(intent.snapshot, zh) !== intent.snapshot.name
+					? '请输入下方保存点原名确认删除，包含英文前缀'
+					: '输入完整的保存点名称确认删除'
+				: 'Enter the exact snapshot name to confirm'}
 			<strong class="row-name">{intent.snapshot.name}</strong>
 			<input bind:value disabled={busy || blocked} autocomplete="off" required />
 		</label>
@@ -147,10 +152,12 @@
 		<details class="restore-target">
 			<summary>
 				<span class="digits">#{intent.snapshot.sequence}</span>
-				<span class="target-name" title={intent.snapshot.name}>{intent.snapshot.name}</span>
+				<span class="target-name" title={snapshotTitle(intent.snapshot, zh)}>
+					{snapshotTitle(intent.snapshot, zh)}
+				</span>
 				<ChevronDown size={16} aria-hidden="true" />
 			</summary>
-			<p class="row-name">{intent.snapshot.name}</p>
+			<p class="row-name">{snapshotTitle(intent.snapshot, zh)}</p>
 		</details>
 		<Impact {zh} plan={intent.plan} />
 		<p class="notice">

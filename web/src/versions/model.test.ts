@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { snapshotTitle } from './labels'
 import {
 	readURL,
 	address,
@@ -117,5 +118,25 @@ describe('Version history', () => {
 		expect(knownField('__proto__')).toBe(false)
 		expect(formatValue(0.55, 'percent_done', 'task', 'zh-CN', 'UTC')).toBe('55%')
 		expect(formatValue({ password: 'sensitive' }, 'value', 'task', 'en', 'UTC')).not.toContain('sensitive')
+	})
+})
+
+describe('snapshot title localization', () => {
+	it('only translates the generated prefix, even when the source has a similar name', () => {
+		const source = 'Restored · #6 · 第一个版本'
+		const restored = {
+			name: 'Restored · #7 · ' + source,
+			kind: 'restored' as const,
+			restored_from_version_id: 300,
+		}
+		expect(snapshotTitle(restored, true)).toBe('已恢复 · #7 · ' + source)
+		expect(snapshotTitle(restored, false)).toBe('Restored · #7 · ' + source)
+		expect(
+			snapshotTitle({ ...restored, kind: 'before_restore', name: 'Before restore · #7 · ' + source }, true),
+		).toBe('恢复前 · #7 · ' + source)
+		expect(snapshotTitle({ ...restored, kind: 'manual' }, true)).toBe(restored.name)
+		expect(snapshotTitle({ ...restored, kind: 'daily' }, true)).toBe(restored.name)
+		expect(snapshotTitle({ ...restored, restored_from_version_id: 0 }, true)).toBe(restored.name)
+		expect(snapshotTitle({ ...restored, name: 'Restored by hand' }, true)).toBe('Restored by hand')
 	})
 })
