@@ -50,7 +50,7 @@
 
 ## E131 · 看板上的任务附件移除
 
-按[旧版附件用例](../../frontend/tests/e2e/task/task.spec.ts#L1134)在 1440 及 320 像素从真实看板打开详情，上传一次文本附件，回看板即显示纸夹。重新打开后取消移除，零次删除，独立读取仍有原件。明确确认后服务端只收到一次 DELETE，返回 204，旧任务附件地址返回 404。再次回看板纸夹立即消失，原文档保留。刷新和重新打开详情仍显示相同结果。另一个真正只有读权限的成员能读取同样的字节，没有移除按钮，直接删除返回 403。候选移除任务上的引用后，仍能从自己的网盘下载原件，字节完全相同。
+按[旧版附件用例](../../frontend/tests/e2e/task/task.spec.ts#L1486)在 1440 及 320 像素从真实看板打开详情，上传一次文本附件，回看板即显示纸夹。重新打开后取消移除，零次删除，独立读取仍有原件。明确确认后服务端只收到一次 DELETE，返回 204，旧任务附件地址返回 404。再次回看板纸夹立即消失，原文档保留。刷新和重新打开详情仍显示相同结果。另一个真正只有读权限的成员能读取同样的字节，没有移除按钮，直接删除返回 403。候选移除任务上的引用后，仍能从自己的网盘下载原件，字节完全相同。
 
 隔离 .81 和 gate217 的 `task-attachment-detach-final3` 在双版 Chromium 退出 0，候选 `task-attachment-detach-webkit1` 在同两宽度的 WebKit 也退出 0。用隔离启动器的 `--detach` 复验，候选可加 `--engine webkit --version candidate`。证明截图为 `$L/task-attachment-detach-final3/{legacy,candidate}/task-attachment-{detach-confirmation,detached}-{1440,320}.png` 和对应的 WebKit 目录。此次没有删除网盘原件或连接实体设备。
 
@@ -59,6 +59,14 @@
 `task-pdf-baseline-b2` 实际将同一测试 PDF 上传到两版。旧版可打开 PDF。候选原构建只有泛型附件下载，文件同时可经有权 API 原样读回。候选恢复附件区的预览。与图片一样，PDF 由当前任务的授权附件地址读取，在关闭预览、文件解除关联或离开任务时释放临时地址。不具备内联查看器的浏览器可主动下载原件。
 
 `task-pdf-c3` 在实际 .81 和 gate217 的 1440 及 390 Chromium 中退出 0。四个视口实例均从真实上传读回同一 `application/pdf` 字节，在预览内验证 Chromium 已绘制白色纸页，通过截图确认正文文字。候选 1440 模拟收到 HTML，页面不显示错误响应的内容，可明确重试后实际显示 PDF；390 模拟缺查看器，主动下载的字节和原件精确相同。关闭后候选还焦，四次实际内联预览用到的临时地址均失效。截图为 `$L/task-pdf-c3/{legacy,candidate}/task-pdf-preview-{1440,390}.png`。用[原任务附件用例](../../frontend/tests/e2e/task/task.spec.ts#L1509)及[隔离启动器](../../tools/rewrite/task_upload.py)的 `--pdf-preview` 复验。此次未运行实体手机、Android WebView 或其他引擎。
+
+## E131 · 粘贴图片及文字上下标
+
+原[粘贴图片](../../frontend/tests/e2e/task/task.spec.ts#L1227)和[富文本文字](../../frontend/tests/e2e/task/task.spec.ts#L1258)的 `task-image-paste-baseline1` 中，隔离 .81 两个宽度均通过，旧候选 Chromium 1440 保留上下标但没有图片上传确认，零上传与附件。候选现在将剪贴板里第一张受支持的文件图片送入任务附件上传确认。取消不上传，再粘贴可重新确认，实际收到附件编号后复用图片插入、替代文字与权限控制。普通文字和 HTML 保持原剪贴流程。
+
+`task-image-paste-final2` 的 .81 和 gate217 Chromium 以及 `task-image-paste-webkit1` 的候选 WebKit，在 1440 和 320 均退出 0。确认前、取消后均无附件，明确确认后仅一个真实 POST 201，独立下载 JPEG 字节与源文件相同。实际看到替代文字和图片像素，服务器保存上下标、替代文字及图片关系，冷重载后仍显示图片。候选 `final1` 的窄屏图片已插入，但加载占位在视口之外。最终复验在填写替代文字后滚动到占位区，等待真实图片预览。截图在同名产物目录，含 `task-paste-confirmation-{1440,320}.png` 和 `task-paste-saved-{1440,320}.png`。`task-image-paste-build1` 构建和 21 项单测通过，Svelte 检查零错误零警告。
+
+使用[隔离启动器](../../tools/rewrite/task_upload.py)的 `--paste-image` 复跑。候选 WebKit 可加 `--engine webkit --version candidate`。两版文件粘贴均与原断言一样，由浏览器派发含实际 JPEG `File` 的 `ClipboardEvent`。确认、取消和正文操作仍在真浏览器执行。文字上下标在 Chromium 使用浏览器剪贴板和 Ctrl+V，WebKit 使用富文本事件。系统剪贴板和实体设备未测。
 
 ## 复验
 

@@ -14,6 +14,7 @@ const {
 	UPLOAD_PDF_PREVIEW: pdfPreview,
 	UPLOAD_BOARD_RATE: boardRate,
 	UPLOAD_DETACH: detach,
+	UPLOAD_PASTE_IMAGE: pasteImage,
 	SYNTHETIC_LAB_LOGIN: password,
 	BROWSER_PATH: executablePath,
 	BROWSER_ENGINE: engine,
@@ -866,6 +867,112 @@ async function detachAttachment(width) {
 	}
 }
 
+async function pasteTaskImage(width) {
+	const owner = await actor(width, 'reader', width === 320 ? 740 : 900)
+	const { context, page, send, press, shot } = owner
+	try {
+		const project = await send('/projects', 'POST', { title: 'Task paste ' + width }, 201)
+		const task = await send('/projects/' + project.id + '/tasks', 'POST', { title: 'Paste into this task' }, 201)
+		const path = '/tasks/' + task.id
+		const uploadPath = '/api/v2' + path + '/attachments'
+		const uploads = []
+		page.on('request', (request) => {
+			if (request.method() === 'POST' && new URL(request.url()).pathname === uploadPath) uploads.push(request)
+		})
+		await page.goto(base + path)
+		const edit = legacy ? page.locator('.task-view .details.content.description .tiptap.ProseMirror')
+			: page.getByRole('textbox', { name: 'Task description' })
+		if (legacy) await readyToOpen(page, press, edit)
+		else {
+			const open = button(page, 'Edit description')
+			await readyToOpen(page, press, open)
+			await press(open)
+		}
+		await expect(edit).toBeVisible()
+		await edit.focus()
+		const rich = { html: '<p>H<sub>2</sub>O and x<sup>2</sup></p>', text: 'H₂O and x²' }
+		if (engine === 'webkit') {
+			await edit.evaluate((node, { html, text }) => {
+				const clipboardData = new DataTransfer()
+				clipboardData.setData('text/html', html)
+				clipboardData.setData('text/plain', text)
+				node.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
+			}, rich)
+		} else {
+			await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base })
+			await page.evaluate(async ({ html, text }) => {
+				await navigator.clipboard.write([new ClipboardItem({
+					'text/html': new Blob([html], { type: 'text/html' }),
+					'text/plain': new Blob([text], { type: 'text/plain' }),
+				})])
+			}, rich)
+			await edit.press('Control+V')
+		}
+		await expect(edit.locator('sub')).toHaveText('2')
+		await expect(edit.locator('sup')).toHaveText('2')
+		await expect(edit).toContainText('H2O and x2')
+		assert.equal(uploads.length, 0)
+		console.log(version, width, 'pasting formatted text retains subscript and superscript PASS')
+		const pasted = await readFile(new URL('../../frontend/tests/fixtures/image.jpg', import.meta.url))
+		async function pasteFile() {
+			await edit.focus()
+			await edit.press('Control+End')
+			return edit.evaluate((node, data) => {
+				const bytes = Uint8Array.from(atob(data), (value) => value.charCodeAt(0))
+				const clipboardData = new DataTransfer()
+				clipboardData.items.add(new File([bytes], 'image.jpg', { type: 'image/jpeg' }))
+				return !node.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
+			}, pasted.toString('base64'))
+		}
+		const modal = page.getByRole('dialog', { name: legacy ? 'Choose how to upload images' : 'Upload task attachments' })
+		try {
+			await pasteFile()
+			await expect(modal).toBeVisible({ timeout: 3500 })
+		} catch (error) {
+			assert.equal(uploads.length, 0)
+			assert.deepEqual((await send(path)).attachments ?? [], [])
+			await shot('task-paste-missing-confirmation')
+			throw error
+		}
+		assert.equal(uploads.length, 0)
+		await press(button(modal, 'Cancel'))
+		await expect(modal).toHaveCount(0)
+		await expect(edit).toContainText('H2O and x2')
+		assert.deepEqual((await send(path)).attachments ?? [], [])
+		await pasteFile()
+		await shot('task-paste-confirmation')
+		const success = page.waitForResponse((response) => response.request().method() === 'POST' &&
+			new URL(response.url()).pathname === uploadPath && response.status() === 201)
+		await press(button(modal, legacy ? 'Upload images' : 'Start upload'))
+		await success
+		if (!legacy) await press(button(modal, 'Done'))
+		const alt = legacy ? page.getByPlaceholder('Describe this image') : page.getByRole('textbox', { name: 'Image alt text' })
+		await expect(alt).toBeVisible()
+		await alt.fill('Pasted screenshot')
+		await alt.press('Enter')
+		if (!legacy) await edit.locator('.task-image').scrollIntoViewIfNeeded()
+		const image = edit.getByRole('img', { name: 'Pasted screenshot' })
+		await expect(image).toBeVisible()
+		await expect.poll(() => image.evaluate((img) => img.naturalWidth)).toBeGreaterThan(0)
+		if (legacy) await edit.press('Control+s')
+		else await press(button(page, 'Save description'))
+		await expect.poll(async () => (await send(path)).description).toMatch(/alt="Pasted screenshot"/)
+		const stored = await send(path)
+		assert.match(stored.description, /<sub>2<\/sub>O and x<sup>2<\/sup>/)
+		assert.equal(uploads.length, 1)
+		assert.equal(stored.attachments.length, 1)
+		assert.deepEqual(await (await owner.file(path + '/attachments/' + stored.attachments[0].id)).body(), pasted)
+		await page.reload()
+		if (!legacy) await page.getByRole('region', { name: 'Description', exact: true })
+			.locator('.task-image').scrollIntoViewIfNeeded()
+		await expect(page.getByRole('img', { name: 'Pasted screenshot' })).toBeVisible()
+		await shot('task-paste-saved')
+		console.log(version, width, 'pasted file confirmation, cancel, alt text and exact stored attachment PASS')
+	} finally {
+		await context.close()
+	}
+}
+
 try {
 	if (phoneRetry === '1') {
 		for (const width of [320, 390]) await retryUpload(width)
@@ -877,6 +984,8 @@ try {
 		for (const width of [1440, 390]) await measured(width, true)
 	} else if (detach === '1') {
 		for (const width of [1440, 320]) await detachAttachment(width)
+	} else if (pasteImage === '1') {
+		for (const width of [1440, 320]) await pasteTaskImage(width)
 	} else {
 		for (const width of [1440, 390]) await flow(width)
 		if (!legacy && observe !== '1') await accountIsolation()

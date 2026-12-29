@@ -25,9 +25,10 @@ def main():
     scenario.add_argument('--pdf-preview', action='store_true')
     scenario.add_argument('--board-rate', action='store_true')
     scenario.add_argument('--detach', action='store_true')
+    scenario.add_argument('--paste-image', action='store_true')
     args = parser.parse_args()
-    if args.engine != 'chromium' and not args.detach:
-        parser.error('This engine is currently configured for the detach scenario only')
+    if args.engine != 'chromium' and not (args.detach or args.paste_image):
+        parser.error('This engine is currently configured for the detach and paste scenarios only')
     verify_lab()
     os.umask(0o077)
     lab = Path(os.environ['ASTERING_LAB_DIR']).resolve(strict=True)
@@ -52,6 +53,7 @@ def main():
                        UPLOAD_PDF_PREVIEW=str(int(args.pdf_preview)),
                        UPLOAD_BOARD_RATE=str(int(args.board_rate)),
                        UPLOAD_DETACH=str(int(args.detach)),
+                       UPLOAD_PASTE_IMAGE=str(int(args.paste_image)),
                        SYNTHETIC_LAB_LOGIN=os.environ['LAB_LOGIN'])
             result = subprocess.run(['node', 'tests/' + script.name], cwd=ROOT / 'web', env=env, timeout=160)
         results.append(result.returncode)

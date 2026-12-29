@@ -7,7 +7,8 @@
 	import { member, quoted } from './references'
 	import { checklist } from './taskItem'
 	import { onDestroy, tick, untrack } from 'svelte'
-	import { Node, type Editor } from '@tiptap/core'
+	import { Extension, Node, type Editor } from '@tiptap/core'
+	import { Plugin } from '@tiptap/pm/state'
 	import { ImagePlus, ImageOff, Upload } from '@lucide/svelte'
 	import type { Session } from '../core/session'
 	import type { Lang } from '../board/types'
@@ -58,6 +59,30 @@
 	let attachment: number | undefined
 	let alive = true
 	onDestroy(() => (alive = false))
+	const imageTypes = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp', 'image/tiff']
+	const pasteImage = Extension.create({
+		name: 'pasteTaskAttachment',
+		addProseMirrorPlugins() {
+			return [
+				new Plugin({
+					props: {
+						handlePaste: (_view, event) => {
+							const files = event.clipboardData?.files
+							if (!files?.length) return false
+							return queueImage(Array.from(files).find((file) => imageTypes.includes(file.type)))
+						},
+					},
+				}),
+			]
+		},
+	})
+	function queueImage(file: File | undefined) {
+		if (!file || !session || session.signal.aborted || disabled || !allowUpload || uploads || reviewingUpload)
+			return false
+		uploadIssue = false
+		uploads = [file]
+		return true
+	}
 	const image = Node.create({
 		name: 'attachmentPicture',
 		group: 'inline',
@@ -126,7 +151,7 @@
 				.flatMap((user) => (user.username ? [{ id: user.username, label: user.name || user.username }] : []))
 				.slice(0, 15)
 		},
-		extensions: [image, ...checklist(untrack(() => zh)), member, quoted],
+		extensions: [image, pasteImage, ...checklist(untrack(() => zh)), member, quoted],
 		clean: () => source.html,
 		ready: (e: Editor) => {
 			editor = e
@@ -306,14 +331,12 @@
 				hidden
 				type="file"
 				aria-label={zh ? '正文图片文件' : 'Description image file'}
-				accept="image/png,image/jpeg,image/gif,image/webp,image/bmp,image/tiff"
+				accept={imageTypes.join(',')}
 				bind:this={uploadInput}
 				onchange={({ currentTarget }) => {
 					const file = currentTarget.files?.[0]
 					currentTarget.value = ''
-					if (!file || disabled || !allowUpload || uploads || reviewingUpload) return
-					uploadIssue = false
-					uploads = [file]
+					queueImage(file)
 				}}
 			/>
 			<button
