@@ -379,297 +379,300 @@
 {/snippet}
 
 {#snippet editor()}
-<section class="settings">
-	<div class="page">
-		<header>
-			<button class="action" onclick={() => nav.go(back)}>
-				<ChevronLeft size={17} />{privateFilter
-					? zh
-						? '返回筛选'
-						: 'Back to filter'
-					: zh
-						? '返回项目'
-						: 'Project'}
-			</button>
-			{#if !accessUnconfirmed}<span>{project.title}</span>{/if}
-		</header>
-		<h1>
-			{localize('project.views.header', zh ? '管理视图' : 'Manage views')}
-			{#if !accessUnconfirmed}<small>{String(views.length).padStart(2, '0')}</small>{/if}
-		</h1>
-		{#if accessUnconfirmed}
-			{@render recovery(error)}
-		{:else if !can}
-			<p>
-				{zh
-					? '只有项目管理员可以编辑未归档项目的视图。'
-					: 'Only project admins can edit views of active projects.'}
-			</p>
-		{/if}
-		<div class="spread">
-			<aside
-				aria-label={localize('menu.views', zh ? '项目视图' : 'Project views')}
-				ondragover={(event) => {
-					if (event.target === event.currentTarget) insertion = undefined
-				}}
-				ondragleave={leaveViewList}
-			>
-				{#each accessUnconfirmed ? [] : views as v, i (v.id)}
-					{const Icon = $derived(icons[v.view_kind ?? 'list'])}
-					{const title = $derived(labelFor(v, lang))}
-					{#if can}
-						<div
-							class="view-row"
-							role="group"
-							data-view-id={v.id}
-							data-insert={insertion?.row === i ? insertion.side : undefined}
-							ondragover={(event) => dragOver(event, i)}
-							ondrop={(event) => dropView(event, i)}
-						>
-							<span
-								class="view-grip"
-								aria-hidden="true"
-								title={zh ? '拖动以调整顺序' : 'Drag to reorder'}
-								draggable={ready && !dirty}
-								ondragstart={(event) => startDrag(event, v, i)}
-								ondragend={endDrag}
-							>
-								<GripVertical size={17} />
-							</span>
-							<button
-								class="entry"
-								aria-pressed={selected.id === v.id}
-								disabled={!ready}
-								onclick={() => choose(v)}
-							>
-								<Icon size={18} /><span>{title}</span>
-							</button>
-							<button
-								class="action move"
-								aria-label={zh ? '上移 ' + title : 'Move ' + title + ' up'}
-								aria-disabled={!ready || dirty || movedPosition(views, i, -1) === undefined}
-								onclick={() => move(v, i, -1)}
-							>
-								<ArrowUp size={16} />
-							</button>
-							<button
-								class="action move"
-								aria-label={zh ? '下移 ' + title : 'Move ' + title + ' down'}
-								aria-disabled={!ready || dirty || movedPosition(views, i, 1) === undefined}
-								onclick={() => move(v, i, 1)}
-							>
-								<ArrowDown size={16} />
-							</button>
-						</div>
-					{:else}
-						<a class="entry" href={'/projects/' + pid + '/' + v.id} data-view-id={v.id}>
-							<Icon size={18} /><span>{title}</span>
-						</a>
-					{/if}
-				{/each}
-				{#if can}
-					<button class="action primary" disabled={!ready} onclick={() => choose({})}>
-						<Plus size={18} />{localize('project.views.create', zh ? '新建视图' : 'New view')}
-					</button>
-				{/if}
-			</aside>
-			{#if can}
-				<form
-					bind:this={contents}
-					onsubmit={(e) => {
-						e.preventDefault()
-						void save()
+	<section class="settings">
+		<div class="page">
+			<header>
+				<button class="action" onclick={() => nav.go(back)}>
+					<ChevronLeft size={17} />{privateFilter
+						? zh
+							? '返回筛选'
+							: 'Back to filter'
+						: zh
+							? '返回项目'
+							: 'Project'}
+				</button>
+				{#if !accessUnconfirmed}<span>{project.title}</span>{/if}
+			</header>
+			<h1>
+				{localize('project.views.header', zh ? '管理视图' : 'Manage views')}
+				{#if !accessUnconfirmed}<small>{String(views.length).padStart(2, '0')}</small>{/if}
+			</h1>
+			{#if accessUnconfirmed}
+				{@render recovery(error)}
+			{:else if !can}
+				<p>
+					{zh
+						? '只有项目管理员可以编辑未归档项目的视图。'
+						: 'Only project admins can edit views of active projects.'}
+				</p>
+			{/if}
+			<div class="spread">
+				<aside
+					aria-label={localize('menu.views', zh ? '项目视图' : 'Project views')}
+					ondragover={(event) => {
+						if (event.target === event.currentTarget) insertion = undefined
 					}}
+					ondragleave={leaveViewList}
 				>
-					<div class="head">
-						<strong>
-							{selected.id
-								? localize('project.views.header', zh ? '视图设置' : 'View settings')
-								: localize('project.views.create', zh ? '新建视图' : 'New view')}
-						</strong>
-						{#if selected.id}<button
-								type="button"
-								class="action"
-								onclick={() => nav.go('/projects/' + pid + '/' + selected.id)}
+					{#each accessUnconfirmed ? [] : views as v, i (v.id)}
+						{const Icon = $derived(icons[v.view_kind ?? 'list'])}
+						{const title = $derived(labelFor(v, lang))}
+						{#if can}
+							<div
+								class="view-row"
+								role="group"
+								data-view-id={v.id}
+								data-insert={insertion?.row === i ? insertion.side : undefined}
+								ondragover={(event) => dragOver(event, i)}
+								ondrop={(event) => dropView(event, i)}
 							>
-								{zh ? '打开视图' : 'Open view'}<ArrowUpRight size={16} />
-							</button>{/if}
-					</div>
-					<fieldset disabled={saving || needsReload}>
-						<label>
-							{localize('project.views.title', zh ? '视图名称' : 'View name')}
-							<input bind:value={form.title} required maxlength="250" />
-						</label>
-						<div class="modes">
-							{#each kinds as k}
-								{const Icon = $derived(icons[k])}
+								<span
+									class="view-grip"
+									aria-hidden="true"
+									title={zh ? '拖动以调整顺序' : 'Drag to reorder'}
+									draggable={ready && !dirty}
+									ondragstart={(event) => startDrag(event, v, i)}
+									ondragend={endDrag}
+								>
+									<GripVertical size={17} />
+								</span>
 								<button
+									class="entry"
+									aria-pressed={selected.id === v.id}
+									disabled={!ready}
+									onclick={() => choose(v)}
+								>
+									<Icon size={18} /><span>{title}</span>
+								</button>
+								<button
+									class="action move"
+									aria-label={zh ? '上移 ' + title : 'Move ' + title + ' up'}
+									aria-disabled={!ready || dirty || movedPosition(views, i, -1) === undefined}
+									onclick={() => move(v, i, -1)}
+								>
+									<ArrowUp size={16} />
+								</button>
+								<button
+									class="action move"
+									aria-label={zh ? '下移 ' + title : 'Move ' + title + ' down'}
+									aria-disabled={!ready || dirty || movedPosition(views, i, 1) === undefined}
+									onclick={() => move(v, i, 1)}
+								>
+									<ArrowDown size={16} />
+								</button>
+							</div>
+						{:else}
+							<a class="entry" href={'/projects/' + pid + '/' + v.id} data-view-id={v.id}>
+								<Icon size={18} /><span>{title}</span>
+							</a>
+						{/if}
+					{/each}
+					{#if can}
+						<button class="action primary" disabled={!ready} onclick={() => choose({})}>
+							<Plus size={18} />{localize('project.views.create', zh ? '新建视图' : 'New view')}
+						</button>
+					{/if}
+				</aside>
+				{#if can}
+					<form
+						bind:this={contents}
+						onsubmit={(e) => {
+							e.preventDefault()
+							void save()
+						}}
+					>
+						<div class="head">
+							<strong>
+								{selected.id
+									? localize('project.views.header', zh ? '视图设置' : 'View settings')
+									: localize('project.views.create', zh ? '新建视图' : 'New view')}
+							</strong>
+							{#if selected.id}<button
 									type="button"
 									class="action"
-									aria-pressed={form.view_kind === k}
-									onclick={() => (form.view_kind = k)}
+									onclick={() => nav.go('/projects/' + pid + '/' + selected.id)}
 								>
-									<Icon size={17} />{labelFor({ view_kind: k, title: k[0].toUpperCase() + k.slice(1) }, lang)}
-								</button>
-							{/each}
+									{zh ? '打开视图' : 'Open view'}<ArrowUpRight size={16} />
+								</button>{/if}
 						</div>
-						{#if form.view_kind === 'kanban'}
+						<fieldset disabled={saving || needsReload}>
 							<label>
-								{localize('project.views.bucketConfigMode', zh ? '分栏方式' : 'Column layout')}
-								<select bind:value={form.mode}>
-									<option value="manual">
-										{localize('project.views.bucketConfigManual', zh ? '手动拖放' : 'Manual drag and drop')}
-									</option>
-									<option value="filter">{zh ? '按规则自动分栏' : 'Automatic by filter'}</option>
-								</select>
+								{localize('project.views.title', zh ? '视图名称' : 'View name')}
+								<input bind:value={form.title} required maxlength="250" />
 							</label>
-							{#if form.mode === 'filter'}
-								<p>
-									{zh
-										? '一张任务卡可以出现在多个匹配的栏目里。修改任务后自动更新，不能直接拖动换栏。'
-										: 'Tasks appear in every matching column. Edit tasks to change their placement. Dragging is disabled.'}
-								</p>
-								{#each form.columns as col, i}
-									<div class="rule">
-										<div class="row">
-											<small>{String(i + 1).padStart(2, '0')}</small>
-											<input
-												placeholder={zh ? '栏目名称' : 'Column name'}
-												aria-label={(zh ? '栏目名称 ' : 'Column name ') + (i + 1)}
-												maxlength="250"
-												required
-												bind:value={col.title}
-											/>
-											<button
-												class="icon-key"
-												type="button"
-												disabled={!i}
-												aria-label={zh ? '上移' : 'Move up'}
-												onclick={() => swap(i, i - 1)}
-											>
-												<ArrowUp size={16} />
-											</button>
-											<button
-												class="icon-key"
-												type="button"
-												disabled={i + 1 === form.columns.length}
-												aria-label={zh ? '下移' : 'Move down'}
-												onclick={() => swap(i, i + 1)}
-											>
-												<ArrowDown size={16} />
-											</button>
-											<button
-												class="icon-key remove"
-												type="button"
-												aria-label={zh ? '移除规则' : 'Remove rule'}
-												onclick={() => form.columns.splice(i, 1)}
-											>
-												<Trash2 size={16} />
-											</button>
-										</div>
-										<input
-											aria-label={(zh ? '分栏条件 ' : 'Filter ') + (i + 1)}
-											bind:value={col.filter.filter}
-											placeholder="done = false"
-										/>
-									</div>
-								{/each}
-								<button
-									type="button"
-									class="action add"
-									disabled={form.columns.length >= 50}
-									onclick={() => form.columns.push({ title: '', filter: { filter: '' } })}
-								>
-									<Plus size={16} />{zh ? '添加栏目规则' : 'Add column rule'}
-								</button>
-							{:else if manual}
-								{#if lanes.isError}<button type="button" class="action" onclick={() => lanes.refetch()}>
-										{zh ? '重新读取栏目' : 'Reload columns'}
+							<div class="modes">
+								{#each kinds as k}
+									{const Icon = $derived(icons[k])}
+									<button
+										type="button"
+										class="action"
+										aria-pressed={form.view_kind === k}
+										onclick={() => (form.view_kind = k)}
+									>
+										<Icon size={17} />{labelFor(
+											{ view_kind: k, title: k[0].toUpperCase() + k.slice(1) },
+											lang,
+										)}
 									</button>
-								{:else if lanes.data}
-									<div class="pair">
-										<label>
-											{localize('project.kanban.defaultBucket', zh ? '默认栏目' : 'Default column')}
-											<select bind:value={form.defaultId}>
-												<option value={0}>{zh ? '最左侧栏目' : 'Leftmost'}</option>
-												{#each lanes.data as lane}<option value={lane.id}>{lane.title}</option>{/each}
-											</select>
-										</label>
-										<label>
-											{localize('project.kanban.doneBucket', zh ? '完成栏目' : 'Done column')}
-											<select bind:value={form.doneId}>
-												<option value={0}>{zh ? '不联动完成状态' : 'No completion sync'}</option>
-												{#each lanes.data as lane}<option value={lane.id}>{lane.title}</option>{/each}
-											</select>
-										</label>
-									</div>
+								{/each}
+							</div>
+							{#if form.view_kind === 'kanban'}
+								<label>
+									{localize('project.views.bucketConfigMode', zh ? '分栏方式' : 'Column layout')}
+									<select bind:value={form.mode}>
+										<option value="manual">
+											{localize('project.views.bucketConfigManual', zh ? '手动拖放' : 'Manual drag and drop')}
+										</option>
+										<option value="filter">{zh ? '按规则自动分栏' : 'Automatic by filter'}</option>
+									</select>
+								</label>
+								{#if form.mode === 'filter'}
 									<p>
 										{zh
-											? '拖到完成栏会完成任务。未指定栏目的新任务放入默认栏。'
-											: 'Moving to the done column completes tasks. New tasks go to the default column.'}
+											? '一张任务卡可以出现在多个匹配的栏目里。修改任务后自动更新，不能直接拖动换栏。'
+											: 'Tasks appear in every matching column. Edit tasks to change their placement. Dragging is disabled.'}
+									</p>
+									{#each form.columns as col, i}
+										<div class="rule">
+											<div class="row">
+												<small>{String(i + 1).padStart(2, '0')}</small>
+												<input
+													placeholder={zh ? '栏目名称' : 'Column name'}
+													aria-label={(zh ? '栏目名称 ' : 'Column name ') + (i + 1)}
+													maxlength="250"
+													required
+													bind:value={col.title}
+												/>
+												<button
+													class="icon-key"
+													type="button"
+													disabled={!i}
+													aria-label={zh ? '上移' : 'Move up'}
+													onclick={() => swap(i, i - 1)}
+												>
+													<ArrowUp size={16} />
+												</button>
+												<button
+													class="icon-key"
+													type="button"
+													disabled={i + 1 === form.columns.length}
+													aria-label={zh ? '下移' : 'Move down'}
+													onclick={() => swap(i, i + 1)}
+												>
+													<ArrowDown size={16} />
+												</button>
+												<button
+													class="icon-key remove"
+													type="button"
+													aria-label={zh ? '移除规则' : 'Remove rule'}
+													onclick={() => form.columns.splice(i, 1)}
+												>
+													<Trash2 size={16} />
+												</button>
+											</div>
+											<input
+												aria-label={(zh ? '分栏条件 ' : 'Filter ') + (i + 1)}
+												bind:value={col.filter.filter}
+												placeholder="done = false"
+											/>
+										</div>
+									{/each}
+									<button
+										type="button"
+										class="action add"
+										disabled={form.columns.length >= 50}
+										onclick={() => form.columns.push({ title: '', filter: { filter: '' } })}
+									>
+										<Plus size={16} />{zh ? '添加栏目规则' : 'Add column rule'}
+									</button>
+								{:else if manual}
+									{#if lanes.isError}<button type="button" class="action" onclick={() => lanes.refetch()}>
+											{zh ? '重新读取栏目' : 'Reload columns'}
+										</button>
+									{:else if lanes.data}
+										<div class="pair">
+											<label>
+												{localize('project.kanban.defaultBucket', zh ? '默认栏目' : 'Default column')}
+												<select bind:value={form.defaultId}>
+													<option value={0}>{zh ? '最左侧栏目' : 'Leftmost'}</option>
+													{#each lanes.data as lane}<option value={lane.id}>{lane.title}</option>{/each}
+												</select>
+											</label>
+											<label>
+												{localize('project.kanban.doneBucket', zh ? '完成栏目' : 'Done column')}
+												<select bind:value={form.doneId}>
+													<option value={0}>{zh ? '不联动完成状态' : 'No completion sync'}</option>
+													{#each lanes.data as lane}<option value={lane.id}>{lane.title}</option>{/each}
+												</select>
+											</label>
+										</div>
+										<p>
+											{zh
+												? '拖到完成栏会完成任务。未指定栏目的新任务放入默认栏。'
+												: 'Moving to the done column completes tasks. New tasks go to the default column.'}
+										</p>
+									{/if}
+								{:else}
+									<p>
+										{zh
+											? '首次创建手动看板时会准备待办、进行中和完成三栏。'
+											: 'A new manual board starts with To-Do, Doing and Done.'}
 									</p>
 								{/if}
-							{:else}
-								<p>
-									{zh
-										? '首次创建手动看板时会准备待办、进行中和完成三栏。'
-										: 'A new manual board starts with To-Do, Doing and Done.'}
-								</p>
 							{/if}
-						{/if}
-						<label>
-							{zh ? '搜索任务文字' : 'Search task text'}<input bind:value={form.search} />
-						</label>
-						<label>
-							{localize('project.views.filter', zh ? '视图筛选条件' : 'View filter')}<textarea
-								bind:value={form.filter}
-								placeholder="priority >= 3"
-								maxlength="16384"
-								rows="3"></textarea>
-						</label>
-						<p>
-							{zh
-								? '文字搜索和筛选可以一起使用。用 && 和 || 组合筛选条件。排序数值小的视图排在前面。'
-								: 'Search text and filters can be used together. Combine rules using && and ||. Lower position numbers appear first.'}
-						</p>
-						<div class="pair">
 							<label>
-								{zh ? '排序位置' : 'Position'}<input
-									type="number"
-									step="any"
-									required
-									bind:value={form.position}
-								/>
+								{zh ? '搜索任务文字' : 'Search task text'}<input bind:value={form.search} />
 							</label>
-							<label class="toggle">
-								<input type="checkbox" bind:checked={form.include} />{zh
-									? '包含筛选字段为空的任务'
-									: 'Include tasks with missing values'}
+							<label>
+								{localize('project.views.filter', zh ? '视图筛选条件' : 'View filter')}<textarea
+									bind:value={form.filter}
+									placeholder="priority >= 3"
+									maxlength="16384"
+									rows="3"></textarea>
 							</label>
-						</div>
-					</fieldset>
-					{#if stale || error}{@render recovery(error || (zh ? '视图已发生变化。' : 'View changed.'))}{/if}
-					{#if message}<p role="status">{message}</p>{/if}
-					<footer class={{ stationary: stale || !!error }}>
-						{#if selected.id}<button
-								class="action remove"
-								type="button"
-								disabled={stale || !ready}
-								onclick={() => (confirm = true)}
-							>
-								<Trash2 size={16} />{localize('project.views.delete', zh ? '删除视图' : 'Delete view')}
-							</button>{/if}
-						<button class="action solid" type="submit" disabled={!canSave}>
-							<Check size={17} />{saving
-								? localize('misc.saving', zh ? '保存中…' : 'Saving…')
-								: localize('misc.save', zh ? '保存视图' : 'Save view')}
-						</button>
-					</footer>
-				</form>
-			{/if}
+							<p>
+								{zh
+									? '文字搜索和筛选可以一起使用。用 && 和 || 组合筛选条件。排序数值小的视图排在前面。'
+									: 'Search text and filters can be used together. Combine rules using && and ||. Lower position numbers appear first.'}
+							</p>
+							<div class="pair">
+								<label>
+									{zh ? '排序位置' : 'Position'}<input
+										type="number"
+										step="any"
+										required
+										bind:value={form.position}
+									/>
+								</label>
+								<label class="toggle">
+									<input type="checkbox" bind:checked={form.include} />{zh
+										? '包含筛选字段为空的任务'
+										: 'Include tasks with missing values'}
+								</label>
+							</div>
+						</fieldset>
+						{#if stale || error}{@render recovery(error || (zh ? '视图已发生变化。' : 'View changed.'))}{/if}
+						{#if message}<p role="status">{message}</p>{/if}
+						<footer class={{ stationary: stale || !!error }}>
+							{#if selected.id}<button
+									class="action remove"
+									type="button"
+									disabled={stale || !ready}
+									onclick={() => (confirm = true)}
+								>
+									<Trash2 size={16} />{localize('project.views.delete', zh ? '删除视图' : 'Delete view')}
+								</button>{/if}
+							<button class="action solid" type="submit" disabled={!canSave}>
+								<Check size={17} />{saving
+									? localize('misc.saving', zh ? '保存中…' : 'Saving…')
+									: localize('misc.save', zh ? '保存视图' : 'Save view')}
+							</button>
+						</footer>
+					</form>
+				{/if}
+			</div>
 		</div>
-	</div>
-</section>
+	</section>
 {/snippet}
 {#if masked}
 	<section class="settings">
