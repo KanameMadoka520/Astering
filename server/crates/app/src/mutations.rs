@@ -166,11 +166,17 @@ async fn retry_task_lock<T, F: Future<Output = Result<Option<T>>>>(
 /// must invalidate incremental task reads and the CalDAV collection clock.
 /// Emit one task.updated through the existing outbox trigger. A project
 /// clock bump by itself does not represent a second project edit.
+/// Application::prepare sets capture_hooks on every pooled connection. Use
+/// the single-argument form here and below so 9.5 can execute these writes.
 pub(crate) async fn sync_task_links(db: &mut PgConnection, id: TaskId) -> Result<()> {
-    let (project, capture) = sqlx::query_as::<_,(ProjectId,bool)>(
+    let (project, capture) = sqlx::query_as::<_, (ProjectId, bool)>(
         "UPDATE tasks SET updated=clock_timestamp() WHERE id=$1 AND deleted_at IS NULL
-         RETURNING project_id, coalesce(current_setting('astering.capture_hooks',true)='on', false)"
-    ).bind(id).fetch_optional(&mut *db).await?.ok_or_else(Problem::no_task)?;
+         RETURNING project_id, pg_catalog.current_setting('astering.capture_hooks')='on'",
+    )
+    .bind(id)
+    .fetch_optional(&mut *db)
+    .await?
+    .ok_or_else(Problem::no_task)?;
     if capture {
         sqlx::query("SET LOCAL astering.capture_hooks='off'")
             .execute(&mut *db)
@@ -184,8 +190,8 @@ pub(crate) async fn sync_task_links(db: &mut PgConnection, id: TaskId) -> Result
 /// that has already disabled capture, and never change session defaults.
 pub(crate) async fn pause_clock_hooks(db: &mut PgConnection) -> Result<bool> {
     Ok(sqlx::query(
-        "SELECT set_config('astering.capture_hooks','off',true)
-         WHERE current_setting('astering.capture_hooks',true)='on'",
+        "SELECT pg_catalog.set_config('astering.capture_hooks','off',true)
+         WHERE pg_catalog.current_setting('astering.capture_hooks')='on'",
     )
     .fetch_optional(db)
     .await?

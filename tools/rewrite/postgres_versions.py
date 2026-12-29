@@ -10,7 +10,7 @@ import tempfile
 import time
 from uuid import uuid4
 
-from restore import ROOT, verify_lab, lab, out, write, check, compose
+from restore import ROOT, verify_lab, lab, out, write, check, compose, session
 
 IMAGES = {major:'postgres:'+version+'-alpine' for major, version in (
     ('9.5','9.5.25'), ('9.6','9.6.24'), ('10','10.23'), ('11','11.22'), ('12','12.22'),
@@ -121,12 +121,22 @@ def run(version):
             check(base,rows)
             rows.append(write(base,'南站'))
             check(base,rows)
+            # Attachments pause capture for clock-only updates. Label changes
+            # advance the task clock with capture, then pause for the project.
+            # Exercise both paths, including PostgreSQL 9.5 without missing_ok.
+            own=session(base,'mapper')
+            task=rows[-1][2]
+            label=own('/labels',body={'title':'联调'},code=201).json()['id']
+            own(f'/tasks/{task}/labels',body={'label_id':label},code=201)
+            assert [v['id'] for v in own(f'/tasks/{task}').json()['labels']]==[label]
         assert sql('SELECT count(*) FROM migration;')=='169'
         written=audit()
         cli('migrate','rollback-additions')
         assert written==audit()
         with baseline(ip,files) as base:
             check(base,rows)
+            restored=session(base,'mapper')(f'/tasks/{task}').json()
+            assert [v['id'] for v in restored['labels']]==[label]
         print(version,'init, migrate, read/write, rollback, .81 reread passed',flush=True)
 
 
