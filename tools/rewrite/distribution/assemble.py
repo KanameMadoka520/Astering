@@ -38,6 +38,8 @@ INPUTS = [
     "web",
     "frontend/public",
     "frontend/src/client/generated",
+    "frontend/src/i18n/lang",
+    "frontend/src/i18n/index.ts",
     "frontend/src/assets/arona/README.md",
     "frontend/src/assets/arona/arona.png",
     "docs/rewrite/ARTWORK.md",

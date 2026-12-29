@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import {
 		ArrowUpRight,
@@ -21,7 +22,17 @@
 	let { nav, session, lang, language, theme, appearance, projects, exit }: Context = $props()
 	let zh = $derived(lang === 'zh-CN'),
 		tab = $derived(section(nav.url))
-	let names = $derived(captions(zh))
+	let names = $derived.by(() => {
+		const [general, avatar, email, sessions, password, factor] = captions(zh)
+		return [
+			localize('user.settings.general.title', general),
+			localize('user.settings.avatar.title', avatar),
+			localize('user.auth.email', email),
+			localize('user.settings.sessions.title', sessions),
+			localize('user.auth.password', password),
+			localize('user.settings.totp.title', factor),
+		]
+	})
 	const moreId = $props.id()
 	let expanded = $state(false)
 	const icons = [UserRound, Image, Mail, Monitor, KeyRound, Shield]
@@ -30,21 +41,29 @@
 	const query = createQuery(() => ({ ...general(session), enabled: !session.guest && tab === 'general' }))
 	let totp = $derived(info.data?.totp_enabled && session.user.is_local_user)
 	let more = $derived([
-		['/notifications', zh ? '通知中心' : 'Notifications'],
-		['/user/settings/push', zh ? '手机推送' : 'Mobile push'],
-		['/user/settings/feeds', zh ? '通知订阅' : 'Atom feed'],
-		['/user/settings/bots', zh ? '机器人账户' : 'Bot accounts'],
+		['/notifications', localize('notification.title', zh ? '通知中心' : 'Notifications')],
+		['/user/settings/push', localize('bark.title', zh ? '手机推送' : 'Mobile push')],
+		['/user/settings/feeds', localize('user.settings.feeds.title', zh ? '通知订阅' : 'Atom feed')],
+		['/user/settings/bots', localize('user.settings.bots.title', zh ? '机器人账户' : 'Bot accounts')],
 		...(info.data?.webhooks_enabled
-			? [['/user/settings/webhooks', zh ? '个人 Webhook' : 'Personal webhooks']]
+			? [
+					[
+						'/user/settings/webhooks',
+						localize('user.settings.webhooks.title', zh ? '个人 Webhook' : 'Personal webhooks'),
+					],
+				]
 			: []),
 		['/user/settings/mcp', zh ? 'MCP 接入' : 'MCP access'],
-		['/user/settings/api-tokens', zh ? 'API 令牌' : 'API tokens'],
+		['/user/settings/api-tokens', localize('user.settings.apiTokens.title', zh ? 'API 令牌' : 'API tokens')],
 		...(info.data?.caldav_enabled ? [['/user/settings/caldav', 'CalDAV']] : []),
-		['/user/settings/storage', zh ? '空间清理' : 'Storage'],
-		['/user/settings/data-export', zh ? '导出个人数据' : 'Export personal data'],
-		['/user/settings/migrate', zh ? '导入数据' : 'Import data'],
-		['/user/settings/showcase', zh ? '个人公开页' : 'Public page'],
-		['/user/settings/ai', zh ? '模型接入' : 'AI connections'],
+		['/user/settings/storage', localize('storage.title', zh ? '空间清理' : 'Storage')],
+		[
+			'/user/settings/data-export',
+			localize('user.export.title', zh ? '导出个人数据' : 'Export personal data'),
+		],
+		['/user/settings/migrate', localize('migrate.title', zh ? '导入数据' : 'Import data')],
+		['/user/settings/showcase', localize('tcymc.text.public_page', zh ? '个人公开页' : 'Public page')],
+		['/user/settings/ai', localize('tcymc.text.ai_and_voice_settings', zh ? '模型接入' : 'AI connections')],
 		...destinations(zh, accessQuery.data)
 			.filter((d) => !['users', 'projects', 'invites'].includes(d.key))
 			.map((d) => [d.href, d.label]),
@@ -60,10 +79,10 @@
 {:else}
 	<div class="profile-page">
 		<div class="profile-layout">
-			<nav aria-label={zh ? '个人设置' : 'Account settings'}>
+			<nav aria-label={localize('user.settings.title', zh ? '个人设置' : 'Account settings')}>
 				<div class="profile-head">
 					<span class="tape"></span>
-					<h1>{zh ? '个人设置' : 'My account'}</h1>
+					<h1>{localize('user.settings.title', zh ? '个人设置' : 'My account')}</h1>
 					<small>@{session.user.username}</small>
 				</div>
 				<div class="profile-links">
@@ -102,7 +121,9 @@
 					{#if tab === 'general'}
 						{#if query.isError}
 							<p class="issue" role="alert">{message(query.error, zh)}</p>
-							<button class="action" onclick={() => query.refetch()}>{zh ? '重试' : 'Retry'}</button>
+							<button class="action" onclick={() => query.refetch()}>
+								{localize('misc.retry', zh ? '重试' : 'Retry')}
+							</button>
 						{:else if query.data}<General
 								{session}
 								{lang}
@@ -114,7 +135,9 @@
 								{language}
 								initial={query.data}
 							/>
-						{:else}<p role="status">{zh ? '正在读取个人设置…' : 'Loading settings…'}</p>{/if}
+						{:else}<p role="status">
+								{localize('misc.loading', zh ? '正在读取个人设置…' : 'Loading settings…')}
+							</p>{/if}
 					{:else if tab === 'avatar'}<Avatar {nav} {lang} {session} />
 					{:else if tab === 'sessions'}<Devices {nav} {lang} {session} />
 					{:else if tab === 'totp'}

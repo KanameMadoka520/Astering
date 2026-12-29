@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import metadata from './package.json' with { type: 'json' }
 
 const sdk = fileURLToPath(new URL('../frontend/src/client/generated', import.meta.url))
+const locales = fileURLToPath(new URL('../frontend/src/i18n/lang', import.meta.url))
 const api = 'http://127.0.0.1:13457'
 const creditsPath = process.env.ASTERING_CREDITS_MODULES
 const credits = creditsPath ? collectCredits(creditsPath) : undefined
@@ -94,7 +95,7 @@ export default defineConfig({
 	resolve: { alias: { '@sdk': sdk } },
 	server: {
 		host: '127.0.0.1',
-		fs: { allow: [searchForWorkspaceRoot(process.cwd()), sdk] },
+		fs: { allow: [searchForWorkspaceRoot(process.cwd()), sdk, locales] },
 		proxy: { '/api/': api },
 	},
 	build: {

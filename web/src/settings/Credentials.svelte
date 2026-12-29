@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { onMount } from 'svelte'
 	import { Mail, LockKeyhole } from '@lucide/svelte'
 	import { type Context, validPassword } from './model'
@@ -109,14 +110,15 @@
 
 <section>
 	<h3>
-		{#if email}<Mail size={18} />{zh ? '收件邮箱' : 'Account email'}{:else}<LockKeyhole size={18} />{zh
-				? '登录密码'
-				: 'Password'}{/if}
+		{#if email}<Mail size={18} />{localize(
+				'user.settings.updateEmailTitle',
+				zh ? '收件邮箱' : 'Account email',
+			)}{:else}<LockKeyhole size={18} />{localize('user.auth.password', zh ? '登录密码' : 'Password')}{/if}
 	</h3>
 	{#if email}
 		<p>
-			{zh ? '当前邮箱' : 'Current email'} ·
-			<strong>{session.user.email || (zh ? '暂未设置' : 'Not set')}</strong>
+			{localize('user.settings.currentEmail', zh ? '当前邮箱' : 'Current email')} ·
+			<strong>{session.user.email || localize('misc.notSet', zh ? '暂未设置' : 'Not set')}</strong>
 		</p>
 		{#if session.user.pending_email}
 			<aside>
@@ -125,10 +127,10 @@
 					{zh ? '确认之前，原邮箱继续接收通知。' : 'Until verified, notifications go to your current email.'}
 				</p>
 				<button class="action" disabled={busy} onclick={() => send('resend')}>
-					{zh ? '重发确认邮件' : 'Resend confirmation'}
+					{localize('user.settings.updateEmailResend', zh ? '重发确认邮件' : 'Resend confirmation')}
 				</button>
 				<button class="action" disabled={busy} onclick={() => send('cancel')}>
-					{zh ? '取消变更' : 'Cancel change'}
+					{localize('user.settings.updateEmailCancel', zh ? '取消变更' : 'Cancel change')}
 				</button>
 			</aside>
 		{:else}
@@ -154,7 +156,7 @@
 		>
 			<input type="hidden" name="username" value={session.user.username} autocomplete="username" />
 			{#if email}<label>
-					{zh ? '新邮箱' : 'New email'}<input
+					{localize('user.settings.updateEmailNew', zh ? '新邮箱' : 'New email')}<input
 						type="email"
 						autocomplete="email"
 						required
@@ -163,7 +165,7 @@
 					/>
 				</label>{/if}
 			<label>
-				{zh ? '当前密码' : 'Current password'}<input
+				{localize('user.settings.currentPassword', zh ? '当前密码' : 'Current password')}<input
 					type="password"
 					autocomplete="current-password"
 					required
@@ -173,7 +175,7 @@
 			</label>
 			{#if !email}
 				<label>
-					{zh ? '新密码' : 'New password'}<input
+					{localize('user.settings.newPassword', zh ? '新密码' : 'New password')}<input
 						type="password"
 						autocomplete="new-password"
 						required
@@ -201,7 +203,11 @@
 					</p>{/if}
 			{/if}
 			<button class="action solid" type="submit" disabled={!ready}>
-				{email ? (zh ? '更改邮箱' : 'Change email') : zh ? '更新密码并退出' : 'Update and sign out'}
+				{email
+					? localize('user.settings.updateEmailTitle', zh ? '更改邮箱' : 'Change email')
+					: zh
+						? '更新密码并退出'
+						: 'Update and sign out'}
 			</button>
 		</form>
 	{:else}<p>{zh ? '由外部登录服务管理。' : 'Managed by your identity provider.'}</p>{/if}

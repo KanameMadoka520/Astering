@@ -19,6 +19,8 @@
 		formats,
 	} from './model'
 	import { accountTheme } from './preferred'
+	import { isLocale, labelLanguage, languages, locales } from '../i18n/locales'
+	import { localize, messages } from '../i18n/messages.svelte'
 	import { zones, writeSettings, readSettings, message } from './service'
 	let {
 		session,
@@ -34,8 +36,8 @@
 	const skyHelp = $props.id()
 	const tracker = tracking()
 	const regional = createQuery(() => zones(session))
-	let base = $state.raw(untrack(() => normalize(initial, lang, theme)))
-	let draft = $state(untrack(() => normalize(initial, lang, theme)))
+	let base = $state.raw(untrack(() => normalize(initial, messages.choice, theme)))
+	let draft = $state(untrack(() => normalize(initial, messages.choice, theme)))
 	let f = $derived(draft.frontend_settings)
 	let patch = $derived(draftChanges(base, draft))
 	let dirty = $derived(Object.keys(patch).length > 0)
@@ -50,9 +52,17 @@
 		saved = $state(false),
 		receipt = $state<'saved' | 'uncertain'>()
 	let needsRefresh = $derived(!!receipt)
-	let labels = $derived(
-		zh ? ['首个视图', '列表', '甘特图', '表格', '看板'] : ['First view', 'List', 'Gantt', 'Table', 'Board'],
-	)
+	let labels = $derived([
+		zh ? '首个视图' : 'First view',
+		localize('project.list.title', zh ? '列表' : 'List'),
+		localize('project.gantt.title', zh ? '甘特图' : 'Gantt'),
+		localize('project.table.title', zh ? '表格' : 'Table'),
+		localize('project.kanban.title', zh ? '看板' : 'Board'),
+	])
+	const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+	let weekdays = $derived(days.map((day, i) =>
+		localize('user.settings.general.weekStart' + day, zh ? '周' + '日一二三四五六'[i] : day)
+	))
 	let kinds = $derived(
 		zh
 			? ['子任务', '上级任务', '相关', '重复', '阻塞', '被阻塞', '先于', '后于', '复制自', '复制到']
@@ -94,7 +104,12 @@
 					'Weekday day month year',
 				],
 	)
-	let accents = $derived(zh ? ['跟随系统', '浅色', '深色', '星辰'] : ['System', 'Light', 'Dark', 'Starlight'])
+	let accents = $derived([
+		localize('user.settings.appearance.colorScheme.system', zh ? '跟随系统' : 'System'),
+		localize('user.settings.appearance.colorScheme.light', zh ? '浅色' : 'Light'),
+		localize('user.settings.appearance.colorScheme.dark', zh ? '深色' : 'Dark'),
+		localize('user.settings.appearance.colorScheme.starlight', zh ? '星辰' : 'Starlight'),
+	])
 	const life = new AbortController()
 	onMount(() => {
 		const off = nav.guard(
@@ -129,14 +144,9 @@
 			const result = await readSettings(session, base.timezone !== draft.timezone, life.signal)
 			if (life.signal.aborted) return
 			const color = accountTheme(session.user, theme)
-			if (
-				base.language !== result.language &&
-				result.language !== lang &&
-				['en', 'zh-CN'].includes(result.language ?? '')
-			)
-				language()
+			if (base.language !== result.language && isLocale(result.language)) language(result.language)
 			if (color !== theme) appearance(color)
-			const fresh = normalize(result, lang, color)
+			const fresh = normalize(result, messages.choice, color)
 			if (receipt === 'uncertain') {
 				const recovered = reconcileSettings(base, $state.snapshot(draft), fresh)
 				base = fresh
@@ -196,7 +206,7 @@
 			<h3>{zh ? '个人资料' : 'Profile'}</h3>
 			<div class="grid">
 				<label>
-					{zh ? '显示名称' : 'Display name'}<input
+					{localize('user.settings.general.name', zh ? '显示名称' : 'Display name')}<input
 						type="text"
 						autocomplete="name"
 						disabled={!session.user.is_local_user}
@@ -205,7 +215,7 @@
 					/>
 				</label>
 				<label>
-					{zh ? '默认项目' : 'Default project'}<select bind:value={draft.default_project_id}>
+					{localize('user.settings.general.defaultProject', zh ? '默认项目' : 'Default project')}<select bind:value={draft.default_project_id}>
 						<option value={0}>{zh ? '未指定' : 'None'}</option>
 						{#if draft.default_project_id && !writable.some((p) => p.id === draft.default_project_id)}<option
 								value={draft.default_project_id}
@@ -240,17 +250,19 @@
 			<h3>{zh ? '界面与时间' : 'Display and time'}</h3>
 			<div class="grid">
 				<label>
-					{zh ? '显示语言' : 'Language'}<select bind:value={draft.language}>
-						{#if !['zh-CN', 'en'].includes(draft.language)}<option value={draft.language}>
+					{localize('user.settings.general.language', zh ? '显示语言' : 'Language')}<select bind:value={draft.language}>
+						{#if !isLocale(draft.language)}<option value={draft.language}>
 								{draft.language}
 							</option>{/if}
-						<option value="zh-CN">简体中文</option><option value="en">English</option>
+						{#each locales as code}
+							<option lang={labelLanguage(code)} value={code} dir="auto">{languages[code]}</option>
+						{/each}
 					</select>
 				</label>
 				<label>
-					{zh ? '主题' : 'Theme'}<select
+					{localize('user.settings.appearance.title', zh ? '主题' : 'Theme')}<select
 						bind:value={f.color_schema}
-						aria-label={zh ? '主题' : 'Theme'}
+						aria-label={localize('user.settings.appearance.title', zh ? '主题' : 'Theme')}
 						aria-describedby={f.color_schema === 'starlight' ? skyHelp : undefined}
 					>
 						{#each themes as key, i}<option value={key === 'stars' ? 'starlight' : key}>
@@ -266,7 +278,7 @@
 					{/if}
 				</label>
 				<label>
-					{zh ? '时区' : 'Time zone'}
+					{localize('user.settings.general.timezone', zh ? '时区' : 'Time zone')}
 					<select bind:value={draft.timezone} disabled={regional.isPending}>
 						{#if !regional.data?.includes(draft.timezone)}<option value={draft.timezone}>
 								{draft.timezone}
@@ -275,8 +287,8 @@
 					</select>
 				</label>
 				<label>
-					{zh ? '每周第一天' : 'Week starts on'}<select bind:value={draft.week_start}>
-						{#each zh ? ['周日', '周一', '周二', '周三', '周四', '周五', '周六'] : ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as name, i}<option
+					{localize('user.settings.general.weekStart', zh ? '每周第一天' : 'Week starts on')}<select bind:value={draft.week_start}>
+						{#each weekdays as name, i}<option
 								value={i}
 							>
 								{name}
@@ -292,12 +304,12 @@
 			<h3>{zh ? '任务与邮件提醒' : 'Tasks and reminders'}</h3>
 			<div class="grid">
 				<label>
-					{zh ? '默认视图' : 'Default view'}<select bind:value={f.default_view}>
+					{localize('user.settings.general.defaultView', zh ? '默认视图' : 'Default view')}<select bind:value={f.default_view}>
 						{#each views as view, i}<option value={view}>{labels[i]}</option>{/each}
 					</select>
 				</label>
 				<label>
-					{zh ? '最低优先级' : 'Minimum priority'}<select bind:value={f.minimum_priority}>
+					{localize('user.settings.general.minimumPriority', zh ? '最低优先级' : 'Minimum priority')}<select bind:value={f.minimum_priority}>
 						{#each zh ? ['低', '中', '高', '紧急', '立即处理'] : ['Low', 'Medium', 'High', 'Urgent', 'Do now'] as name, i}<option
 								value={i + 1}
 							>
@@ -306,7 +318,7 @@
 					</select>
 				</label>
 				<label>
-					{zh ? '默认截止时刻' : 'Default due time'}<input type="time" bind:value={f.default_due_time} />
+					{localize('user.settings.general.defaultDueTime', zh ? '默认截止时刻' : 'Default due time')}<input type="time" bind:value={f.default_due_time} />
 				</label>
 				{#if filters.length || f.filter_id_used_on_overview}
 					<label>
@@ -350,12 +362,12 @@
 				<summary>{zh ? '高级显示与快速添加' : 'Advanced display and quick entry'}</summary>
 				<div class="grid">
 					<label>
-						{zh ? '日期格式' : 'Dates'}<select bind:value={f.date_display}>
+						{localize('user.settings.general.dateDisplay', zh ? '日期格式' : 'Dates')}<select bind:value={f.date_display}>
 							{#each formats as k, i}<option value={k}>{dates[i]}</option>{/each}
 						</select>
 					</label>
 					<label>
-						{zh ? '时间格式' : 'Time'}<select bind:value={f.time_format}>
+						{localize('user.settings.general.timeFormat', zh ? '时间格式' : 'Time')}<select bind:value={f.time_format}>
 							<option value="24h">24 h</option><option value="12h">12 h</option>
 						</select>
 					</label>
@@ -484,14 +496,14 @@
 						? '正在保存…'
 						: 'Saving…'}
 			{:else if dirty}{zh ? '更改尚未保存' : 'Unsaved changes'}
-			{:else if saved}{zh ? '更改已保存。' : 'Changes saved.'}{/if}
+			{:else if saved}{localize('user.settings.general.savedSuccess', zh ? '更改已保存。' : 'Changes saved.')}{/if}
 		</div>
 		<button class="action" disabled={busy || needsRefresh || !dirty} onclick={reset}>
 			<Undo2 size={16} />{zh ? '撤销' : 'Reset'}
 		</button>
 		<button class="action solid" disabled={busy || (!needsRefresh && (!dirty || !!problem))} onclick={save}>
 			{#if needsRefresh}<RefreshCw size={16} />{zh ? '重新读取设置' : 'Reload settings'}
-			{:else}<Save size={16} />{zh ? '保存设置' : 'Save'}{/if}
+			{:else}<Save size={16} />{localize('misc.save', zh ? '保存设置' : 'Save')}{/if}
 		</button>
 	</div>
 </div>

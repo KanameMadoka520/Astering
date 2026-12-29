@@ -14,7 +14,8 @@
 	import { Navigation } from './core/navigation.svelte'
 	import { PendingNavigation } from './core/pendingNavigation'
 	import { clearBoardPreferences } from './board/preferences'
-	import type { Lang } from './board/types'
+	import { baseLanguage, direction, isLocale, labelLanguage, locales, type Locale } from './i18n/locales'
+	import { messages } from './i18n/messages.svelte'
 	import Deferred from './shell/Deferred.svelte'
 	import { loadTranscript } from './conversations/loadTranscript'
 	import { isConversationId } from './conversations/identifier'
@@ -28,8 +29,9 @@
 	let notice = $state<LoginNotice>()
 	let pending = $state(true),
 		offline = $state(false)
-	const deviceLanguage = () => readPreference('lang', ['en', 'zh-CN'], browserLanguage(navigator))
-	let lang = $state<Lang>(deviceLanguage())
+	const deviceLanguage = () => readPreference('lang', locales, browserLanguage(navigator))
+	void messages.select(deviceLanguage())
+	const lang = $derived(baseLanguage(messages.choice))
 	let theme = $state<Theme>(startupTheme())
 	let dark = $state(matchMedia('(prefers-color-scheme: dark)').matches)
 	// Any public profile path, including an invalid one, must never trigger
@@ -65,12 +67,12 @@
 		const account = s && !s.guest ? s.user : undefined
 		const accountLang = account?.settings?.language
 		const device = deviceLanguage()
-		const fallback = accountLang === 'en' || accountLang === 'zh-CN' ? accountLang : device
-		const languages = ['en', 'zh-CN'] as const
+		const fallback = isLocale(accountLang) ? accountLang : device
 		const appearances = ['auto', 'stars', 'dark', 'light'] as const
 		const l = visualKey(account, 'lang')
 		const t = visualKey(account, 'theme')
-		lang = l ? readPreference(l, languages, fallback) : device
+		const next = l ? readPreference(l, locales, fallback) : device
+		if (next !== messages.choice) void messages.select(next)
 		theme = t
 			? readPreference(t, appearances, accountTheme(account))
 			: readPreference('theme', appearances, 'auto')
@@ -226,16 +228,18 @@
 				if (generation === cycle) pending = false
 			})
 	}
-	function language() {
-		lang = lang === 'en' ? 'zh-CN' : 'en'
-		writePreference(visualKey(session?.user, 'lang') ?? 'lang', lang)
+	function language(next: Locale) {
+		if (!isLocale(next)) return
+		void messages.select(next)
+		writePreference(visualKey(session?.user, 'lang') ?? 'lang', next)
 	}
 	function appearance(value: Theme) {
 		theme = value
 		writePreference(visualKey(session?.user, 'theme') ?? 'theme', theme)
 	}
 	$effect(() => {
-		document.documentElement.lang = lang
+		document.documentElement.lang = labelLanguage(messages.active)
+		document.documentElement.dir = direction(messages.active)
 		document.documentElement.dataset.tone = theme === 'auto' ? (dark ? 'dark' : 'light') : theme
 	})
 	$effect(() => {

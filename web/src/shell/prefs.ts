@@ -1,3 +1,5 @@
+import { matchLocale, type Locale } from '../i18n/locales'
+
 export type Theme = 'auto' | 'light' | 'dark' | 'stars'
 
 // Accept the old public startup hint during session restoration only.
@@ -16,7 +18,7 @@ export function startupTheme(): Theme {
 
 // Embedded browsers and privacy extensions sometimes expose only one of
 // these two properties. An unavailable locale must not block initial login.
-export function browserLanguage(device: Pick<Navigator, 'language' | 'languages'>): 'zh-CN' | 'en' {
+export function browserLanguage(device: Pick<Navigator, 'language' | 'languages'>): Locale {
 	let primary: unknown
 	try {
 		primary = device.language
@@ -30,7 +32,7 @@ export function browserLanguage(device: Pick<Navigator, 'language' | 'languages'
 			/* Use the built-in fallback. */
 		}
 	}
-	return typeof primary === 'string' && /^zh(?:[-_]|$)/i.test(primary.trim()) ? 'zh-CN' : 'en'
+	return typeof primary === 'string' ? matchLocale(primary) : 'en'
 }
 
 export function readPreference<T extends string>(name: string, options: readonly T[], fallback: T): T {

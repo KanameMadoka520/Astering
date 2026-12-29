@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../../i18n/messages.svelte'
 	import { onMount, tick, untrack } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import {
@@ -45,9 +46,7 @@
 				? '@' + bot.username + ' · API'
 				: dav
 					? 'CalDAV'
-					: zh
-						? 'API 令牌'
-						: 'API tokens',
+					: localize('user.settings.apiTokens.title', zh ? 'API 令牌' : 'API tokens'),
 	)
 	let addLabel = $derived(
 		mcp
@@ -55,12 +54,8 @@
 				? '新建 MCP 令牌'
 				: 'New MCP token'
 			: dav
-				? zh
-					? '创建 CalDAV 令牌'
-					: 'Create CalDAV token'
-				: zh
-					? '新建 API 令牌'
-					: 'New API token',
+				? localize('user.settings.caldav.createToken', zh ? '创建 CalDAV 令牌' : 'Create CalDAV token')
+				: localize('user.settings.apiTokens.createAToken', zh ? '新建 API 令牌' : 'New API token'),
 	)
 	let clock = $derived(zoned(zoneFor(session.user.settings?.timezone)))
 	let page = $derived(
@@ -260,7 +255,9 @@
 				class="action frame"
 				onclick={() => nav.go(bot ? '/user/settings/bots' : '/user/settings/general')}
 			>
-				{bot ? (zh ? '机器人账户' : 'Bot accounts') : zh ? '个人设置' : 'Account settings'}
+				{bot
+					? localize('user.settings.bots.title', zh ? '机器人账户' : 'Bot accounts')
+					: localize('user.settings.title', zh ? '个人设置' : 'Account settings')}
 			</button>
 		</header>
 		{#if mcp}
@@ -313,10 +310,13 @@
 					</label>
 					<div class="row">
 						<button class="action frame" onclick={() => copy(url)}>
-							<Copy size={16} />{zh ? '复制地址' : 'Copy URL'}
+							<Copy size={16} />{localize('misc.copy', zh ? '复制地址' : 'Copy URL')}
 						</button>{#if !see}<span role="status">{copyStatus}</span>{/if}
 					</div>
-					<p>{zh ? '用户名' : 'Username'} · <strong>{session.user.username}</strong></p>
+					<p>
+						{localize('user.auth.username', zh ? '用户名' : 'Username')} ·
+						<strong>{session.user.username}</strong>
+					</p>
 					<p>
 						{zh
 							? '在客户端的密码栏填写专用 CalDAV 令牌，建议每台设备使用独立令牌。也可使用仅授予 caldav:access 的 API 令牌。'
@@ -371,7 +371,9 @@
 				<section>
 					<div class="row">
 						<h2>{addLabel}</h2>
-						<button class="action frame" onclick={listOnly}>{zh ? '取消' : 'Cancel'}</button>
+						<button class="action frame" onclick={listOnly}>
+							{localize('misc.cancel', zh ? '取消' : 'Cancel')}
+						</button>
 					</div>
 					{#if !mcp && choices.isError}<button class="action frame" onclick={() => choices.refetch()}>
 							{zh ? '重新读取可用权限' : 'Reload available permissions'}
@@ -422,7 +424,9 @@
 				{#if query.isError}<p class="issue" role="alert">
 						{zh ? '无法读取令牌列表。' : 'Token list unavailable.'}
 					</p>
-					<button class="action frame" onclick={() => query.refetch()}>{zh ? '重试' : 'Retry'}</button>
+					<button class="action frame" onclick={() => query.refetch()}>
+						{localize('misc.retry', zh ? '重试' : 'Retry')}
+					</button>
 				{:else if query.data}
 					{#each displayed ?? [] as row (row.id)}
 						<article>
@@ -442,7 +446,7 @@
 								</button>
 							</div>
 							<p>
-								{zh ? '创建' : 'Created'} · {fmt(row.created)}
+								{localize('misc.created', zh ? '创建' : 'Created')} · {fmt(row.created)}
 								{#if row.expires_at}
 									/ {Date.parse(row.expires_at) <= Date.now()
 										? zh
@@ -466,7 +470,7 @@
 						<footer>
 							<button
 								class="icon-key"
-								aria-label={zh ? '上一页' : 'Previous page'}
+								aria-label={localize('misc.previous', zh ? '上一页' : 'Previous page')}
 								disabled={page <= 1}
 								onclick={() => navigate(page - 1)}
 							>
@@ -475,7 +479,7 @@
 							{page} / {Math.max(1, query.data.pages)}
 							<button
 								class="icon-key"
-								aria-label={zh ? '下一页' : 'Next page'}
+								aria-label={localize('misc.next', zh ? '下一页' : 'Next page')}
 								disabled={page >= query.data.pages}
 								onclick={() => navigate(page + 1)}
 							>
@@ -520,7 +524,7 @@
 				{zh ? '返回' : 'Back'}
 			</button>
 			<button class="action solid" disabled={busy} onclick={submit}>
-				{zh ? '确认创建' : 'Create token'}
+				{localize('user.settings.apiTokens.createToken', zh ? '确认创建' : 'Create token')}
 			</button>
 		{/snippet}
 	</Modal>
@@ -549,7 +553,7 @@
 						: 'Reveal'}{/if}
 			</button>
 			<button class="action solid" onclick={() => see && copy(see.secret)}>
-				<Copy size={16} />{zh ? '复制密钥' : 'Copy secret'}
+				<Copy size={16} />{localize('misc.copy', zh ? '复制密钥' : 'Copy secret')}
 			</button>
 			<span role="status">{copyStatus}</span>
 		</div>
@@ -571,7 +575,7 @@
 		{#if removalIssue}<p class="issue" role="alert">{removalIssue}</p>{/if}
 		{#snippet footer()}
 			<button class="action frame" disabled={busy} onclick={() => (removing = undefined)}>
-				{zh ? '取消' : 'Cancel'}
+				{localize('misc.cancel', zh ? '取消' : 'Cancel')}
 			</button>
 			<button class="action frame critical" disabled={busy} onclick={forget}>
 				{zh ? '确认撤销' : 'Confirm revocation'}

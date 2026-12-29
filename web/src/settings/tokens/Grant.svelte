@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../../i18n/messages.svelte'
 	import { untrack } from 'svelte'
 	import { Search, ShieldCheck } from '@lucide/svelte'
 	import type { Lang } from '../../board/types'
@@ -24,6 +25,11 @@
 		review: (draft: ApiTokenWritable) => void
 	} = $props()
 	let zh = $derived(lang === 'zh-CN')
+	let durations = $derived([
+		{ value: '30', label: localize('user.settings.apiTokens.30d', zh ? '30 天' : '30 days') },
+		{ value: '60', label: localize('user.settings.apiTokens.60d', zh ? '60 天' : '60 days') },
+		{ value: '90', label: localize('user.settings.apiTokens.90d', zh ? '90 天' : '90 days') },
+	])
 	const initial = untrack(() =>
 		mcp ? { selected: grant('typed', mcp.presets, rows), unknown: 0 } : hint(suggested, rows),
 	)
@@ -45,11 +51,11 @@
 		return [...by]
 	})
 	let labels = $derived({
-		readOnly: zh ? '只读' : 'Read only',
-		tasks: zh ? '任务管理' : 'Manage tasks',
-		projects: zh ? '项目管理' : 'Manage projects',
+		readOnly: localize('user.settings.apiTokens.presets.readOnly', zh ? '只读' : 'Read only'),
+		tasks: localize('user.settings.apiTokens.presets.tasks', zh ? '任务管理' : 'Manage tasks'),
+		projects: localize('user.settings.apiTokens.presets.projects', zh ? '项目管理' : 'Manage projects'),
 		feed: zh ? '通知订阅' : 'Feed only',
-		fullAccess: zh ? '全部权限' : 'All access',
+		fullAccess: localize('user.settings.apiTokens.presets.fullAccess', zh ? '全部权限' : 'All access'),
 		none: zh ? '清除' : 'Clear',
 	})
 	let writes = $derived(
@@ -80,7 +86,7 @@
 >
 	<div class="fields">
 		<label>
-			{zh ? '令牌名称' : 'Token title'}<input
+			{localize('user.settings.apiTokens.attributes.title', zh ? '令牌名称' : 'Token title')}<input
 				maxlength={255}
 				required
 				bind:value={title}
@@ -91,7 +97,7 @@
 		<label>
 			{zh ? '有效期' : 'Expires in'}
 			<select bind:value={days} onchange={() => (problem = false)}>
-				{#each ['30', '60', '90'] as d}<option value={d}>{d}{zh ? ' 天' : ' days'}</option>{/each}<option
+				{#each durations as duration}<option value={duration.value}>{duration.label}</option>{/each}<option
 					value="custom"
 				>
 					{zh ? '自定义时间' : 'Custom date'}
@@ -100,7 +106,7 @@
 		</label>
 	</div>
 	{#if days === 'custom'}<label>
-			{zh ? '到期时间' : 'Expiry date'} · {clock.zone}<input
+			{localize('user.settings.apiTokens.attributes.expiresAt', zh ? '到期时间' : 'Expiry date')} · {clock.zone}<input
 				type="datetime-local"
 				required
 				bind:value={custom}
@@ -114,7 +120,9 @@
 			{zh ? '权限来自打开此页的链接，请逐项核对。' : 'A link preselected these permissions. Review each one.'}
 			{#if initial.unknown}{zh ? '忽略了不受支持的请求项。' : 'Unsupported scopes were ignored.'}{/if}
 		</p>{/if}
-	<h3>{zh ? '选择权限' : 'Select permissions'}</h3>
+	<h3>
+		{localize('user.settings.apiTokens.attributes.permissions', zh ? '选择权限' : 'Select permissions')}
+	</h3>
 	<p>
 		{zh
 			? '每个预设会替换当前选择。令牌仍受账户的实际项目权限约束。'

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { onMount } from 'svelte'
 	import { KeyRound, QrCode, ShieldCheck } from '@lucide/svelte'
 	import { enroll, changeFactor, factor, factorKey, factorQR, message, type TOTP } from './service'
@@ -92,7 +93,12 @@
 
 <section>
 	<div class="row">
-		<h3><ShieldCheck size={19} />{zh ? '两步验证' : 'Two-factor authentication'}</h3>
+		<h3>
+			<ShieldCheck size={19} />{localize(
+				'user.settings.totp.title',
+				zh ? '两步验证' : 'Two-factor authentication',
+			)}
+		</h3>
 		<button class="action" disabled={busy} onclick={() => action('load')}>
 			{zh ? '刷新状态' : 'Refresh status'}
 		</button>
@@ -123,7 +129,10 @@
 			{#if qr || secret}
 				<div class="qr">
 					{#if qr}
-						<img src={qr} alt={zh ? '验证器二维码' : 'Authenticator QR code'} />
+						<img
+							src={qr}
+							alt={localize('user.settings.totp.qrAlt', zh ? '验证器二维码' : 'Authenticator QR code')}
+						/>
 					{:else}
 						<code>{secret}</code>
 					{/if}
@@ -159,7 +168,7 @@
 		>
 			<input type="hidden" name="username" value={session.user.username} autocomplete="username" />
 			<label>
-				{zh ? '当前密码' : 'Current password'}<input
+				{localize('user.settings.currentPassword', zh ? '当前密码' : 'Current password')}<input
 					type="password"
 					autocomplete="current-password"
 					required
@@ -169,7 +178,7 @@
 			</label>
 			{#if current !== 'absent'}
 				<label>
-					{zh ? '六位动态码' : 'Six-digit code'}<input
+					{localize('user.settings.totp.passcode', zh ? '六位动态码' : 'Six-digit code')}<input
 						type="text"
 						inputmode="numeric"
 						pattern={'[0-9]{6}'}
@@ -187,9 +196,7 @@
 						? '生成绑定二维码'
 						: 'Create setup QR'
 					: current === 'enabled'
-						? zh
-							? '关闭两步验证'
-							: 'Disable two-factor'
+						? localize('user.settings.totp.disable', zh ? '关闭两步验证' : 'Disable two-factor')
 						: cancel
 							? zh
 								? '取消绑定'

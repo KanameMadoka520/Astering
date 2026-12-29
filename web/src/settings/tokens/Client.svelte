@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../../i18n/messages.svelte'
 	import { Check, Copy } from '@lucide/svelte'
 	let { zh, url }: { zh: boolean; url: string } = $props()
 	let client = $state('codex'),
@@ -61,13 +62,13 @@
 	<div class="url">
 		<input
 			type="text"
-			aria-label={zh ? 'MCP 接入地址' : 'MCP endpoint'}
+			aria-label={localize('user.settings.mcp.endpoint', zh ? 'MCP 接入地址' : 'MCP endpoint')}
 			value={url}
 			readonly
 			onfocus={(e) => e.currentTarget.select()}
 		/>
 		<button class="action frame" onclick={() => copy(url)}>
-			<Copy size={16} />{zh ? '复制地址' : 'Copy URL'}
+			<Copy size={16} />{localize('misc.copy', zh ? '复制地址' : 'Copy URL')}
 		</button>
 	</div>
 	<label>
@@ -79,7 +80,7 @@
 	<p>{intro}</p>
 	{#if code}<code>{code}</code>
 		<button class="action frame" onclick={() => copy(code)}>
-			<Copy size={16} />{zh ? '复制示例' : 'Copy example'}
+			<Copy size={16} />{localize('misc.copy', zh ? '复制示例' : 'Copy example')}
 		</button>{/if}
 	{#if client === 'codex'}
 		<details>

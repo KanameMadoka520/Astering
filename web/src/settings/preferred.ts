@@ -1,6 +1,8 @@
 import type { Project, UserGeneralSettings, UserInfoBody } from '@sdk/types.gen'
 import type { Theme } from '../shell/prefs'
 import type { Lang } from '../board/types'
+import { isLocale } from '../i18n/locales'
+import { dateLocale } from '../i18n/messages.svelte'
 
 // .81 stores a JSON object with independently evolving keys. Reading one
 // preference should not require decoding, writing or replacing all the others.
@@ -61,7 +63,7 @@ export function visualKey(user: UserInfoBody | undefined, kind: 'theme' | 'lang'
 	if (!key) return
 	const language = user?.settings?.language
 	const saved =
-		kind === 'theme' ? accountTheme(user) : language === 'zh-CN' || language === 'en' ? language : 'auto'
+		kind === 'theme' ? accountTheme(user) : isLocale(language) ? language : 'auto'
 	return key + '.' + saved
 }
 export function defaultView(p?: Project, settings?: UserGeneralSettings) {
@@ -136,24 +138,25 @@ export function rememberProject(user: UserInfoBody, p?: Project) {
 // Construct reusable ICU formatters once per board, never once per task.
 // Keep explicit numeric formats stable regardless of the browser's locale.
 export function taskDates(lang: Lang, zone?: string, settings?: UserGeneralSettings) {
+	const locale = dateLocale(lang)
 	const f = frontend(settings)
 	const style = formats.find((v) => v === f.date_display)
 	const cycle = f.time_format === '12h' ? 'h12' : 'h23'
 	let timezone = zone
 	try {
-		new Intl.DateTimeFormat(lang, { timeZone: timezone })
+		new Intl.DateTimeFormat(locale, { timeZone: timezone })
 	} catch {
 		timezone = undefined
 	}
 	const options = { timeZone: timezone }
-	const time = new Intl.DateTimeFormat(lang, {
+	const time = new Intl.DateTimeFormat(locale, {
 		...options,
 		hour: '2-digit',
 		minute: '2-digit',
 		hourCycle: cycle,
 	})
 	const verbose = style === 'dayMonthYear' || style === 'weekdayDayMonthYear'
-	const classic = new Intl.DateTimeFormat(lang, {
+	const classic = new Intl.DateTimeFormat(locale, {
 		...options,
 		month: verbose ? 'long' : 'short',
 		day: 'numeric',
@@ -181,7 +184,7 @@ export function taskDates(lang: Lang, zone?: string, settings?: UserGeneralSetti
 		const p = pieces(at)
 		return pattern.replace(/(mm|dd|yyyy)/g, (k) => p[k as keyof typeof p]) + ' ' + time.format(at)
 	}
-	const human = style === 'relative' ? new Intl.RelativeTimeFormat(lang, { numeric: 'auto' }) : undefined
+	const human = style === 'relative' ? new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }) : undefined
 	let elapsed: Intl.RelativeTimeFormat | undefined
 	let exact: Intl.DateTimeFormat | undefined
 	return {
@@ -200,11 +203,11 @@ export function taskDates(lang: Lang, zone?: string, settings?: UserGeneralSetti
 			const seconds = (at - now) / 1000
 			const unit = elapsedUnits.find(([, size]) => Math.abs(seconds) >= size)
 			if (!unit) return lang === 'zh-CN' ? '刚刚' : 'Just now'
-			elapsed ??= new Intl.RelativeTimeFormat(lang)
+			elapsed ??= new Intl.RelativeTimeFormat(locale)
 			return elapsed.format(Math.round(seconds / unit[1]), unit[0])
 		},
 		exact(at: number) {
-			exact ??= new Intl.DateTimeFormat(lang, {
+			exact ??= new Intl.DateTimeFormat(locale, {
 				...options,
 				weekday: 'long',
 				day: 'numeric',

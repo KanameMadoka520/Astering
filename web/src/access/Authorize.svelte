@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { oauthAuthorize } from '@sdk/sdk.gen'
 	import { ArrowRight, MonitorSmartphone } from '@lucide/svelte'
 	import type { Session } from '../core/session'
@@ -55,7 +56,7 @@
 				: 'This application can read and change data as you. Continue only if you started sign-in on this device and trust the application.'}
 		</p>
 		<dl>
-			<dt>{zh ? '账号' : 'Account'}</dt>
+			<dt>{localize('user.settings.groups.account', zh ? '账号' : 'Account')}</dt>
 			<dd>{session.user.username}</dd>
 			<dt>{zh ? '应用标识（自报）' : 'App identifier (unverified)'}</dt>
 			<dd><bdi>{entry.body.client_id}</bdi></dd>
@@ -70,7 +71,11 @@
 			</p>{/if}
 		<div class="controls">
 			<button class="action" disabled={running} onclick={leave}>
-				{sent || error ? (zh ? '返回工作台' : 'Back to workspace') : zh ? '取消' : 'Cancel'}
+				{sent || error
+					? zh
+						? '返回工作台'
+						: 'Back to workspace'
+					: localize('misc.cancel', zh ? '取消' : 'Cancel')}
 			</button>
 			{#if !sent && !error}<button class="primary action" onclick={accept} disabled={running}>
 					{zh ? '允许登录' : 'Allow sign-in'}<ArrowRight size={18} />

@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
+	import LanguageChoice from '../i18n/LanguageChoice.svelte'
 	import { openView } from '../core/viewLoader'
 	import { hasChatDrafts } from '../core/chatGuard'
 	import { pages, isPage } from './pages'
@@ -97,7 +99,7 @@
 		credentials: Cooldown
 		session: Session
 		lang: Lang
-		language: () => void
+		language: import('../i18n/locales').ChangeLanguage
 		nav: Navigation
 		exit: (reason?: 'partial') => void
 		theme: Theme
@@ -334,31 +336,31 @@
 	let home = $derived(route.name === 'home')
 	let name = $derived(masked ? '•••' : session.user.name || session.user.username || '')
 	let themes = $derived([
-		['auto', zh ? '跟随系统' : 'System'],
-		['light', zh ? '浅色' : 'Light'],
-		['dark', zh ? '深色' : 'Dark'],
+		['auto', localize('user.settings.appearance.colorScheme.system', zh ? '跟随系统' : 'System')],
+		['light', localize('user.settings.appearance.colorScheme.light', zh ? '浅色' : 'Light')],
+		['dark', localize('user.settings.appearance.colorScheme.dark', zh ? '深色' : 'Dark')],
 		['stars', zh ? '星辰' : 'Starlight'],
 	] as const)
 	let labels = $derived({
-		home: zh ? '工作台' : 'Workspace',
+		home: localize('navigation.overview', zh ? '工作台' : 'Workspace'),
 		history: zh ? '项目时间线' : 'Project timeline',
-		upcoming: zh ? '近期' : 'Upcoming',
-		settings: zh ? '个人设置' : 'Account settings',
+		upcoming: localize('navigation.upcoming', zh ? '近期' : 'Upcoming'),
+		settings: localize('navigation.settings', zh ? '个人设置' : 'Account settings'),
 		showcase: zh ? '公开主页' : 'Public profile',
 		storage: zh ? '存储空间' : 'Storage',
 		aiSettings: zh ? '模型与共享' : 'Models & sharing',
 		compass: zh ? '星图' : 'Compass',
 		notes: zh ? '笔记' : 'Notes',
-		filters: zh ? '我的筛选' : 'Filters',
+		filters: localize('filters.title', zh ? '我的筛选' : 'Filters'),
 		automations: zh ? '自动化' : 'Automations',
 		calendar: zh ? '日历' : 'Calendar',
 		drive: zh ? '我的网盘' : 'Drive',
-		tags: zh ? '标签' : 'Labels',
-		teams: zh ? '团队' : 'Teams',
+		tags: localize('quickActions.labels', zh ? '标签' : 'Labels'),
+		teams: localize('quickActions.teams', zh ? '团队' : 'Teams'),
 
-		library: zh ? '项目' : 'Projects',
+		library: localize('quickActions.projects', zh ? '项目' : 'Projects'),
 		account: zh ? '账户与显示' : 'Account and display',
-		close: zh ? '关闭' : 'Close',
+		close: localize('misc.close', zh ? '关闭' : 'Close'),
 	})
 
 	// A newly shared task may already be readable while the signed-in project
@@ -398,10 +400,10 @@
 					(route.name === 'upcoming' && labels.upcoming) ||
 					(route.name === 'aiSettings' && labels.aiSettings) ||
 					(route.name === 'management' && (zh ? '管理与安全' : 'Management')) ||
-					(route.name === 'about' && (zh ? '关于' : 'About')) ||
+					(route.name === 'about' && (localize('about.title', zh ? '关于' : 'About'))) ||
 					(route.name === 'settings' && labels.settings) ||
 					(route.name === 'showcase' && labels.showcase) ||
-					(route.name === 'notifications' && (zh ? '通知中心' : 'Notifications')) ||
+					(route.name === 'notifications' && (localize('notification.title', zh ? '通知中心' : 'Notifications'))) ||
 					(route.name === 'feeds' && (zh ? '通知订阅' : 'Notification feed')) ||
 					(route.name === 'push' && (zh ? '手机推送' : 'Mobile push')) ||
 					(route.name === 'bots' && (zh ? '机器人账户' : 'Bot accounts')) ||
@@ -663,7 +665,7 @@
 			aria-keyshortcuts="Control+k Meta+k"
 			onclick={(e) => launch('search', e.currentTarget)}
 		>
-			<Search size={16} />{zh ? '搜索' : 'Search'}<kbd>Ctrl K</kbd>
+			<Search size={16} />{localize('navigation.search', zh ? '搜索' : 'Search')}<kbd>Ctrl K</kbd>
 		</button>
 		<button
 			class="icon-key"
@@ -1409,12 +1411,13 @@
 		</div>
 		<div class="settings">
 			<label>
-				<Globe size={18} />{zh ? '外观' : 'Theme'}
+				<Globe size={18} />{localize('user.settings.appearance.title', zh ? '外观' : 'Theme')}
 				<select value={theme} onchange={(e) => appearance(e.currentTarget.value as Theme)}>
 					{#each themes as pair}<option value={pair[0]}>{pair[1]}</option>{/each}
 				</select>
 			</label>
-			<button class="action" onclick={language}><Languages size={18} />{zh ? 'English' : '简体中文'}</button>
+			<LanguageChoice {language} />
+			<button class="action" onclick={() => language(zh ? 'en' : 'zh-CN')}><Languages size={18} />{zh ? 'English' : '简体中文'}</button>
 			{#if !session.deviceSid && !session.guest && !masked}<AddHome {zh} settings />{/if}
 			{#if !masked}
 				<hr />
@@ -1508,7 +1511,7 @@
 				{/if}
 				<CooldownMessage clock={logout} {zh} />
 				<button class="action" disabled={busy || !!logout.seconds} onclick={() => leave(false)}>
-					<LogOut size={18} />{zh ? '退出登录' : 'Sign out'}
+					<LogOut size={18} />{localize('user.auth.logout', zh ? '退出登录' : 'Sign out')}
 				</button>
 				<SignOutAll
 					{zh}

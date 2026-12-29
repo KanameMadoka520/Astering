@@ -9,7 +9,7 @@ export type Context = {
 	session: Session
 	lang: Lang
 	nav: Navigation
-	language: () => void
+	language: import('../i18n/locales').ChangeLanguage
 	projects: Project[]
 	exit: () => void
 	theme: Theme
@@ -42,7 +42,7 @@ function reminders(raw: unknown) {
 			: [],
 	)
 }
-export function normalize(raw: UserGeneralSettings, lang: Lang, theme: Theme) {
+export function normalize(raw: UserGeneralSettings, lang: import('../i18n/locales').Locale, theme: Theme) {
 	const pref = defaultsFor(raw)
 	const f = data(raw.frontend_settings) ? raw.frontend_settings : {}
 	return {

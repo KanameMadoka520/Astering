@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { onMount, tick } from 'svelte'
 	import { Laptop, Smartphone, RefreshCw, LogOut } from '@lucide/svelte'
@@ -62,7 +63,10 @@
 
 <section>
 	<div class="row">
-		<h3>{zh ? '登录设备' : 'Active sessions'} · {query.data?.total ?? '—'}</h3>
+		<h3>
+			{localize('user.settings.sessions.title', zh ? '登录设备' : 'Active sessions')} · {query.data?.total ??
+				'—'}
+		</h3>
 		<button
 			class="icon-key"
 			disabled={query.isFetching || busy}
@@ -82,7 +86,9 @@
 	</p>
 	{#if status}<p role="status">{status}</p>{/if}
 	{#if query.isError}<p class="issue" role="alert">{message(query.error, zh)}</p>
-	{:else if query.isPending}<p role="status">{zh ? '正在读取登录设备…' : 'Loading sessions…'}</p>
+	{:else if query.isPending}<p role="status">
+			{localize('misc.loading', zh ? '正在读取登录设备…' : 'Loading sessions…')}
+		</p>
 	{:else if query.data}
 		<ul>
 			{#each query.data.items as row (row.id)}
@@ -98,16 +104,21 @@
 								<small><bdi dir="ltr">{row.device}</bdi></small>
 							</details>
 						{:else}
-							<strong><bdi>{row.device || (zh ? '未知设备' : 'Unknown device')}</bdi></strong>
+							<strong>
+								<bdi>
+									{row.device ||
+										localize('user.settings.sessions.unknownDevice', zh ? '未知设备' : 'Unknown device')}
+								</bdi>
+							</strong>
 						{/if}
 						<small><bdi dir="ltr">{row.ip}</bdi> · {zone}</small>
 						<small>
-							{zh ? '最近活动' : 'Last active'}
+							{localize('user.settings.sessions.lastActive', zh ? '最近活动' : 'Last active')}
 							{formatDate(row.active, lang, zone, true)} · {zh ? '首次登录' : 'Signed in'}
 							{formatDate(row.created, lang, zone, true)}
 						</small>
 					</div>
-					{#if row.current}<b>{zh ? '本次登录' : 'Current'}</b>
+					{#if row.current}<b>{localize('user.settings.sessions.current', zh ? '本次登录' : 'Current')}</b>
 					{:else}<button
 							class="action"
 							onclick={(e) => {
@@ -116,7 +127,7 @@
 								status = ''
 							}}
 						>
-							<LogOut size={15} />{zh ? '撤销' : 'Revoke'}
+							<LogOut size={15} />{localize('user.settings.sessions.revoke', zh ? '撤销' : 'Revoke')}
 						</button>{/if}
 				</li>
 			{/each}
@@ -127,8 +138,9 @@
 {#if selected}
 	<Modal
 		{lang}
-		title={zh ? '撤销这个登录？' : 'Revoke this session?'}
-		kicker={sessionDevice(selected.device) ?? (zh ? '登录设备' : 'Active sessions')}
+		title={localize('user.settings.sessions.delete.header', zh ? '撤销这个登录？' : 'Revoke this session?')}
+		kicker={sessionDevice(selected.device) ??
+			localize('user.settings.sessions.title', zh ? '登录设备' : 'Active sessions')}
 		locked={busy}
 		{close}
 	>
@@ -137,9 +149,11 @@
 		<p>{zh ? '该次登录将立即失效，下次访问需要重新登录。' : 'The next visit will require a new sign-in.'}</p>
 		{#if issue}<p role="alert" class="issue">{issue}</p>{/if}
 		{#snippet footer()}
-			<button class="action" disabled={busy} onclick={close}>{zh ? '取消' : 'Cancel'}</button>
+			<button class="action" disabled={busy} onclick={close}>
+				{localize('misc.cancel', zh ? '取消' : 'Cancel')}
+			</button>
 			<button class="action solid" disabled={busy} onclick={signout}>
-				{zh ? '确认撤销' : 'Revoke session'}
+				{localize('user.settings.sessions.delete.confirm', zh ? '确认撤销' : 'Revoke session')}
 			</button>
 		{/snippet}
 	</Modal>

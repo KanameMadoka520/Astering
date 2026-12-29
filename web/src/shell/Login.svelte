@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
+	import LanguageChoice from '../i18n/LanguageChoice.svelte'
 	import { openView } from '../core/viewLoader'
 	import { onMount, tick } from 'svelte'
 	import { ArrowRight, Plus, Eye, EyeOff, KeyRound, X } from '@lucide/svelte'
@@ -34,7 +36,7 @@
 		change: (v?: Entry) => void
 		navigate: (path: string) => void
 		lang: Lang
-		language: () => void
+		language: import('../i18n/locales').ChangeLanguage
 		login: (req: SignIn) => Promise<void>
 		offline?: boolean
 		notice?: LoginNotice
@@ -265,7 +267,7 @@
 	<header>
 		<Brand />
 		<div class="rule"></div>
-		<button class="action" onclick={language}>{zh ? 'English' : '简体中文'}</button>
+		<LanguageChoice {language} />
 	</header>
 	<section class="plate">
 		<div class="legend">
@@ -299,7 +301,7 @@
 						class="action"
 						onclick={discover}
 					>
-						{zh ? '重试' : 'Retry'}
+						{localize('misc.retry', zh ? '重试' : 'Retry')}
 					</button><button type="button" class="action" onclick={() => choose()}>
 						{zh ? '返回登录' : 'Back to sign in'}
 					</button>
@@ -327,10 +329,10 @@
 					void finish()
 				}}
 			>
-				<h2>{zh ? '两步验证' : 'Two-factor verification'}</h2>
+				<h2>{localize('user.auth.totpTitle', zh ? '两步验证' : 'Two-factor verification')}</h2>
 				<CooldownMessage {zh} clock={credentials} />
 				<label>
-					{zh ? '两步验证码' : 'Verification code'}<input
+					{localize('user.auth.totpTitle', zh ? '两步验证码' : 'Verification code')}<input
 						required
 						autocomplete="one-time-code"
 						inputmode="numeric"
@@ -341,7 +343,7 @@
 					{zh ? '完成登录' : 'Finish sign-in'}<ArrowRight size={18} />
 				</button>
 				<button type="button" class="action" disabled={busy} onclick={() => choose()}>
-					{zh ? '取消' : 'Cancel'}
+					{localize('misc.cancel', zh ? '取消' : 'Cancel')}
 				</button>
 			</form>
 		{:else}
@@ -350,7 +352,7 @@
 					<KeyRound size={20} />
 					<div class="tape"></div>
 				</div>
-				<h2>{zh ? '登录工作台' : 'Sign in'}</h2>
+				<h2>{localize('user.auth.login', zh ? '登录工作台' : 'Sign in')}</h2>
 				{#if site?.demo_mode_enabled}<p class="notice">
 						{zh ? '演示环境，请勿保存重要资料。' : 'Demo site. Do not store important data here.'}
 					</p>{/if}
@@ -375,7 +377,7 @@
 							disabled={busy || !!renewal.seconds}
 							onclick={() => run(() => login({ kind: 'resume' }), renewal)}
 						>
-							{zh ? '重试' : 'Retry'}
+							{localize('misc.retry', zh ? '重试' : 'Retry')}
 						</button>
 					</p>{/if}
 				<CooldownMessage {zh} clock={credentials} />
@@ -435,9 +437,9 @@
 							? zh
 								? '组织账号'
 								: 'Directory username'
-							: zh
+							: localize('user.auth.usernameEmail', zh
 								? '用户名或邮箱'
-								: 'Username or email'}
+								: 'Username or email')}
 						<input
 							autocomplete="username"
 							required
@@ -446,7 +448,7 @@
 							bind:value={username}
 						/>
 					</label>
-					<label for="password">{zh ? '密码' : 'Password'}</label>
+					<label for="password">{localize('user.auth.password', zh ? '密码' : 'Password')}</label>
 					<div class="password">
 						<input
 							id="password"
@@ -458,14 +460,14 @@
 						<button
 							type="button"
 							class="icon-key"
-							aria-label={shown ? (zh ? '隐藏密码' : 'Hide password') : zh ? '显示密码' : 'Show password'}
+							aria-label={shown ? (localize('user.auth.hidePassword', zh ? '隐藏密码' : 'Hide password')) : localize('user.auth.showPassword', zh ? '显示密码' : 'Show password')}
 							onclick={() => (shown = !shown)}
 						>
 							{#if shown}<EyeOff size={18} />{:else}<Eye size={18} />{/if}
 						</button>
 					</div>
 					{#if code}<label>
-							{zh ? '两步验证码' : 'Verification code'}<input
+							{localize('user.auth.totpTitle', zh ? '两步验证码' : 'Verification code')}<input
 								bind:this={otpInput}
 								required
 								autocomplete="one-time-code"
@@ -474,10 +476,10 @@
 							/>
 						</label>{/if}
 					<label class="stay">
-						<input type="checkbox" bind:checked={long} />{zh ? '保持登录状态' : 'Stay signed in'}
+						<input type="checkbox" bind:checked={long} />{localize('user.auth.remember', zh ? '保持登录状态' : 'Stay signed in')}
 					</label>
 					<button class="action primary" type="submit" disabled={locked}>
-						{busy ? (zh ? '正在验证…' : 'Verifying…') : zh ? '登录' : 'Sign in'}
+						{busy ? (localize('user.auth.authenticating', zh ? '正在验证…' : 'Verifying…')) : localize('user.auth.login', zh ? '登录' : 'Sign in')}
 						<ArrowRight size={20} />
 					</button>
 					{#if local}
@@ -488,7 +490,7 @@
 								disabled={busy}
 								onclick={() => choose({ kind: 'recover' })}
 							>
-								{zh ? '忘记密码？' : 'Forgot password?'}
+								{localize('user.auth.forgotPassword', zh ? '忘记密码？' : 'Forgot password?')}
 							</button>
 							{#if auth?.local?.registration_enabled}<button
 									class="action"
@@ -496,7 +498,7 @@
 									disabled={busy}
 									onclick={() => choose({ kind: 'register' })}
 								>
-									{zh ? '创建账号' : 'Create account'}
+									{localize('user.auth.createAccount', zh ? '创建账号' : 'Create account')}
 								</button>{/if}
 						</div>
 					{/if}
@@ -513,7 +515,7 @@
 							class="action"
 							onclick={discover}
 						>
-							{zh ? '重试' : 'Retry'}
+							{localize('misc.retry', zh ? '重试' : 'Retry')}
 						</button>
 					</div>{/if}
 				{#if providerError}<p class="issue" role="alert" tabindex="-1" bind:this={providerMessage}>
@@ -740,12 +742,12 @@
 		position: relative;
 	}
 	.password input {
-		padding-right: 50px;
+		padding-inline-end: 50px;
 	}
 	.password button {
 		position: absolute;
 		top: 2px;
-		right: 2px;
+		inset-inline-end: 2px;
 		height: 44px;
 		width: 44px;
 	}

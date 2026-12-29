@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { onMount } from 'svelte'
 	import { Camera, ImageUp, Upload, X } from '@lucide/svelte'
 	import type { Context } from './model'
@@ -8,11 +9,13 @@
 	let { nav, session, lang }: Pick<Context, 'nav' | 'session' | 'lang'> = $props()
 	let zh = $derived(lang === 'zh-CN')
 	const choices = ['default', 'initials', 'marble', 'upload', 'gravatar']
-	let names = $derived(
-		zh
-			? ['默认', '首字', '抽象图案', '上传图片', 'Gravatar']
-			: ['Default', 'Initials', 'Marble', 'Upload', 'Gravatar'],
-	)
+	let names = $derived([
+		localize('misc.default', zh ? '默认' : 'Default'),
+		localize('user.settings.avatar.initials', zh ? '首字' : 'Initials'),
+		localize('user.settings.avatar.marble', zh ? '抽象图案' : 'Marble'),
+		localize('user.settings.avatar.upload', zh ? '上传图片' : 'Upload'),
+		localize('user.settings.avatar.gravatar', 'Gravatar'),
+	])
 	let now = $state.raw<Awaited<ReturnType<typeof avatar>>>(),
 		pick = $state('')
 	let selected = $state.raw<File>(),
@@ -140,7 +143,7 @@
 
 <section>
 	<div class="row">
-		<h3><Camera size={19} />{zh ? '个人头像' : 'Avatar'}</h3>
+		<h3><Camera size={19} />{localize('user.settings.avatar.title', zh ? '个人头像' : 'Avatar')}</h3>
 		<button class="action" disabled={busy} onclick={refresh}>{zh ? '核对当前头像' : 'Refresh avatar'}</button>
 	</div>
 	{#if now}
@@ -156,7 +159,7 @@
 		{:else}
 			<fieldset disabled={busy}>
 				<label>
-					{zh ? '头像来源' : 'Source'}
+					{localize('user.settings.avatar.provider', zh ? '头像来源' : 'Source')}
 					<select
 						value={pick}
 						onchange={(e) => {
@@ -186,7 +189,7 @@
 							<strong id="avatar-selected-file">{selected.name} · {size(selected.size)}</strong><button
 								class="icon-key"
 								onclick={clear}
-								aria-label={zh ? '取消选择' : 'Clear selection'}
+								aria-label={localize('misc.cancel', zh ? '取消选择' : 'Clear selection')}
 							>
 								<X size={15} />
 							</button>
@@ -269,7 +272,7 @@
 					</p>
 				{/if}
 				<button class="action solid" onclick={save} disabled={!valid}>
-					<Upload size={16} />{zh ? '保存头像' : 'Save avatar'}
+					<Upload size={16} />{localize('misc.save', zh ? '保存头像' : 'Save avatar')}
 				</button>
 			</fieldset>
 		{/if}
@@ -277,10 +280,14 @@
 	{#if inFlight}
 		<progress max={total ?? 1} value={total ? loaded : undefined}></progress>
 		<p>{total ? Math.round((100 * loaded) / total) + '% · ' : ''}{size(loaded)} · {size(rate)}/s</p>
-		<button class="action" onclick={() => upload?.abort()}>{zh ? '取消上传' : 'Cancel upload'}</button>
+		<button class="action" onclick={() => upload?.abort()}>
+			{localize('misc.cancel', zh ? '取消上传' : 'Cancel upload')}
+		</button>
 	{:else if busy}<p role="status">{zh ? '正在处理…' : 'Processing…'}</p>{/if}
 	{#if issue}<p role="alert" class="issue">{issue}</p>
-	{:else if done}<p role="status">{zh ? '头像已更新。' : 'Avatar updated.'}</p>{/if}
+	{:else if done}<p role="status">
+			{localize('user.settings.avatar.setSuccess', zh ? '头像已更新。' : 'Avatar updated.')}
+		</p>{/if}
 </section>
 
 <style>

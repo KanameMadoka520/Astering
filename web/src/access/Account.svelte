@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize, messages } from '../i18n/messages.svelte'
 	import { onMount } from 'svelte'
 	import { ArrowLeft, ArrowRight, MailCheck, KeyRound, Check } from '@lucide/svelte'
 	import {
@@ -42,17 +43,11 @@
 	const opts = { client: anonymous, signal: guard.signal }
 	const title = $derived(
 		entry.kind === 'register'
-			? zh
-				? '创建账号'
-				: 'Create account'
+			? localize('user.auth.createAccount', zh ? '创建账号' : 'Create account')
 			: entry.kind === 'recover'
-				? zh
-					? '找回密码'
-					: 'Recover your account'
+				? localize('user.auth.resetPassword', zh ? '找回密码' : 'Recover your account')
 				: entry.kind === 'reset'
-					? zh
-						? '设置新密码'
-						: 'Set a new password'
+					? localize('user.auth.resetPassword', zh ? '设置新密码' : 'Set a new password')
 					: entry.kind === 'confirm'
 						? zh
 							? '确认邮箱'
@@ -80,9 +75,7 @@
 					? zh
 						? '已设置新密码。请用新密码重新登录。'
 						: 'Password updated. Sign in with your new password.'
-					: zh
-						? '邮箱已确认。'
-						: 'Email confirmed.',
+					: localize('user.auth.confirmEmailSuccess', zh ? '邮箱已确认。' : 'Email confirmed.'),
 	)
 	async function check() {
 		if (!invitation || busy) return
@@ -144,7 +137,7 @@
 							username: name,
 							email: email.trim(),
 							password: secret,
-							language: zh ? 'zh-CN' : 'en',
+							language: messages.choice,
 							invite_token: invitation,
 						},
 					})
@@ -238,7 +231,7 @@
 					{#each invited.teams as team}<li>{team.name}</li>{/each}
 				</ul>{/if}
 			<label>
-				{zh ? '用户名' : 'Username'}<input
+				{localize('user.auth.username', zh ? '用户名' : 'Username')}<input
 					bind:value={username}
 					required
 					autocomplete="username"
@@ -250,7 +243,7 @@
 		{/if}
 		{#if entry.kind === 'register' || entry.kind === 'recover'}
 			<label>
-				{zh ? '邮箱地址' : 'Email address'}<input
+				{localize('user.auth.email', zh ? '邮箱地址' : 'Email address')}<input
 					type="email"
 					required
 					autocomplete="email"
@@ -262,7 +255,7 @@
 		{/if}
 		{#if entry.kind === 'register' || entry.kind === 'reset'}
 			<label>
-				{zh ? '新密码' : 'New password'}<input
+				{localize('user.settings.newPassword', zh ? '新密码' : 'New password')}<input
 					type="password"
 					required
 					autocomplete="new-password"
@@ -289,14 +282,12 @@
 					? '处理中…'
 					: 'Submitting…'
 				: entry.kind === 'recover'
-					? zh
-						? '发送重置链接'
-						: 'Send reset link'
+					? localize('user.auth.resetPasswordAction', zh ? '发送重置链接' : 'Send reset link')
 					: title}<ArrowRight size={18} />
 		</button>
 	{/if}
 	<button class="action back" type="button" disabled={busy} onclick={back}>
-		<ArrowLeft size={16} />{zh ? '返回登录' : 'Back to sign in'}
+		<ArrowLeft size={16} />{localize('user.auth.login', zh ? '返回登录' : 'Back to sign in')}
 	</button>
 </form>
 

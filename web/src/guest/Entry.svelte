@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte'
-	import { KeyRound, Languages, Link2, LogOut } from '@lucide/svelte'
+	import { KeyRound, Link2, LogOut } from '@lucide/svelte'
+	import LanguageChoice from '../i18n/LanguageChoice.svelte'
 	import { QueryClientProvider } from '@tanstack/svelte-query'
 	import { visit, Failure, type Session } from '../core/session'
 	import type { Navigation } from '../core/navigation.svelte'
@@ -13,7 +14,7 @@
 		lang,
 		nav,
 		language,
-	}: { invite: Invitation; lang: Lang; nav: Navigation; language: () => void } = $props()
+	}: { invite: Invitation; lang: Lang; nav: Navigation; language: import('../i18n/locales').ChangeLanguage } = $props()
 	let zh = $derived(lang === 'zh-CN')
 	let busy = $state(false),
 		password = $state(''),
@@ -73,9 +74,7 @@
 <header class="guest">
 	<Brand />
 	<div><Link2 size={16} />{zh ? '共享项目' : 'Shared project'}</div>
-	<button class="icon-key" aria-label={zh ? '切换语言' : 'Language'} onclick={language}>
-		<Languages size={18} />
-	</button>
+	<LanguageChoice {language} compact />
 	<button class="action" onclick={exit}><LogOut size={15} />{zh ? '离开' : 'Leave'}</button>
 </header>
 {#if guest}
