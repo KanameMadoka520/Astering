@@ -36,7 +36,7 @@
 	import Library from './Library.svelte'
 	import Terrain from '../terrain/Terrain.svelte'
 	import type { Site, Quality } from '../terrain/types'
-	import { stations } from '../terrain/stops'
+	import { stationCode, stations } from '../terrain/stops'
 	import {
 		agenda,
 		calendar,
@@ -136,12 +136,26 @@
 	)
 	let choices = $derived(shownProjects === projects ? originalChoices : stations(shownProjects))
 	let destination = $derived(
-		choices.find((p) => p.id === focused?.id) ??
-			choices.find((p) => p.id === first?.project_id) ??
-			choices[0],
+		current.project
+			? choices.find((p) => p.id === current.project)
+			: choices.find((p) => p.id === first?.project_id) ?? choices[0],
 	)
 	let ordinal = $derived(choices.findIndex((p) => p === destination) + 1)
-	let visible = $derived(!folded && !!destination)
+	let visible = $derived(!folded && choices.length > 0)
+	let stationCheck = $derived(rechecking?.scope === current.project ? rechecking : undefined)
+	let stationStatus = $derived(
+		stationCheck?.pending
+			? zh
+				? '正在核对所选项目…'
+				: 'Checking selected project…'
+			: stationCheck && !denied && !invalid && !withdrawn.has(stationCheck.scope)
+				? zh
+					? '未能确认所选项目。请重试或另选站点。'
+					: 'Could not verify the selected project. Retry or select another station.'
+				: zh
+					? '选择一个可用站点再打开项目。'
+					: 'Select a station to open its project.',
+	)
 	let index = $derived(new Map(shownProjects.map((p) => [p.id, p])))
 	// Placeholder data disappears on a failed page load. Only fall back to a
 	// still-valid cached page in the same scope, never after loss of access.
@@ -455,7 +469,7 @@
 			<div class="toolbar">
 				<h1>{homeTitle}</h1>
 				{#if meter && !session.guest}<Gauge {meter} {lang} mode="home" />{/if}
-				{#if destination}
+				{#if choices.length}
 					<button
 						class="icon-key"
 						aria-expanded={visible}
@@ -521,9 +535,12 @@
 					onclick={(e) => link(e, url)}
 				>
 					<b aria-hidden="true"><MapPin size={16} />{String(ordinal).padStart(2, '0')}</b>
-					<span>{destination.title}</span>
+					<span class="station-title">{destination.title}</span>
+					<span class="station-code">{stationCode(destination)}</span>
 					<small>{zh ? '打开项目' : 'Open project'}</small><ArrowRight size={20} />
 				</a>
+			{:else if current.project && choices.length}
+				<p class="station-status" role="status">{stationStatus}</p>
 			{:else if !session.guest}
 				<a class="action primary" href="/projects/new" onclick={(e) => link(e, '/projects/new')}>
 					<Plus size={19} /><span>{zh ? '新建项目' : 'New project'}</span><ArrowRight size={20} />
@@ -553,7 +570,7 @@
 					{scene}
 					preview={quality === 'preview'}
 					quality={quality === 'preview' ? 'auto' : quality}
-					selectedId={destination?.id}
+					selectedId={destination?.id ?? null}
 					onselect={choose}
 					onopen={open}
 					onmore={() => nav.go('/projects')}
@@ -986,7 +1003,7 @@
 		font-variant-numeric: tabular-nums;
 	}
 	.origin,
-	.primary span {
+	.primary .station-title {
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
@@ -1033,8 +1050,22 @@
 		border-inline-end: 1px solid currentColor;
 		padding-inline-end: 12px;
 	}
-	.primary span {
+	.primary span:not(.station-code) {
 		margin-inline-end: auto;
+		min-width: 0;
+	}
+	.primary .station-code {
+		font: 690 0.75rem var(--mono);
+		max-width: 40%;
+		flex: 0 0 auto;
+		overflow-wrap: anywhere;
+	}
+	.station-status {
+		grid-column: 1 / -1;
+		margin: 0;
+		padding-block: 8px;
+		font-size: 0.875rem;
+		color: var(--muted);
 	}
 	.primary small {
 		flex: none;
@@ -1398,6 +1429,8 @@
 		.primary b {
 			padding-inline-end: 8px;
 		}
+	}
+	@container desk (max-width: 90rem) {
 		.primary small {
 			position: absolute;
 			width: 1px;
@@ -1416,7 +1449,7 @@
 		.primary {
 			flex-wrap: wrap;
 		}
-		.primary span {
+		.primary span:not(.station-code) {
 			flex: 1;
 			min-width: 0;
 		}

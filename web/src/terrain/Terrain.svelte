@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { ArrowUpRight, Boxes, Crosshair, List, Map as MapIcon, RotateCcw, X } from '@lucide/svelte'
 	import { onMount, tick } from 'svelte'
-	import { stations } from './stops'
+	import { stationCode, stations } from './stops'
 	import { observeDisplay, qualityLevel, type Display } from './schedule'
 	import type { TerrainProps, Schedule, Detail } from './types'
 	import Plate from './Plate.svelte'
@@ -17,7 +17,7 @@
 	let accessible = $derived(stations(props.projects))
 	let chosen = $state<number>()
 	let active = $derived(
-		accessible.length
+		accessible.length && props.selectedId !== null
 			? Math.max(
 					0,
 					accessible.findIndex((p) => p.id === (props.selectedId ?? chosen)),
@@ -252,6 +252,7 @@
 		<div class="surface" bind:this={graphic} aria-hidden="true"></div>
 		<div class="corners" aria-hidden="true"></div>
 		{#each accessible as project, i (project.id)}
+			{const code = $derived(stationCode(project))}
 			{const x = $derived(anchors[i]?.[0] ?? 0)}
 			{const y = $derived(anchors[i]?.[1] ?? 0)}
 			{const bottom = $derived(i === 1)}
@@ -273,13 +274,13 @@
 				class={['flag', { bottom }]}
 				title={project.title}
 				aria-pressed={i === active}
-				aria-label={num(i) + ' ' + project.title}
+				aria-label={num(i) + ' ' + code + ' · ' + project.title}
 				style:left={origin + 'px'}
 				data-station-index={i}
 				onkeydown={(e) => navigate(e, i)}
 				onclick={() => select(i)}
 			>
-				<b>{num(i)}</b><span>{project.title}</span>
+				<b>{num(i)}</b><span class="station-code">{code}</span>
 			</button>
 		{/each}
 		<div class="tools">
@@ -346,7 +347,10 @@
 			{#each accessible as project, i (project.id)}
 				<div class={['row', { chosen: i === active }]}>
 					<button class="select" aria-pressed={i === active} onclick={() => select(i)}>
-						<b>{num(i)}</b>{project.title}
+						<b>{num(i)}</b>
+						<span class="row-name">
+							{project.title}<small class="station-code">{stationCode(project)}</small>
+						</span>
 					</button>
 					{#if props.onselect}
 						<button
@@ -516,12 +520,12 @@
 		place-items: center;
 		align-self: stretch;
 	}
-	.flag span {
-		padding: 0 10px;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		min-width: 0;
+	.station-code {
+		font: 680 0.75rem var(--mono-font);
+		overflow-wrap: anywhere;
+	}
+	.flag .station-code {
+		padding: 3px 7px;
 	}
 	.flag[aria-pressed='true'],
 	.key[aria-pressed='true'] {
@@ -625,6 +629,11 @@
 	.chosen .select {
 		font-weight: 770;
 	}
+	.row-name .station-code {
+		display: inline-block;
+		margin-inline-start: 0.65em;
+		color: var(--muted);
+	}
 	.directory .key {
 		background: var(--surface);
 		color: var(--ink);
@@ -650,7 +659,7 @@
 		.flag.bottom {
 			bottom: 7px;
 		}
-		.flag span,
+		.flag .station-code,
 		.legend span,
 		.legend :global(svg) {
 			display: none;

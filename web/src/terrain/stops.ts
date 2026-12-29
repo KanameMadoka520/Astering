@@ -1,5 +1,9 @@
 import type { Project } from '@sdk/types.gen'
 
+export function stationCode(project: Project) {
+	return project.identifier?.trim() || '#' + project.id
+}
+
 /** Favourite projects first, then the most recently updated. Do not sort the host's query cache. */
 export function stations(projects: readonly Project[]) {
 	const result: Project[] = []

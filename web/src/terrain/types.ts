@@ -4,7 +4,7 @@ export type Detail = 'eco' | 'standard' | 'fine'
 export type Quality = 'auto' | Detail | 'static'
 export interface TerrainProps {
 	projects: Project[]
-	selectedId?: number
+	selectedId?: number | null
 	lang: 'zh-CN' | 'en'
 	scene: Site
 	quality: Quality
