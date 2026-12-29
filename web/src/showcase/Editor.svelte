@@ -13,6 +13,7 @@
 		Upload,
 	} from '@lucide/svelte'
 	import Modal from '../drive/Modal.svelte'
+	import { showSeparateTabLink } from '../shell/separateTab'
 	import {
 		normalize,
 		fingerprint,
@@ -40,6 +41,9 @@
 	let prompt = $state<'publish' | 'unpublish' | 'template'>()
 	let ready = $derived(!!preview && preview.stamp === fingerprint(draft))
 	let dirty = $derived(fingerprint(draft) !== saved)
+	const separateTab = showSeparateTabLink()
+	let keepEditor = $derived(!separateTab && (dirty || (busy !== undefined && busy !== 'preview')))
+	let manualCopy = $state('')
 	let error = $derived(valid(draft, zh))
 	let peek = $state(false)
 	let confirmedTitles = $derived(draft.projects.filter((p) => p.mode === 'titles').length)
@@ -120,6 +124,7 @@
 		prompt = undefined
 	}
 	async function copy(url: string) {
+		manualCopy = ''
 		try {
 			await navigator.clipboard.writeText(url)
 			if (!controller.signal.aborted) {
@@ -127,7 +132,11 @@
 				status = zh ? '已复制链接。' : 'Link copied.'
 			}
 		} catch {
-			issue = zh ? '无法访问剪贴板，请长按链接复制。' : 'Clipboard unavailable. Copy from the link.'
+			if (controller.signal.aborted) return
+			if (keepEditor) {
+				manualCopy = url
+				issue = zh ? '无法访问剪贴板，请选中下方地址后复制。' : 'Clipboard unavailable. Select and copy the address below.'
+			} else issue = zh ? '无法访问剪贴板，请长按链接复制。' : 'Clipboard unavailable. Copy from the link.'
 		}
 	}
 </script>
@@ -146,9 +155,11 @@
 		</div>
 		{#if links}
 			<div class="published">
-				<a target="_blank" rel="noopener noreferrer" href={links.page}>
-					{zh ? '访问主页' : 'Visit'}<ExternalLink size={14} />
-				</a>
+				{#if !keepEditor}
+					<a target="_blank" rel="noopener noreferrer" href={links.page}>
+						{zh ? '访问主页' : 'Visit'}<ExternalLink size={14} />
+					</a>
+				{/if}
 				<button
 					class="icon-key"
 					onclick={() => links && copy(links.page)}
@@ -156,7 +167,9 @@
 				>
 					<Clipboard size={15} />
 				</button>
-				<a target="_blank" rel="noopener noreferrer" href={links.api}>JSON <ExternalLink size={14} /></a>
+				{#if !keepEditor}
+					<a target="_blank" rel="noopener noreferrer" href={links.api}>JSON <ExternalLink size={14} /></a>
+				{/if}
 				<button
 					class="icon-key"
 					onclick={() => links && copy(links.api)}
@@ -168,6 +181,12 @@
 					{zh ? '撤下' : 'Unpublish'}
 				</button>
 			</div>
+			{#if keepEditor}
+				<p>{zh ? '保留当前编辑。可复制地址后在浏览器中核对。' : 'Keep this editor open. Copy an address to check it in a browser.'}</p>
+				{#if manualCopy}
+					<input readonly aria-label={zh ? '可手动复制的公开地址' : 'Public address to copy'} value={manualCopy} />
+				{/if}
+			{/if}
 		{/if}
 	</header>
 	<main>

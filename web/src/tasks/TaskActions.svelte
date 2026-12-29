@@ -18,6 +18,7 @@
 	import type { BoardModel } from '../board/model.svelte'
 	import Modal from '../drive/Modal.svelte'
 	import { invalidateDrive } from '../drive/service'
+	import { showSeparateTabLink } from '../shell/separateTab'
 	import { agendaDeletionReturn } from '../workspace/dashboard'
 	let {
 		session,
@@ -25,6 +26,7 @@
 		board,
 		editing,
 	}: { session: Session; task: Card; board: BoardModel; editing: boolean } = $props()
+	const separateTab = showSeparateTabLink()
 	let lang = $derived(board.props.lang),
 		zh = $derived(lang === 'zh-CN')
 	let busy = $state(false),
@@ -347,6 +349,9 @@
 									? '未找到可见的关联副本。'
 									: 'No linked copies were found.'}
 						</p>
+						{#if copies.length && !session.guest && !separateTab}<p>
+								{zh ? '保留当前任务，在浏览器中按编号核对副本。' : 'Keep this task open and check these copies by ID in a browser.'}
+							</p>{/if}
 						{#if copies.length}<ul>
 								{#each copies.slice(0, 10) as item (item.id)}<li>
 										{#if session.guest}
@@ -359,10 +364,12 @@
 											>
 												{item.title} · #{item.id}
 											</button>
-										{:else}
+										{:else if separateTab}
 											<a href={'/tasks/' + item.id} target="_blank" rel="noopener noreferrer">
 												{item.title} · #{item.id}
 											</a>
+										{:else}
+											<bdi>{item.title}</bdi> · #{item.id}
 										{/if}
 									</li>{/each}
 							</ul>{/if}

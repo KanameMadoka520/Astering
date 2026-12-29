@@ -7,7 +7,7 @@ import { chromium, expect, firefox, webkit } from '@playwright/test'
 
 const input = []
 for await (const chunk of process.stdin) input.push(chunk)
-const { upstream, roots, user, tls, engine, expected, scenario, language, project, android_browser: androidBrowser } = JSON.parse(Buffer.concat(input))
+const { upstream, roots, user, tls, engine, expected, scenario, language, project, task, public_path: publicPath, android_browser: androidBrowser } = JSON.parse(Buffer.concat(input))
 const zh = language === 'zh-CN'
 const text = (chinese, english) => zh ? chinese : english
 const peer = new URL(upstream)
@@ -79,7 +79,7 @@ async function exercise(fault, check, { start = '/ai', writePaths = [] } = {}) {
 	server.listen(0, '127.0.0.1')
 	await once(server, 'listening')
 	const base = (certificates ? 'https' : 'http') + '://127.0.0.1:' + server.address().port
-	const mobile = scenario === 'local-recovery' || scenario === 'native-draft' && fault === 'note'
+	const mobile = ['local-recovery', 'additional-recovery'].includes(scenario) || scenario === 'native-draft' && fault === 'note'
 	const context = await browser.newContext({
 		ignoreHTTPSErrors: !!certificates,
 		serviceWorkers: 'block',
@@ -207,8 +207,89 @@ async function checkDriveRecovery() {
 	}, { start: '/drive', writePaths })
 }
 
+async function checkProjectRecovery() {
+	const writePaths = ['/api/v2/projects']
+	await exercise('project-form', async ({ page, trace }) => {
+		const writes = await dropReceipt(page, writePaths, 201)
+		const dialog = page.getByRole('dialog', { name: 'Create project', exact: true })
+		const title = 'Unconfirmed training project'
+		await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill(title)
+		await dialog.getByRole('button', { name: 'Create and open', exact: true }).click()
+		await dialog.getByRole('button', { name: 'Check the project list', exact: true }).click()
+		const id = writes[0]?.id
+		assert.ok(Number.isInteger(id))
+		await expect(dialog.getByRole('listitem')).toContainText(`${title} · #${id}`)
+		await checkNewTab(page, dialog.getByRole('link', { name: `${title} · #${id}`, exact: true }),
+			new RegExp(`/projects/${id}/[0-9]+$`), dialog, trace)
+		if (singleWindow && expected === 'candidate') {
+			await expect(dialog).toContainText('Keep this form open and check these projects in a browser.')
+		}
+		await expect(dialog.getByRole('button', { name: 'Create and open', exact: true })).toHaveCount(0)
+		assert.equal(writes.length, 1)
+		trace.acceptedWrites = writes.length
+	}, { start: '/projects/new', writePaths })
+}
+
+async function checkCopyRecovery() {
+	const writePaths = [`/api/v2/tasks/${task}/duplicate`]
+	await exercise('task-copy', async ({ page, trace }) => {
+		const writes = await dropReceipt(page, writePaths, 201)
+		await page.getByRole('button', { name: 'Duplicate task', exact: true }).click()
+		const dialog = page.getByRole('dialog', { name: 'Duplicate this task?', exact: true })
+		const submit = dialog.getByRole('button', { name: 'Duplicate', exact: true })
+		await submit.click()
+		await dialog.getByRole('button', { name: 'Check for copies', exact: true }).click()
+		const { title, id } = writes[0].duplicated_task
+		await expect(dialog.getByRole('listitem')).toContainText(`${title} · #${id}`)
+		await checkNewTab(page, dialog.getByRole('link', { name: `${title} · #${id}`, exact: true }),
+			new RegExp(`/tasks/${id}$`), dialog, trace)
+		if (singleWindow && expected === 'candidate') {
+			await expect(dialog).toContainText('Keep this task open and check these copies by ID in a browser.')
+		}
+		await expect(submit).toBeDisabled()
+		assert.equal(writes.length, 1)
+		trace.acceptedWrites = writes.length
+	}, { start: `/tasks/${task}`, writePaths })
+}
+
+async function checkPublicationDraft() {
+	await exercise('showcase', async ({ base, page, trace }) => {
+		const editor = page.locator('.showcase-editor')
+		const title = editor.getByRole('textbox', { name: 'Page title', exact: true })
+		const visit = editor.getByRole('link', { name: 'Visit', exact: true })
+		const json = editor.getByRole('link', { name: 'JSON', exact: true })
+		await expect(visit).toHaveAttribute('href', base + publicPath)
+		const publishedTitle = await title.inputValue()
+		const draft = 'Retain the unpublished draft.'
+		await title.fill(draft)
+		await expect(editor.getByText('Unsaved', { exact: true })).toBeVisible()
+		await checkNewTab(page, visit, base + publicPath, editor, trace)
+		if (singleWindow && expected === 'candidate') {
+			await expect(json).toHaveCount(0)
+			await page.evaluate(() => {
+				Object.defineProperty(navigator.clipboard, 'writeText', {
+					value: () => Promise.reject(new Error('Unavailable clipboard in this browser fixture')),
+				})
+			})
+			await editor.getByRole('button', { name: 'Copy public URL', exact: true }).click()
+			await expect(editor.getByRole('textbox', { name: 'Public address to copy', exact: true })).toHaveValue(base + publicPath)
+		}
+		await expect(title).toHaveValue(draft)
+		await title.fill(publishedTitle)
+		await expect(visit).toHaveAttribute('href', base + publicPath)
+		await expect(json).toBeVisible()
+		trace.draftRetained = true
+		trace.cleanLinksRestored = true
+	}, { start: '/user/settings/showcase' })
+}
+
 try {
-	if (scenario === 'local-recovery') {
+	if (scenario === 'additional-recovery') {
+		assert.ok(androidBrowser)
+		await checkProjectRecovery()
+		await checkCopyRecovery()
+		await checkPublicationDraft()
+	} else if (scenario === 'local-recovery') {
 		assert.ok(androidBrowser)
 		await checkQuickRecovery()
 		await checkDriveRecovery()

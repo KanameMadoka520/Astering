@@ -6,6 +6,7 @@
 </script>
 
 <script lang="ts">
+	import { showSeparateTabLink } from '../shell/separateTab'
 	import { openView } from '../core/viewLoader'
 	import { onMount, tick, untrack } from 'svelte'
 	import { Archive, X, Star, CornerDownRight, ArchiveRestore, CircleCheckBig } from '@lucide/svelte'
@@ -55,6 +56,7 @@
 		confirm = $state<'archive' | 'complete' | 'move' | null>(
 			original?.is_archived || modeAtOpen ? 'archive' : null,
 		)
+	const separateTab = showSeparateTabLink()
 	const creating = !original
 	let review = $state.raw<Creation>()
 	let matches = $state.raw<Project[] | null>(null)
@@ -253,12 +255,19 @@
 			</button>
 			{#if matches?.length}
 				<p>{zh ? '以下是你可以访问的同名项目。' : 'These matching projects are available to review.'}</p>
+				{#if !separateTab}<p>
+						{zh ? '保留当前窗口，在浏览器中核对以下项目。' : 'Keep this form open and check these projects in a browser.'}
+					</p>{/if}
 				<ul>
 					{#each matches as match (match.id)}
 						<li>
-							<a href={projectURL(match, session.user.settings)} target="_blank" rel="noopener noreferrer">
-								{match.title} · #{match.id}
-							</a>
+							{#if separateTab}
+								<a href={projectURL(match, session.user.settings)} target="_blank" rel="noopener noreferrer">
+									<bdi>{match.title}</bdi> · #{match.id}
+								</a>
+							{:else}
+								<bdi>{match.title}</bdi> · #{match.id}
+							{/if}
 						</li>
 					{/each}
 				</ul>

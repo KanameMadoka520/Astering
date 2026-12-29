@@ -83,7 +83,7 @@ def main(args):
                          manifest=sha256((web / ".vite/manifest.json").read_bytes()).hexdigest())
             print(json.dumps(proof), flush=True)
             data = dict(proof, upstream=origin, user=user, tls=tls)
-            if args.scenario == "local-recovery":
+            if args.scenario in ("local-recovery", "additional-recovery"):
                 signed_in = call(origin + "/api", "/login", data={
                     "username": user["username"], "password": user["password"],
                 })
@@ -91,6 +91,15 @@ def main(args):
                                data={"title": "Recovery test project"})
                 board, = [view["id"] for view in project["views"] if view["view_kind"] == "kanban"]
                 data["project"] = dict(id=project["id"], board=board)
+                if args.scenario == "additional-recovery":
+                    task = call(origin + "/api", f"/projects/{project['id']}/tasks", 201,
+                                token=signed_in["token"], data={"title": "Original recovery task"})
+                    data["task"] = task["id"]
+                    slug = "recovery-test-publication"
+                    call(origin + "/api", "/showcase/publish", token=signed_in["token"], data={
+                        "slug": slug, "days": 7, "end_hour": 21, "format": "markdown", "title": "Published fixture",
+                    })
+                    data["public_path"] = f"/p/{slug}"
             return browser_test(origin, "tests/view-dependency-recovery.mjs",
                                 cwd=Path(__file__).resolve().parents[2] / "web", env=env,
                                 isolated=True, timeout=100, payload=json.dumps(data))
@@ -102,7 +111,7 @@ if __name__ == "__main__":
     parser.add_argument("--bundle", required=True, type=Path)
     parser.add_argument("--expected", choices=("baseline", "candidate"), required=True)
     parser.add_argument("--engine", choices=("chromium", "firefox", "webkit"), default="chromium")
-    parser.add_argument("--scenario", choices=("receipts", "native-draft", "web-draft", "local-recovery"), required=True)
+    parser.add_argument("--scenario", choices=("receipts", "native-draft", "web-draft", "local-recovery", "additional-recovery"), required=True)
     parser.add_argument("--language", choices=("en", "zh-CN"), default="en")
     parser.add_argument("--android-browser", choices=("webview", "chrome"))
     parser.add_argument("--plain-loopback", action="store_true", help="Exercise WPE without a TLS backend")

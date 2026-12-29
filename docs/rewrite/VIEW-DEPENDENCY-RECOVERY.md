@@ -33,8 +33,10 @@ Chromium HTTPS 合成桥验证模型设置和笔记模块实际 404。原版两�
 | 模型设置启动失败、笔记入口失败 | 保留错误和恢复操作。返回聊天后原草稿逐字保留 | 仍显示新标签，模型设置能打开独立页 |
 | 快速创建未确认 | 展示授权项目名和使用其他浏览器核对的提示。确认结束前可取回原来的两行输入 | 仍能在独立页核对项目 |
 | 网盘上传未确认 | 展示候选编号和回收站标记，保留原上传窗口和用户主动处理入口 | 仍能在独立页核对候选文件 |
+| 项目创建或任务复制未确认 | 显示已有记录标题和编号，在当前窗口继续核对 | 仍能在独立页核对候选记录 |
+| 公开页有未保存的编辑 | 留在编辑器，访问主页和 JSON 改用已有复制入口。剪贴板写入失败时展示可选中的地址 | 仍能同时打开公开页和编辑草稿 |
 
-快速创建与上传在 390 宽验证。中继分别让 Rust 实际写入并返回 201 与 200，浏览器丢弃成功响应。创建留下两条不同任务 ID 并保留原输入，上传核对显示真实候选编号且仍告知匹配无法确认这次上传。每项分别接收到且仅接收到一次业务 POST，原浏览器文档始终只有一次加载。另一处版本恢复审核的完整差异链接只在审核已经核对且当前参数没有编辑时出现，保留了原有核对入口。
+快速创建与上传在 390 宽验证。中继分别让 Rust 实际写入并返回 201 与 200，浏览器丢弃成功响应。创建留下两条不同任务 ID 并保留原输入，上传核对显示真实候选编号且仍告知匹配无法确认这次上传。每项分别接收到且仅接收到一次业务 POST，原浏览器文档始终只有一次加载。项目创建和任务复制也分别在一个真实 201 后丢弃成功响应。最终各只有一个 POST，仍在原窗口，显示读回的候选编号。公开页先发布合成内容，再改草稿，测试旧 WebView 的两个同源入口收起、公开地址仍可手动复制、编辑内容逐字保持、回到无未保存修改后恢复两个入口。普通 Android Chrome 实际打开各自的独立页，原页面仍可操作。另一处版本恢复审核的完整差异链接只在审核已经核对且当前参数没有编辑时出现，保留了原有核对入口。
 
 ## 复跑和证据
 
@@ -63,7 +65,7 @@ flock "$L/interactive.lock" nice -n15 tools/rewrite/lab run python3 -B "$RUNNER"
 ```bash
 for config in "$WV_BASELINE baseline webview" "$WV_CANDIDATE candidate webview" "$WV_CANDIDATE candidate chrome"; do
   read -r bundle expected browser <<<"$config"
-  for scenario in native-draft local-recovery; do
+  for scenario in native-draft local-recovery additional-recovery; do
     flock "$L/interactive.lock" nice -n15 tools/rewrite/lab run python3 -B "$RUNNER" \
       --original "$BASELINE" --bundle "$bundle" --expected "$expected" \
       --scenario "$scenario" --android-browser "$browser"
@@ -71,4 +73,4 @@ for config in "$WV_BASELINE baseline webview" "$WV_CANDIDATE candidate webview" 
 done
 ```
 
-`native-draft` 可加 `--language zh-CN` 验证中文提示。私有验收记录为 `proof/wv-{baseline-webview,candidate-webview,candidate-chrome}.{log,exit}` 和对应 `wv-local-*` 文件。三份 `local-recovery` 都走真实业务写入。设备和厂商 WebView 未进入测试。
+`native-draft` 可加 `--language zh-CN` 验证中文提示。私有验收记录为 `proof/wv-{baseline-webview,candidate-webview,candidate-chrome}.{log,exit}` 和对应 `wv-local-*`、`wv-additional-*` 文件。`local-recovery` 与 `additional-recovery` 都走真实业务写入。设备和厂商 WebView 未进入测试。
