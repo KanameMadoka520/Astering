@@ -100,3 +100,35 @@ flock "$L/lifetime.lock" tools/rewrite/lab run nice -n15 python3 -Bu tools/rewri
 flock "$L/lifetime.lock" tools/rewrite/lab run nice -n15 python3 -Bu tools/rewrite/account_lifetime.py pw308login account-lifetime-long-repeat --switches 100 --heap-groups
 flock "$L/lifetime.lock" tools/rewrite/lab run nice -n15 python3 -Bu tools/rewrite/login_art.py pw308login login-art-check-repeat
 ```
+
+## 区分浏览器网络探针和页面资源
+
+`account-lifetime-v8-316c` 已用 `opt304 + pw308login` 跑完 100 次真实切换。第 10 次的 `native:network` 为 993 个对象、309,640 字节，静置后为 3,898 个对象、1,058,896 字节。与此同时，页面可见的 Resource Timing 在第 40 次已到 250 条并保持稳定。JavaScript 的 Response、Headers、AbortSignal、ArrayBuffer 代表对象数保持稳定。单独的网络探针通过 CDP 显式启用 `Network` 以采集网络与 WebSocket，Playwright 的 Chromium 网络管理器也启用该域。 [原长测分组](/opt/astering/worklogs/a3/account-lifetime-v8-316c/heap-groups.jsonl)
+
+用同一 Chromium 153.0.8010.12 Headless Shell 的空白合成页面做因果对照。原始 CDP 管道在专属网络命名空间内只通向本地临时 HTTP 服务，对同一页面连续发起 360 个短 GET。通过精确白名单识别 Blink 的 `NetworkResourcesData::ResourceData`，并检查 `NetworkResourcesData` 到记录的堆图连接。网络探针开着时多出 360 条 Inspector 请求记录，单条自有大小 288 字节。清 Resource Timing 时这些记录保持，关闭 CDP 网络域后消失。独立页面从未开启网络域时，即使经历同样的 GET、垃圾回收和堆快照，Inspector 请求记录仍为零。 [合成对照脚本](/opt/astering/worklogs/a3/lifetime-network-sol/synthetic-edges.mjs) · [白名单计数输出](/opt/astering/worklogs/a3/lifetime-network-sol/synthetic-edges.log)
+
+| 合成阶段 | 可见 Resource Timing 条数 | Inspector 请求记录 | 原 `native:network` 自有字节 |
+| --- | ---: | ---: | ---: |
+| 启用网络域，取样前 | 0 | 1 | 8,664 |
+| 启用网络域，360 个 GET 后 | 250 | 361 | 179,728 |
+| 同页清空 Resource Timing | 0 | 361 | 145,728 |
+| 同页关闭 CDP 网络域 | 0 | 0 | 25,368 |
+| 独立页未启用网络域，360 个 GET 后 | 250 | 0 | 59,368 |
+
+真实百轮的探针保留原分组总量，在其下增加已知 Blink 类型的固定子分类，并单独计算经 Inspector 存储可达的请求记录。分组统计使用堆节点自身字节，不能当作 Chromium 进程的 PSS。识别不到的对象归入固定余项。堆快照、对象名、请求、响应与原始图边均不写入证据。
+
+`account-lifetime-maps308long` 没有取完整堆快照，仍启用网络统计，嵌入层堆的早晚中位数增加 645,816 字节。取过完整堆快照的 `316c` 增加 632,552 字节。两次增量在同一量级，合成空页面的开关实验则直接区分了网络观察记录与快照调用。 [无完整快照的百轮统计](/opt/astering/worklogs/a3/account-lifetime-maps308long/summary.json) · [316c 百轮统计](/opt/astering/worklogs/a3/account-lifetime-v8-316c/summary.json)
+
+`account-lifetime-network-sol-01` 使用同一 `opt304 + pw308login` 和 1366×900 视口，在一个文档内真正切换了 100 次。每次回执均为 200，全程零 429。逐轮确认新账号范围、旧账号标记未回显和稳定后只有一个 WebSocket。堆采样中始终只有各一个 `Session` 和 `QueryClient`，真实换号后的采样均无上一采样点的旧对象存活，末次静置保留当前对象。运行与验证退出码均为 0。 [百轮结果](/opt/astering/worklogs/a3/account-lifetime-network-sol-01/summary.json) · [对象采样](/opt/astering/worklogs/a3/account-lifetime-network-sol-01/objects.jsonl) · [运行退出码](/opt/astering/worklogs/a3/account-lifetime-network-sol-01.exit) · [验证退出码](/opt/astering/worklogs/a3/account-lifetime-network-sol-01/checks.exit)
+
+| 阶段 | 原 `native:network` 自有字节 | Inspector 记录数 | 记录自有字节 | 扣除记录后的字节 |
+| --- | ---: | ---: | ---: | ---: |
+| 第 10 次 | 309,576 | 436 | 125,568 | 184,008 |
+| 第 40 次 | 556,000 | 1,432 | 412,416 | 143,584 |
+| 第 70 次 | 775,904 | 2,420 | 696,960 | 78,944 |
+| 第 100 次 | 1,058,320 | 3,404 | 980,352 | 77,968 |
+| 自然静置 30 秒 | 1,058,896 | 3,406 | 980,928 | 77,968 |
+
+第 10 次到末次静置，网络分组净增 749,320 字节，Inspector 请求记录净增 855,360 字节，扣除后该组净减少 106,040 字节。每个检查点识别到的这些记录均通过一至两条非弱边从 Inspector 的存储可达。原生 WebSocket 对象始终为一个，可见 Resource Timing 在 250 条稳定。此次增长可以归因到测试启用的网络观察。结论限于这个分组，不能据此归因整个渲染器的 PSS。 [百轮白名单计数](/opt/astering/worklogs/a3/account-lifetime-network-sol-01/heap-groups.jsonl)
+
+需要减小测量开销时，可先从 Playwright 已有网络会话的请求与 WebSocket 事件取得功能断言，省掉附加的 CDP 网络会话。要建立无 Inspector 请求留存的基线，另行运行仅启用页面与堆域的测量对照。清空页面 Resource Timing 对 Inspector 请求留存无效。

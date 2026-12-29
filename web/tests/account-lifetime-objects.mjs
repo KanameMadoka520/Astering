@@ -1,5 +1,37 @@
 import assert from 'node:assert/strict'
 
+// Exact Blink type names only. Keys are fixed labels for the emitted aggregates;
+// renderer labels and edge names never leave the probe.
+const networkFacilities = new Map([
+	['NetworkResourcesData', 'inspector-store'],
+	['NetworkResourcesData::ResourceData', 'inspector-record'],
+	['InspectorResourceContentLoader', 'inspector-loader'],
+	['PerformanceResourceTiming', 'resource-timing'],
+	['ResourceTimingInfo', 'resource-timing'],
+	['DocumentLoader', 'document-loader'],
+	['Resource', 'resources'],
+	['RawResource', 'resources'],
+	['CSSStyleSheetResource', 'resources'],
+	['ScriptResource', 'resources'],
+	['ImageResource', 'resources'],
+	['ResourceLoader', 'resource-loader'],
+	['ResourceFetcher', 'resource-fetcher'],
+	['FetchManager', 'fetch'],
+	['FetchManager::Loader', 'fetch'],
+	['FetchRequestData', 'fetch'],
+	['FetchResponseData', 'fetch'],
+	['Request', 'fetch'],
+	['Response', 'fetch'],
+	['Headers', 'fetch'],
+	['ResourceRequest', 'fetch'],
+	['ResourceResponse', 'fetch'],
+	['ReadableStream', 'streams'],
+	['ReadableStreamDefaultReader', 'streams'],
+	['WebSocket', 'websocket'],
+	['URL', 'url'],
+	['URLSearchParams', 'url'],
+])
+
 // Field and prototype names survive minification. Only aggregate counts and
 // whether an earlier object survived are returned. The raw heap stays in memory.
 export function accountObjects(cdp, collectGroups = false) {
@@ -20,8 +52,15 @@ export function accountObjects(cdp, collectGroups = false) {
 		} finally {
 			cdp.off('HeapProfiler.addHeapSnapshotChunk', receive)
 		}
-		const { snapshot, nodes, edges, strings } = JSON.parse(chunks.join(''))
-		chunks.length = 0
+		let decoded
+		try {
+			decoded = JSON.parse(chunks.join(''))
+		} catch {
+			throw new Error('Heap snapshot could not be decoded')
+		} finally {
+			chunks.length = 0
+		}
+		const { snapshot, nodes, edges, strings } = decoded
 		const { node_fields: nf, edge_fields: ef } = snapshot.meta
 		const node = Object.fromEntries(nf.map((name, index) => [name, index]))
 		const edge = Object.fromEntries(ef.map((name, index) => [name, index]))
@@ -106,13 +145,70 @@ export function accountObjects(cdp, collectGroups = false) {
 				'Event',
 				'Headers',
 			])
+			// Blink labels may include text from the page. Return only these
+			// predefined families, including a fixed catch-all for unknowns.
+			const families = [
+				['css', /stylesheet|css|style|selector|rule/i],
+				['layout', /layout|scroll|paint|quad|transform|fragment|render|bounds/i],
+				['image', /image|bitmap|canvas|raster|graphic|video/i],
+				['svg', /svg|pathsegment/i],
+				['font', /font|glyph/i],
+				['history', /history|navigation|location|samesite/i],
+				['network', /resource|fetch|request|response|stream|load|websocket|url|header/i],
+				['animation', /animation|transition|keyframe|timingfunction/i],
+				['event', /listener|event|signal|callback|observer|timer/i],
+				['dom', /document|html|element|node|window|attribute|dom|^<|text/i],
+				['runtime', /script|world|engine|worker|promise|context|module|v8/i],
+				['storage', /blob|buffer|storage|cache|array|map|vector|set/i],
+			]
+			const stores = []
+			const records = new Set()
 			for (let i = 0; i < nodes.length; i += nf.length) {
 				const kind = snapshot.meta.node_types[node.type][nodes[i + node.type]]
 				const name = kind === 'object' && strings[nodes[i + node.name]]
-				const key = standard.has(name) ? kind + ':' + name : kind
+				let key = standard.has(name) ? kind + ':' + name : kind
+				if (kind === 'native') {
+					const label = strings[nodes[i + node.name]]
+					key = 'native:' + (families.find(([, test]) => test.test(label))?.[0] ?? 'other')
+				}
 				const bucket = (groups[key] ??= { count: 0, bytes: 0 })
 				bucket.count++
 				bucket.bytes += nodes[i + node.self_size]
+				if (key === 'native:network') {
+					const label = strings[nodes[i + node.name]].replace(/^blink::/, '')
+					const facility = networkFacilities.get(label) ?? 'other'
+					const facilities = (bucket.facilities ??= Object.create(null))
+					const detail = (facilities[facility] ??= { count: 0, bytes: 0 })
+					detail.count++
+					detail.bytes += nodes[i + node.self_size]
+					if (facility === 'inspector-store') stores.push(i / nf.length)
+					if (facility === 'inspector-record') records.add(i / nf.length)
+				}
+			}
+			// NetworkResourcesData holds the records through its native map.
+			// Check only one or two strong edges from the known store.
+			if (groups['native:network']) {
+				const owned = new Set()
+				const weak = snapshot.meta.edge_types[edge.type].indexOf('weak')
+				function strongChildren(index) {
+					const children = []
+					for (let item = first[index]; item < first[index + 1]; item++) {
+						const offset = item * ef.length
+						if (edges[offset + edge.type] !== weak) children.push(edges[offset + edge.to_node] / nf.length)
+					}
+					return children
+				}
+				for (const store of stores) {
+					for (const child of strongChildren(store)) {
+						if (records.has(child)) owned.add(child)
+						else
+							for (const candidate of strongChildren(child)) if (records.has(candidate)) owned.add(candidate)
+					}
+				}
+				groups['native:network'].inspectorStoreRecords = {
+					count: owned.size,
+					bytes: [...owned].reduce((sum, index) => sum + nodes[index * nf.length + node.self_size], 0),
+				}
 			}
 		}
 		return { counts: result, groups }
