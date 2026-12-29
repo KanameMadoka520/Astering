@@ -21,6 +21,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--record", action="store_true", help="save before-state findings without requiring the repair")
     mode.add_argument("--task-return", action="store_true", help="run the mobile task return regression")
+    mode.add_argument("--access-change", action="store_true", help="revoke access during a visit to a calendar and a public schedule")
     args = parser.parse_args()
     verify_lab()
     os.umask(0o077)
@@ -29,7 +30,8 @@ def main():
         parser.error("Evidence directory must start with calendar-agenda-")
     output = lab / args.evidence
     output.mkdir()
-    with app_copy("candidate", preview_root(args.bundle)) as (origin, _):
+    test = "tests/calendar-access.mjs" if args.access_change else "tests/calendar-agenda.mjs"
+    with app_copy("candidate", preview_root(args.bundle), project_access=args.access_change) as (origin, _):
         payload = json.dumps({
             "origin": origin,
             "password": os.environ["LAB_LOGIN"],
@@ -38,9 +40,9 @@ def main():
             "taskReturn": args.task_return,
         })
         return browser_test(
-            origin, "tests/calendar-agenda.mjs", cwd=ROOT / "web",
+            origin, test, cwd=ROOT / "web",
             env=browser_env(lab, args.engine), isolated=True, payload=payload,
-            timeout=100 if args.task_return else 220,
+            timeout=100 if args.task_return or args.access_change else 220,
         )
 
 

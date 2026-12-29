@@ -117,7 +117,7 @@
 		scope: string
 		scroll?: { viewport: HTMLElement; top: number }
 	}
-	let calendarScope = $derived(link(nav.url, { task: null }))
+	let calendarScope = $derived(zone + '\0' + link(nav.url, { task: null }))
 	let day = $state('')
 	let dayScope = $state('')
 	let dayTrigger: ReturnPoint | undefined
@@ -172,20 +172,41 @@
 		dayTrigger = undefined
 		if (restore) void returnFocus(point)
 	}
-	$effect(() => {
-		if (day && calendarScope !== dayScope) closeDay(false)
-	})
 	let draft = $state.raw<Slot>()
 	let scheduleTrigger: HTMLElement | undefined
 	let inspectTrigger: ReturnPoint | undefined
 	let content = $state<HTMLElement>()
+	let heading = $state<HTMLHeadingElement>()
+	let clearFilter = $state<HTMLButtonElement>()
 	let keyboardDate = $state.raw<{ date: string; href: string; source: HTMLButtonElement }>()
 	let known = $derived(projects.filter((p) => p.id && p.id > 0 && !p.is_archived))
 	let unknown = $derived(opts.project && !known.some((p) => p.id === opts.project))
 	const request = createQuery(() => ({ ...windowQuery(session, opts, zone), enabled: !unknown }))
 	// The query observer can update as the selected heading changes. Keep
 	// events and slots stable for as long as it returns the same window.
-	let result = $derived(request.data)
+	let result = $derived(unknown || request.isError ? undefined : request.data)
+	let dayAvailable = $derived(dayScope === calendarScope && !!result)
+	$effect.pre(() => {
+		if (!day || dayAvailable) return
+		const active = document.activeElement
+		const agenda = document
+			.querySelector('dialog[open] [data-agenda-date="' + CSS.escape(day) + '"]')
+			?.closest('dialog')
+		const wasFocused = agenda && (agenda.contains(active) || active === document.body)
+		const owner = session
+		const scope = calendarScope
+		closeDay(false)
+		if (!wasFocused) return
+		void tick().then(() => {
+			const focused = document.activeElement
+			if (owner !== session || owner.signal.aborted || scope !== calendarScope || day || nav.current.task)
+				return
+			if (focused === document.body || focused === active)
+				(clearFilter ?? content?.querySelector<HTMLButtonElement>('.stage button') ?? heading)?.focus({
+					preventScroll: true,
+				})
+		})
+	})
 	$effect(() => {
 		const target = keyboardDate
 		if (!target) return
@@ -411,7 +432,7 @@
 	<header class="cal-controls">
 		<div class="top">
 			<div class="period">
-				<h1>
+				<h1 tabindex="-1" bind:this={heading}>
 					{#if zh}{#each currentParts as part}<span>{part}</span>{/each}{:else}{current}{/if}
 				</h1>
 				<p title={zone}>
@@ -536,7 +557,7 @@
 		{#if unknown}
 			<div class="stage">
 				<p>{zh ? '该项目不可访问或已归档。' : 'Project unavailable or archived.'}</p>
-				<button class="action solid" onclick={() => patch({ project: null })}>
+				<button class="action solid" onclick={() => patch({ project: null })} bind:this={clearFilter}>
 					{zh ? '清除筛选' : 'Clear filter'}
 				</button>
 			</div>
@@ -684,7 +705,7 @@
 			</button>{/snippet}
 	</Modal>
 {/if}
-{#if visible(day) && dayScope === calendarScope}
+{#if visible(day) && dayAvailable}
 	<!-- Keep the expanded list mounted while the task owns the native dialog. -->
 	<Modal
 		{lang}

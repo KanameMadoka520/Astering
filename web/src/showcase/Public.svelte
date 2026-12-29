@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { localize } from '../i18n/messages.svelte'
+	import { tick } from 'svelte'
 	import { RefreshCw, Globe2 } from '@lucide/svelte'
 	import type { Lang } from '../board/types'
 	import type { Publication as Page } from './model'
@@ -13,6 +14,8 @@
 		loading = $state(false),
 		offline = $state(false)
 	let refresh = $state<() => void>(() => {})
+	let main = $state<HTMLElement>()
+	let retry = $state<HTMLButtonElement>()
 	$effect(() => {
 		const path = slug,
 			language = lang
@@ -55,9 +58,17 @@
 				}
 			} catch (error) {
 				if (request === controller) {
+					const focused = document.activeElement
+					const lostFocus = value && main?.contains(focused)
 					value = undefined
 					offline = error instanceof PublicationNetworkError && !navigator.onLine
 					failed = !offline
+					if (lostFocus)
+						void tick().then(() => {
+							if (document.hidden || slug !== path || lang !== language || value || loading) return
+							if (document.activeElement === document.body || document.activeElement === focused)
+								retry?.focus({ preventScroll: true })
+						})
 				}
 			} finally {
 				clearTimeout(limit)
@@ -98,7 +109,7 @@
 	<meta name="robots" content="noindex,nofollow,noarchive" />
 	<meta name="referrer" content="no-referrer" />
 </svelte:head>
-<main class="public-showcase">
+<main class="public-showcase" bind:this={main}>
 	{#if value}
 		<Publication page={value} {lang} />
 	{:else}
@@ -118,7 +129,7 @@
 				<h1 role="status">{zh ? '正在读取公开日程…' : 'Loading public schedule…'}</h1>
 			{/if}
 			{#if offline || failed}
-				<button class="action solid" onclick={refresh} disabled={loading}>
+				<button class="action solid" onclick={refresh} disabled={loading} bind:this={retry}>
 					<RefreshCw size={17} />{localize('sharing.retry', zh ? '重试' : 'Retry')}
 				</button>
 			{/if}

@@ -32,3 +32,9 @@ flock "$L/interactive.lock" nice -n18 tools/rewrite/lab run \
 从日程进入任务时，只保留一个已打开的原生弹窗。日期清单保留挂载，返回时恢复原先的分组、展开范围、焦点和滚动位置。再关闭日期清单，焦点回到原时段的按钮。已切换登录会话、日期或筛选条件，或用户已移动焦点时，不再抢回焦点。
 
 `gate347` 与 `pw346b` 在 Chromium、WebKit 和 Firefox 都通过 `calendar_agenda.py pw346b calendar-agenda-task-return-346b-<引擎> <引擎> --task-return`。覆盖一分钟日程、九项跨午夜组、展开后深处的第 41 项、按 Esc 回到触发按钮、筛选与日期不变、打开及返回零额外范围读取。原缺陷在 Chromium 390 px 和 WebKit 320 px 复现，两份修复对照中完整日清单分别恢复到 2378 和 2611 px。另用同一候选通过 `calendar_flow.py` 的 `continuity`、`dense-work` 与 `short-events`，500 项数据在本地缩放及展开时没有新增范围请求。原始观察见实验目录 `sol-web345/RESULTS.md`、`cal-346b-*.log` 和对应的退出码。
+
+## 查看中撤回共享的键盘焦点
+
+`tools/rewrite/lab run python3 -B tools/rewrite/calendar_agenda.py BUNDLE calendar-agenda-SAMPLE ENGINE --access-change` 使用临时库、发布者、只读成员和无会话的访客。周视图展开跨午夜的密集事项时撤回共享，成员收到项目权限变更事件后应清空旧条目、关闭已失效的弹窗，并将仍在弹窗内的焦点交给「清除筛选」。用户提前移到其他控件则不争抢焦点。公开页下次读取返回 503，应清空旧标题，日期控件消失时把焦点交给「重试」。
+
+`pw348a` 与 `gate348` 通过 WebKit 320、Chromium 和 Firefox 390 的窄屏测试。核对了公开时间不跟着访问者或发布者所在时区走、日历没有整页刷新，以及浮窗中尚未发出的草稿仍可编辑。首次 Chromium 运行发现测试改了样本名称而断言仍保留旧字样，已统一取同一个标题变量。此项不代替 Android 真机验收。
