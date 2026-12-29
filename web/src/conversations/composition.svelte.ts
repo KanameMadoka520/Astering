@@ -8,12 +8,13 @@ import { draftTransfer } from './refreshDraft'
 import { saveChatProfile } from '../core/chatProfiles'
 import { SvelteMap } from 'svelte/reactivity'
 
-// Drafts stay in memory unless the user specifically confirms a single reload.
+// In-tab drafts can transfer only their text to the next authorized document.
 // An idempotency key belongs to the exact input, including its scope.
 class Composition {
 	readonly queue = new Steering()
 	text = $state('')
 	voiceRevision = $state(0)
+	restored = $state('')
 	failure = $state('')
 	attempt = $state.raw<{ request: string; token: string; text: string }>()
 	pending = $state(false)
@@ -58,7 +59,7 @@ function unsent(draft: Composition) {
 	return !!(draft.text || draft.pending || draft.keepEarlier || draft.parked || draft.queue.entries.length)
 }
 
-function transferable(session: Session, id: string) {
+export function transferable(session: Session, id: string) {
 	const drafts = buffers.get(session)
 	const draft = drafts?.get(id)
 	if (
@@ -123,18 +124,27 @@ function voiceBusy(draft: Composition | undefined) {
 
 // A local draft must never alter the identity of an in-flight message or
 // dispatch a task. Run route guards first and re-check the login afterwards.
-export function appendVoiceDraft(session: Session, id: string, text: string, enter: () => boolean) {
+export function appendVoiceDraft(
+	session: Session,
+	id: string,
+	text: string,
+	enter: () => boolean,
+	recovered?: string,
+) {
 	if (session.signal.aborted || session.guest || !text.trim()) return 'blocked'
 	const drafts = buffers.get(session)
 	const current = drafts?.get(id)
 	if ((id && !current) || voiceBusy(current)) return 'blocked'
 	const original = current?.text ?? ''
-	const next = original ? original + '\n\n' + text : text
+	if (recovered && (id || original || hasUnsent(session))) return 'blocked'
+	const prior = original || recovered
+	const next = prior ? prior + '\n\n' + text : text
 	if (next.length > 12000) return 'full'
 	if (!enter() || session.signal.aborted) return 'stayed'
 	const target = composition(session, id)
 	if ((current && target !== current) || target.text !== original || voiceBusy(target)) return 'blocked'
 	target.text = next
+	if (recovered) target.restored = next
 	target.voiceRevision++
 	return 'inserted'
 }

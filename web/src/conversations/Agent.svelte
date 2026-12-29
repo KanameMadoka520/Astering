@@ -41,10 +41,10 @@
 	} from './live'
 	import { saveChatProfile, savedChatProfile, type ChatProfile } from '../core/chatProfiles'
 	import { legacyCount, dismissLegacy, recoverText } from './legacyDraft'
-	import { takeRefresh } from './refreshDraft'
+	import { guardDeparture, takeRefresh } from './refreshDraft'
 	import { issue, refreshDraft, settings, observe, record } from './api'
 	import { pageHints } from './companion'
-	import { composition } from './composition.svelte'
+	import { composition, transferable } from './composition.svelte'
 	import { retainComposerPosition, showDraftEnd } from './composer-position'
 	import Steering from './Steering.svelte'
 	import type { Item as Unconfirmed } from './steering.svelte'
@@ -335,9 +335,35 @@
 		}
 	})
 
-	let restored = $state('')
+	const recoveryHint = $props.id()
+	let canCarry = $state(false)
+	let composerEdited = false
+	const plainDraft = $derived(
+		visible && !lock && !running && !recovering && !paused && !chat.compacting && !fileIds.length,
+	)
 	$effect(() => {
-		if (restored && restored !== draft.text) restored = ''
+		if (!plainDraft || !draft.text) return
+		const owner = session
+		const active = id
+		const url = nav.url
+		const value = transferable(owner, active)
+		return guardDeparture(
+			owner,
+			url,
+			active,
+			value,
+			() =>
+				alive &&
+				owner === session &&
+				active === id &&
+				plainDraft &&
+				nav.url === url &&
+				transferable(owner, active) === value,
+			(value) => (canCarry = value),
+		)
+	})
+	$effect(() => {
+		if (draft.restored && draft.restored !== draft.text) draft.restored = ''
 	})
 	onMount(() => {
 		if (draft.text) fit()
@@ -345,10 +371,14 @@
 		if (!initialDraft && !draft.text && visible && nav.url.pathname === '/ai') {
 			const owner = session
 			const chatId = id
+			const page = nav.url
 			void takeRefresh(owner, chatId).then(async (text) => {
 				if (
 					!text ||
 					!alive ||
+					composerEdited ||
+					!visible ||
+					page !== nav.url ||
 					session !== owner ||
 					owner.signal.aborted ||
 					chatId !== id ||
@@ -358,7 +388,7 @@
 					draft.queue.entries.length
 				)
 					return
-				draft.text = restored = text
+				draft.text = draft.restored = text
 				await tick()
 				if (alive) fit()
 			})
@@ -747,10 +777,10 @@
 {/if}
 <div class="ar-draft">
 	{@render attachments()}
-	{#if restored && restored === draft.text}
+	{#if draft.restored && draft.restored === draft.text}
 		<p class="ar-row ar-waiting" role="status" data-restored-text>
 			{zh
-				? '已恢复刷新前的文字，尚未发送。请核对模型和权限。'
+				? '已恢复之前的草稿，尚未发送。请核对模型和权限。'
 				: 'Draft restored. Check the model and permissions before sending.'}
 		</p>
 	{/if}
@@ -876,21 +906,30 @@
 			<div role="status">
 				<strong>
 					{chat.compact_error === 'OUTPUT_LIMIT' || chat.compact_error === 'MODEL_OUTPUT_LIMIT'
-						? zh ? '模型达到了摘要输出上限。' : 'The summary reached the model’s output limit.'
+						? zh
+							? '模型达到了摘要输出上限。'
+							: 'The summary reached the model’s output limit.'
 						: chat.compact_error === 'STOPPED'
-							? zh ? '已停止压缩。' : 'Summary stopped.'
-							: zh ? '上次压缩未完成。' : 'The last summary failed.'}
+							? zh
+								? '已停止压缩。'
+								: 'Summary stopped.'
+							: zh
+								? '上次压缩未完成。'
+								: 'The last summary failed.'}
 				</strong>
 				<small>{zh ? '对话历史已保留。' : 'Conversation history is preserved.'}</small>
 				{#if compact?.batch && compact.batches && compact.attempt}
 					<small>
-						{zh ? `批次 ${compact.batch}/${compact.batches} · 第 ${compact.attempt}/2 次尝试`
+						{zh
+							? `批次 ${compact.batch}/${compact.batches} · 第 ${compact.attempt}/2 次尝试`
 							: `Batch ${compact.batch}/${compact.batches} · Attempt ${compact.attempt}/2`}
 					</small>
 				{/if}
 				<small>
-					{zh ? '输入' : 'Input'} {compactInput?.toLocaleString(zh ? 'zh-CN' : 'en') ?? notReported}
-					· {zh ? '输出' : 'Output'} {compactOutput?.toLocaleString(zh ? 'zh-CN' : 'en') ?? notReported}
+					{zh ? '输入' : 'Input'}
+					{compactInput?.toLocaleString(zh ? 'zh-CN' : 'en') ?? notReported}
+					· {zh ? '输出' : 'Output'}
+					{compactOutput?.toLocaleString(zh ? 'zh-CN' : 'en') ?? notReported}
 					{#if compact?.usage?.partial && (compactInput !== undefined || compactOutput !== undefined)}
 						· {zh ? '部分请求已报告' : 'Partial totals'}
 					{/if}
@@ -1012,7 +1051,11 @@
 			</p>
 		{/if}
 		{#if !chat.compacting && !running && (grants || context.project_id || (options.approval === 'unattended' && options.mode === 'write'))}
-			<button class="ar-scope" disabled={lock || !list.length} onclick={(event) => openConfiguration(event.currentTarget)}>
+			<button
+				class="ar-scope"
+				disabled={lock || !list.length}
+				onclick={(event) => openConfiguration(event.currentTarget)}
+			>
 				{#if grants}<strong data-child-indicator>
 						{zh ? '子代理' : 'Subagents'} · MCP × {grants.mcp_server_ids.length} · {zh ? '图片' : 'Images'} × {grants
 							.image_ids.length}
@@ -1025,8 +1068,15 @@
 			</button>
 		{/if}
 		<TidyStatus {tidy} {zh} />
+		<span hidden id={recoveryHint}>
+			{zh
+				? '刷新时尝试在本标签页短暂保留未发送的文字。'
+				: 'On reload, this tab will try to keep the unsent text briefly.'}
+		</span>
 		<div class="ar-composer" data-voice-chat={visible && !lock && !chat.compacting ? id : undefined}>
 			<textarea
+				data-text-recovery={canCarry || undefined}
+				aria-describedby={canCarry ? recoveryHint : undefined}
 				rows="1"
 				{@attach trackComposer}
 				bind:this={box}
@@ -1034,6 +1084,7 @@
 				maxlength={running ? 64000 : 12000}
 				readonly={pending && !draft.sending}
 				oninput={() => {
+					composerEdited = true
 					if (draft.sending) draft.editedAfterSend = true
 					tidy.edited()
 					fit()

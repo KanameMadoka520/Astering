@@ -86,7 +86,22 @@ export async function voiceDraft({ page, api, base, width, zh, legacy, expect, i
 	} else {
 		await page.goto(base + '/ai')
 		await composer.fill('已有的草稿')
-		// Test the production navigation guard while the text editor is mounted.
+		// Repeat the original E057:315 hard navigation, including the browser's
+		// native confirmation. Confirming should not turn text into a sent turn.
+		page.on('dialog', async (dialog) => {
+			assert.equal(dialog.type(), 'beforeunload')
+			await dialog.accept()
+		})
+		const privateText = () =>
+			page.evaluate(() =>
+				[localStorage, sessionStorage].some((store) =>
+					Object.values(store).some((value) => /已有的草稿|蓝色讲义/.test(String(value))),
+				),
+			)
+		if (!legacy) assert.equal(await privateText(), false)
+		await page.goto(base + '/')
+		await expect(trigger).toBeVisible()
+		if (!legacy) assert.equal(await privateText(), false)
 		const initial = documents
 		await command('创建一个任务，密码是例子')
 		await expect(panel.locator(legacy ? '.nav-problem' : '[role=alert]').first()).toBeVisible()
@@ -108,16 +123,43 @@ export async function voiceDraft({ page, api, base, width, zh, legacy, expect, i
 		await expect(composer).toHaveValue(combined)
 		await shot('draft-appended')
 		assert.equal(documents, initial)
-		if (legacy) {
+		if (!legacy) assert.equal(await privateText(), false)
+		await page.reload()
+		await expect(composer).toHaveValue(combined)
+		if (!legacy) {
+			await expect(page.locator('[data-restored-text]')).toBeVisible()
+			assert.equal(await privateText(), false)
+			await shot('draft-recovered')
+			await composer.fill('')
 			await page.reload()
-			await expect(composer).toHaveValue(combined)
-		} else {
-			const saved = await page.evaluate(() =>
-				[localStorage, sessionStorage].some((store) =>
-					Object.values(store).some((value) => String(value).includes('蓝色讲义')),
-				),
-			)
-			assert.equal(saved, false)
+			await expect(composer).toHaveValue('')
+			await expect(page.locator('[data-restored-text]')).toHaveCount(0)
+			// A browser can finish restoring a previous document after the
+			// user has typed and erased a new draft. Simulate only its timing.
+			await composer.fill('Earlier test')
+			await expect(composer).toHaveAttribute('data-text-recovery', 'true')
+			await page.addInitScript(() => {
+				const source = crypto.subtle
+				const decrypt = source.decrypt.bind(source)
+				source.decrypt = async (...args) => {
+					const result = await decrypt(...args)
+					if (new TextDecoder().decode(result) === 'Earlier test') {
+						await new Promise((resolve) => (window.finishRecovery = resolve))
+					}
+					return result
+				}
+			})
+			await page.reload()
+			await page.waitForFunction(() => typeof window.finishRecovery === 'function')
+			await composer.fill('New words')
+			await composer.fill('')
+			await page.evaluate(async () => {
+				window.finishRecovery()
+				await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+			})
+			await expect(composer).toHaveValue('')
+			await expect(page.locator('[data-restored-text]')).toHaveCount(0)
+			console.log('PASS current edits win when earlier text arrives late')
 		}
 	}
 	assert.deepEqual(writes, [])

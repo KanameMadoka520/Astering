@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { chatTransfer, hasChatDrafts } from '../core/chatGuard'
-import { composition } from './composition.svelte'
-import { takeRefresh } from './refreshDraft'
+import { appendVoiceDraft, composition, transferable } from './composition.svelte'
+import { guardDeparture, previousLanding, takeRefresh } from './refreshDraft'
 import type { Session } from '../core/session'
 
 const origin = 'https://draft.example.test'
@@ -34,7 +34,7 @@ async function setup() {
 beforeEach(() => {
 	address()
 	kind = 'reload'
-	vi.stubGlobal('window', { setTimeout, clearTimeout })
+	vi.stubGlobal('window', Object.assign(new EventTarget(), { setTimeout, clearTimeout }))
 	vi.stubGlobal('sessionStorage', {
 		getItem: (key: string) => store.get(key) ?? null,
 		setItem: (key: string, value: string) => store.set(key, value),
@@ -43,6 +43,97 @@ beforeEach(() => {
 	vi.spyOn(performance, 'getEntriesByType').mockImplementation(() => [
 		{ type: kind } as PerformanceNavigationTiming,
 	])
+})
+
+describe('same-login text protection when leaving the editor', () => {
+	const key = 'astering.arona.departure.v1'
+	async function staged(path = '/ai') {
+		const url = address(path)
+		const owner = await account()
+		const id = url.searchParams.get('chat') ?? ''
+		const draft = composition(owner, id, message)
+		const ready = vi.fn()
+		const clear = guardDeparture(owner, url, id, message, () => transferable(owner, id) === message, ready)!
+		await vi.waitFor(() => expect(ready).toHaveBeenCalledWith(true))
+		expect(store.size).toBe(0)
+		return { owner, id, draft, clear }
+	}
+	const leave = () => window.dispatchEvent(new Event('pagehide'))
+	it('leaves the guard intact, saves no plaintext and restores once for the exact authorized URL', async () => {
+		const { owner, id } = await staged('/ai?chat=' + chat + '&project=72')
+		expect(hasChatDrafts(owner)).toBe(true)
+		leave()
+		expect(store.has(key)).toBe(true)
+		for (const value of ['Station', chat, 'synthetic-current-login', 'project'])
+			expect(store.get(key)).not.toContain(value)
+		expect(await previousLanding(owner)).toBeUndefined()
+		expect(await takeRefresh(await account(undefined, 7, 2), id)).toBe(message)
+		expect(await takeRefresh(owner, id)).toBeUndefined()
+	})
+	it('preserves the landing message on an explicit voice append and checks ownership', async () => {
+		const { owner } = await staged()
+		leave()
+		address('/')
+		expect(await previousLanding(await account('new-login'))).toBeUndefined()
+		expect(await previousLanding(await account(undefined, 9))).toBeUndefined()
+		const sameLogin = await account(undefined, 7, 2)
+		const recovered = await previousLanding(sameLogin)
+		expect(recovered?.text).toBe(message)
+		expect(appendVoiceDraft(sameLogin, '', 'next', () => false, recovered?.text)).toBe('stayed')
+		expect(await previousLanding(sameLogin)).toBeDefined()
+		expect(appendVoiceDraft(sameLogin, '', 'next', () => true, recovered?.text)).toBe('inserted')
+		recovered!.consume()
+		expect(composition(sameLogin, '').text).toBe(message + '\n\nnext')
+		expect(await previousLanding(owner)).toBeUndefined()
+	})
+	it.each([
+		'different draft',
+		'other login',
+		'busy',
+		'left',
+		'logout',
+		'unmounted',
+		'project',
+		'new tab',
+		'restored from cache',
+		'unavailable',
+	])('refuses %s', async (reason) => {
+		const { owner, id, draft, clear } = await staged()
+		let actor = owner
+		switch (reason) {
+			case 'different draft':
+				draft.text += 'changed'
+				break
+			case 'busy':
+				draft.sending = true
+				break
+			case 'left':
+				address('/drive')
+				break
+			case 'logout':
+				owner.close()
+				break
+			case 'unmounted':
+				clear()
+				break
+			case 'other login':
+				actor = await account('other')
+				break
+			case 'new tab':
+				kind = 'navigate'
+				break
+			case 'unavailable':
+				vi.spyOn(sessionStorage, 'setItem').mockImplementation(() => {
+					throw new Error('denied')
+				})
+				break
+		}
+		leave()
+		if (reason === 'restored from cache') window.dispatchEvent(new Event('pageshow'))
+		address(reason === 'project' ? '/ai?project=1' : '/ai')
+		expect(await takeRefresh(actor, id)).toBeUndefined()
+		expect(store.has(key)).toBe(false)
+	})
 })
 afterEach(() => {
 	for (const owner of active) owner.close()

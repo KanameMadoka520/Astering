@@ -26,6 +26,7 @@
 	import TracePane from './TracePane.svelte'
 	import { offerVoiceDraft, sensitiveSpeech, visibleReference, type DraftLink } from './language/draft'
 	import { appendVoiceDraft } from '../conversations/composition.svelte'
+	import { previousLanding } from '../conversations/refreshDraft'
 	import { stageDraft } from '../notes/handoff'
 	import { siteRecognizers, voiceDirectory } from './sources'
 	import { VoiceCapture, type Recognizer, type Stage, type Mode } from './record'
@@ -124,7 +125,7 @@
 		draft = heard = output = ''
 		reference = undefined
 	})
-	function append(link?: DraftLink) {
+	async function append(link?: DraftLink) {
 		if (busy || !nav || !draft || nav.url !== draftPage || signal.aborted || !offerVoiceDraft(draft)) return
 		if (link && visibleReference(draft, nav.url, zh)?.path !== link.path) {
 			reference = undefined
@@ -146,13 +147,36 @@
 				: 'Wait for this conversation to become available, then try again.'
 			return
 		}
+		const original = draft
+		const page = nav.url
+		const owner = session
+		const previous = here ? undefined : await previousLanding(owner)
+		if (
+			owner.signal.aborted ||
+			owner !== session ||
+			signal.aborted ||
+			page !== nav?.url ||
+			nav.preparingPage ||
+			page !== draftPage ||
+			busy ||
+			draft !== original ||
+			(link && visibleReference(draft, page, zh)?.path !== link.path)
+		)
+			return
 		const value = link ? draft + '\n\n[' + link.label + '](' + link.path + ')' : draft
-		const status = appendVoiceDraft(session, id, value, () => {
-			if (here) return true
-			nav.go('/ai')
-			return nav.url.href === new URL('/ai', location.origin).href
-		})
+		const status = appendVoiceDraft(
+			session,
+			id,
+			value,
+			() => {
+				if (here) return true
+				nav.go('/ai')
+				return nav.url.href === new URL('/ai', location.origin).href
+			},
+			previous?.text,
+		)
 		if (status === 'inserted') {
+			previous?.consume()
 			onclose()
 			return
 		}
