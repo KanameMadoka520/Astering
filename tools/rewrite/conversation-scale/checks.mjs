@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { chromium, firefox, webkit, expect as baseExpect } from '@playwright/test'
 import { writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
 const {
 	LAB_DATABASE,
 	LAB_LOGIN,
@@ -15,7 +16,20 @@ assert.ok(out && LAB_LOGIN)
 assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/)
 assert.match(LAB_DATABASE, /^rehearsal_[0-9a-f]{12}_b$/)
 const expect = baseExpect.configure({ timeout: 18000 })
-const browser = await { chromium, firefox, webkit }[ENGINE].launch({ executablePath: BROWSER_PATH })
+// Direct loopback for measured traffic. All other browser destinations reach
+// a local rejection-only proxy, which cannot forward any requests.
+const denial = SUITE === 'first-read' ? createServer((_req, res) => res.writeHead(403).end()) : undefined
+if (denial) {
+	denial.on('connect', (_req, socket) => socket.destroy())
+	await new Promise((resolve) => denial.listen(0, '127.0.0.1', resolve))
+	denial.unref()
+}
+const browser = await { chromium, firefox, webkit }[ENGINE].launch({
+	executablePath: BROWSER_PATH,
+	proxy: denial
+		? { server: 'http://127.0.0.1:' + denial.address().port, bypass: '127.0.0.1' }
+		: undefined,
+})
 const errors = []
 const chat = (i) => '018cf7ac-cee6-798d-9888-' + String(i).padStart(12, '0')
 const title = (i) => 'Atlas 断面 ' + String(i).padStart(5, '0')
@@ -31,15 +45,17 @@ const directory = (p) => p.locator('.ar-directory')
 const link = (p, id) => directory(p).locator('a[title="' + title(id) + '"]')
 const article = (p, index) => p.locator('.ar-viewport article[data-index="' + index + '"]')
 const btn = (loc, name) => loc.getByRole('button', { name, exact: true })
-async function open(width, direct = false) {
-	const mobile = width < 500,
-		en = mobile && width !== 390
+async function open(width, direct = false, storageState, observePage) {
+	const mobile = width < 500
+	const en = mobile && width !== 390
+	const height = SUITE === 'first-read' ? { 390: 844, 1366: 900 }[width] : mobile ? 780 : 890
 	const p = await browser.newPage({
 		locale: en ? 'en-US' : 'zh-CN',
-		viewport: { width, height: mobile ? 780 : 890 },
+		viewport: { width, height },
 		isMobile: mobile && ENGINE !== 'firefox',
 		hasTouch: mobile,
 		serviceWorkers: 'block',
+		storageState,
 	})
 	p.setDefaultTimeout(18000)
 	p.on('pageerror', (err) => {
@@ -47,12 +63,14 @@ async function open(width, direct = false) {
 		errors.push(reason)
 		log('pageerror', { width, reason })
 	})
-	await p.route('**/*', (r) => {
-		const u = new URL(r.request().url())
-		if (u.origin === base) return r.continue()
-		errors.push('external')
-		return r.abort()
-	})
+	if (!denial) {
+		await p.route('**/*', (r) => {
+			const u = new URL(r.request().url())
+			if (u.origin === base) return r.continue()
+			errors.push('external')
+			return r.abort()
+		})
+	}
 	await p.addInitScript(
 		({ uid, en }) => {
 			if (en) {
@@ -72,20 +90,42 @@ async function open(width, direct = false) {
 	)
 	const counts = { list: 0, detail: 0 }
 	p.on('request', (r) => {
-		const path = new URL(r.url()).pathname
+		const address = new URL(r.url())
+		if (denial && ['http:', 'https:'].includes(address.protocol) && address.origin !== base) {
+			errors.push('external')
+			log('rejected external request', { width, type: r.resourceType(), scheme: address.protocol })
+			return
+		}
+		const path = address.pathname
 		if (path === '/api/v2/ai/conversations') counts.list++
 		if (/^\/api\/v2\/ai\/conversations\/[a-f0-9-]+$/.test(path)) counts.detail++
+		else if (denial && r.method() === 'GET' && /^\/api\/v2\/ai\/conversations\/[a-f0-9-]+\//.test(path))
+			counts.detail++
 	})
 	p.on('response', (r) => {
 		if (r.status() >= 400 && new URL(r.url()).pathname.startsWith('/api/v2/ai/'))
 			console.log('response', r.status(), new URL(r.url()).pathname.slice(0, 55))
 	})
+	if (denial) {
+		p.on('requestfailed', (r) => {
+			const error = r.failure()?.errorText ?? ''
+			if (error !== 'net::ERR_ABORTED')
+				log('transport failure', { width, type: r.resourceType(), error })
+		})
+		p.on('response', (r) => {
+			if (r.status() === 401 || r.status() === 403 || r.status() === 429)
+				log('authorization response', { width, type: r.request().resourceType(), status: r.status() })
+		})
+	}
 	// The 430px case opens an existing named conversation with no turns.
 	const empty = direct && width === 430 && SUITE === 'journey'
+	observePage?.(p)
 	await p.goto(base + '/ai' + (direct ? '?chat=' + chat(empty ? 6 : 1) : ''))
-	await p.locator('input[autocomplete=username]').fill('mapper')
-	await p.locator('#password').fill(LAB_LOGIN)
-	await p.locator('button[type=submit]').click()
+	if (!storageState) {
+		await p.locator('input[autocomplete=username]').fill('mapper')
+		await p.locator('#password').fill(LAB_LOGIN)
+		await p.locator('button[type=submit]').click()
+	}
 	if (direct) {
 		if (empty) {
 			await expect(p.locator('.ar-title')).toContainText(title(6))
@@ -102,7 +142,7 @@ async function open(width, direct = false) {
 	await expect(records.locator('header .digits')).toHaveText('9000')
 	await expect(records.locator('.ar-entry')).toHaveCount(30)
 	assert.equal(counts.detail, direct ? 1 : 0)
-	log('home', { width, counts, directory: await network(p) })
+	if (!denial) log('home', { width, counts, directory: await network(p) })
 	return { p, records, en, counts }
 }
 async function network(p) {
@@ -564,7 +604,10 @@ async function journey(width) {
 try {
 	if (SUITE === 'load') await load()
 	else if (SUITE === 'weak') await weak()
-	else {
+	else if (SUITE === 'first-read') {
+		const { firstRead } = await import('../tools/rewrite/conversation-scale/first-read.mjs')
+		await firstRead({ browser, expect, open, link, btn, chat, title, code, dims, stats, round, out, base, log })
+	} else {
 		await journey(320)
 		await journey(390)
 		await journey(430)
@@ -576,4 +619,5 @@ try {
 	process.exitCode = 1
 } finally {
 	await browser.close()
+	denial?.close()
 }

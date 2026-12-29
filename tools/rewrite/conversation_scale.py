@@ -1,29 +1,60 @@
 """Exercise a large conversation directory in the isolated, disposable lab."""
+import argparse
 from datetime import datetime, timedelta, timezone
+from hashlib import file_digest
 from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
 from time import perf_counter
 import json
 import os
+import re
 import subprocess
-import sys
 
-from restore import ROOT, database, dump, restore, verify_lab
+from archive_http import cli
+from preview import preview_root
+from private_models_ui import same_origin
+from restore import ROOT, candidate_binary, database, dump, restore, verify_lab
 from storage_conversations import Corpus, chat
 from traffic_http import candidate, sql
 
 
-def main(engine, suite):
+def digest(path):
+    with path.open("rb") as source:
+        return file_digest(source, "sha256").hexdigest()
+
+
+def main(args):
     os.umask(0o077)
     verify_lab()
-    assert suite in ("probe", "journey", "load", "weak")
-    assert engine in ("chromium", "firefox", "webkit")
-    assert suite not in ("load", "weak") or engine == "chromium"  # CDP
+    engine, suite = args.engine, args.suite
+    assert suite not in ("load", "weak", "first-read") or engine == "chromium"  # CDP
     lab = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True)
-    web = Path(os.environ["A3_WEB"]).resolve(strict=True)
-    assert web == lab / "conversation-scale-web"
-    assert (web / "index.html").is_file() and (web / ".vite/manifest.json").is_file()
-    assert all(not p.is_symlink() and (p.is_file() or p.is_dir()) for p in web.rglob("*"))
+    if suite == "first-read":
+        binary = candidate_binary().resolve(strict=True)
+        assert binary == candidate_binary() and re.fullmatch(r"opt[0-9]+", binary.parent.name)
+        web = preview_root(args.bundle)
+        assert (lab / f"{args.bundle}-bundle.exit").read_text().strip() == "0"
+        assert digest(binary) == args.app_sha256
+        assert digest(web / ".vite/manifest.json") == args.manifest_sha256
+        assert re.fullmatch(r"conversation-first-read-[a-z0-9][a-z0-9-]{0,40}", args.evidence)
+        out = str(lab / args.evidence)
+        Path(out).mkdir()
+        Path(out, "build.json").write_text(json.dumps({
+            "profile": binary.parent.name, "bundle": web.name,
+            "backend_sha256": args.app_sha256, "manifest_sha256": args.manifest_sha256,
+            "pairs": args.pairs, "device_profile": args.device_profile, "scripts": {
+                name: digest(ROOT / "tools/rewrite" / name) for name in (
+                    "conversation_scale.py", "conversation-scale/checks.mjs",
+                    "conversation-scale/first-read.mjs",
+                )
+            }
+        }, indent=2) + "\n")
+    else:
+        web = Path(os.environ["A3_WEB"]).resolve(strict=True)
+        assert web == lab / "conversation-scale-web"
+        assert (web / "index.html").is_file() and (web / ".vite/manifest.json").is_file()
+        assert all(not p.is_symlink() and (p.is_file() or p.is_dir()) for p in web.rglob("*"))
+        out = mkdtemp(dir=lab, prefix=f"conversation-{suite}-{engine}-")
     allowed = ("PATH", "HOME", "TMPDIR", "LANG", "PLAYWRIGHT_BROWSERS_PATH",
                "LD_LIBRARY_PATH", "XDG_DATA_DIRS", "XDG_RUNTIME_DIR", "GIO_EXTRA_MODULES",
                "GST_PLUGIN_PATH_1_0", "__EGL_VENDOR_LIBRARY_DIRS", "LIBGL_DRIVERS_PATH",
@@ -32,7 +63,6 @@ def main(engine, suite):
     env = {key: os.environ[key] for key in allowed if key in os.environ}
     if engine == "webkit" and (lab / "wk-browser").is_file():
         env["BROWSER_PATH"] = str(lab / "wk-browser")
-    out = mkdtemp(dir=lab, prefix=f"conversation-{suite}-{engine}-")
     print("Conversation evidence", out)
     scope = Path(out, ".active")
     with database("b") as db, TemporaryDirectory(prefix="a3-conversation-scale-") as work:
@@ -46,16 +76,28 @@ def main(engine, suite):
         files.mkdir()
         owner = sql(db, "SELECT id FROM users WHERE username='mapper'")
         assert owner.isdigit() and int(owner) > 0
-        seed(files, int(owner), include_empty=suite == "journey")
+        fixture = seed(files, int(owner), include_empty=suite == "journey")
+        flags = {}
+        if suite == "first-read":
+            cli(db, files, "migrate", "up")
+            Path(out, "fixture.json").write_text(json.dumps(fixture, indent=2) + "\n")
+            flags = dict(same_origin(), JOBS_AUTH_MAINTENANCE="0", JOBS_AUTOMATIONS="0",
+                         JOBS_MAIL="0", JOBS_NOTIFICATION_MAIL="0", JOBS_REMINDERS="0",
+                         JOBS_BARK="0")
+            env["CHAT_PAIRS"] = str(args.pairs)
+            env["CHAT_DEVICE_PROFILE"] = args.device_profile
         with candidate(db, files, WEB_ROOT=str(web), WEBHOOKS_ENABLED="false",
-                       MAILER_ENABLED="false") as origin:
+                       MAILER_ENABLED="false", **flags) as origin:
             env.update(ENGINE=engine, SUITE=suite, CHAT_EVIDENCE=out, LAB_ORIGIN=origin,
                        LAB_DATABASE=db, CHAT_OWNER=owner)
             script = ROOT / "tools/rewrite/conversation-scale/checks.mjs"
             with script.open("rb") as src:
-                subprocess.run(["node", "--input-type=module"], stdin=src, env=env,
-                               cwd=ROOT / "web", timeout=540, check=True)
+                status = subprocess.run(["node", "--input-type=module"], stdin=src, env=env,
+                                        cwd=ROOT / "web", timeout=540).returncode
     scope.unlink()
+    Path(out, "checks.exit").write_text(f"{status}\n")
+    if status:
+        raise SystemExit(status)
     print("PASS", engine, suite)
 
 
@@ -88,6 +130,7 @@ def seed(files, owner, *, include_empty):
     records = Corpus(files, owner)
     start = perf_counter()
     total = 0
+    long_records = []
     for i in range(1, 10001):
         count = 1000 if i <= 4 else 1
         if include_empty and i == 6:
@@ -102,9 +145,27 @@ def seed(files, owner, *, include_empty):
         sealed = nonce + records.storage.encrypt(nonce, plain, f"conversation:{owner}:{chat(i)}".encode())
         records.path(i).write_bytes(sealed)
         total += len(sealed)
+        if count == 1000:
+            long_records.append({"target": i, "record_bytes": len(sealed)})
     print("fixture 10000 records, 4x1000 turns, 1000 archived, bytes", total,
           "seed ms", round((perf_counter()-start)*1000))
+    return {"conversations": 10000, "archived": 1000, "rounds": 1000,
+            "total_record_bytes": total, "long_records": long_records}
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:])
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("engine", choices=("chromium", "firefox", "webkit"))
+    parser.add_argument("suite", choices=("probe", "journey", "load", "weak", "first-read"))
+    parser.add_argument("--bundle")
+    parser.add_argument("--app-sha256")
+    parser.add_argument("--manifest-sha256")
+    parser.add_argument("--evidence")
+    parser.add_argument("--pairs", type=int, default=12, choices=range(10, 25), metavar="10..24")
+    parser.add_argument("--device-profile", default="all",
+                        choices=("all", "mobile-network", "mobile-cpu", "desktop"))
+    args = parser.parse_args()
+    if args.suite == "first-read" and not all((args.bundle, args.app_sha256,
+                                                args.manifest_sha256, args.evidence)):
+        parser.error("first-read requires --bundle, --app-sha256, --manifest-sha256 and --evidence")
+    main(args)
