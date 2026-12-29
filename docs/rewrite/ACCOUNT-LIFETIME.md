@@ -75,3 +75,28 @@ printf '%s\n' "$status" > "$L/$run.exit"
 同号往返前后保留各一个相同的 `Session` 和 `QueryClient`。第 4、10、12 次真实切换采样均只有各一个对象，上一检查点的两类对象均未保留。自然静置与内存压力后的快照仍保留同一个当前会话及查询客户端。两个阶段均保持一个实时 WebSocket、一个 Service Worker、零个页面专用 Worker、130 个 JS 监听器和 11 个渲染器套接字 FD。
 
 同号导航自身已使渲染器 PSS 增加 21.0 MiB。切换路径更长，包含账号选择、真实认证和间隔等待，两段只能用于对照资源行为。压力对照的渲染器 PSS 额外下降 80.0 MiB，临时 FD 数和 V8 已用堆保持稳定。受控快照验证了旧账号 `Session` 和 `QueryClient` 的释放。100 次长测中的原生内存仍有净增，现有证据只确认其中一部分可以回收，具体映射持有者和更长时间的峰值仍待核实。
+
+## 区分登录插画和会话保留
+
+上次仅能确认部分原生内存受压释放。本次先固定成 1024×768，先做同号的 12 次路由对照，再在同一标签切换两个合成账号 12 次。浏览器按 Linux 进程的映射类型、共享对象类型和 FD 尺寸聚合。证据不保存路径、映射地址、堆快照原文、账号、对象 ID 或文件描述符号。只有 `--switches 12 --diagnostic` 在最后一次自然静置后施加浏览器内存压力。100 次流程不施加压力。
+
+`account-lifetime-maps305b` 中切换账号后反复增加 6,299,648 字节的临时文件，尺寸对应 1672×941 插画按每像素 4 字节解码并加页对齐。同号路由没有相同增长。隔离试验 `maps306neg` 仅去除插画，增量消失。`maps306css` 恢复同一插画，改由登录版面背景显示。临时文件总量从旧对照的 80,228 KiB 降至 18,708 KiB。该尺寸与解码数据有关的判断来自对照结果，未读取图像缓冲区的进程内容。
+
+用 `opt304`、同一 `96bb981b3` 前端和相同参数做复验，唯一源文件差异为 `web/src/shell/Login.svelte`。以下均为渲染进程采样，PSS 按共享比例分摊，峰值只取记录时刻。
+
+| 12 次实切的测试名 | 第 4 次临时文件 KiB | 第 12 次 KiB | 第 12 次 PSS MiB | 静置后 MiB | 仅诊断施压后 MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `account-lifetime-maps309e-308old` | 31,012 | 67,924 | 240.9 | 203.8 | 141.3 |
+| `account-lifetime-maps309e-308login` | 18,708 | 18,708 | 150.8 | 143.8 | 129.7 |
+
+`login-art-309b-{308old,308login}` 在 320、390、1366 三宽确认插画仍为同一 WebP，显示时仅取一次，请求成功、无横向溢出。568×320 横屏原本隐藏插画仍会下载，新的布局为零次下载。背景位置保持桌面居中与手机纵向 58%。CSS 与 img 的子像素取整可有差异。单次加载指标只作复查，未宣称登录更快。
+
+`account-lifetime-maps308long` 在 1366×900 完成 100 次切换，100 次切换均返回 200。渲染器 PSS 峰值 188 MiB，第 100 次 141 MiB，静置 30 秒后 133 MiB。早期 `account-lifetime-opt291-a` 对应为 359、356、323 MiB，包含其他版本差异，单一变量的比较看上表。新长测的稳定段计数保持 131 个监听器、18 个定时器、1 个 Worker、1 个实时连接。V8 已用堆首尾组中位数增加 602,044 字节，嵌入层增加 645,816 字节。没有据此断言所有资源均已回落。新增可选 `--heap-groups` 只对 100 次流程开启，输出分组计数和字节量，供进一步区分浏览器与应用行为。
+
+复跑时沿用上文环境，`ASTERING_TEST_PROFILE=opt304`。请分别使用新的结果目录名。
+
+```bash
+flock "$L/lifetime.lock" tools/rewrite/lab run nice -n15 python3 -Bu tools/rewrite/account_lifetime.py pw308login account-lifetime-diag-repeat --switches 12 --diagnostic --width 1024
+flock "$L/lifetime.lock" tools/rewrite/lab run nice -n15 python3 -Bu tools/rewrite/account_lifetime.py pw308login account-lifetime-long-repeat --switches 100 --heap-groups
+flock "$L/lifetime.lock" tools/rewrite/lab run nice -n15 python3 -Bu tools/rewrite/login_art.py pw308login login-art-check-repeat
+```

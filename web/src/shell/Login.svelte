@@ -15,7 +15,6 @@
 	import type { RememberedAccount } from '@sdk/types.gen'
 	import type { Lang } from '../board/types'
 	import Brand from './Brand.svelte'
-	import scene from '../art/scene-01.webp'
 	let {
 		lang,
 		language,
@@ -269,7 +268,6 @@
 		<button class="action" onclick={language}>{zh ? 'English' : '简体中文'}</button>
 	</header>
 	<section class="plate">
-		<img src={scene} alt="" fetchpriority="high" />
 		<div class="legend">
 			<div class="digits">
 				<span class="anchor"></span>
@@ -626,19 +624,13 @@
 		gap: 18rem;
 		padding: clamp(28px, 5vw, 110px);
 		color: #171819;
-		background: #dedfdd;
+		background: #dedfdd url('../art/scene-01.webp') center / cover no-repeat;
 		overflow: hidden;
 	}
-	.plate img,
 	.plate:after {
 		position: absolute;
 		inset: 0;
-		width: 100%;
-		height: 100%;
-		object-fit: cover;
 		z-index: -1;
-	}
-	.plate:after {
 		content: '';
 		background: linear-gradient(#f5f5f3 0%, #f5f5f3c4 19%, transparent 50%);
 	}
@@ -788,6 +780,7 @@
 		.plate {
 			gap: 0;
 			min-height: clamp(116px, 23dvh, 225px);
+			background-position: center 58%;
 			padding: 22px max(20px, 6vw);
 			justify-content: center;
 			overflow: clip;
@@ -795,9 +788,6 @@
 		}
 		.plate:after {
 			background: linear-gradient(90deg, #f5f5f3e8, transparent);
-		}
-		.plate img {
-			object-position: center 58%;
 		}
 		.plate .digits,
 		.motto {

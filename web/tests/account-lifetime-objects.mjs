@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 
 // Field and prototype names survive minification. Only aggregate counts and
 // whether an earlier object survived are returned. The raw heap stays in memory.
-export function accountObjects(cdp) {
+export function accountObjects(cdp, collectGroups = false) {
 	const shapes = [
 		['sessions', ['client', 'cache', 'transfers'], ['remember', 'matchesLegacy', 'close']],
 		['queryClients', [], ['getQueryCache', 'getQueryData', 'invalidateQueries']],
@@ -77,6 +77,44 @@ export function accountObjects(cdp) {
 			]),
 		)
 		previous = current
-		return result
+		const groups = Object.create(null)
+		if (collectGroups) {
+			// Never export strings, source locations, account data or dynamic class names.
+			const standard = new Set([
+				'Object',
+				'Array',
+				'Set',
+				'Map',
+				'Date',
+				'RegExp',
+				'Promise',
+				'DOMException',
+				'WebSocket',
+				'BroadcastChannel',
+				'AbortController',
+				'AbortSignal',
+				'Error',
+				'WeakRef',
+				'WeakMap',
+				'WeakSet',
+				'ArrayBuffer',
+				'Uint8Array',
+				'Response',
+				'URL',
+				'URLSearchParams',
+				'PerformanceResourceTiming',
+				'Event',
+				'Headers',
+			])
+			for (let i = 0; i < nodes.length; i += nf.length) {
+				const kind = snapshot.meta.node_types[node.type][nodes[i + node.type]]
+				const name = kind === 'object' && strings[nodes[i + node.name]]
+				const key = standard.has(name) ? kind + ':' + name : kind
+				const bucket = (groups[key] ??= { count: 0, bytes: 0 })
+				bucket.count++
+				bucket.bytes += nodes[i + node.self_size]
+			}
+		}
+		return { counts: result, groups }
 	}
 }

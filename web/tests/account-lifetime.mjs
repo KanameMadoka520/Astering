@@ -4,9 +4,12 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { chromium, expect as baseExpect } from '@playwright/test'
 import { accountObjects } from './account-lifetime-objects.mjs'
+import { inspectMappings } from './lifetime-mappings.mjs'
 import { installCounters } from './arona-lifecycle-metrics.mjs'
 
-const { home, evidence, password, switches, diagnostic } = JSON.parse(await readFile('/dev/stdin', 'utf8'))
+const { home, evidence, password, switches, diagnostic, viewport, heapGroups } = JSON.parse(
+	await readFile('/dev/stdin', 'utf8'),
+)
 assert.match(home, /^https:\/\/127\.0\.0\.1:\d+$/)
 assert.match(evidence, /\/account-lifetime-[a-z0-9-]+$/)
 assert.ok(password && !process.env.DATABASE_URL && [4, 12, 100].includes(switches))
@@ -187,6 +190,7 @@ async function sample(page, context, resources, cycle, stage, index) {
 		rssKiB: snapshot.rssKiB,
 		handles: snapshot.handles,
 		processGroups: snapshot.processGroups,
+		rendererMappings: inspectMemory ? await inspectMappings(inspectMemory) : undefined,
 	}
 	samples.push(row)
 	await appendFile(join(evidence, 'samples.jsonl'), JSON.stringify(row) + '\n')
@@ -233,7 +237,7 @@ function trends() {
 
 const browser = await chromium.launch({ args: ['--ignore-certificate-errors'] })
 const context = await browser.newContext({
-	viewport: { width: 1366, height: 900 },
+	viewport,
 	locale: 'en-US',
 	timezoneId: 'UTC',
 	ignoreHTTPSErrors: true,
@@ -250,13 +254,24 @@ const resources = await installCounters(
 	false,
 	true,
 )
-const inspectObjects = diagnostic && accountObjects(await context.newCDPSession(tab))
+const inspectObjects =
+	(diagnostic || heapGroups) && accountObjects(await context.newCDPSession(tab), heapGroups)
+const inspectMemory = diagnostic && (await browser.newBrowserCDPSession())
 const objectChecks = []
 credentials(tab)
 let cycle = 0
 
 async function observeObjects(stage, expectedPrevious) {
-	const counts = await inspectObjects()
+	const { counts, groups } = await inspectObjects()
+	if (heapGroups) {
+		const browser = await tab.evaluate(() => ({
+			history: history.length,
+			resources: performance.getEntriesByType('resource').length,
+			marks: performance.getEntriesByType('mark').length,
+			measures: performance.getEntriesByType('measure').length,
+		}))
+		await appendFile(join(evidence, 'heap-groups.jsonl'), JSON.stringify({ stage, groups, browser }) + '\n')
+	}
 	await appendFile(
 		join(evidence, 'objects.jsonl'),
 		JSON.stringify({ at: new Date().toISOString(), stage, ...counts }) + '\n',
@@ -374,7 +389,8 @@ try {
 		if (cycle === 4 || cycle % 10 === 0 || (diagnostic && cycle === switches)) {
 			await delay(2200)
 			await sample(tab, context, resources, cycle, 'settled', index)
-			if (diagnostic) await observeObjects('switches-' + cycle, 0)
+			if (diagnostic || (heapGroups && [10, 40, 70, 100].includes(cycle)))
+				await observeObjects('switches-' + cycle, 0)
 			await mark('switches-progress', String(cycle))
 		}
 	}
@@ -385,6 +401,7 @@ try {
 	await expect.poll(() => resources.active().sockets).toBe(1)
 	await sample(tab, context, resources, switches, 'final-idle', 1)
 	await mark('final-idle-end')
+	if (heapGroups) await observeObjects('final-idle', 1)
 	if (diagnostic) {
 		await observeObjects('final-idle', 1)
 		await mark('pressure-start')
