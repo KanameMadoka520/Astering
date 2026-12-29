@@ -65,6 +65,13 @@ def main(args):
     assert re.fullmatch(r"(?:gate|opt)[0-9]+", binary.parent.name)
     assert binary.resolve(strict=True) == binary and os.access(binary, os.X_OK)
     assert re.fullmatch(r"arona-history-window-[a-z0-9][a-z0-9-]{0,40}", args.evidence)
+    if args.reader_regression:
+        if args.engine != "webkit" or args.mode != "window" or args.width not in (320, 1440) or args.transcript_lazy_regression:
+            raise ValueError("--reader-regression requires WebKit window mode at width 320 or 1440")
+    elif args.width not in (390, 1366):
+        raise ValueError("history-window coverage requires width 390 or 1366")
+    script = "tests/arona-reader-wpe.mjs" if args.reader_regression else "tests/arona-history-window.mjs"
+    needs_model = args.mode == "window" and not args.reader_regression
     web = preview_root(args.bundle)
     assert (lab / f"{args.bundle}-bundle.exit").read_text().strip() == "0"
     env = browser_env(lab, args.engine)
@@ -99,8 +106,9 @@ def main(args):
         "manifest_sha256": digest(web / ".vite/manifest.json"),
         "width": args.width, "mode": args.mode, "engine": args.engine,
         "transcript_lazy_regression": args.transcript_lazy_regression,
+        "reader_regression": args.reader_regression,
         "runner_sha256": digest(Path(__file__)),
-        "browser_sha256": digest(ROOT / "web/tests/arona-history-window.mjs"),
+        "browser_sha256": digest(ROOT / "web" / script),
         **runtime,
     }, indent=2) + "\n")
     settings = dict(
@@ -121,7 +129,7 @@ def main(args):
                 user["uid"] = call(origin + "/api", "/register", 201, data=user)["id"]
         fill(files, users[0]["uid"], transcript_lazy=args.transcript_lazy_regression)
         with ExitStack() as peers:
-            if args.mode == "window":
+            if needs_model:
                 model = "arona-window-lab"
                 token = secrets.token_hex(32)
                 providers = Path(__file__).with_name("providers")
@@ -136,7 +144,7 @@ def main(args):
                     base_url=BASE, address=host, ca_pem=(root / "ca.crt").read_text(),
                 )])
             with candidate(db, files, **settings, **same_origin()) as origin:
-                if args.mode == "window":
+                if needs_model:
                     credentials = {field: users[0][field] for field in ("username", "password")}
                     owner = call(origin + "/api", "/login", data=credentials)["token"]
                     call(origin + "/api", "/ai/settings", token=owner, data=dict(
@@ -147,18 +155,17 @@ def main(args):
                             context_window=256000, auto_compact_tokens=180000,
                         )],
                     ))
-                script = "tests/arona-history-window.mjs"
                 payload = json.dumps(dict(base=origin, users=users, evidence=str(evidence),
                                           engine=args.engine, width=args.width, mode=args.mode))
-                if args.transcript_lazy_regression:
+                if args.transcript_lazy_regression or args.reader_regression:
                     status = browser_test(origin, script, cwd=ROOT / "web", env=env,
-                                          isolated=True, timeout=160, payload=payload)
+                                          isolated=True, timeout=75 if args.reader_regression else 160, payload=payload)
                 else:
                     status = subprocess.run(
                         ["node", script], cwd=ROOT / "web", env=env,
                         input=payload, text=True, timeout=160,
                     ).returncode
-                if args.mode == "window":
+                if needs_model:
                     checkpoints = events()
                     (evidence / "peer.json").write_text(json.dumps({
                         "ready": checkpoints.count("ready"),
@@ -180,7 +187,9 @@ if __name__ == "__main__":
     parser.add_argument("--mode", choices=("window", "legacy", "rolled-back", "rolled-back-after-open"), default="window")
     parser.add_argument("--engine", choices=("chromium", "firefox", "webkit"), default="chromium")
     parser.add_argument("--webkit-runtime", type=Path, help="Local Playwright minibrowser-wpe directory")
-    parser.add_argument("--width", type=int, choices=(390, 1366), default=390)
+    parser.add_argument("--width", type=int, choices=(320, 390, 1366, 1440), default=390)
     parser.add_argument("--transcript-lazy-regression", action="store_true",
                         help="Delay a lazy transcript module until the user picks a saved receipt")
+    parser.add_argument("--reader-regression", action="store_true",
+                        help="Check WPE native scrolling and transcript restoration without a model peer")
     main(parser.parse_args())

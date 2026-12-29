@@ -226,3 +226,16 @@ done
 阅读历史时使用第一条可见消息的标识、序号和相对顶部偏移恢复位置。每个登录会话在内存最多保留十二处，浏览器历史只增加随机位置键。重新登录或切换账号不使用前一个会话的记录。读到末尾后清空该记录，后续回复继续跟随。历史写入被浏览器拒绝时，继续正常阅读。小窗不参与主页面历史定位。
 
 WebKit 在 320、1440 像素下对一千轮会话实测。第 670 轮和第 501 轮相互前进、后退，修订号改变时按新版本取相应分页，偏移均为零。全屏正文允许 Tab 聚焦和原生 PageUp。重新排版先收缩再增高时，浏览器可能把滚动条钳在临时最低点。原方案把延迟到达的滚动事件当成用户上翻，导致底部剩余 165 像素。保留对应的最低点后，两宽度底差均为零。主动 PageUp 后追加 145 像素内容，阅读位置无变化。实发回复和受控几何测试见 `sol-art344/RESULTS.md`、`run-j` 至 `run-l`。主工作区叠加后 `pw345a` 构建、Svelte 检查和 1,655 项前端测试通过，含四项书签隔离和淘汰测试。
+
+主线短回归可把 `$WPE` 指向本地 Playwright 的 `minibrowser-wpe` 目录，配置 `ASTERING_LAB_DIR` 和 `ASTERING_TEST_PROFILE`，选择一份有构建记录的本地站点。每次使用新的证据目录。全流程仅访问临时站点，不使用外部模型。
+
+```bash
+for width in 320 1440
+do
+  tools/rewrite/lab run python3 -B tools/rewrite/arona_history_window.py \
+    --reader-regression --engine webkit --width "$width" --webkit-runtime "$WPE" \
+    --bundle pw345a --evidence "arona-history-window-346a-$width"
+done
+```
+
+`gate346` 配合 `pw345a` 验证通过。两档首次渲染分别挂载 3、4 条，首屏底差不到 0.2 像素。两个 `reader-wpe.json` 中浏览器前进、后退和原生滚动钳位恢复的偏差都为零。另在 `extra346-full.log` 核对四档 Chromium 的完整对话旅程。
