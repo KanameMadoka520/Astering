@@ -55,7 +55,7 @@ def verify_no_runs(files, api, token):
     return dict(plans=0, ledgers=ledgers)
 
 
-def journey(lab, web, evidence, rounds, maps):
+def journey(lab, web, evidence, rounds, maps, trace_hops):
     settings = dict(
         WEB_ROOT=str(web),
         SERVICE_ENABLEREGISTRATION="true",
@@ -94,6 +94,7 @@ def journey(lab, web, evidence, rounds, maps):
                         note=NOTE,
                         chat=CHAT,
                         rounds=rounds,
+                        traceHops=trace_hops,
                     )
                 ),
             )
@@ -115,6 +116,9 @@ def main():
     parser.add_argument("--bundle", default="pw298m")
     parser.add_argument("--app-sha256")
     parser.add_argument("--manifest-sha256")
+    parser.add_argument(
+        "--trace-hops", action="store_true", help="trace each ordered pair of warm routes without querying layout"
+    )
     parser.add_argument(
         "--profile", action="store_true", help="use private source maps for attribution only"
     )
@@ -149,11 +153,13 @@ def main():
         smoke=args.smoke,
         profile_maps=args.profile,
     )
+    if args.trace_hops:
+        build["trace_hops"] = True
     (evidence / "build.json").write_text(json.dumps(build, indent=2) + "\n")
     status = 1
     try:
         record(evidence, "fixture-start")
-        status = journey(lab, web, evidence, 2 if args.smoke else 20, maps)
+        status = journey(lab, web, evidence, 2 if args.smoke else 20, maps, args.trace_hops)
         record(evidence, "fixture-cleanup-complete")
     finally:
         (evidence / "checks.exit").write_text(f"{status}\n")

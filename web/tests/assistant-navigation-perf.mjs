@@ -4,7 +4,9 @@ import { appendFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chromium, expect as baseExpect } from '@playwright/test'
 
-const { origin, maps, credentials, evidence, note, chat, rounds } = JSON.parse(readFileSync(0, 'utf8'))
+const { origin, maps, credentials, evidence, note, chat, rounds, traceHops } = JSON.parse(
+	readFileSync(0, 'utf8'),
+)
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/)
 assert.match(evidence, /\/assistive-perf-[a-z0-9-]+$/)
 assert.ok([2, 20].includes(rounds))
@@ -402,6 +404,34 @@ async function journey(width) {
 		})
 		await writeFile(join(evidence, `${width}-main-frames.json`), JSON.stringify(traces, null, 2) + '\n')
 		await phase(`${width}-trace-end`)
+		if (traceHops) {
+			await phase(`${width}-hops-start`)
+			const { orderedHops } = await import('./assistive-hops.mjs')
+			const hops = await orderedHops({ page, cdp, navLink, click, targets })
+			await writeFile(join(evidence, `${width}-hops.json`), JSON.stringify(hops, null, 2) + '\n')
+			await phase(`${width}-hops-end`)
+			const { probeFirstAction } = await import('./assistive-first-action.mjs')
+			const interactions = []
+			for (let cycle = 1; cycle <= (rounds === 2 ? 2 : 10); cycle++) {
+				for (const label of ['ai', 'notes']) {
+					stage = `${width} first action ${cycle} ${label}`
+					await click(await navLink(label))
+					await expect(page).toHaveURL(origin + targets[label].path)
+					await expect(menu).not.toBeVisible()
+					interactions.push(
+						await probeFirstAction({
+							page,
+							label,
+							click,
+							noteTitle: note,
+							noteContent: '镜片清洁和校准记录。',
+						}),
+					)
+				}
+			}
+			await writeFile(join(evidence, `${width}-actions.json`), JSON.stringify(interactions, null, 2) + '\n')
+			await phase(`${width}-actions-end`)
+		}
 		await page.emulateMedia({ reducedMotion: 'reduce' })
 		if (mobile) await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 })
 		assert.equal(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches), true)
