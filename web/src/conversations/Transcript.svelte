@@ -13,6 +13,8 @@
 	import type { Session } from '../core/session'
 	import type { Navigation } from '../core/navigation.svelte'
 	import { acknowledge } from './api'
+	import type { HistoryReader } from './history-reader.svelte'
+	import { historyChanged } from './history-window'
 	import { getNativeAndroidClientInfo } from '../native/bridge'
 	import { readAloud, stopReading, replyReading } from '../native/playback'
 
@@ -33,6 +35,7 @@
 		fork,
 		busy,
 		covered,
+		history,
 	}: {
 		session: Session
 		chat: Conversation
@@ -41,9 +44,14 @@
 		fork: (turn: string) => void
 		busy: boolean
 		covered: boolean
+		history?: HistoryReader
 	} = $props()
-	let turns = $derived(chat.turns ?? [])
+	let page = $derived(history?.page)
+	let turns = $derived(page?.conversation.turns ?? chat.turns ?? [])
 	let count = $derived(turns.length)
+	let start = $derived(page?.start ?? 0)
+	let turnCount = $derived(page?.total_turns ?? count)
+	let atEnd = $derived(start + count === turnCount)
 	let ends = $derived(`${turns[0]?.id ?? ''}:${turns.at(-1)?.id ?? ''}`)
 	// Each streamed frame replaces chat. Only an actual session switch may
 	// discard the active turn that is waiting for its final reply.
@@ -61,7 +69,7 @@
 	// snapshot when reopened. Don't re-arm that same turn before its final
 	// frame arrives. The explicit playback button remains available.
 	function interrupt() {
-		const latest = turns.at(-1)
+		const latest = chat.turns?.at(-1)
 		if (latest?.status === 'running') muted = latest.request_id || latest.id || ''
 		candidate = ''
 		stopVoice()
@@ -96,7 +104,7 @@
 		})
 	})
 	$effect(() => {
-		const latest = turns.at(-1),
+		const latest = chat.turns?.at(-1),
 			id = latest?.request_id || latest?.id
 		const phase = latest?.status
 		const canPlay = !covered && $replies && enabledVoice
@@ -148,15 +156,52 @@
 	let clearCopy: number, followFrame: number
 	let newest = $derived(chat.latest_reply_id?.split(':')[0])
 	let following = true
+	let restoring = false
+	let previousScroll = 0
+	let navigation = 0
+	let retryNavigation: (() => Promise<void>) | undefined
+	let installedStart = 0
+	let installedRevision: string | undefined
+	type Anchor = { turn: string; top: number }
+	function readingAnchor(screen: HTMLDivElement): Anchor | undefined {
+		const top = screen.getBoundingClientRect().top
+		const anchor = Array.from(screen.querySelectorAll<HTMLElement>('article[data-turn]')).find((row) =>
+			row.getBoundingClientRect().bottom > top,
+		)
+		return anchor?.dataset.turn
+			? { turn: anchor.dataset.turn, top: anchor.getBoundingClientRect().top - top }
+			: undefined
+	}
+	async function place(screen: HTMLDivElement, anchor: Anchor | undefined, target: number, intent: number) {
+		await tick()
+		if (intent !== navigation || !screen.isConnected || view !== screen) return
+		const local = anchor ? turns.findIndex((turn) => turn.id === anchor.turn) : -1
+		const offset = Math.min(count - 1, Math.max(0, target - start))
+		virtual.scrollToIndex(local < 0 ? offset : local, { align: 'start' })
+		if (anchor && local >= 0) {
+			await new Promise<void>((done) => requestAnimationFrame(() => done()))
+			if (intent !== navigation || !screen.isConnected) return
+			const row = screen.querySelector(`article[data-turn="${CSS.escape(anchor.turn)}"]`)
+			if (row) screen.scrollTop += row.getBoundingClientRect().top - screen.getBoundingClientRect().top - anchor.top
+		}
+		previousScroll = screen.scrollTop
+		history?.position(start + (local < 0 ? offset : local))
+	}
 	function rememberPosition() {
-		if (!covered && view?.clientHeight)
-			following = view.scrollHeight - view.scrollTop - view.clientHeight < 60
+		if (covered || !view?.clientHeight || restoring) return
+		const position = view.scrollTop
+		const upward = position < previousScroll
+		previousScroll = position
+		following = atEnd && view.scrollHeight - position - view.clientHeight < 60
+		history?.position(start + first)
+		if (upward && position < 100 && page && start > 0 && !history?.loading && !history?.pageError)
+			void extend('older')
 	}
 	function followLatest() {
-		if (covered || !following) return
+		if (covered || !following || !atEnd || restoring) return
 		cancelAnimationFrame(followFrame)
 		followFrame = requestAnimationFrame(() => {
-			if (following && !covered && view?.clientHeight && turns.length)
+			if (following && !covered && atEnd && !restoring && view?.clientHeight && turns.length)
 				virtual.scrollToIndex(turns.length - 1, { align: 'end' })
 		})
 	}
@@ -169,6 +214,7 @@
 	const virtual = new Virtualizer<HTMLDivElement, HTMLElement>({
 		count: 0,
 		getScrollElement: () => view ?? null,
+		indexAttribute: 'data-window-index',
 		getItemKey: (i) => i,
 		estimateSize: () => 305,
 		// Start at the latest reply. Measuring the first turns only to discard
@@ -185,11 +231,32 @@
 	})
 	$effect.pre(() => {
 		const size = count
+		const origin = start
+		const revision = page?.revision
 		void ends
 		// Detail belongs to one chat and its history is append-only. A new
 		// key function resets virtual measurements, so refresh it only when
 		// real rows change rather than on each streamed update to the tail.
 		untrack(() => {
+			const current = view
+			const relocated = (installedRevision || revision) && (installedStart !== origin || installedRevision !== revision)
+			if (current && !restoring && relocated) {
+				const anchor = following ? undefined : readingAnchor(current)
+				const intent = ++navigation
+				restoring = true
+				const restore = anchor
+					? place(current, anchor, origin, intent)
+					: tick().then(() => {
+						if (intent !== navigation || !current.isConnected || view !== current) return
+						if (following && atEnd) virtual.scrollToIndex(count - 1, { align: 'end' })
+						previousScroll = current.scrollTop
+					})
+				void restore.finally(() => {
+					if (intent === navigation) restoring = false
+				})
+			}
+			installedStart = origin
+			installedRevision = revision
 			virtual.setOptions({
 				...virtual.options,
 				count: size,
@@ -209,14 +276,51 @@
 		})
 		return () => virtual.measureElement(null)
 	}
-	export function move(index: number) {
-		if (!Number.isSafeInteger(index) || index < 0 || index >= turns.length) return
+	export async function move(index: number) {
+		if (!Number.isSafeInteger(index) || index < 0 || index >= turnCount) return
+		const intent = ++navigation
+		const current = view
 		cancelAnimationFrame(followFrame)
-		following = index === turns.length - 1
-		const align = following ? 'end' : 'start'
-		virtual.scrollToIndex(index, { align })
-		jump = false
-		view?.focus({ preventScroll: true })
+		restoring = true
+		retryNavigation = undefined
+		try {
+			if (page && history) {
+				if (!(await history.load(index, 'jump'))) {
+					if (intent === navigation) retryNavigation = () => move(index)
+					return
+				}
+				await tick()
+			}
+			if (intent !== navigation || !current?.isConnected || view !== current) return
+			const target = Math.min(index, turnCount - 1)
+			following = target === turnCount - 1
+			virtual.scrollToIndex(target - start, { align: following ? 'end' : 'start' })
+			history?.position(target)
+			jump = false
+			current.focus({ preventScroll: true })
+		} finally {
+			if (intent === navigation) restoring = false
+		}
+	}
+	async function extend(direction: 'older' | 'newer') {
+		const current = view
+		if (!history || !page || !current || history.loading || restoring) return
+		const intent = ++navigation
+		const anchor = readingAnchor(current)
+		const target = direction === 'older' ? start - 1 : start + count
+		restoring = true
+		following = false
+		retryNavigation = undefined
+		cancelAnimationFrame(followFrame)
+		try {
+			if (!(await history.load(target, direction))) {
+				if (intent === navigation) retryNavigation = () => extend(direction)
+				return
+			}
+			await place(current, anchor, target, intent)
+		} finally {
+			if (intent === navigation) restoring = false
+		}
 	}
 	onMount(() => {
 		const stop = virtual._didMount()
@@ -274,9 +378,12 @@
 				const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
 				if (!hit || !node.contains(hit)) return
 				marked = true
-				void acknowledge(session, current, version).catch(() => {
-					if (node.isConnected && chat.id === current && chat.latest_reply_id === version) readError = version
-				})
+				void acknowledge(session, current, version)
+					.then((result) => history?.acknowledged(version, result))
+					.catch((error) => {
+						if (historyChanged(error)) history?.acknowledged(version)
+						if (node.isConnected && chat.id === current && chat.latest_reply_id === version) readError = version
+					})
 			}, 800)
 		}
 		const seen = new IntersectionObserver(
@@ -313,13 +420,15 @@
 				{#if turn}
 					{const run = $derived(turn.result)}
 					<article
-						data-index={row.index}
+						data-index={start + row.index}
+						data-window-index={row.index}
+						data-turn={turn.id}
 						{@attach measure}
 						style:transform={'translateY(' + row.start + 'px)'}
-						aria-label={(zh ? '第 ' : 'Turn ') + (row.index + 1) + (zh ? ' 轮' : '')}
+						aria-label={(zh ? '第 ' : 'Turn ') + (start + row.index + 1) + (zh ? ' 轮' : '')}
 					>
 						<div class="ar-seq">
-							<span class="digits">{number(row.index + 1)}</span><i></i><time datetime={turn.started}>
+							<span class="digits">{number(start + row.index + 1)}</span><i></i><time datetime={turn.started}>
 								{stamp(turn.started)}
 							</time>
 						</div>
@@ -445,7 +554,19 @@
 			{/each}
 		</div>
 	</div>
-	{#if turns.length > 1}
+	{#if page && (history?.pageError || history?.loading)}
+		<div class="ar-history-paging" role="status">
+			{#if history?.pageError}
+				{zh ? '读取对话记录失败。' : 'History could not be loaded.'}
+				<button class="action" onclick={() => (retryNavigation ? retryNavigation() : history?.retry())}>
+					{zh ? '重试' : 'Retry'}
+				</button>
+			{:else}
+				{zh ? '正在读取对话记录…' : 'Loading conversation history…'}
+			{/if}
+		</div>
+	{/if}
+	{#if turnCount > 1}
 		<div class="ar-jump">
 			{#if speaking}<button
 					class="icon-key"
@@ -458,6 +579,11 @@
 			<button class="icon-key" aria-label={zh ? '第一轮' : 'First turn'} onclick={() => move(0)}>
 				<ArrowUpToLine size={15} />
 			</button>
+			{#if page && start > 0}
+				<button class="action ar-history-page" disabled={history?.loading} onclick={() => extend('older')}>
+					{zh ? '更早' : 'Older'}
+				</button>
+			{/if}
 			{#if jump}
 				<form
 					onsubmit={(e) => {
@@ -468,7 +594,7 @@
 					<input
 						type="number"
 						min={1}
-						max={turns.length}
+						max={turnCount}
 						required
 						bind:value={selected}
 						aria-label={zh ? '轮次' : 'Turn number'}
@@ -480,7 +606,7 @@
 					class="digits"
 					aria-label={zh ? '跳转到某一轮' : 'Jump to turn'}
 					onclick={async () => {
-						selected = first + 1
+						selected = start + first + 1
 						jump = true
 						await tick()
 						const input = view?.parentElement?.querySelector('.ar-jump input') as HTMLInputElement
@@ -488,13 +614,18 @@
 						input?.select()
 					}}
 				>
-					{number(last + 1)} / {turns.length}
+					{number(start + last + 1)} / {turnCount}
+				</button>
+			{/if}
+			{#if page && !atEnd}
+				<button class="action ar-history-page" disabled={history?.loading} onclick={() => extend('newer')}>
+					{zh ? '更新' : 'Newer'}
 				</button>
 			{/if}
 			<button
 				class="icon-key"
 				aria-label={zh ? '最新一轮' : 'Latest turn'}
-				onclick={() => move(turns.length - 1)}
+				onclick={() => move(turnCount - 1)}
 			>
 				<ArrowDownToLine size={15} />
 			</button>

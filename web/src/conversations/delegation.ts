@@ -10,7 +10,7 @@ export type ChildGrant = { stamp: string; scope: ChildAccess }
 export const noChildren = (): ChildAccess => ({ mcp_server_ids: [], image_ids: [] })
 export type SourceImage = { file: ChatAttachment; turn: number }
 
-export function sourceImages(chat: Conversation) {
+export function sourceImages(chat: Conversation, start = 0) {
 	const entries = new Map<string, SourceImage>()
 	const add = (file: ChatAttachment, turn: number) => {
 		if (!file.id || file.missing || !isImage(file) || entries.has(file.id)) return
@@ -18,7 +18,8 @@ export function sourceImages(chat: Conversation) {
 	}
 	for (const file of chat.draft_attachments ?? []) add(file, 0)
 	const turns = chat.turns ?? []
-	for (let i = turns.length - 1; i >= 0; i--) for (const file of turns[i].attachments ?? []) add(file, i + 1)
+	for (let i = turns.length - 1; i >= 0; i--)
+		for (const file of turns[i].attachments ?? []) add(file, start + i + 1)
 	return entries
 }
 

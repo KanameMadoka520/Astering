@@ -52,10 +52,24 @@ export function directory(session: Session, scope: Scope, page: number, q: strin
 	}
 }
 
-export function record(session: Session, id: string) {
+export async function fetchRecord(session: Session, id: string, signal: AbortSignal) {
+	if (!isConversationId(id)) throw new Failure(404)
+	const { data } = await sdk.tcyAiConversationsRead({ client: session.client, signal, path: { id } })
+	session.check()
+	signal.throwIfAborted()
+	if (data.id !== id) throw new Error('conversation_mismatch')
+	return data
+}
+
+export function cacheRecord(session: Session, id: string, data?: Conversation) {
+	if (!data) return session.cache.getQueryData<Conversation | null>(detail(id))
+	return session.cache.setQueryData<Conversation | null>(detail(id), (current) => current === undefined ? data : current)
+}
+
+export function record(session: Session, id: string, enabled = true, seeded = false) {
 	return {
 		queryKey: detail(id),
-		enabled: !!id,
+		enabled: !!id && enabled,
 		// An idle tab has no run stream. Recheck the open conversation when
 		// returning to it so a turn started in another tab can be observed.
 		refetchOnWindowFocus: (query: { state: { data?: Conversation } }) => {
@@ -63,13 +77,10 @@ export function record(session: Session, id: string) {
 			if (open?.compacting || open?.turns?.at(-1)?.status === 'running') return false
 			return 'always' as const
 		},
-		queryFn: async ({ signal }: { signal: AbortSignal }) => {
-			if (!isConversationId(id)) throw new Failure(404)
-			const { data } = await sdk.tcyAiConversationsRead({ client: session.client, signal, path: { id } })
-			session.check()
-			if (data.id !== id) throw new Error('conversation_mismatch')
-			return data
-		},
+		queryFn: ({ signal }: { signal: AbortSignal }) => fetchRecord(session, id, signal),
+		// The initial window endpoint has already returned a complete record.
+		// Focus and explicit invalidations still revalidate it as usual.
+		staleTime: seeded ? Infinity : 0,
 		// Only retain the active document. The lightweight directory is separately cached.
 		gcTime: 0,
 		structuralSharing: false,
@@ -121,7 +132,7 @@ export async function acknowledge(session: Session, id: string, reply: string) {
 	session.check()
 	if (data.latest_reply_id !== reply) {
 		await invalidate(session, id)
-		return
+		return data
 	}
 	if (!data.unread) markRead(session, id, reply)
 	const matches = (value: ConversationSummary | Conversation) =>
@@ -143,6 +154,7 @@ export async function acknowledge(session: Session, id: string, reply: string) {
 		session.check()
 		apply()
 	}
+	return data
 }
 
 export async function create(session: Session, title: string) {
@@ -180,6 +192,7 @@ export async function change(session: Session, id: string, body: ConversationMet
 	session.cache.setQueryData<Conversation>(detail(id), (prev) => (prev ? { ...prev, ...fields } : prev))
 	updateHistory(session, (row) => (row.id === id ? { ...row, ...fields } : row))
 	void invalidate(session)
+	return fields
 }
 
 export async function erase(session: Session, id: string) {

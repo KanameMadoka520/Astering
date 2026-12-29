@@ -28,6 +28,8 @@
 	import SourceLink from '../shell/SourceLink.svelte'
 	import Attachment from './Attachment.svelte'
 	import * as api from './api'
+	import { HistoryReader } from './history-reader.svelte'
+	import { supportsHistoryWindow } from './history-window'
 	import { size, stamp } from './format'
 	import Transfers from './Transfers.svelte'
 	import { listen, limit } from './transfers'
@@ -101,8 +103,43 @@
 	$effect.pre(() => {
 		if (id) anticipateFormatting()
 	})
-	const current = createQuery(() => api.record(session, id))
-	let chat = $derived(current.data?.id === id && !denied(current.error) ? current.data : undefined)
+	let reader = $derived(new HistoryReader(session, id))
+	const current = createQuery(() => api.record(session, id, reader.mode === 'full', reader.seeded))
+	let detailError = $derived(reader.openError ?? (reader.mode === 'full' ? current.error : undefined))
+	let record = $derived.by(() => {
+		if (reader.mode === 'window') return reader.head?.conversation
+		if (reader.mode !== 'full') return
+		return current.data === null || current.data?.id === id ? current.data : reader.fullSnapshot
+	})
+	let chat = $derived(record?.id === id && !denied(detailError) ? record : undefined)
+	let totalTurns = $derived(reader.head?.total_turns ?? chat?.turns?.length ?? 0)
+	$effect(() => {
+		const selected = reader
+		untrack(() => {
+			if (selected.id) void selected.open()
+			else void supportsHistoryWindow(selected.session).catch(() => undefined)
+		})
+		return () => selected.close()
+	})
+	$effect(() => {
+		const selected = reader
+		const refresh = () => {
+			if (visible && document.visibilityState === 'visible') void selected.refresh()
+		}
+		window.addEventListener('focus', refresh)
+		document.addEventListener('visibilitychange', refresh)
+		return () => {
+			window.removeEventListener('focus', refresh)
+			document.removeEventListener('visibilitychange', refresh)
+		}
+	})
+	$effect(() => {
+		const selected = reader
+		if (visible) untrack(() => void selected.refresh())
+	})
+	$effect(() => {
+		if (reader.mode === 'full') reader.attached(current.data)
+	})
 	let active = $derived(!!chat?.compacting || chat?.turns?.at(-1)?.status === 'running')
 	let targetActive = $derived(target.id === chat?.id ? active : target.running === true)
 	// A direct link in the compact reader needs only the requested conversation.
@@ -326,6 +363,7 @@
 	}
 	async function reviseFiles(action: (key: string) => Promise<void>, current: () => boolean) {
 		const owner = session
+		const selected = reader
 		const before = id
 		const key = before || (await api.create(owner, ''))
 		if (owner !== session || owner.signal.aborted || !current()) return
@@ -337,7 +375,11 @@
 			problem = explain(e)
 		} finally {
 			if (!owner.signal.aborted && owner === session)
-				await Promise.all([api.refreshDraft(owner, key), invalidateDrive(owner)])
+				await Promise.all([
+					api.refreshDraft(owner, key),
+					invalidateDrive(owner),
+					selected === reader && selected.id === key ? selected.refresh(true) : undefined,
+				])
 		}
 		if (!before && current() && !owner.signal.aborted && owner === session) {
 			promote(session, key).failure = problem
@@ -430,7 +472,20 @@
 		if (!id && key) {
 			promote(session, key)
 			open(key, true)
-		} else close()
+		} else {
+			close()
+		}
+	}
+	function refreshFiles(key: string) {
+		return key === id ? reader.refresh(true) : undefined
+	}
+	function changeOpen(key: string, fields: Parameters<typeof api.change>[2]) {
+		const selected = reader
+		const owner = session
+		return run(async (signal) => {
+			const metadata = await api.change(owner, key, fields)
+			if (!signal.aborted && selected === reader && key === id) selected.metadata(metadata)
+		})
 	}
 	function dismiss() {
 		if (command === 'upload' && transfers) transfers.dismiss()
@@ -445,10 +500,15 @@
 		const selected = chat
 		if (!selected?.id) return
 		const key = selected.id
+		const owner = session
+		const historyOnly = reader.mode === 'window'
 		void run(async (signal, report) => {
 			if (format === 'print') {
 				const { transcript } = await import('./print')
-				await transcript(session, selected, zh, signal, (n, total) =>
+				const source = historyOnly ? await api.fetchRecord(owner, key, signal) : selected
+				signal.throwIfAborted()
+				if (owner !== session || key !== id) return
+				await transcript(owner, source, zh, signal, (n, total) =>
 					report((zh ? '排版中 ' : 'Preparing ') + n + ' / ' + total),
 				)
 			} else if (format === 'pdf') {
@@ -506,7 +566,7 @@
 		if (data && !result.isFetching && page > (data.total_pages || 1)) page = data.total_pages || 1
 	})
 	$effect(() => {
-		if (denied(current.error) && id) {
+		if (denied(detailError) && id) {
 			const key = id
 			untrack(() => {
 				api.forget(session, key)
@@ -619,7 +679,7 @@
 			{#if chat}
 				<button class="ar-title" onclick={() => show('details')}>
 					<span>{chatTitle}</span>
-					<small>{chat.turns?.length ?? 0} {zh ? '轮' : 'turns'} · {size(chat.storage?.total_bytes)}</small>
+				<small>{totalTurns} {zh ? '轮' : 'turns'} · {size(chat.storage?.total_bytes)}</small>
 				</button>
 				{#if chat.pinned}<Pin size={15} />{/if}
 				{#if chat.archived}<Archive size={16} />{/if}
@@ -660,8 +720,8 @@
 			{/if}
 		</header>
 		{#if !covered}{@render fault()}{/if}
-		{#if id && !chat && current.isError}
-			<Issue {lang} error={current.error} retry={() => current.refetch()} />
+		{#if id && !chat && detailError}
+			<Issue {lang} error={detailError} retry={() => (reader.mode === 'full' ? current.refetch() : reader.open())} />
 		{:else if id && !chat}
 			<div class="stage" role="status">{zh ? '正在读取这段对话…' : 'Loading this conversation…'}</div>
 		{:else}
@@ -684,6 +744,7 @@
 						{nav}
 						{zh}
 						{fork}
+						history={reader.mode === 'window' ? reader : undefined}
 						busy={working || active}
 						covered={!visible || covered || inHistory || choosing}
 					/>
@@ -695,6 +756,8 @@
 					consumed={() => (noteDraft = undefined)}
 					{session}
 					chat={chat ?? { id: '' }}
+					{totalTurns}
+					ensureComplete={reader.mode === 'window' ? () => reader.full() : undefined}
 					{zh}
 					{visible}
 					busy={!visible || working || choosing || covered}
@@ -809,7 +872,7 @@
 			<button
 				class="action"
 				disabled={working}
-				onclick={() => run(() => api.change(session, target.id!, { pinned: !target.pinned }))}
+				onclick={() => changeOpen(target.id!, { pinned: !target.pinned })}
 			>
 				{#if target.pinned}<PinOff size={17} />{zh ? '取消置顶' : 'Unpin'}{:else}<Pin size={17} />{zh
 						? '置顶'
@@ -818,7 +881,7 @@
 			<button
 				class="action"
 				disabled={working}
-				onclick={() => run(() => api.change(session, target.id!, { archived: !target.archived }))}
+				onclick={() => changeOpen(target.id!, { archived: !target.archived })}
 			>
 				{#if target.archived}<ArchiveRestore size={17} />{zh ? '移出归档' : 'Restore'}{:else}<Archive
 						size={17}
@@ -833,7 +896,7 @@
 					e.preventDefault()
 					if (command === 'create' || title.trim()) {
 						if (command === 'create') createNamed()
-						else void run(() => api.change(session, target.id!, { title: title.trim() }))
+						else void changeOpen(target.id!, { title: title.trim() })
 					}
 				}}
 			>
@@ -887,11 +950,20 @@
 				<Printer size={17} />{zh ? '打印或保存为 PDF' : 'Print or save as PDF'}
 			</button>
 		{:else if command === 'upload' && files.length}
-			<Transfers {session} {id} {files} {zh} {explain} finish={finishUpload} bind:this={transfers} />
+			<Transfers
+				{session}
+				{id}
+				{files}
+				{zh}
+				{explain}
+				finish={finishUpload}
+				refresh={refreshFiles}
+				bind:this={transfers}
+			/>
 		{:else if command === 'details' && chat}
 			<p>{stamp(chat.created)}</p>
 			<p>
-				{chat.turns?.length ?? 0}
+				{totalTurns}
 				{zh ? '轮' : 'turns'} · {chat.storage?.attachment_count ?? 0}
 				{zh ? '个附件' : 'files'}
 			</p>
@@ -903,7 +975,14 @@
 			{#if chat.parent_id}<button class="action" onclick={() => open(chat!.parent_id!)}>
 					<ArrowUpRight size={17} />{zh ? '打开原会话' : 'Open parent conversation'}
 				</button>{/if}
-			{#if covered}
+			{#if covered && reader.mode === 'window' && chat.compactions?.length}
+				{#if reader.pageError}<p class="issue" role="status">
+						{zh ? '无法读取完整执行记录，请重试。' : 'Could not load all original receipts. Try again.'}
+					</p>{/if}
+				<button class="action" disabled={reader.loading} onclick={() => reader.full()}>
+					{zh ? '读取完整执行记录' : 'Load all original receipts'}
+				</button>
+			{:else if covered}
 				{#each (chat.compactions ?? []).slice().reverse() as entry}
 					<CompactionEvidence {entry} {zh} turns={chat.turns} {locate} />
 				{/each}

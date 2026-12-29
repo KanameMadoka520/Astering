@@ -493,6 +493,7 @@
 	min-height: 0;
 	display: flex;
 	flex-direction: column;
+	position: relative;
 }
 .ar-viewport {
 	flex: 1;
@@ -713,6 +714,32 @@
 .ar-jump > .digits {
 	padding: 9px 6px;
 	color: var(--muted);
+}
+.ar-history-paging {
+	position: absolute;
+	inset-inline: 8px;
+	bottom: 42px;
+	z-index: 1;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 5px;
+	min-height: 30px;
+	background: var(--surface);
+	border-radius: 6px;
+	font-size: 0.8rem;
+	color: var(--muted);
+}
+.ar-jump .ar-history-page {
+	min-height: 36px;
+	padding-inline: 5px;
+	font-size: 0.8rem;
+}
+.ar-jump:has(.ar-history-page) {
+	gap: 3px;
+}
+.ar-jump:has(form) .ar-history-page {
+	display: none;
 }
 .ar-draft {
 	padding: 5px 12px 6px;
@@ -1098,6 +1125,15 @@
 }
 .ar-waiting .action {
 	flex-shrink: 0;
+}
+@media (max-width: 640px) {
+	.ar-limit-notice {
+		flex-wrap: wrap;
+		gap: 4px 10px;
+	}
+	.ar-limit-notice > span {
+		flex-basis: 100%;
+	}
 }
 @media (pointer: coarse) {
 	.ar-composer .icon-key,

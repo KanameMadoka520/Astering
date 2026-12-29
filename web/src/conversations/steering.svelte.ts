@@ -122,7 +122,7 @@ export class Steering {
 			}
 		}
 	}
-	observe(chat: Conversation) {
+	observe(chat: Conversation, complete = true) {
 		if (!this.entries.length || chat.id !== this.conversation) return
 		const active = chat.turns?.at(-1)
 		for (const item of this.entries) {
@@ -132,7 +132,11 @@ export class Steering {
 				// receipt is visible, the next item need not wait for both.
 				if (item.state === 'sending') this.scope?.abort()
 				this.update(item.request_id)
-			} else if (item.state !== 'lost_access' && (active?.id !== item.turn_id || active.status !== 'running'))
+			} else if (
+				(complete || matching) &&
+				item.state !== 'lost_access' &&
+				(active?.id !== item.turn_id || active.status !== 'running')
+			)
 				this.update(item.request_id, 'stopped')
 		}
 		void this.pump()

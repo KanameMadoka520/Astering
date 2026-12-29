@@ -13,6 +13,7 @@
 		files,
 		zh,
 		finish,
+		refresh,
 		explain,
 	}: {
 		session: Session
@@ -20,6 +21,7 @@
 		files: File[]
 		zh: boolean
 		finish: (key: string) => void
+		refresh: (key: string) => Promise<void> | undefined
 		explain: (error: unknown) => string
 	} = $props()
 	let rows = $state<Item[]>(untrack(() => batch(files)))
@@ -112,7 +114,7 @@
 			error = explain(e)
 		} finally {
 			if (key && !session.signal.aborted) {
-				await Promise.allSettled([refreshDraft(session, key), invalidateDrive(session)])
+				await Promise.allSettled([refreshDraft(session, key), invalidateDrive(session), !leaving && refresh(key)])
 			}
 			running = false
 		}

@@ -55,6 +55,8 @@
 		consumed,
 		session,
 		chat,
+		totalTurns = chat.turns?.length ?? 0,
+		ensureComplete,
 		zh,
 		busy,
 		visible,
@@ -70,6 +72,8 @@
 		consumed: () => void
 		session: Session
 		chat: Conversation
+		totalTurns?: number
+		ensureComplete?: () => Promise<boolean>
 		zh: boolean
 		busy: boolean
 		visible: boolean
@@ -128,7 +132,7 @@
 	let childStamp = $derived(JSON.stringify([profile?.id, model?.id, policy, options, stamps]))
 	let childImages = $derived(
 		group && !draft.pending && (!watching || draft.grant)
-			? sourceImages(chat)
+			? sourceImages(chat, totalTurns - (chat.turns?.length ?? 0))
 			: new Map<string, SourceImage>(),
 	)
 	let childStale = $derived(
@@ -143,7 +147,7 @@
 		!watching &&
 			!!last &&
 			!['awaiting_input', 'awaiting_approval', 'paused'].includes(last.status ?? '') &&
-			(chat.compactions?.at(-1)?.through ?? 0) < (chat.turns?.length ?? 0),
+			(chat.compactions?.at(-1)?.through ?? 0) < totalTurns,
 	)
 	let compact = $derived(chat.compact_progress)
 	let compactFailure = $derived(
@@ -220,7 +224,7 @@
 						: operation?.tool,
 	)
 	let paused = $derived(last?.status === 'paused')
-	let full = $derived(!running && (chat.turns?.length ?? 0) >= 200)
+	let full = $derived(!running && totalTurns >= 200)
 	let incompatible = $derived(
 		!running && model && !model.images && chat.draft_attachments?.some((a) => a.mime?.startsWith('image/')),
 	)
@@ -551,6 +555,16 @@
 		draft.sending = sending
 		draft.failure = ''
 		try {
+			if (ensureComplete) {
+				const ready = await ensureComplete()
+				if (!alive || owner !== session || owner.signal.aborted || id !== active) return
+				if (!ready) {
+					draft.failure = zh
+						? '未能读取完整记录，本次操作未发出。请重试。'
+						: 'The full conversation could not be loaded. The action was not sent. Try again.'
+					return
+				}
+			}
 			if (!active) {
 				if (!('send' in command)) return
 				const created = await begin()
@@ -744,7 +758,7 @@
 		const current = chat
 		const sending = draft.pending
 		untrack(() => {
-			draft.queue.observe(current)
+			draft.queue.observe(current, !ensureComplete)
 			// The server may have accepted the send before a proxy dropped its
 			// response. A matching persisted receipt is enough to confirm it.
 			const request = draft.attempt?.token
@@ -1001,8 +1015,17 @@
 			</button>
 		</div>
 	{:else if !chat.compacting && full}
-		<div class="ar-row ar-waiting">
-			<span>{zh ? '已达到本会话的轮数上限。' : 'This conversation reached its turn limit.'}</span>
+		<div class="ar-row ar-waiting ar-limit-notice">
+			<span>
+				{zh
+					? '已达到本会话的轮数上限。可以从较早的一轮分支，也可以新建对话。'
+					: 'This conversation reached its turn limit. Branch from an earlier turn or start a new chat.'}
+			</span>
+			{#if list.length && (canCompact || chat.compact_error)}
+				<button class="action" disabled={lock} onclick={(event) => openConfiguration(event.currentTarget)}>
+					{zh ? '压缩与模型' : 'Summary and model'}
+				</button>
+			{/if}
 			<button class="action" onclick={create}>{zh ? '新建对话' : 'New chat'}</button>
 		</div>
 		{#if draft.text}<LimitDraft {zh} text={draft.text} />{/if}
@@ -1303,6 +1326,11 @@
 			{zh ? '本轮允许并行子代理（实验）' : 'Allow subagents this turn (experimental)'}
 		</label>
 		{#if group || draft.grant}
+			{#if ensureComplete && model?.images}
+				<button class="action" disabled={lock} onclick={ensureComplete}>
+					{zh ? '读取全部历史图片' : 'Load all historic images'}
+				</button>
+			{/if}
 			<DelegateAccess
 				{session}
 				{zh}
