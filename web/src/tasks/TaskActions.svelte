@@ -4,6 +4,7 @@
 </script>
 
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { shortcut } from '../board/shortcut'
 	import { onDestroy, onMount } from 'svelte'
 	import { takeProject } from '../board/projectDrop'
@@ -269,11 +270,11 @@
 
 <div class="remove">
 	<button class="ba-control" onclick={() => prepare('duplicate')} disabled={busy}>
-		<CopyPlus size={16} />{zh ? '复制任务' : 'Duplicate task'}
+		<CopyPlus size={16} />{localize('task.detail.actions.duplicate', zh ? '复制任务' : 'Duplicate task')}
 	</button>
 	{#if !session.guest}
 		<button class="ba-control" {@attach shortcut('move')} onclick={() => prepare('move')} disabled={busy}>
-			<FolderInput size={16} />{zh ? '移到其他项目' : 'Move to project'}
+			<FolderInput size={16} />{localize('task.detail.move', zh ? '移到其他项目' : 'Move to project')}
 		</button>
 	{/if}
 	<button
@@ -282,7 +283,7 @@
 		onclick={() => prepare('delete')}
 		disabled={busy}
 	>
-		<Trash2 size={15} />{zh ? '删除任务' : 'Delete task'}
+		<Trash2 size={15} />{localize('task.detail.actions.delete', zh ? '删除任务' : 'Delete task')}
 	</button>
 	{#if message && !target}<p role="alert">{message}</p>{/if}
 </div>
@@ -314,12 +315,8 @@
 						? '创建任务副本？'
 						: 'Duplicate this task?'
 					: moving
-						? zh
-							? '移到其他项目'
-							: 'Move to project'
-						: zh
-							? '删除这项任务？'
-							: 'Delete this task?'}
+						? localize('task.detail.move', zh ? '移到其他项目' : 'Move to project')
+						: localize('task.detail.delete.header', zh ? '删除这项任务？' : 'Delete this task?')}
 				kicker={'TASK / ' + target?.id}
 				{lang}
 				close={cancel}
@@ -458,7 +455,7 @@
 				{#if message}<p role="alert">{message}</p>{/if}
 				{#snippet footer()}
 					<button class="action" onclick={cancel} disabled={busy || checkingCopy}>
-						{zh ? '取消' : 'Cancel'}
+						{localize('misc.cancel', zh ? '取消' : 'Cancel')}
 					</button>
 					{#if duplicating && reviewCopy && copies !== null}
 						<button class="action" onclick={finishCopyReview}>{zh ? '结束核对' : 'Finish checking'}</button>
@@ -472,9 +469,13 @@
 						onclick={() => submit(destination?.id)}
 					>
 						{#if duplicating}
-							{busy ? (zh ? '正在复制…' : 'Copying…') : zh ? '确认复制' : 'Duplicate'}
+							{busy
+								? zh ? '正在复制…' : 'Copying…'
+								: localize('task.detail.actions.duplicate', zh ? '确认复制' : 'Duplicate')}
 						{:else if moving}
-							{busy ? (zh ? '正在移动…' : 'Moving…') : zh ? '确认移动' : 'Move task'}
+							{busy
+								? zh ? '正在移动…' : 'Moving…'
+								: localize('task.detail.actions.moveProject', zh ? '确认移动' : 'Move task')}
 						{:else}
 							{busy
 								? zh
@@ -484,9 +485,7 @@
 									? zh
 										? '重试删除'
 										: 'Retry delete'
-									: zh
-										? '确认删除'
-										: 'Delete task'}
+									: localize('task.detail.actions.delete', zh ? '确认删除' : 'Delete task')}
 						{/if}
 					</button>
 				{/snippet}

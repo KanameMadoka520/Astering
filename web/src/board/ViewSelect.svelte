@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { ListChecks, ChartGantt, Table2, Kanban, ChevronDown } from '@lucide/svelte'
 	import type { Project, ProjectView, Lang } from './types'
-	import { labelFor } from '../views/filters'
+	import { localize } from '../i18n/messages.svelte'
+	import { labelFor } from '../views/labels'
 	let {
 		project,
 		view,
@@ -25,10 +26,10 @@
 	}
 </script>
 
-<label title={zh ? '切换项目视图' : 'Switch view'}>
+<label title={localize('menu.views', zh ? '切换项目视图' : 'Switch view')}>
 	<Icon size={16} /><span>{labelFor(view, lang)}</span><ChevronDown size={12} />
 	<select
-		aria-label={zh ? '项目视图' : 'Project view'}
+		aria-label={localize('menu.views', zh ? '项目视图' : 'Project view')}
 		value={view.id}
 		onchange={(e) => {
 			const el = e.currentTarget
@@ -41,7 +42,7 @@
 			<option value={option.id}>{labelFor(option, lang)}</option>
 		{/each}
 		{#if manage && project.max_permission === 2 && !project.is_archived}
-			<option value="0">{zh ? '管理视图…' : 'Manage views…'}</option>
+			<option value="0">{localize('project.views.header', zh ? '管理视图…' : 'Manage views…')}</option>
 		{/if}
 	</select>
 </label>

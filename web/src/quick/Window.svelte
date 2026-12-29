@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { onMount } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import type { Lang, Task } from '../board/types'
@@ -99,14 +100,14 @@
 		/>
 	{:else}
 		<section>
-			<h1>{zh ? '新建任务' : 'New task'}</h1>
+			<h1>{localize('quickActions.cmds.newTask', zh ? '新建任务' : 'New task')}</h1>
 			{#if problem}
 				<p role="alert">{zh ? '暂时无法核对项目权限。' : 'Could not verify project permissions.'}</p>
-				<button class="action" onclick={reload}>{zh ? '重试' : 'Retry'}</button>
+				<button class="action" onclick={reload}>{localize('loadingError.tryAgain', zh ? '重试' : 'Retry')}</button>
 			{:else}
-				<p role="status">{zh ? '正在读取项目…' : 'Loading projects…'}</p>
+				<p role="status">{localize('misc.loading', zh ? '正在读取项目…' : 'Loading projects…')}</p>
 			{/if}
-			<button class="action" onclick={close}>{zh ? '关闭窗口' : 'Close window'}</button>
+			<button class="action" onclick={close}>{localize('misc.close', zh ? '关闭窗口' : 'Close window')}</button>
 		</section>
 	{/if}
 </div>

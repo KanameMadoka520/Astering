@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { onMount, tick, untrack } from 'svelte'
 	import { ChevronRight, ChevronLeft, X } from '@lucide/svelte'
 	import type { Card } from '../board/hierarchy'
@@ -190,7 +191,11 @@
 			</button>
 		</header>
 		{#if staged}
-			<div class="quick" role="group" aria-label={zh ? '快速日期' : 'Quick dates'}>
+			<div
+				class="quick"
+				role="group"
+				aria-label={localize('input.datepicker.quickSelect', zh ? '快速日期' : 'Quick dates')}
+			>
 				{#each quickDays as option, index (option.day)}
 					<button
 						class="ba-control"
@@ -205,7 +210,7 @@
 		{/if}
 		<div class="value">
 			{#if staged}
-				<strong>{proposedDay || (zh ? '未设置' : 'Not set')}</strong>
+				<strong>{proposedDay || (localize('misc.notSet', zh ? '未设置' : 'Not set'))}</strong>
 				{#if !allDay}<label>
 					{zh ? '时刻' : 'Time'}
 					<input
@@ -228,7 +233,9 @@
 					<small>{zh ? '全天，包含首尾两天' : 'All day, including both dates'}</small>
 				{/if}
 			{:else}
-				<strong>{selected ? selected.replace('T', ' ').slice(0, 16) : zh ? '未设置' : 'Not set'}</strong>
+				<strong>{selected
+					? selected.replace('T', ' ').slice(0, 16)
+					: localize('misc.notSet', zh ? '未设置' : 'Not set')}</strong>
 				<button class="ba-control" onclick={enterTime} disabled={busy}>{zh ? '设置时刻' : 'Set time'}</button>
 				<small>{zone} · {selected
 					? (zh ? '保留时间' : 'Keep time')
@@ -239,7 +246,7 @@
 			<button
 				class="ba-control"
 				disabled={busy || otherMonth(cursor, -1) === cursor}
-				aria-label={zh ? '上个月' : 'Previous month'}
+				aria-label={localize('input.datepicker.previousMonth', zh ? '上个月' : 'Previous month')}
 				onclick={() => (cursor = otherMonth(cursor, -1))}
 			>
 				<ChevronLeft size={17} />
@@ -248,7 +255,7 @@
 			<button
 				class="ba-control"
 				disabled={busy || otherMonth(cursor, 1) === cursor}
-				aria-label={zh ? '下个月' : 'Next month'}
+				aria-label={localize('input.datepicker.nextMonth', zh ? '下个月' : 'Next month')}
 				onclick={() => (cursor = otherMonth(cursor, 1))}
 			>
 				<ChevronRight size={17} />
@@ -278,14 +285,14 @@
 		<div class="actions">
 			{#if !staged}
 				<button class="ba-control" disabled={busy} onclick={() => pick(today)}>
-					{zh ? '今天' : 'Today'}
+					{localize('input.datepicker.today', zh ? '今天' : 'Today')}
 				</button>
 				<button class="ba-control" disabled={busy} onclick={() => pick(dateShift(today, 1))}>
-					{zh ? '明天' : 'Tomorrow'}
+					{localize('input.datepicker.tomorrow', zh ? '明天' : 'Tomorrow')}
 				</button>
 			{/if}
 			<button class="ba-control" disabled={busy || !highlightedDay || allDay || anchored} onclick={() => pick('')}>
-				{zh ? '清除日期' : 'Clear date'}
+				{localize('input.datepicker.clear', zh ? '清除日期' : 'Clear date')}
 			</button>
 		</div>
 		{#if allDay}
@@ -300,7 +307,7 @@
 			<span role="status">{busy ? board.t('saving') : outcome}</span>
 			{#if staged}
 				<button class="ba-control ba-solid" onclick={() => save(proposedDay)} disabled={busy}>
-					{zh ? '确认' : 'Confirm'}
+					{localize('misc.confirm', zh ? '确认' : 'Confirm')}
 				</button>
 			{:else}
 				<button class="ba-control ba-solid" onclick={dismiss} disabled={busy}>{zh ? '完成' : 'Done'}</button>

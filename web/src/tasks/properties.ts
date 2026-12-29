@@ -1,11 +1,17 @@
 import type { Task, TaskReminder } from '@sdk/types.gen'
+import { localize } from '../i18n/messages.svelte'
 import { EMPTY, dateShift, isDay, type Clock } from '../views/schedule'
 
 export const units = [604800, 86400, 3600, 60, 1] as const
 export function priorities(zh: boolean) {
-	return zh
-		? ['未设置', '低', '中', '高', '紧急', '立即处理']
-		: ['Unset', 'Low', 'Medium', 'High', 'Urgent', 'Do now']
+	return [
+		localize('task.priority.unset', zh ? '未设置' : 'Unset'),
+		localize('task.priority.low', zh ? '低' : 'Low'),
+		localize('task.priority.medium', zh ? '中' : 'Medium'),
+		localize('task.priority.high', zh ? '高' : 'High'),
+		localize('task.priority.urgent', zh ? '紧急' : 'Urgent'),
+		localize('task.priority.doNow', zh ? '立即处理' : 'Do now'),
+	]
 }
 const maxDelay = 10 * 365 * 86400
 export function period(seconds: number) {

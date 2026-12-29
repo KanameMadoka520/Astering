@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { openView } from '../core/viewLoader'
 	import ReadOnlyDraft from './ReadOnlyDraft.svelte'
 	import { taskDraft } from './drafts'
@@ -383,7 +384,7 @@
 		{/await}
 		{#if issue}<p role="alert" class="ba-issue">{issue}</p>{/if}
 		<div class="actions">
-			<button class="ba-control" disabled={busy} onclick={clear}>{zh ? '取消' : 'Cancel'}</button>
+			<button class="ba-control" disabled={busy} onclick={clear}>{localize('misc.cancel', zh ? '取消' : 'Cancel')}</button>
 			{#if dirty && draft}<button class="ba-control danger" disabled={busy} onclick={discard}>
 					{zh ? '放弃草稿' : 'Discard draft'}
 				</button>{/if}
@@ -395,16 +396,18 @@
 					(conflict && (!changedRow || comments.isFetching || comments.isError))}
 				onclick={send}
 			>
-				<Send size={14} />{editing ? (zh ? '保存评论' : 'Save comment') : zh ? '发布评论' : 'Post comment'}
+				<Send size={14} />{editing
+					? localize('misc.save', zh ? '保存评论' : 'Save comment')
+					: localize('task.comment.comment', zh ? '发布评论' : 'Post comment')}
 			</button>
 		</div>
 	</div>
 {/snippet}
 
-<section aria-label={zh ? '讨论' : 'Discussion'} class="discussion" bind:this={container}>
+<section aria-label={localize('task.comment.title', zh ? '讨论' : 'Discussion')} class="discussion" bind:this={container}>
 	<div class="head">
 		{#if allowComments}<h4>
-				<MessageSquareText size={17} />{zh ? '讨论' : 'Discussion'}
+				<MessageSquareText size={17} />{localize('task.comment.title', zh ? '讨论' : 'Discussion')}
 				{comments.data?.total ?? ''}
 			</h4>{:else}<h4>{zh ? '任务回应' : 'Task reactions'}</h4>{/if}
 		<div class="actions">
@@ -471,14 +474,15 @@
 		{:else if enabled}
 			{#if formatting && (!editing || !changedRow || comments.isError)}{@render composer()}
 			{:else if !formatting}<button class="ba-control write" disabled={busy} onclick={() => choose()}>
-					<Pencil size={14} />{zh ? '写评论' : 'Write a comment'}
+					<Pencil size={14} />{localize('task.comment.comment', zh ? '写评论' : 'Write a comment')}
 				</button>{/if}
 		{/if}
 
 		{#if comments.isError}<p role="alert">
 				{zh ? '无法获取评论，请检查权限或刷新。' : 'Could not load comments. Check access or refresh.'}
 			</p>
-		{:else if !comments.data}<p role="status">{zh ? '正在加载评论…' : 'Loading comments…'}</p>
+		{:else if !comments.data}
+			<p role="status">{localize('task.comment.loading', zh ? '正在加载评论…' : 'Loading comments…')}</p>
 		{:else}
 			{#each comments.data.items ?? [] as row (row.id)}
 				{#if row.id}
@@ -505,7 +509,7 @@
 								{@render replies(id, row.reactions)}
 								{#if !session.guest}<button
 										class="ba-control"
-										aria-label={zh ? '复制评论链接' : 'Copy comment link'}
+										aria-label={localize('task.comment.permalink', zh ? '复制评论链接' : 'Copy comment link')}
 										onclick={() => copy(id)}
 									>
 										<Link2 size={14} />
@@ -522,7 +526,7 @@
 									<div class="actions">
 										{#if confirming === id}
 											<button class="ba-control" disabled={busy} onclick={() => (confirming = 0)}>
-												{zh ? '取消' : 'Cancel'}
+												{localize('misc.cancel', zh ? '取消' : 'Cancel')}
 											</button>
 											<button class="ba-control danger" disabled={busy} onclick={() => remove(id)}>
 												{zh ? '确认删除' : 'Confirm deletion'}
@@ -541,7 +545,7 @@
 											<button
 												class="ba-control"
 												disabled={busy}
-												aria-label={zh ? '删除评论' : 'Delete comment'}
+												aria-label={localize('task.comment.delete', zh ? '删除评论' : 'Delete comment')}
 												onclick={() => (confirming = id)}
 											>
 												<Trash2 size={14} />
@@ -561,7 +565,7 @@
 			{#if page > 1 || (comments.data.total_pages ?? 0) > 1}
 				<div class="head">
 					<button class="ba-control" disabled={page <= 1 || busy || formatting} onclick={() => page--}>
-						{zh ? '上一页' : 'Previous'}
+						{localize('misc.previous', zh ? '上一页' : 'Previous')}
 					</button>
 					<span>{page} / {comments.data.total_pages}</span>
 					<button
@@ -569,7 +573,7 @@
 						disabled={page >= (comments.data.total_pages ?? 1) || busy || formatting}
 						onclick={() => page++}
 					>
-						{zh ? '下一页' : 'Next'}
+						{localize('misc.next', zh ? '下一页' : 'Next')}
 					</button>
 				</div>
 			{/if}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { openView } from '../core/viewLoader'
 	import type { Property } from '../board/shortcut'
 	import { onMount, tick, untrack } from 'svelte'
@@ -127,7 +128,8 @@
 
 {#snippet reminders()}
 	<h3>
-		<BellPlus size={17} />{zh ? '提醒' : 'Reminders'} · {form.reminders.length} <small>{clock.zone}</small>
+		<BellPlus size={17} />{localize('task.attributes.reminders', zh ? '提醒' : 'Reminders')} · {form.reminders.length}
+		<small>{clock.zone}</small>
 	</h3>
 	{#each form.reminders as r, i (r)}
 		{const relative = $derived(dateKeys.find((key) => key === r.anchor))}
@@ -208,7 +210,7 @@
 			{:else}
 				<div class="presets">
 					<button class="ba-control" type="button" onclick={() => (r.at = tomorrow(r.at))}>
-						{zh ? '明天' : 'Tomorrow'}
+						{localize('input.datepicker.tomorrow', zh ? '明天' : 'Tomorrow')}
 					</button>
 				</div>
 				<input
@@ -226,7 +228,9 @@
 {/snippet}
 
 <Modal
-	title={reminderOnly ? (zh ? '提醒' : 'Reminders') : zh ? '编辑任务' : 'Edit task'}
+	title={reminderOnly
+		? localize('task.attributes.reminders', zh ? '提醒' : 'Reminders')
+		: localize('project.list.editTask', zh ? '编辑任务' : 'Edit task')}
 	kicker={'TASK / ' + (task.identifier || '#' + task.id)}
 	{lang}
 	close={dismiss}
@@ -281,8 +285,8 @@
 						</button>
 					</div>
 				</div>
-				<Palette bind:color={form.color} name={zh ? '任务颜色' : 'Task color'} {lang} />
-				<h3><FileText size={17} />{zh ? '任务描述' : 'Description'}</h3>
+				<Palette bind:color={form.color} name={localize('task.attributes.color', zh ? '任务颜色' : 'Task color')} {lang} />
+				<h3><FileText size={17} />{localize('task.attributes.description', zh ? '任务描述' : 'Description')}</h3>
 				{#await openView('tasks/AttachmentEditor', () => import('./AttachmentEditor.svelte'))}
 					<p class="hint" role="status">{zh ? '正在打开编辑器…' : 'Loading editor…'}</p>
 				{:then editor}
@@ -290,7 +294,7 @@
 						session={board.props.session}
 						task={original}
 						{lang}
-						label={zh ? '任务描述' : 'Description'}
+						label={localize('task.attributes.description', zh ? '任务描述' : 'Description')}
 						initial={initial.description}
 						change={(html) => (form.description = html)}
 						disabled={busy}
@@ -346,7 +350,7 @@
 						{/each}
 					</div>
 					<label class="field">
-						{zh ? '重复方式' : 'Recurrence'}
+						{localize('task.repeat.mode', zh ? '重复方式' : 'Recurrence')}
 						<select bind:value={form.mode}>
 							<option value={-1}>{zh ? '不重复' : 'Never'}</option>
 							<option value={0}>

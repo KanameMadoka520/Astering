@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { onMount, tick } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { projectIndex } from '../core/projects'
@@ -377,7 +378,7 @@
 									</button>
 								{:else}<small>{zh ? '关联项目' : 'Other project'} #{task.project_id}</small>{/if}
 							{/if}
-							{#if task.is_unread}<i title={zh ? '未读' : 'Unread'}></i>{/if}
+							{#if task.is_unread}<i title={localize('notification.unread', zh ? '未读' : 'Unread')}></i>{/if}
 						</div>
 						{#if editingTitle}
 							<TitleEdit {board} {task} onfinish={() => (editing = undefined)} />
@@ -465,9 +466,9 @@
 						{#if favorite}
 							<button
 								class="favorite ba-control ba-icon"
-								aria-label={zh ? '收藏任务' : 'Favorite task'}
+								aria-label={localize('task.detail.actions.favorite', zh ? '收藏任务' : 'Favorite task')}
 								aria-describedby={description}
-								title={zh ? '收藏任务' : 'Favorite task'}
+								title={localize('task.detail.actions.favorite', zh ? '收藏任务' : 'Favorite task')}
 								aria-pressed={!!task.is_favorite}
 								disabled={board.pending.has(key) || board.props.paused}
 								onclick={() => {

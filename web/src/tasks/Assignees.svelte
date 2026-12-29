@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { shortcut } from '../board/shortcut'
 	import { refreshTaskLists } from '../filters/access'
 	import { possibleAssignees } from './reader'
@@ -57,7 +58,7 @@
 {#if writable || selected.size}
 	<div class="assignment">
 		<div class="ba-row">
-			<UsersRound size={16} /><strong>{zh ? '负责人' : 'Assignees'}</strong>
+			<UsersRound size={16} /><strong>{localize('task.attributes.assignees', zh ? '负责人' : 'Assignees')}</strong>
 			{#each task.assignees ?? [] as person (person.id)}
 				{const name = $derived(person.name || person.username)}
 				<span class="assigned">
@@ -84,9 +85,11 @@
 						}
 					}}
 				>
-					{#if open}<X size={15} />{zh ? '收起' : 'Close'}{:else}<UserPlus size={15} />{zh
-							? '指派成员'
-							: 'Assign people'}{/if}
+					{#if open}
+						<X size={15} />{localize('misc.close', zh ? '收起' : 'Close')}
+					{:else}
+						<UserPlus size={15} />{localize('task.detail.actions.assign', zh ? '指派成员' : 'Assign people')}
+					{/if}
 				</button>
 			{/if}
 		</div>
@@ -103,10 +106,10 @@
 					{#snippet children(people)}
 						{#if people.isError}
 							<button class="ba-control" onclick={() => people.refetch()}>
-								{zh ? '重试加载成员' : 'Retry loading members'}
+								{localize('loadingError.tryAgain', zh ? '重试加载成员' : 'Retry loading members')}
 							</button>
 						{:else if people.isPending || query.trim() !== term}
-							<p role="status">{zh ? '正在查找成员…' : 'Finding members…'}</p>
+							<p role="status">{localize('misc.loading', zh ? '正在查找成员…' : 'Finding members…')}</p>
 						{:else}
 							{#each (people.data ?? []).slice(0, 40) as user (user.id)}
 								<button

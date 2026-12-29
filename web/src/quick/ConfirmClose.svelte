@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import type { Lang } from '../board/types'
 	import Modal from '../drive/Modal.svelte'
 	let { lang, pending = false, original, standalone = false, close, discard }: {
@@ -24,13 +25,20 @@
 	}
 </script>
 
-<Modal {lang} {close} title={ending ? (zh ? '结束本次恢复' : 'End this recovery') : (zh ? '关闭快速新建' : 'Close quick entry')} kicker={zh ? '新建任务' : 'New task'}>
+<Modal
+	{lang}
+	{close}
+	title={ending
+		? zh ? '结束本次恢复' : 'End this recovery'
+		: localize('misc.closeQuickActions', zh ? '关闭快速新建' : 'Close quick entry')}
+	kicker={localize('quickActions.cmds.newTask', zh ? '新建任务' : 'New task')}
+>
 	{#if reviewing}
 		<p>{zh
 			? '服务端可能已经创建了这些任务。请先核对项目。结束恢复会清除本次已提交的输入。'
 			: 'The server may have created these tasks. Check the project first. Ending recovery clears the submitted input.'}</p>
 		<textarea rows="4" readonly value={original} aria-label={zh ? '本次提交的原文' : 'Original submitted input'}></textarea>
-		<button class="action frame" onclick={copy}>{zh ? '复制原文' : 'Copy original input'}</button>
+		<button class="action frame" onclick={copy}>{localize('misc.copy', zh ? '复制原文' : 'Copy original input')}</button>
 		{#if copyResult}<p role="status">{copyResult === 'copied'
 			? (zh ? '已复制原文。' : 'Original input copied.')
 			: (zh ? '无法自动复制，请选中文本并手动复制。' : 'Select the original input and copy it manually.')}</p>{/if}
@@ -41,7 +49,9 @@
 		: zh ? '关闭将丢弃尚未创建的任务草稿。' : 'Closing discards the unsaved task draft.'}</p>{/if}
 	{#snippet footer()}
 		<button class="action frame" onclick={close}>{ending ? (zh ? '继续核对' : 'Keep reviewing') : (zh ? '继续编辑' : 'Keep open')}</button>
-		<button class="action solid" onclick={discard}>{ending ? (zh ? '确认结束' : 'Confirm end') : (zh ? '确认关闭' : 'Confirm close')}</button>
+		<button class="action solid" onclick={discard}>
+			{localize('misc.confirm', ending ? (zh ? '确认结束' : 'Confirm end') : zh ? '确认关闭' : 'Confirm close')}
+		</button>
 	{/snippet}
 </Modal>
 

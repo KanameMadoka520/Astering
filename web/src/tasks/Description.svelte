@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { openView } from '../core/viewLoader'
 	import ReadOnlyDraft from './ReadOnlyDraft.svelte'
 	import { shortcut } from '../board/shortcut'
@@ -400,7 +401,7 @@
 						open()
 					}}
 				>
-					<Pencil size={14} />{zh ? '编辑描述' : 'Edit description'}
+					<Pencil size={14} />{localize('menu.edit', zh ? '编辑描述' : 'Edit description')}
 				</button>
 			{/if}
 		</div>
@@ -458,14 +459,16 @@
 							{lang}
 							{initial}
 							{change}
-							label={zh ? '任务描述' : 'Task description'}
+							label={localize('task.attributes.description', zh ? '任务描述' : 'Task description')}
 							disabled={!canEdit && !offlineDraft}
 							allowUpload={online && canEdit && features?.data?.task_attachments_enabled !== false}
 						/>
 					</div>
 				{:catch}
 					<p role="alert">{zh ? '编辑器未能加载。' : 'Could not load the editor.'}</p>
-					<button class="ba-control" onclick={() => editId++}>{zh ? '重试' : 'Retry'}</button>
+					<button class="ba-control" onclick={() => editId++}>
+						{localize('loadingError.tryAgain', zh ? '重试' : 'Retry')}
+					</button>
 				{/await}
 			{/key}
 			{#if memory}<p role="alert">
@@ -476,9 +479,7 @@
 			<div class="commands">
 				<span role="status">
 					{saving
-						? zh
-							? '正在保存…'
-							: 'Saving…'
+						? localize('misc.saving', zh ? '正在保存…' : 'Saving…')
 						: saved
 							? zh
 								? '已保存'
@@ -529,7 +530,7 @@
 								disabled={!online || pending || !canEdit || composing}
 								onclick={() => save()}
 							>
-								<Save size={15} />{zh ? '保存描述' : 'Save description'}
+								<Save size={15} />{localize('misc.save', zh ? '保存描述' : 'Save description')}
 							</button>
 						{/if}
 					{/if}

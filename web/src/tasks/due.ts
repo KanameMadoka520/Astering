@@ -1,11 +1,15 @@
+import { localize } from '../i18n/messages.svelte'
 import { dateShift, isDay, tick, EMPTY, type Clock, type DateKey } from '../views/schedule'
 
 const labels = {
-	start_date: ['Start date', '开始日期'],
-	end_date: ['End date', '结束日期'],
-	due_date: ['Due date', '截止日期'],
+	start_date: ['task.attributes.startDate', 'Start date', '开始日期'],
+	end_date: ['task.attributes.endDate', 'End date', '结束日期'],
+	due_date: ['task.attributes.dueDate', 'Due date', '截止日期'],
+} as const
+export function dateLabel(field: DateKey, zh: boolean) {
+	const [key, en, cn] = labels[field]
+	return localize(key, zh ? cn : en)
 }
-export const dateLabel = (field: DateKey, zh: boolean) => labels[field][zh ? 1 : 0]
 
 export function monthGrid(cursor: string, weekStart: number) {
 	const first = cursor.slice(0, 8) + '01'

@@ -1,3 +1,4 @@
+import { localize } from '../i18n/messages.svelte'
 import type { Lang } from './types'
 
 const labels = {
@@ -216,7 +217,60 @@ const labels = {
 } as const
 
 export type Label = keyof typeof labels
-export const translator =
-	(lang: Lang) =>
-	(key: Label): string =>
-		labels[key][lang === 'zh-CN' ? 0 : 1]
+
+const messageKeys: Partial<Record<Label, string>> = {
+	board: 'project.kanban.title',
+	view: 'menu.views',
+	create: 'quickActions.cmds.newTask',
+	add: 'project.list.add',
+	another: 'project.kanban.addAnotherTask',
+	title: 'task.attributes.title',
+	bucketTitle: 'project.kanban.addBucketPlaceholder',
+	foldLane: 'project.kanban.collapse',
+	primaryLane: 'project.kanban.defaultBucket',
+	newLane: 'project.kanban.addBucket',
+	sort: 'project.list.sort',
+	sortTitle: 'task.attributes.title',
+	filter: 'project.views.filter',
+	status: 'admin.users.status',
+	complete: 'task.attributes.done',
+	clear: 'filters.clear',
+	done: 'task.detail.done',
+	reopen: 'task.detail.undone',
+	undo: 'task.undo',
+	priority: 'task.attributes.priority',
+	progress: 'task.attributes.percentDone',
+	due: 'task.attributes.dueDate',
+	repeat: 'task.attributes.repeat',
+	reminders: 'task.attributes.reminders',
+	comments: 'task.comment.title',
+	attachments: 'task.attachment.title',
+	assignees: 'task.attributes.assignees',
+	details: 'task.detail.title',
+	body: 'task.attributes.description',
+	previousTask: 'misc.previous',
+	nextTask: 'misc.next',
+	edit: 'menu.edit',
+	cancel: 'misc.cancel',
+	close: 'misc.close',
+	save: 'misc.save',
+	saving: 'misc.saving',
+	confirm: 'misc.confirm',
+	actions: 'misc.actions',
+	read: 'project.share.permission.read',
+	archived: 'project.archived',
+	owner: 'admin.projects.ownerLabel',
+	favorite: 'project.favorite',
+	unfavorite: 'project.unfavorite',
+	project: 'task.attributes.project',
+	task: 'quickActions.resultTypes.task',
+	loading: 'misc.loading',
+	saved: 'misc.saved',
+	retry: 'loadingError.tryAgain',
+}
+
+export const translator = (lang: Lang) => (key: Label): string => {
+	const fallback = labels[key][lang === 'zh-CN' ? 0 : 1]
+	const message = messageKeys[key]
+	return message ? localize(message, fallback) : fallback
+}

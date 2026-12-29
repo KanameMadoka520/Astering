@@ -2,8 +2,9 @@
 	import { untrack } from 'svelte'
 	import type { Card } from '../board/hierarchy'
 	import type { BoardModel } from '../board/model.svelte'
+	import { localize } from '../i18n/messages.svelte'
 	import { dateKeys, type Clock } from './schedule'
-	import { fields } from './filters'
+	import { fieldLabel } from './labels'
 	import Drawer from '../board/Drawer.svelte'
 	let { board, task, clock, dismiss }: { board: BoardModel; task: Card; clock: Clock; dismiss: () => void } =
 		$props()
@@ -36,7 +37,7 @@
 	>
 		{#each dateKeys as key}
 			<label>
-				{fields[key][zh ? 0 : 1]}
+				{fieldLabel(key, board.props.lang)}
 				{#if task.all_day && key !== 'due_date'}
 					<input
 						type="date"

@@ -31,6 +31,7 @@
 </script>
 
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import Subscribe from '../notifications/Subscribe.svelte'
 	import { tracking } from '../time/gate'
 	import { shortcut, type Property } from './shortcut'
@@ -468,24 +469,26 @@
 					{#if board.props.session}
 						<button
 							class="ba-control"
-							aria-label={zh ? '编辑任务' : 'Edit task'}
+							aria-label={localize('project.list.editTask', zh ? '编辑任务' : 'Edit task')}
 							disabled={pending}
 							onclick={(event) => openProperty(undefined, event.currentTarget)}
 						>
-							<Settings2 size={15} /><span class="desktop-caption">{zh ? '编辑任务' : 'Edit task'}</span>
-							<span class="mobile-caption">{zh ? '编辑' : 'Edit'}</span>
+							<Settings2 size={15} />
+							<span class="desktop-caption">{localize('project.list.editTask', zh ? '编辑任务' : 'Edit task')}</span>
+							<span class="mobile-caption">{localize('menu.edit', zh ? '编辑' : 'Edit')}</span>
 						</button>
 						{#if canPickDate}
 							<button
 								class="ba-control"
 								disabled={pending}
 								aria-haspopup="dialog"
-								aria-label={zh ? '截止日期' : 'Due date'}
+								aria-label={localize('task.attributes.dueDate', zh ? '截止日期' : 'Due date')}
 								bind:this={dateTrigger}
 								onclick={(event) => openDate('due_date', false, event.currentTarget)}
 							>
-								<CalendarDays size={15} /><span class="desktop-caption">{zh ? '截止日期' : 'Due date'}</span>
-								<span class="mobile-caption">{zh ? '截止' : 'Due'}</span>
+								<CalendarDays size={15} />
+								<span class="desktop-caption">{localize('task.attributes.dueDate', zh ? '截止日期' : 'Due date')}</span>
+								<span class="mobile-caption">{localize('task.attributes.dueDate', zh ? '截止' : 'Due')}</span>
 							</button>
 							{#if pickingDate === current.id}
 								{#key dateAttempt}
@@ -560,8 +563,8 @@
 								class="ba-control"
 								{@attach shortcut('favorite')}
 								aria-pressed={!!current.is_favorite}
-								aria-label={zh ? '收藏任务' : 'Favorite task'}
-								title={zh ? '收藏任务' : 'Favorite task'}
+								aria-label={localize('task.detail.actions.favorite', zh ? '收藏任务' : 'Favorite task')}
+								title={localize('task.detail.actions.favorite', zh ? '收藏任务' : 'Favorite task')}
 								disabled={pending}
 								onclick={() => favorite(current)}
 							>
@@ -636,7 +639,9 @@
 											{:else}
 												<span class="desktop-caption">{zh ? '设置日期' : 'Set date'}</span>
 												<span class="mobile-caption">
-													{field === 'start_date' ? (zh ? '开始' : 'Start') : zh ? '结束' : 'End'}
+													{field === 'start_date'
+														? localize('task.attributes.startDate', zh ? '开始' : 'Start')
+														: localize('task.attributes.endDate', zh ? '结束' : 'End')}
 												</span>
 											{/if}
 										</button>
@@ -658,13 +663,15 @@
 								{#if canPickDate}
 									<button
 										class="ba-control date"
-										aria-label={zh ? '设置提醒' : 'Set reminders'}
+										aria-label={localize('task.detail.actions.reminders', zh ? '设置提醒' : 'Set reminders')}
 										aria-haspopup="dialog"
 										disabled={pending || board.props.paused}
 										onclick={(event) => openProperty('reminder', event.currentTarget)}
 									>
-										<span class="desktop-caption">{zh ? '设置提醒' : 'Set reminders'}</span>
-										<span class="mobile-caption">{zh ? '提醒' : 'Alert'}</span>
+										<span class="desktop-caption">
+											{localize('task.detail.actions.reminders', zh ? '设置提醒' : 'Set reminders')}
+										</span>
+										<span class="mobile-caption">{localize('task.attributes.reminders', zh ? '提醒' : 'Alert')}</span>
 									</button>
 								{/if}
 								{#if task.reminders?.length}{task.reminders.length}{/if}
@@ -748,9 +755,21 @@
 				{/key}
 				{#if board.props.detail?.id === current.id && !board.mask && board.props.session && !board.props.session.guest}
 					{const stamps = $derived([
-						{ kind: 'created', label: zh ? '创建时间' : 'Created', date: current.created },
-						{ kind: 'updated', label: zh ? '更新时间' : 'Updated', date: current.updated !== current.created ? current.updated : undefined },
-						{ kind: 'completed', label: zh ? '完成时间' : 'Completed', date: current.done ? current.done_at : undefined },
+						{
+							kind: 'created',
+							label: localize('task.attributes.created', zh ? '创建时间' : 'Created'),
+							date: current.created,
+						},
+						{
+							kind: 'updated',
+							label: localize('task.attributes.updated', zh ? '更新时间' : 'Updated'),
+							date: current.updated !== current.created ? current.updated : undefined,
+						},
+						{
+							kind: 'completed',
+							label: localize('task.attributes.doneAt', zh ? '完成时间' : 'Completed'),
+							date: current.done ? current.done_at : undefined,
+						},
 					].flatMap(({ kind, label, date }) => {
 						const at = date && !date.startsWith('0001-01-01') ? Date.parse(date) : NaN
 						return Number.isFinite(at) ? [{ kind, label, date, at }] : []

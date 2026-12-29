@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { onDestroy, untrack, tick } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import {
@@ -21,7 +22,7 @@
 	import { Failure, type Session } from '../core/session'
 	import { projectURL, type Navigation } from '../core/navigation.svelte'
 	import { initialize, kinds, persist, columns, movedPosition, layoutValues } from './layouts'
-	import { labelFor } from './filters'
+	import { labelFor } from './labels'
 	import Modal from '../drive/Modal.svelte'
 	let {
 		nav,
@@ -393,7 +394,7 @@
 			{#if !accessUnconfirmed}<span>{project.title}</span>{/if}
 		</header>
 		<h1>
-			{zh ? '管理视图' : 'Manage views'}
+			{localize('project.views.header', zh ? '管理视图' : 'Manage views')}
 			{#if !accessUnconfirmed}<small>{String(views.length).padStart(2, '0')}</small>{/if}
 		</h1>
 		{#if accessUnconfirmed}
@@ -407,7 +408,7 @@
 		{/if}
 		<div class="spread">
 			<aside
-				aria-label={zh ? '项目视图' : 'Project views'}
+				aria-label={localize('menu.views', zh ? '项目视图' : 'Project views')}
 				ondragover={(event) => {
 					if (event.target === event.currentTarget) insertion = undefined
 				}}
@@ -468,7 +469,7 @@
 				{/each}
 				{#if can}
 					<button class="action primary" disabled={!ready} onclick={() => choose({})}>
-						<Plus size={18} />{zh ? '新建视图' : 'New view'}
+						<Plus size={18} />{localize('project.views.create', zh ? '新建视图' : 'New view')}
 					</button>
 				{/if}
 			</aside>
@@ -482,7 +483,9 @@
 				>
 					<div class="head">
 						<strong>
-							{selected.id ? (zh ? '视图设置' : 'View settings') : zh ? '新建视图' : 'New view'}
+							{selected.id
+								? localize('project.views.header', zh ? '视图设置' : 'View settings')
+								: localize('project.views.create', zh ? '新建视图' : 'New view')}
 						</strong>
 						{#if selected.id}<button
 								type="button"
@@ -494,7 +497,8 @@
 					</div>
 					<fieldset disabled={saving || needsReload}>
 						<label>
-							{zh ? '视图名称' : 'View name'}<input bind:value={form.title} required maxlength="250" />
+							{localize('project.views.title', zh ? '视图名称' : 'View name')}
+							<input bind:value={form.title} required maxlength="250" />
 						</label>
 						<div class="modes">
 							{#each kinds as k}
@@ -511,8 +515,11 @@
 						</div>
 						{#if form.view_kind === 'kanban'}
 							<label>
-								{zh ? '分栏方式' : 'Column layout'}<select bind:value={form.mode}>
-									<option value="manual">{zh ? '手动拖放' : 'Manual drag and drop'}</option>
+								{localize('project.views.bucketConfigMode', zh ? '分栏方式' : 'Column layout')}
+								<select bind:value={form.mode}>
+									<option value="manual">
+										{localize('project.views.bucketConfigManual', zh ? '手动拖放' : 'Manual drag and drop')}
+									</option>
 									<option value="filter">{zh ? '按规则自动分栏' : 'Automatic by filter'}</option>
 								</select>
 							</label>
@@ -582,13 +589,15 @@
 								{:else if lanes.data}
 									<div class="pair">
 										<label>
-											{zh ? '默认栏目' : 'Default column'}<select bind:value={form.defaultId}>
+											{localize('project.kanban.defaultBucket', zh ? '默认栏目' : 'Default column')}
+											<select bind:value={form.defaultId}>
 												<option value={0}>{zh ? '最左侧栏目' : 'Leftmost'}</option>
 												{#each lanes.data as lane}<option value={lane.id}>{lane.title}</option>{/each}
 											</select>
 										</label>
 										<label>
-											{zh ? '完成栏目' : 'Done column'}<select bind:value={form.doneId}>
+											{localize('project.kanban.doneBucket', zh ? '完成栏目' : 'Done column')}
+											<select bind:value={form.doneId}>
 												<option value={0}>{zh ? '不联动完成状态' : 'No completion sync'}</option>
 												{#each lanes.data as lane}<option value={lane.id}>{lane.title}</option>{/each}
 											</select>
@@ -612,7 +621,7 @@
 							{zh ? '搜索任务文字' : 'Search task text'}<input bind:value={form.search} />
 						</label>
 						<label>
-							{zh ? '视图筛选条件' : 'View filter'}<textarea
+							{localize('project.views.filter', zh ? '视图筛选条件' : 'View filter')}<textarea
 								bind:value={form.filter}
 								placeholder="priority >= 3"
 								maxlength="16384"
@@ -648,10 +657,12 @@
 								disabled={stale || !ready}
 								onclick={() => (confirm = true)}
 							>
-								<Trash2 size={16} />{zh ? '删除视图' : 'Delete view'}
+								<Trash2 size={16} />{localize('project.views.delete', zh ? '删除视图' : 'Delete view')}
 							</button>{/if}
 						<button class="action solid" type="submit" disabled={!canSave}>
-							<Check size={17} />{saving ? (zh ? '保存中…' : 'Saving…') : zh ? '保存视图' : 'Save view'}
+							<Check size={17} />{saving
+								? localize('misc.saving', zh ? '保存中…' : 'Saving…')
+								: localize('misc.save', zh ? '保存视图' : 'Save view')}
 						</button>
 					</footer>
 				</form>
@@ -663,7 +674,7 @@
 {#if masked}
 	<section class="settings">
 		<div class="page">
-			<h1>{zh ? '管理视图' : 'Manage views'}</h1>
+			<h1>{localize('project.views.header', zh ? '管理视图' : 'Manage views')}</h1>
 			<button class="action" onclick={() => (masked = false)}>
 				{zh ? '退出脱敏' : 'Exit privacy mode'}
 			</button>
@@ -675,7 +686,7 @@
 {#if confirm && !masked}
 	<Modal
 		{lang}
-		title={zh ? '删除视图' : 'Delete view'}
+		title={localize('project.views.delete', zh ? '删除视图' : 'Delete view')}
 		kicker={selected.title ?? ''}
 		locked={saving}
 		close={() => (confirm = false)}
@@ -687,10 +698,10 @@
 		</p>
 		{#snippet footer()}
 			<button class="action" disabled={saving} onclick={() => (confirm = false)}>
-				{zh ? '取消' : 'Cancel'}
+				{localize('misc.cancel', zh ? '取消' : 'Cancel')}
 			</button>
 			<button class="action solid" disabled={!ready || stale} onclick={() => save(true)}>
-				{zh ? '确认删除视图' : 'Delete permanently'}
+				{localize('project.views.delete', zh ? '确认删除视图' : 'Delete permanently')}
 			</button>
 		{/snippet}
 	</Modal>

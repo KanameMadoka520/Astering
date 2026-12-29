@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { onMount, untrack } from 'svelte'
 	import { ArrowRight, CalendarClock, RefreshCw, Repeat, Tag, Timer, UserCheck } from '@lucide/svelte'
 	import type { Session } from '../core/session'
@@ -75,7 +76,9 @@
 	let unfinished = $derived(pending.length + relations)
 	let hasMissing = $derived(tasks.length < parsed.rows.length || pending.length > 0 || relations > 0)
 	let uncertain = $derived(result.unknown.size > 0)
-	let endRecovery = $derived(abandonUnconfirmed ? (zh ? '关闭窗口' : 'Close window') : (zh ? '结束恢复' : 'End recovery'))
+	let endRecovery = $derived(abandonUnconfirmed
+		? localize('misc.close', zh ? '关闭窗口' : 'Close window')
+		: zh ? '结束恢复' : 'End recovery')
 	let scopeBlocked = $state(false),
 		checkingScope = $state(false)
 	let blocked = $derived(allowed?.() === false || scopeBlocked)
@@ -289,7 +292,9 @@
 					{#if group.ready.cross}<bdi>{source.title}</bdi><ArrowRight size={17} />{/if}
 					<strong><bdi>{group.ready.target.title}</bdi> · #{group.ready.target.id}</strong>
 					<span>
-						{group.ready.target.max_permission === 2 ? (zh ? '管理' : 'Admin') : zh ? '可编辑' : 'Write'}
+						{group.ready.target.max_permission === 2
+							? localize('project.share.permission.admin', zh ? '管理' : 'Admin')
+							: localize('project.share.permission.readWrite', zh ? '可编辑' : 'Write')}
 					</span>
 				</div>
 			{/each}
@@ -455,7 +460,7 @@
 		{/if}
 		{#if tasks.length}
 			<button class="action frame" disabled={writing} onclick={dismiss}>
-				{uncertain ? endRecovery : (zh ? '关闭' : 'Close')}
+				{uncertain ? endRecovery : localize('misc.close', zh ? '关闭' : 'Close')}
 			</button>
 		{:else}
 			<button class="action frame" disabled={writing} onclick={dismiss}>
@@ -473,7 +478,7 @@
 						disabled={loading || writing || blocked || (needsApproval && !approved)}
 						onclick={submit}
 					>
-						{zh ? '确认添加' : 'Create'} · {parsed.rows.length}
+						{localize('misc.create', zh ? '确认添加' : 'Create')} · {parsed.rows.length}
 					</button>{/if}
 			{/if}
 		{/if}

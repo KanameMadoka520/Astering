@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { openView } from '../core/viewLoader'
 	import { shortcut } from '../board/shortcut'
 	import { refreshTaskLists } from '../filters/access'
@@ -241,7 +242,7 @@
 {#if writable || attachments.length}
 	<section class="files">
 		<div class="bar">
-			<h4><Paperclip size={16} />{zh ? '附件' : 'Files'} · {attachments.length}</h4>
+			<h4><Paperclip size={16} />{localize('task.attachment.title', zh ? '附件' : 'Files')} · {attachments.length}</h4>
 			{#if writable}
 				<input
 					type="file"
@@ -263,7 +264,7 @@
 					{@attach shortcut('attach')}
 					onclick={() => input?.click()}
 				>
-					<Upload size={15} />{zh ? '上传附件' : 'Upload'}
+					<Upload size={15} />{localize('task.attachment.upload', zh ? '上传附件' : 'Upload')}
 				</button>
 				{#if !session.guest}<button class="ba-control" {disabled} onclick={() => (picker = true)}>
 						<HardDrive size={15} />{zh ? '从网盘选择' : 'Use Drive'}
@@ -290,7 +291,7 @@
 					class="ba-control"
 					disabled={busy}
 					aria-label={(zh ? '下载 ' : 'Download ') + name}
-					title={zh ? '下载' : 'Download'}
+					title={localize('misc.download', zh ? '下载' : 'Download')}
 					onclick={() => download(file)}
 				>
 					<Download size={16} />
@@ -298,7 +299,9 @@
 				{#if writable}
 					{#if image(file) || current}
 						{const title = $derived(
-							current ? (zh ? '取消封面' : 'Clear cover') : zh ? '设为封面' : 'Set cover',
+							current
+								? localize('task.attachment.unsetAsCover', zh ? '取消封面' : 'Clear cover')
+								: localize('task.attachment.setAsCover', zh ? '设为封面' : 'Set cover'),
 						)}
 						<button
 							class="ba-control"
@@ -347,7 +350,7 @@
 					: 'Matching images in the task description, cover and comments will be removed. Personal Drive originals are kept.'}
 		</p>
 		{#snippet footer()}<button class="action" disabled={busy} onclick={() => (removing = undefined)}>
-				{zh ? '取消' : 'Cancel'}
+				{localize('misc.cancel', zh ? '取消' : 'Cancel')}
 			</button>
 			<button class="action solid" {disabled} onclick={detach}>{zh ? '确认移除' : 'Detach'}</button>{/snippet}
 	</Modal>
@@ -362,7 +365,7 @@
 				{zh ? '预览不可用，可以下载原件。' : 'No preview. Download the original instead.'}
 			</p>
 			{#if isPdf(display)}<button class="action" onclick={() => (previewAttempt += 1)}>
-					{zh ? '重试' : 'Retry'}
+					{localize('loadingError.tryAgain', zh ? '重试' : 'Retry')}
 				</button>{/if}
 		{:else if preview}
 			{#if isPdf(display)}

@@ -1,4 +1,4 @@
-import type { ProjectView, Lang } from '../board/types'
+import type { ProjectView } from '../board/types'
 import type { ProjectViewTasksListData } from '@sdk/types.gen'
 import { dateShift, isDay } from './schedule'
 import { readRule, writeRule, type Rule } from './rule'
@@ -244,20 +244,6 @@ export function viewPath(project: number, view: number, kind: Kind, params: Para
 			}
 	}
 	return '/projects/' + project + '/' + view + '?' + query
-}
-export function labelFor(view: ProjectView, lang: Lang) {
-	const kind = view.view_kind
-	const names = {
-		table: ['表格', 'Table'],
-		list: ['列表', 'List'],
-		kanban: ['看板', 'Kanban'],
-		gantt: ['甘特图', 'Gantt'],
-	}
-	const name = view.title?.trim()
-	if (!kind) return name || '#' + view.id
-	if (!name || name.toLowerCase() === kind || names[kind].includes(name))
-		return names[kind][lang === 'zh-CN' ? 0 : 1]
-	return name
 }
 /** .81 combines view-level filters with the query. Sorting always happens before pagination. */
 export function taskParams(

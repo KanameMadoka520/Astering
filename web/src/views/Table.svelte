@@ -3,7 +3,9 @@
 	import type { BoardModel } from '../board/model.svelte'
 	import { trail, type Card } from '../board/hierarchy'
 	import { dueTime, completed, safeColor } from '../board/cards'
-	import { ordered, fieldFor, columns, columnKeys, type Params, type Column, type Field } from './filters'
+	import { ordered, fieldFor, columnKeys, type Params, type Column, type Field } from './filters'
+	import { localize } from '../i18n/messages.svelte'
+	import { columnLabel } from './labels'
 	import { epoch, lastAllDayDate } from './schedule'
 	import { followLink } from './links'
 	import { priorities } from '../tasks/properties'
@@ -113,7 +115,7 @@
 		bind:clientWidth={outer}
 		onscroll={monitor}
 	>
-		<table bind:offsetWidth={inner} aria-label={zh ? '任务表格' : 'Task table'}>
+		<table bind:offsetWidth={inner} aria-label={localize('project.table.title', zh ? '任务表格' : 'Task table')}>
 			<thead>
 				<tr>
 					{#each active as column (column)}
@@ -140,13 +142,13 @@
 											? '按住 Ctrl 或 ⌘ 组合排序'
 											: 'Hold Ctrl or ⌘ to sort by multiple columns'}
 								>
-									{columns[column][zh ? 0 : 1]}
+									{columnLabel(column, board.props.lang)}
 									{#if rank >= 0}
 										{#if sorted.length > 1}<small>{rank + 1}</small>{/if}
 										{#if sorted[rank].order === 'asc'}<ArrowUp size={14} />{:else}<ArrowDown size={14} />{/if}
 									{:else}<ChevronsUpDown size={14} />{/if}
 								</button>
-							{:else}<span>{columns[column][zh ? 0 : 1]}</span>{/if}
+							{:else}<span>{columnLabel(column, board.props.lang)}</span>{/if}
 						</th>
 					{/each}
 				</tr>

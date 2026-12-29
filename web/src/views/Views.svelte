@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { onNextPeriod } from '../tasks/periods'
 	import { onMount, untrack, tick } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
@@ -43,9 +44,7 @@
 	import {
 		columnKeys,
 		headerSort,
-		columns,
 		defaultColumns,
-		fields,
 		fieldKeys,
 		forcedStatus,
 		initial,
@@ -59,6 +58,7 @@
 		type Column,
 		type Kind,
 	} from './filters'
+	import { columnLabel, fieldLabel } from './labels'
 	import { remember, lastView } from './memory'
 	import { dateShift, isDay, zoned } from './schedule'
 	import Drawer from '../board/Drawer.svelte'
@@ -511,7 +511,7 @@
 		value={params.field}
 		onchange={(e) => updateField(e.currentTarget.value as Field, false)}
 	>
-		{#each fieldKeys as field}<option value={field}>{fields[field][zh ? 0 : 1]}</option>{/each}
+		{#each fieldKeys as field}<option value={field}>{fieldLabel(field, lang)}</option>{/each}
 	</select>
 	{#if params.field !== 'position'}
 		<button
@@ -544,7 +544,7 @@
 {/snippet}
 {#snippet dates(creating: boolean)}
 	<label>
-		{zh ? '开始日期' : 'From'}
+		{localize('input.datepickerRange.from', zh ? '开始日期' : 'From')}
 		{#if creating}<input
 				type="date"
 				required
@@ -556,7 +556,7 @@
 		{:else}<input type="date" required min="1970-01-01" max="9998-12-31" bind:value={from} />{/if}
 	</label>
 	<label>
-		{zh ? '结束日期' : 'To'}
+		{localize('input.datepickerRange.to', zh ? '结束日期' : 'To')}
 		{#if creating}<input
 				type="date"
 				required
@@ -656,7 +656,7 @@
 					class="ba-control range"
 					aria-pressed={params.showTasksWithoutDates}
 					onclick={() => show('schedule')}
-					aria-label={zh ? '时间范围' : 'Date range'}
+					aria-label={localize('misc.dateRange', zh ? '时间范围' : 'Date range')}
 				>
 					<CalendarRange size={17} /><span>{params.dateFrom} – {params.dateTo}</span>
 				</button>
@@ -688,8 +688,8 @@
 				{:else}
 					<button
 						class="ba-control ba-icon"
-						title={zh ? '显示列' : 'Columns'}
-						aria-label={zh ? '显示列' : 'Columns'}
+						title={localize('project.table.columns', zh ? '显示列' : 'Columns')}
+						aria-label={localize('project.table.columns', zh ? '显示列' : 'Columns')}
 						onclick={() => show('columns')}
 					>
 						<Columns3 size={17} />
@@ -799,7 +799,7 @@
 				<button
 					class="ba-control ba-icon"
 					disabled={params.page <= 1}
-					aria-label={zh ? '上一页' : 'Previous page'}
+					aria-label={localize('misc.previous', zh ? '上一页' : 'Previous page')}
 					onclick={() => goPage(params.page - 1)}
 				>
 					<ChevronLeft size={16} />
@@ -816,7 +816,7 @@
 				<button
 					class="ba-control ba-icon"
 					disabled={params.page >= pages}
-					aria-label={zh ? '下一页' : 'Next page'}
+					aria-label={localize('misc.next', zh ? '下一页' : 'Next page')}
 					onclick={() => goPage(params.page + 1)}
 				>
 					<ChevronRight size={16} />
@@ -947,7 +947,7 @@
 				/>
 			{/if}
 		{:else if panel === 'columns'}
-			<Drawer title={zh ? '显示列' : 'Columns'} closeLabel={t('close')} dismiss={close}>
+			<Drawer title={localize('project.table.columns', zh ? '显示列' : 'Columns')} closeLabel={t('close')} dismiss={close}>
 				<div class="column-list">
 					{#each columnKeys as col}
 						<label>
@@ -957,7 +957,7 @@
 								disabled={visible.length === 1 && visible[0] === col}
 								onchange={(e) =>
 									setColumns(e.currentTarget.checked ? [...visible, col] : visible.filter((c) => c !== col))}
-							/>{columns[col][zh ? 0 : 1]}
+							/>{columnLabel(col, lang)}
 						</label>
 					{/each}
 				</div>
@@ -970,7 +970,7 @@
 				</button>
 			</Drawer>
 		{:else if panel === 'schedule'}
-			<Drawer title={zh ? '时间范围' : 'Date range'} closeLabel={t('close')} dismiss={close}>
+			<Drawer title={localize('misc.dateRange', zh ? '时间范围' : 'Date range')} closeLabel={t('close')} dismiss={close}>
 				<form
 					onsubmit={(e) => {
 						e.preventDefault()
