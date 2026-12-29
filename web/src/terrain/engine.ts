@@ -216,7 +216,7 @@ export async function mount(options: Mount): Promise<Schedule> {
 		focus(index) {
 			if (selected === index) return
 			selected = index
-			targetOffset = (index - 1) * 0.067
+			targetOffset = index < 0 ? 0 : (index - 1) * 0.067
 			move()
 		},
 		top(overhead) {

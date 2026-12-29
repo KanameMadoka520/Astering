@@ -118,7 +118,8 @@ async function shot(page, name) {
 try {
 	const page = await open(840, 396)
 	await shot(page, 'coast')
-	await page.getByRole('button', { name: '02 轨道观测与资料整理' }).click()
+	const secondStation = page.getByRole('button', { name: '02 #2 · 轨道观测与资料整理', exact: true })
+	await secondStation.click()
 	await page.waitForTimeout(770)
 	assert.equal(await page.evaluate(() => window.current()), 2)
 	await shot(page, 'coast2')
@@ -132,7 +133,7 @@ try {
 	await page.mouse.move(520, 175, { steps: 10 })
 	await page.mouse.up()
 	await shot(page, 'orbit')
-	await page.getByRole('button', { name: '02 轨道观测与资料整理' }).press('ArrowRight')
+	await secondStation.press('ArrowRight')
 	assert.equal(await page.evaluate(() => window.current()), 3)
 	await page.getByRole('button', { name: '项目列表' }).click()
 	await shot(page, 'list')

@@ -41,3 +41,22 @@ tools/rewrite/lab run bash -c 'cd web && node --input-type=module < ../tools/rew
 仍需在目标 Android WebView 和多款真实 GPU 完成长时使用、耗电、不同字体设置与完整页面连续进出测试。
 
 另以候选库合成只读用户完成整页登录、待办加载、选点后核对第一项真实任务、场景与画质调整、刷新偏好恢复、进入看板、返回与退出。1440×900、768×960、390×844 和 320×640 全部通过，工作台横向溢出均为 0。记录位于本机隔离日志 board/dashboard3/ 和 board/terrain4/。
+
+## 站点代号和访问权限的实时画布复验
+
+站点区分规则及静态样式见 [工作台站点与项目定位](STATION-IDENTITY.md)。真实 WebGL2 首轮通过站点导航、主动恢复上下文和资源清理，但发现撤权后没有选中项目时，首个地标从归位的 `x=77.40` 移到 `x=100.71`。索引 `-1` 进入了站点偏移公式。改后空选中使用中性偏移，已选站点仍按原规则移动，选择标记与权限状态继续同步。
+
+专项从独立 gate278 临时数据库启动整页，使用本机 Chromium 和 SwiftShader。桌面 1366×900 使用键盘及 125% CSS 缩放，触屏从 390×844 改到 667×320 再恢复，另用 Chromium 页面比例模拟 1.25 倍视觉缩放。项目所有者、实际只读成员与三组同前缀标题均为合成数据。浏览器测试注入 `WEBGL_lose_context` 触发真实上下文丢失，然后点击界面操控重建画布。日志中的 Worker、缓冲区、程序和上下文计数来自浏览器 API 调用，适用于本轮渲染生命周期检查。
+
+- 桌面和触屏均核对代号、实际待办和打开的项目，浏览器后退恢复站点及打开按钮焦点。两端丢失上下文时保留代号和选中状态，用户主动恢复后获得新的 WebGL2 上下文。真实撤权在触屏分支执行，索引回读完成后原站点、CTA 和标记均消失，锚点实测 `x=77.40`，与归位相同。用户主动另选后项目入口恢复。
+- 桌面画布 805×397，两个画质档分别输出 79,788 和 487,854 个绘制索引，抗锯齿设置也按档位变化。精细、标准、节能三档各从工作台进入项目再返回。离开后场景缓冲区、程序和 Worker 均归零。最后切回静态后五个上下文均已丢失，累计纹理调用差额仍为每上下文四个空纹理。动作收敛后的 500 ms 检查窗口均新增零次绘制。
+
+完整通过日志为 `/opt/astering/worklogs/a3/station-terrain-final278b.log`，修正前为 `station-terrain-first278a.log`。同名目录内保留 `1366-live-codes.png`、`1366-context-restored.png`、`390-context-lost.png`、`390-live-revoked.png` 和 `667-live-landscape.png`。构建日志 `station-terrain-build278b.log` 记录 12 项单测通过，Svelte 检查无错误或警告。浏览器操作、坐标与资源计数不用于推算真机帧率、显存或功耗。
+
+独立地形夹具同时通过精确无障碍名称 `02 #2 · 轨道观测与资料整理`、选点键盘操作和 100 次挂载释放。100 次前后缓冲区与程序均为零，四个内部空纹理调用差额一致。600 ms 稳定窗口都未新增绘制，上下文丢失和最终五秒释放断言通过。日志为 `station-terrain-harness278b.log`。
+
+```bash
+flock "$ASTERING_LAB_DIR/heavy.lock" nice -n18 tools/rewrite/lab run \
+  python3 -Bu tools/rewrite/station_terrain.py \
+  "$ASTERING_LAB_DIR/station-terrain-build278b-web" station-terrain-repeat278b
+```
