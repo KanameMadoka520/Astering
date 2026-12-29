@@ -64,3 +64,13 @@
 对应旧版 `:1161`。隔离账号保存了可用的云语音连接，个人默认留空。真实候选在听写面板列出备选云连接并选中本站均衡。暂时移走隔离解码工作器的 Unix 套接字后手动启动。真实 Rust 语音 WS 首帧只有本站 `control` 和 `balanced`，收到 `navigation_unavailable`，尚未发送 PCM。页面提示失败并释放音轨，原草稿可继续编辑。恢复套接字后，用户在同一面板明确重试，实际本站收到 PCM，停止后再次释放音轨，编辑后的草稿仍可读。
 
 `arona-site-unavailable-live5`（触屏 Chromium 320）及 `arona-site-unavailable-live6`（触屏 WebKit 390）均使用 gate224 与 `arona-scopes243`，退出 0。隔离 TLS 云连接全程无握手、识别或音频请求，真实聊天没有发出消息及上传转写。WebKit 的早期 `live4` 由运行器超时。最终版本启动合成波形后直接按实际连接及音轨状态确认录音终止。复跑入口为 `tools/rewrite/lab run python3 -Bu tools/rewrite/arona_live.py dictation-site-unavailable`，WebKit 使用私有 PulseAudio 套接字。
+
+## 桌面 HTTP 录音与手势取消
+
+`arona-voice-input.spec.ts:398` 使用普通非流式连接。候选在桌面 1440 以中英文分别打开听写面板，确认打开面板时还没有采集，再手动录音和停止。每次只有一次 `cleanup:false` 的 HTTP 转写请求，Rust 发送给隔离 TLS 模型的是有信号的单声道 16 kHz PCM。识别文字追加到已有草稿，真实会话保持零回合，未请求单独整理或开启语音 WS。`.81` 对照采用原用例的同源转写替身，实际浏览器运行录音交互，旧桌面按钮直接启动。旧版在本次转写之外可按已有偏好另发整理请求，该请求也由浏览器同源夹具接收。
+
+`:594` 的 Chromium 390 使用浏览器可信触摸输入。左滑离开、第二触点、系统 `pointercancel`、实际获得后丢失指针捕获、授权迟到这五条都检查音轨结束、原稿保持、零转写与零写入。丢捕捉用实际触摸移动先产生 `gotpointercapture`，释放捕获后再移动，确认收到可信 `lostpointercapture` 且此刻还没有抬手。随后原控件可再次录音，只有这次明确选定的内容入稿。候选原有上滑验证见 `voice-hold-live3`。实验 WPE WebKit 在浏览器中派发两种取消事件，测试接管单个按钮的捕获记账，并实际录音、释放设备和验证随后的触屏重试。可信多触点与操作系统取消以 Chromium 为证据。
+
+`arona-gesture-263c-{candidate,legacy}-{chromium,webkit}.{log,exit}` 四组均退出 0。候选使用 Rust `gate263` 与 `pw263-web`，网页清单 SHA256 为 `03199bc7f16580dd7011cf7cbf23272e99cc57a2c8e5a7951398fd95ef58ee03`。两份 Chromium 日志都包含两种桌面语言、五个可信触屏分支及触屏重录。候选 WebKit 通过两种桌面语言、两种派发事件和触屏再录。实验 WPE 的 `.81` 没有 MediaRecorder，浏览器按原流程报告无法录音，已有草稿和麦克风状态保持。两种桌面语言及触屏 390 均用实际文件选择恢复，上传 WAV 后仍只追加未发稿。`arona-gesture-263b-legacy-webkit` 保留了旧版尝试直接录音时的实际提示。四组未使用实体触控、麦克风或真实供应商。
+
+用隔离实验配置运行 `tools/rewrite/lab run python3 -Bu tools/rewrite/arona_live.py dictation-gestures`，设置 `ASTERING_TEST_PROFILE=gate263`、`A3_WEB`、新 `ARONA_EVIDENCE` 和 `ENGINE`。旧版入口为 `tools/rewrite/lab run python3 -Bu tools/rewrite/arona_gestures.py <新证据目录名> <浏览器>`。WebKit 通过私有 PulseAudio 会话运行，两版只使用合成音频。浏览器记录数量和状态，私网识别替身不保存录音。

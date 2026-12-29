@@ -1,11 +1,16 @@
 // Feed a non-speech signal into the real worklet without opening a device.
-export function microphone(page, engine) {
+export function microphone(page, engine, { recorder = false } = {}) {
 	return page.addInitScript((wpe) => {
-		const rig = { fault: '', tracks: [], requested: 0 }
+		const rig = { fault: '', tracks: [], requested: 0, defer: false }
 		window.recordingRig = rig
 		const getUserMedia = async () => {
 			rig.requested++
 			if (rig.fault) throw new DOMException('Synthetic device problem', rig.fault)
+			if (rig.defer) {
+				await new Promise((resolve) => (rig.allow = resolve))
+				rig.allow = undefined
+				rig.defer = false
+			}
 			const audio = (rig.audio ??= new AudioContext())
 			await audio.resume()
 			rig.destination = audio.createMediaStreamDestination()
@@ -47,5 +52,5 @@ export function microphone(page, engine) {
 			track.stop()
 			track.dispatchEvent(new Event('ended'))
 		}
-	}, engine === 'webkit')
+	}, engine === 'webkit' && !recorder)
 }

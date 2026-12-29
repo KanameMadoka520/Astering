@@ -141,6 +141,7 @@ CHECKPOINTS = {
         "held real cleanup before explicit send", "received the explicit original transcript once",
         "released real cleanup after explicit send",
     ],
+    "dictation-gestures": ["ready", *["recorded PCM reached the recognizer for the accepted microphone gesture"] * 3],
     "compass": [
         "ready", "compass discovery", "compass proposal", "verified compass receipt",
         "compass discovery", "compass proposal", "verified compass receipt",
@@ -336,7 +337,7 @@ def main(suite):
         env["ARONA_VOICE_PREVIEW"] = "1"
     if engine == "webkit" and (lab / "wk-browser").is_file():
         env["BROWSER_PATH"] = str(lab / "wk-browser")
-    if (suite == "recorded-dictation" or speech_provider) and "ASTERING_LAB_SOUND_DIR" in os.environ:
+    if (suite in ("recorded-dictation", "dictation-gestures") or speech_provider) and "ASTERING_LAB_SOUND_DIR" in os.environ:
         audio_dir = Path(os.environ["ASTERING_LAB_SOUND_DIR"]).resolve(strict=True)
         assert audio_dir.parent == lab and audio_dir.name.startswith("ps-") and (audio_dir / "only").is_socket()
         env.update(PULSE_SERVER=f"unix:{audio_dir}/only", PULSE_COOKIE=str(audio_dir / "cookie"))
@@ -348,7 +349,9 @@ def main(suite):
         files.mkdir()
         cli(db, files, "migrate", "init")
         cli(db, files, "migrate", "up")
-        users = [dict(signup(), language=language) for _ in range(3 if suite == "project-grant" else 2)]
+        account_count = 3 if suite == "project-grant" else 2
+        languages = ("en", "zh-CN") if suite == "dictation-gestures" else [language] * account_count
+        users = [dict(signup(), language=locale) for locale in languages]
         with candidate(db, files, **settings) as base:
             for user in users:
                 user["uid"] = call(base + "/api", "/register", 201, data=user)["id"]
@@ -357,6 +360,7 @@ def main(suite):
         program = PEER.read_text()
         model_suite = {"module-revision": "scope", "module-drift": "scope", "file-access": "files",
                        "first-visit": "chat-navigation", "recorded-dictation": "voice-file",
+                       "dictation-gestures": "voice-file",
                        "dictation-boundaries": "dock", "dock-geometry": "dock",
                        "cache-metrics": "output-speed", "usage-scopes": "output-speed", "mobile-composition": "chat-navigation", "column-budget": "column-delete",
                        "unread-overlays": "landscape"}.get(suite, suite)
@@ -407,6 +411,8 @@ def main(suite):
                              kind="transcription", protocol="openai-transcription", model="arona-audio-lab")
                 connections.append(audio)
                 model_rules.append(dict(permitted, connection_id=audio["id"], protocol=audio["protocol"]))
+                if suite == "dictation-gestures":
+                    model_rules.extend(dict(rule, user_id=users[1]["uid"]) for rule in tuple(model_rules))
             if speech_provider:
                 speech_owner, speech_guest, speech_events = configure_live_dictation(
                     peers, lab, work, env, users, connections, model_rules, provider=speech_provider,
@@ -458,6 +464,9 @@ def main(suite):
                 options = dict(connections=connections, assistant=CONNECTION)
                 if model_suite == "voice-file":
                     options.update(transcription=audio["id"], cleanup=CONNECTION)
+                if suite == "dictation-gestures":
+                    second = call(base + "/api", "/login", data={k: users[1][k] for k in credentials})["token"]
+                    call(base + "/api", "/ai/settings", token=second, data=options)
                 if speech_provider and not (site_unavailable or speech_diagnostic):
                     options["transcription"] = speech_owner["id"]
                 if suite == "dictation-boundaries" or speech_diagnostic:

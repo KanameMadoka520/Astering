@@ -18,6 +18,7 @@ RECORDED_EDITED = "Recorded raw phrase. Keep my additional instruction."
 RECORDINGS = {
     "record-recovery": "after device recovery",
     "record-send": "before explicit send",
+    "record-gesture": "for the accepted microphone gesture",
 }
 
 
