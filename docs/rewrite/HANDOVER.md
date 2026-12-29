@@ -43,3 +43,7 @@ python3 -Bu tools/rewrite/distribution/rehearse.py "$ARCHIVE" \
 ## 停服与新旧版本交接的核对项
 
 迁移前后运行一次性 [migrate activity](ACTIVITY.md) 采集受理记录、投递与当前数据库的活动。旧服务的进程内导出须按[归档验证](STOP-EXPORT.md)另行确认。对比[导入](STOP-IMPORT.md)、[实时录音](STOP-LIVE-WORK.md)的在途状态，遇到外部回执不明时保留原始状态等待核实。数据库没有活动本身不能证明可以停机。
+
+## 2026-12-29 的双侧活动检查
+
+`package289host1` 使用提交 `baa2f4091d5c87a92c82635b6d30b8453b0c844f` 的 47,889,465 字节分发包，SHA-256 为 `33fad45c7b986648735d7b336d72a078fd416f0729a038eef88571898eeb2590`。解出的 Linux 可执行文件 SHA-256 为 `5d33f4bbe030cfeaccfb111d21d0e647b16382730fc7174a880e70ea5c725a8c`。隔离主机依次运行 .81、迁移至 11、回退 .81、再迁移至 11。三次切换前后共六次只读盘点均通过，同一时刻只允许一个服务写入。空闲时进程交接耗时不能用于估算在途导出、大模型调用和文件上传的排空时间。旧版必须补做[导出回执核对](STOP-EXPORT.md)。
