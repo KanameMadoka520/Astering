@@ -29,12 +29,22 @@ def check_entries(web: Path):
     assert built == entries and all((web / "assets" / f).is_file() for f in entries.values())
     src = ROOT / "web" / "src"
     seen = 0
-    for page in [*src.rglob("*.svelte"), src / "shell" / "pages.ts"]:
+    for page in (*src.rglob("*.svelte"), *src.rglob("*.ts")):
+        if page.name.endswith((".test.ts", ".d.ts")):
+            continue
         source = page.read_text()
-        matches = re.findall(r"openView\(\s*'([^']+)',\s*\(\) => import\('([^']+)'\)", source)
-        assert len(matches) == source.count("openView("), page.name
+        # All route imports share one memoizing function. Verify its exact
+        # forwarding call and each pair of literals passed in by the registry.
+        call = "openView"
+        if page == src / "shell" / "pages.ts":
+            assert source.count("openView(") == source.count("openView(id, load, manual)") == 1
+            call = "page"
+        matches = re.findall(rf"\b{call}\(\s*'([^']+)',\s*\(\) => import\('([^']+)'\)", source)
+        assert len(matches) == len(re.findall(rf"\b{call}\(", source)), page.name
+        if call == "page":
+            assert matches, "missing lazy page registry"
         for key, file in matches:
-            assert key in entries and (page.parent / file).resolve() == src / (key + ".svelte")
+            assert key in entries and (page.parent / file).resolve() == src / (key + ".svelte"), (page.name, key)
             seen += 1
     assert seen
     print("Page entries", seen, "built components", len(entries))
