@@ -17,7 +17,10 @@ export const fragment = /* glsl */ `
  varying vec3 normal3;
  varying float shade;
  uniform vec3 tone;
- uniform vec3 water;
+ uniform vec3 low;
+ uniform vec3 light;
+ uniform vec3 umbra;
+ uniform float printStyle;
  uniform sampler2D hills;
  uniform vec3 anchor;
  uniform float size;
@@ -38,8 +41,8 @@ export const fragment = /* glsl */ `
   vec3 p=world;
   vec3 n=normalize(cross(dFdx(world),dFdy(world)));
   if(shade<1.)n=normalize(mix(n,normal3,.78));
-  vec3 sun=normalize(vec3(-.65,1.,-.36));
-  vec2 s=(p.xz+vec2(.65,.36)*p.y)/3.+.5;
+  vec3 sun=normalize(light);
+  vec2 s=(p.xz-light.xz/light.y*p.y)/3.+.5;
   vec2 texel=vec2(.63,-.63)/size;
   float shadow=.25*(testShade(s+texel.xx)+testShade(s+texel.xy)+testShade(s+texel.yx)+testShade(s+texel.yy));
   float lit=dot(n,sun);
@@ -49,22 +52,41 @@ export const fragment = /* glsl */ `
   if(shade<1.) {
    float steep=1.-abs(n.y);
    float fall=smoothstep(.35,1.08,-p.z);
-   float base=.931+.168*(lit-.56)-.038*steep+.022*p.y;
-   float incline=clamp(base,.54,1.);
-   col=mix(vec3(.437,.487,.542),tone,clamp((incline-.53)*2.21,0.,1.));
-   col+=vec3(.03,.022,.018)*smoothstep(.21,.41,p.y);
-   col+=(speckle-.5)*(.045+steep*.06);
-   float height=p.y*48.;
-   float line=max(.68*rule(height,.62),rule(height/4.,1.05));
-   col-=vec3(.122,.128,.145)*line*(1.-.75*steep);
-   float shore=1.-smoothstep(.0001,.008,p.y);
-   float ripples=p.z*75.+.16*sin(p.x*25.+p.z*8.);
-   vec3 surf=water-vec3(.055,.032,.011)*rule(ripples,.51)+vec3(.043)*sin(ripples*.24);
-   surf+=.03*speckle;
-   col=mix(col,surf,shore);
-   float grid=max(rule(p.x*5.,.66),rule(p.z*5.,.66));
-   col-=vec3(.08,.069,.056)*grid;
-   vec2 tick=abs(fract(p.xz*5.+.5)-.5);
+   float elevation=p.y*48.;
+   float contour=.095;
+   float gridScale=5.;
+   float gridInk=.06;
+   if(printStyle<.5) {
+    float incline=.931+.168*(lit-.56)-.038*steep+.022*p.y;
+    col=mix(vec3(.437,.487,.542),tone,clamp((incline-.53)*2.21,0.,1.));
+    col+=vec3(.03,.022,.018)*smoothstep(.21,.41,p.y);
+    float shore=1.-smoothstep(.0001,.008,p.y);
+    float ripples=p.z*75.+.16*sin(p.x*25.+p.z*8.);
+    vec3 tide=low-vec3(.055,.032,.011)*rule(ripples,.51)+vec3(.043)*sin(ripples*.24);
+    col=mix(col,tide+.028*speckle,shore);
+   } else if(printStyle<1.5) {
+    float snow=clamp(.65+.37*lit+.36*p.y-.14*steep,0.,1.);
+    col=mix(low,tone,snow);
+    elevation=p.y*58.;
+    contour=.079;
+    gridScale=4.;
+    gridInk=.045;
+   } else {
+    float slope=clamp(.67+.34*lit+.13*p.y-.06*steep,0.,1.);
+    col=mix(low,tone,slope);
+    float sand=p.z*.77-p.x*.62;
+    col-=vec3(.063,.043,.021)*rule(sand*23.+elevation*.3,.7);
+    elevation=p.y*30.;
+    contour=.069;
+    gridScale=3.5;
+    gridInk=.04;
+   }
+   col+=(speckle-.5)*(.027+steep*.035);
+   float line=max(.68*rule(elevation,.62),rule(elevation/4.,1.05));
+   col-=vec3(contour)*line*(1.-.75*steep);
+   float grid=max(rule(p.x*gridScale,.66),rule(p.z*gridScale,.66));
+   col-=vec3(gridInk)*grid;
+   vec2 tick=abs(fract(p.xz*gridScale+.5)-.5);
    float crossline=min(tick.x,tick.y);
    float notches=1.-smoothstep(.0,.009,crossline);
    col-=vec3(.36,.35,.34)*notches*(1.-smoothstep(.02,.055,max(tick.x,tick.y)));
@@ -82,7 +104,7 @@ export const fragment = /* glsl */ `
    if(shade>4.5)col=mix(vec3(.46,.51,.56),vec3(1.,1.,.994),k);
    if(shade>5.5)col=vec3(.137,.173,.211)+.108*k;
   }
-  col*=1.-shadow*vec3(.297,.263,.218);
+  col*=1.-shadow*umbra;
   float boundary=max(abs(p.x)*.821,abs(p.z)*1.10);
   float opacity=1.-smoothstep(.70,1.035,boundary);
   float paper=grain(floor(gl_FragCoord.xy/3.));

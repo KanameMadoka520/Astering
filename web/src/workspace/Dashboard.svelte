@@ -523,7 +523,7 @@
 				{#if first}
 					{const url = $derived(detail(first))}
 					<a href={url} title={first.title} onclick={(e) => link(e, url)}>
-						{first.title}<ArrowUpRight size={17} />
+						<span>{first.title}</span><ArrowUpRight size={17} />
 					</a>
 					<small class={['origin', { other: destination?.id !== first.project_id }]}>
 						{index.get(first.project_id)?.title || first.identifier}
@@ -1032,7 +1032,12 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	.summary a,
+	.summary a {
+		display: flex;
+		align-items: center;
+		text-decoration: none;
+	}
+	.summary a span,
 	.summary strong {
 		display: -webkit-box;
 		-webkit-box-orient: vertical;
@@ -1041,7 +1046,6 @@
 		overflow: hidden;
 		font-size: clamp(1.05rem, 1.54cqw, 1.7rem);
 		font-weight: 740;
-		text-decoration: none;
 		line-height: 1.3;
 	}
 	.summary a::after {
@@ -1050,6 +1054,7 @@
 		inset: 0;
 	}
 	.summary a :global(svg) {
+		flex: none;
 		margin-inline-start: 7px;
 	}
 	.summary a:hover,
@@ -1418,7 +1423,7 @@
 			min-height: 3.3rem;
 			gap: 2px;
 		}
-		.summary a,
+		.summary a span,
 		.summary strong {
 			font-size: 1rem;
 		}

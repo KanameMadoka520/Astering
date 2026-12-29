@@ -3,6 +3,7 @@
 	import { onMount, tick } from 'svelte'
 	import { stationCode, stations } from './stops'
 	import { observeDisplay, qualityLevel, type Display } from './schedule'
+	import { surveySites } from './sites'
 	import type { TerrainProps, Schedule, Detail } from './types'
 	import Plate from './Plate.svelte'
 	import coast from '../workspace/relief/coast-1152.webp'
@@ -66,13 +67,7 @@
 	let useList = $derived(table || !accessible.length)
 
 	const num = (i: number) => String(i + 1).padStart(2, '0')
-	// The static and live views use the same orthographic projection. Normalised
-	// offsets come from the neutral, unlabelled export in dashboard-design.mjs.
-	const offsets = [
-		[-0.287371, -0.078479],
-		[0.012026, 0.074977],
-		[0.26895, -0.140304],
-	] as const
+	let stationery = $derived(surveySites[props.scene])
 	const small = { coast: coastSmall, snow: snowSmall, red: redSmall }
 	const large = { coast, snow, red }
 	let span = $derived(Math.min(width, height * 2.08))
@@ -92,12 +87,8 @@
 		ready
 			? pin
 			: printed
-				? offsets.map(([x, y]) => [width / 2 + span * x, height / 2 + span * y])
-				: [
-						[width * 0.192, height * 0.302],
-						[width * 0.505, height * 0.625],
-						[width * 0.785, height * 0.29],
-					],
+				? stationery.plate.map(([x, y]) => [width / 2 + span * x, height / 2 + span * y])
+				: stationery.drawing.map(([x, y]) => [width * x, height * y]),
 	)
 	let toggle = $derived(
 		ready
@@ -230,11 +221,12 @@
 <section
 	class={['terrain', props.scene, { ready }]}
 	aria-label={title}
+	style:--stock={stationery.paper}
 	bind:this={host}
 	data-terrain={useList ? 'list' : ready ? '3d' : drawing ? 'loading' : 'static'}
 >
 	{#if !useList}
-		{#if !ready && !printed}<Plate />{/if}
+		{#if !ready && !printed}<Plate scene={props.scene} />{/if}
 		{#if raster}
 			{#key raster}
 				<img
@@ -369,8 +361,7 @@
 
 <style>
 	.terrain {
-		--sea: #b6d2d7;
-		--stock: #f4f4f1;
+		--survey-ink: #647485;
 		--dark: #1d2126;
 		--mono-font: var(--mono, monospace);
 		container: chart / inline-size;
@@ -384,12 +375,10 @@
 			var(--stock);
 	}
 	.terrain.red {
-		--sea: #cfb296;
-		--stock: #f6eee3;
+		--survey-ink: #866f58;
 	}
 	.terrain.snow {
-		--sea: #c1d9e7;
-		--stock: #f0f7fb;
+		--survey-ink: #56738b;
 	}
 	.surface,
 	.lead,

@@ -52,9 +52,9 @@
 
 ## 预览图来源和复现
 
-[地图组件](../../web/src/terrain/Terrain.svelte) 首次按需模式使用本地预览，状态标成「静态」，点击 3D 后才加载引擎。2G、节省流量及预览图失败使用原有 SVG。已选自动、精细、标准、节能或静态的用户沿用明确选择。按需模式只记住模式，本次手动展开不改变以后默认。显式选静态时不出现三维入口。
+[地图组件](../../web/src/terrain/Terrain.svelte) 首次按需模式使用本地预览，状态标成「静态」，点击 3D 后才加载引擎。2G、节省流量及预览图失败使用站点的 SVG。已选自动、精细、标准、节能或静态的用户沿用明确选择。按需模式只记住模式，本次手动展开不改变以后默认。显式选静态时不出现三维入口。
 
-[预览图目录](../../web/src/workspace/relief) 的六张 WebP 来自本项目 [engine.ts](../../web/src/terrain/engine.ts) 与 [geometry.ts](../../web/src/terrain/geometry.ts)，微缩建筑使用 [YHMX 的 MIT 代码与署名](TERRAIN.md)，更多来源见 [ARTWORK.md](ARTWORK.md)。每个场景导出 1152 × 864 和 576 × 432 两版。下方 `plates` 在独立空白页加载同一生产构建的引擎，固定 DPR 1、精细几何、无激活站点、不俯视，读取首帧透明画布，合成对应纸色并按质量 0.7 编码。没有项目数据、页面文字或参考站截图。脚本同时记录正交投影的三组归一化坐标用于放置站点。此次六图与仓库存档逐字节相同。浏览器、驱动或编码器改变时须复核投影与画面，不能仅按文件大小判断。
+[预览图目录](../../web/src/workspace/relief) 的六张 WebP 来自本项目 [engine.ts](../../web/src/terrain/engine.ts) 与 [geometry.ts](../../web/src/terrain/geometry.ts)，微缩建筑使用 [YHMX 的 MIT 代码与署名](TERRAIN.md)，更多来源见 [ARTWORK.md](ARTWORK.md)。每个场景导出 1152 × 864 和 576 × 432 两版。下方 `plates` 在独立空白页加载对应生产构建的引擎，固定 DPR 1、精细几何、无激活站点、不俯视，读取首帧透明画布，合成对应纸色并按质量 0.7 编码。脚本同时记录正交投影的三组归一化坐标用于放置站点。2026-12-28 的六张底图与当日仓库存档逐字节相同，哈希如下。浏览器、驱动或编码器改变时须复核投影与画面。
 
 | 文件 | SHA-256 |
 | --- | --- |
@@ -64,6 +64,37 @@
 | red-576.webp | `e6b36ed34761ab0053642e9bbf880c1d8739ac05878adc4589b71588024a2445` |
 | snow-1152.webp | `2df9b8bf843bac121b7cac68ab3c166822ba5833a95b183b95d3f45924152bf0` |
 | snow-576.webp | `fc9c4e3d1401d9cb91fc837dfc10c4fe72bd161e9d876c24f4bb636b90e82f82` |
+
+### 三站独立地貌
+
+2026-12-29 以 `d6bdbe301` 之后的地形改动为样本。海岸以潮汐水道、栈桥和巡测灯塔组成路线。雪岭沿观测穹顶和气象站跨越山脊。赤地用风积沙丘和一组定向天线形成高差与投影。各站灯光给地形、建筑和烘焙阴影使用同一方向，SVG 配对各自的轮廓和关键设施。初稿 `sol-art343/plates-a` 的几处检修道在斜坡间断开，修订用渲染网格的三角形插值贴地，定稿见 `sol-art343/plates-b`。
+
+新版六图在 Chromium 153.0.8010.12 和 SwiftShader 上，由项目地形源码在空白页绘制。用 Vite 回环服务直接提供模块，拦截其他地址的请求，页面没有连接 API，也没有输入项目资料、页面文字或参考图。下面的哈希来自仓库文件，已与该版导出的六张 WebP 逐字节比较。
+
+| 文件 | 像素 | 字节 | SHA-256 |
+| --- | --- | --- | --- |
+| coast-1152.webp | 1152 × 864 | 90676 | `5e79f4dc637e5a6371d142a41d90baf190452babe3ed8ec15697195e2ef44638` |
+| coast-576.webp | 576 × 432 | 33170 | `685158eff31580e4d7533baeb64a2e8be2c16ef504ab2543de5f3bb2c7311e15` |
+| red-1152.webp | 1152 × 864 | 51168 | `2d359b4f812bf27162fed73a525706815906b47bdb49221313c8014b3d3f1ce3` |
+| red-576.webp | 576 × 432 | 20576 | `df83904f42521c4e1528d3316ef6bcceeddfb779a897380e96105dbcf244ab39` |
+| snow-1152.webp | 1152 × 864 | 62566 | `56f768c08528ebc28a32359b4ac06331c631cc562b9c5c75c4e82a697a8b7430` |
+| snow-576.webp | 576 × 432 | 24248 | `7fa9471ddda58523e502598413c9d1ecebfdc21f63c04f38a9d4b4be79790a68` |
+
+仓库复跑使用下方的构建和 `dashboard_probe chromium plates`，随后比较六张图及日志投影。隔离源码取样可在工作树根目录运行以下命令，使用同一版地形代码和浏览器。此命令已在新目录复跑，六图逐字节一致，详见 `sol-art343/plates-repeat.log`。再次复跑时把 `plates-repeat` 换为未使用的新目录。
+
+```bash
+set -eo pipefail
+L=/opt/astering/worklogs/a3
+proof="$L/sol-art343"
+source "$L/pw-env"
+flock "$L/interactive.lock" nice -n15 node "$proof/plates-local.mjs" \
+  "$PWD/web" "$proof/plates-repeat"
+for image in web/src/workspace/relief/*.webp; do
+  cmp "$image" "$proof/plates-repeat/${image##*/}"
+done
+```
+
+`sol-art343/terrain-visual-b` 和同名日志记录三站的 12 组隔离组件检查。840 × 396 与 320 × 220 显示实时地图，390 × 220 显示本地 WebP，另在 320 × 220 模拟节省流量以显示 SVG。三种地图均通过站点点击、方向键移动焦点、列表打开及返回焦点检查。320 和 390 的操作目标至少 44 × 44 CSS 像素。两个静态路径均没有 Three.js、引擎或 Worker 的资源请求，也没有画布。触屏使用浏览器模拟。
 
 ## 独立临时库复验
 
@@ -230,3 +261,9 @@ tools/rewrite/lab run flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 pytho
 tools/rewrite/lab run flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 python3 -Bu \
   tools/rewrite/browser_apps.py workspace-title workspace-compact1 dual-workspace-title-repro chromium --version candidate
 ```
+
+## 三座业务站点与窄屏标题（2026 年 12 月 30 日）
+
+海岸高架、雪脊观测站和赤沙天线阵列现在有各自的地形轮廓、工程结构和装置。静态 WebP 均从相同场景生成，六张合计 282,404 字节。工作台下一项的跳转箭头和标题并排，在 320 像素宽度下不会再单独换到下一行。三个站点仍打开经过授权的项目，关闭地图后可用列表直接定位。
+
+`pw343bd` 构建通过 Svelte（0 错误、0 警告）及 144 个前端测试文件，1647 项均通过。首次 `pw343bc` 的生产构建成功，独立跑测试时缺少不进入发布包的 .81 路由源文件。以同一提交提供 `frontend/src/router/index.ts` 和 `docs/rewrite/ROUTES.csv` 后重建并复测。配合 `gate343e` 运行 Chromium、WebKit、Firefox 功能组均通过，证据 `sc-343bd-*-function`。

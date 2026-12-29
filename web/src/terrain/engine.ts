@@ -18,7 +18,7 @@ import {
 import { borrowWebGL } from '../graphics/webgl'
 import { fragment, vertex } from './ink'
 import { contextAttributes, pixels, sleep, slowFrames, wake } from './schedule'
-import { stations3d } from './sites'
+import { surveySites } from './sites'
 import type { Detail, Schedule, Site, TerrainGeometry } from './types'
 
 const { min, max, cos, sin, abs, exp } = Math
@@ -70,11 +70,6 @@ function terrain(scene: Site, detail: Detail, signal: AbortSignal): Promise<Terr
 	})
 }
 
-const tint = {
-	coast: [0.98, 0.986, 0.989, 0.65, 0.79, 0.824],
-	snow: [0.985, 0.993, 1, 0.741, 0.856, 0.926],
-	red: [1, 0.878, 0.742, 0.613, 0.688, 0.646],
-}
 const initial = 0.804
 const azimuth = -0.115
 
@@ -116,8 +111,8 @@ function show(options: Mount, lease: ReturnType<typeof borrowWebGL>, data: Terra
 	atlas.magFilter = atlas.minFilter = LinearFilter
 	atlas.needsUpdate = true
 	const size = new Vector2()
-	const palette = tint[scene]
-	const anchors = stations3d.map(([x, y, z]) => new Vector3(x, y, z))
+	const site = surveySites[scene]
+	const anchors = site.stations.map(([x, y, z]) => new Vector3(x, y, z))
 	const temp = new Vector3()
 	const mark = new Vector3()
 	const paint = new ShaderMaterial({
@@ -126,8 +121,11 @@ function show(options: Mount, lease: ReturnType<typeof borrowWebGL>, data: Terra
 			anchor: { value: mark },
 			size: { value: extent },
 			resolution: { value: size },
-			tone: { value: new Vector3().fromArray(palette) },
-			water: { value: new Vector3().fromArray(palette, 3) },
+			tone: { value: new Vector3(...site.tone) },
+			low: { value: new Vector3(...site.low) },
+			light: { value: new Vector3(...site.sun) },
+			umbra: { value: new Vector3(...site.shadow) },
+			printStyle: { value: site.ink },
 		},
 		vertexShader: vertex,
 		fragmentShader: fragment,

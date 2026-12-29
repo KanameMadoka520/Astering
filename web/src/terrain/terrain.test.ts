@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest'
 import { buildModel } from './geometry'
+import { landforms } from './landforms'
 import { stations } from './stops'
 import { qualityLevel, pixels, slowFrames } from './schedule'
+import { steps, surveySites } from './sites'
 
 describe('Project map', () => {
 	it('excludes virtual and archived projects without mutating the cache', () => {
@@ -39,10 +41,33 @@ describe('Project map', () => {
 	it.each(['coast', 'red', 'snow'] as const)('builds valid geometry and shadows for %s', (site) => {
 		const mesh = buildModel(site, 'eco')
 		const count = mesh.vertices.length / 4
+		const [width, height] = steps.eco
+		const terrainVertices = (width + 1) * (height + 1)
 		expect(mesh.vertices.every(Number.isFinite)).toBe(true)
+		expect(count).toBeLessThan(terrainVertices + 15_000)
 		expect(mesh.normals.length).toBe(count * 3)
 		expect(mesh.indices.every((n) => n < count)).toBe(true)
 		expect(mesh.shadow.some((n) => n > 80)).toBe(true)
 		expect(mesh.shadow.length).toBe(mesh.extent ** 2)
+		for (const [x, y, z] of surveySites[site].stations) {
+			expect(y).toBeGreaterThan(landforms[site](x, z))
+			let aligned = false
+			for (let i = terrainVertices * 4; i < mesh.vertices.length && !aligned; i += 4) {
+				aligned =
+					Math.abs(mesh.vertices[i] - x) < 0.1 &&
+					Math.abs(mesh.vertices[i + 1] - y) < 0.055 &&
+					Math.abs(mesh.vertices[i + 2] - z) < 0.102
+			}
+			expect(aligned).toBe(true)
+		}
+	})
+	it('keeps the tidal channel, alpine ridge and dry dune field distinct', () => {
+		expect(landforms.coast(0, 0.4)).toBe(0)
+		expect(landforms.snow(0, 0.4)).toBeGreaterThan(0.02)
+		expect(landforms.red(0, 0.4)).toBeGreaterThan(0.02)
+		expect(landforms.snow(0, -0.5)).toBeGreaterThan(landforms.red(0, -0.5) + 0.12)
+		expect(surveySites.snow.sun[0]).toBeGreaterThan(0)
+		expect(surveySites.coast.sun[0]).toBeLessThan(0)
+		expect(surveySites.red.sun[2]).toBeGreaterThan(0)
 	})
 })
