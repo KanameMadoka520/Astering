@@ -1,5 +1,6 @@
 """One TLS recognizer in an internal, read-only, disposable test container."""
 
+from array import array
 import base64
 from http import HTTPStatus
 import json
@@ -18,6 +19,7 @@ from websockets.sync.server import serve
 logging.disable(logging.CRITICAL)
 TOKEN = Path("token").read_text()
 MODE = Path("mode")
+VERIFY_ONSET = Path("verifyonset").is_file()
 # Only used by the isolated voice-control browser journey. The interim
 # transcript intentionally names a different page from each confirmed turn.
 CONTROL = iter((
@@ -30,6 +32,22 @@ PATHS = {
 }
 HOST = "models.example.invalid:8443"
 TEXT = "星图 meeting"
+
+
+def check_onset(pcm):
+    samples = array("h")
+    samples.frombytes(pcm)
+    if sys.byteorder != "little":
+        samples.byteswap()
+    # The isolated waveform begins with a 240 ms low tone before a higher
+    # tone. Ignore the pre-roll silence, then verify both frequency bands.
+    start = next(index for index, value in enumerate(samples) if abs(value) > 400)
+    bands = []
+    for offset in range(start, min(start + 24_000, len(samples)), 480):
+        frame = samples[offset : offset + 480]
+        bands.append(sum((a < 0) != (b < 0) for a, b in zip(frame, frame[1:])))
+    assert all(5 <= crossings <= 13 for crossings in bands[:8]) and len(bands) >= 20
+    assert sum(crossings >= 21 for crossings in bands[8:]) >= 12
 
 
 def check(connection, request):
@@ -87,6 +105,7 @@ def recognize(conn):
     print("configured", kind)
 
     size = index = 0
+    pcm = bytearray() if VERIFY_ONSET and kind == "openai" else None
     while True:
         packet = conn.recv(timeout=15)
         if isinstance(packet, bytes):
@@ -123,6 +142,9 @@ def recognize(conn):
             raw = base64.b64decode(data["audio"], validate=True)
             assert len(raw) and len(raw) % 2 == 0
             size += len(raw)
+            if pcm is not None:
+                assert size <= 1000000
+                pcm.extend(raw)
             # Realtime Qwen uses provider turn detection. File uploads
             # instead send an explicit commit after the last sample.
             if not server_vad or size < 9600:
@@ -133,7 +155,13 @@ def recognize(conn):
         index += 1
         uid = "turn-" + str(index)
         print("commit", kind, size)
-        control = MODE.read_text() == "control"
+        mode = MODE.read_text()
+        if pcm is not None and mode == "hold-onset":
+            check_onset(pcm)
+            print("verified onset", kind)
+        if pcm is not None:
+            pcm.clear()
+        control = mode == "control"
         if control:
             assert kind == "openai"
             answer = next(CONTROL)
@@ -151,7 +179,7 @@ def recognize(conn):
             send({"type": "error", "error": {"message": "private fixture text"}})
             return
         until = time.monotonic() + 12
-        while MODE.read_text() == "hold" and time.monotonic() < until:
+        while MODE.read_text() in ("hold", "hold-onset") and time.monotonic() < until:
             time.sleep(0.02)
         if control:
             time.sleep(0.65)

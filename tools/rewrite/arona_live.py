@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 from archive_http import cli
-from arona_live_dictation import check_live_dictation, configure_live_dictation
+from arona_live_dictation import check_continuous_dictation, check_live_dictation, configure_live_dictation
 from entry_contract import call, signup
 from private_fixture import private_peer
 from private_mcp import BASE as MCP_BASE
@@ -80,6 +80,7 @@ CHECKPOINTS = {
     "dock": ["ready", "dock long stream started", "dock streamed all public paragraphs"],
     "dock-geometry": ["ready", "dock long stream started", "dock streamed all public paragraphs"],
     "dictation-boundaries": ["ready", "dock long stream started", "dock streamed all public paragraphs"],
+    "dictation-timeline": ["ready"],
     "aloud": ["ready", "open reply running", "open reply completed", "hidden reply running", "hidden reply completed"],
     "shared-chat": ["ready", "initial shared reply", "revoked stream running", "newly granted reply"],
     "background": [
@@ -298,7 +299,7 @@ def main(suite):
         env["ARONA_COMPASS_SCOPED"] = "1"
     if engine == "webkit" and (lab / "wk-browser").is_file():
         env["BROWSER_PATH"] = str(lab / "wk-browser")
-    if suite in ("recorded-dictation", "dictation-boundaries") and "ASTERING_LAB_SOUND_DIR" in os.environ:
+    if suite in ("recorded-dictation", "dictation-boundaries", "dictation-timeline") and "ASTERING_LAB_SOUND_DIR" in os.environ:
         audio_dir = Path(os.environ["ASTERING_LAB_SOUND_DIR"]).resolve(strict=True)
         assert audio_dir.parent == lab and audio_dir.name.startswith("ps-") and (audio_dir / "only").is_socket()
         env.update(PULSE_SERVER=f"unix:{audio_dir}/only", PULSE_COOKIE=str(audio_dir / "cookie"))
@@ -369,9 +370,9 @@ def main(suite):
                              kind="transcription", protocol="openai-transcription", model="arona-audio-lab")
                 connections.append(audio)
                 model_rules.append(dict(permitted, connection_id=audio["id"], protocol=audio["protocol"]))
-            if suite == "dictation-boundaries":
+            if suite in ("dictation-boundaries", "dictation-timeline"):
                 speech_owner, speech_guest, speech_events = configure_live_dictation(
-                    peers, lab, work, env, users, connections, model_rules,
+                    peers, lab, work, env, users, connections, model_rules, openai=suite == "dictation-timeline",
                 )
                 runtime.update(same_origin())
             if suite == "configuration":
@@ -402,8 +403,9 @@ def main(suite):
                 options = dict(connections=connections, assistant=CONNECTION)
                 if model_suite == "voice-file":
                     options.update(transcription=audio["id"], cleanup=CONNECTION)
-                if suite == "dictation-boundaries":
+                if suite in ("dictation-boundaries", "dictation-timeline"):
                     options["transcription"] = speech_owner["id"]
+                if suite == "dictation-boundaries":
                     who = users[1]
                     reader = call(base + "/api", "/login", data={key: who[key] for key in ("username", "password")})
                     call(base + "/api", "/ai/settings", token=reader["token"],
@@ -435,7 +437,7 @@ def main(suite):
                     )
                 except subprocess.CalledProcessError:
                     print("Isolated provider checkpoints:", ", ".join(events()), flush=True)
-                    if suite == "dictation-boundaries":
+                    if suite in ("dictation-boundaries", "dictation-timeline"):
                         print("Isolated recognizer checkpoints:", ", ".join(speech_events()), flush=True)
                     raise
                 trace = events()
@@ -453,6 +455,8 @@ def main(suite):
                 print("PASS private TLS provider checkpoints:", ", ".join(trace[1:]), flush=True)
                 if suite == "dictation-boundaries":
                     check_live_dictation(speech_events)
+                if suite == "dictation-timeline":
+                    check_continuous_dictation(speech_events)
                 if suite == "files":
                     verify_package(evidence, direct_pdf=package_width is not None)
                 if suite == "pdf":

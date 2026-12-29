@@ -24,13 +24,14 @@ export function microphone(page, engine) {
 				return rig.input
 			}
 		}
-		rig.play = (seconds = 0.48) => new Promise((resolve) => {
+	rig.play = (seconds = 0.48, opening = 230, tail = opening) => new Promise((resolve) => {
 			const destination = wpe ? rig.input : rig.destination
 			const audio = destination.context
 			const source = audio.createOscillator()
 			const gain = audio.createGain()
 			const time = audio.currentTime
-			source.frequency.value = 230
+		source.frequency.setValueAtTime(opening, time)
+		if (opening !== tail) source.frequency.setValueAtTime(tail, time + 0.24)
 			gain.gain.value = 0.21
 			source.connect(gain).connect(destination)
 			source.onended = () => {
