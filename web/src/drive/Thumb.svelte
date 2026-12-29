@@ -26,6 +26,9 @@
 	let visible = $state(false)
 	let src = $state<string>()
 	let type = $derived(kindOf(item))
+	// A refetched page may replace all entry objects. An unchanged original
+	// retains its subscription even if other files in the batch disappeared.
+	let previewId = $derived(canPreview(item) ? item.file_id : undefined)
 	let icon = $derived(
 		type === 'IMG'
 			? src === ''
@@ -62,8 +65,8 @@
 	})
 	$effect(() => {
 		src = undefined
-		if (!visible || !canPreview(item)) return
-		return previews(session).subscribe(item.file_id, previewSize(compact), (url) => (src = url))
+		if (!visible || previewId === undefined) return
+		return previews(session).subscribe(previewId, previewSize(compact), (url) => (src = url))
 	})
 </script>
 

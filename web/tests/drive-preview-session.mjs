@@ -73,6 +73,21 @@ async function actor(username, width) {
 	const { token } = await login.json()
 	assert.ok(token)
 	const unexpected = []
+	// Keep only hashed asset filenames and transport codes. Application
+	// requests, query strings and credentials never enter the results file.
+	const modules = []
+	function reportModule(request, status) {
+		const url = new URL(request.url())
+		if (url.origin !== site || !/\/[\w.-]+\.(?:m?js|css)$/.test(url.pathname)) return
+		modules.push({ file: url.pathname.split('/').pop(), status })
+	}
+	context.on('requestfailed', (request) => {
+		const code = request.failure()?.errorText.match(/ERR_[A-Z_]+/)?.[0]
+		reportModule(request, code ?? 'failed')
+	})
+	context.on('response', (response) => {
+		if (!response.ok()) reportModule(response.request(), response.status())
+	})
 	context.on('request', (value) => {
 		if (foreignTraffic(value.url())) unexpected.push(new URL(value.url()).protocol)
 	})
@@ -92,6 +107,7 @@ async function actor(username, width) {
 	})
 	return {
 		context,
+		modules,
 		response,
 		assertQuiet: () => assert.deepEqual(unexpected, []),
 		json: async (...args) => (await response(...args)).json(),
@@ -431,8 +447,10 @@ async function cleanupWhilePending(owner, width) {
 	const seen = await end()
 	await checks(card(view, kept.file)).toBeVisible()
 	assert.equal(await photoColor(survivor), 'blue')
-	if (grouped && release === 'canceled')
-		assert.ok(rechecked.length > 0 && rechecked.every((includesDeleted) => !includesDeleted))
+	if (grouped) {
+		assert.equal(release, 'continued', 'a retained file must keep the original batch alive')
+		assert.equal(rechecked.length, 0, 'refresh must not request the retained image twice')
+	}
 	await owner.response(`/drive/files/${disposed.file_id}/download`, 'GET', undefined, [404])
 	for (const path of [kept.shared, `/drive/files/${kept.file.file_id}/download`])
 		assert.deepEqual(await (await owner.response(path, 'GET')).body(), blue)
@@ -698,6 +716,7 @@ try {
 					)
 					results.cases[key] = {
 						failed: error.name,
+						modules: [...owner.modules, ...(visitor?.modules ?? [])],
 						screenshots: snapshots.filter((value) => value.status === 'fulfilled').length,
 					}
 					throw error
