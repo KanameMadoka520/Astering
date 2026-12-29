@@ -4,14 +4,16 @@
 	import { viewPageReachable } from '../core/viewAssets'
 	import { hasViewFailures, recoverViewAssets } from '../core/viewLoader'
 	import type { Navigation } from '../core/navigation.svelte'
+	import { isNativeAndroid } from '../native/bridge'
 	let { zh, nav }: { zh: boolean; nav: Navigation } = $props()
+	const singleWindow = isNativeAndroid()
 	let online = $state(navigator.onLine)
 	let unsaved = $state(false)
 	let checking = $state(false)
 	let unreachable = $state(false)
 	let prepared = $state<'ready' | 'failed'>()
 	let currentPage = $derived(
-		nav.url.origin === location.origin ? nav.url.origin + nav.url.pathname + nav.url.search : undefined,
+		!singleWindow && nav.url.origin === location.origin ? nav.url.origin + nav.url.pathname + nav.url.search : undefined,
 	)
 	let probe: AbortController | undefined
 	onDestroy(() => probe?.abort())
@@ -75,6 +77,11 @@
 			{zh
 				? '设备显示离线。点击后先检查连接。'
 				: 'Your device reports it is offline. We’ll check the connection when you choose an action.'}
+		</p>
+	{:else if singleWindow}<p>
+			{zh
+				? '部分页面文件未能加载。保存当前内容后，可以手动刷新。'
+				: 'Some page files did not load. Save any unfinished work before reloading.'}
 		</p>
 	{:else}<p>
 			{zh

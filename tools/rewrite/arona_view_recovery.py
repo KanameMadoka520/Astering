@@ -27,6 +27,27 @@ class ViewRegistry(HTMLParser):
             self.content.append(fields.get("content") or "")
 
 
+def entry_dependency(entries, entry):
+    # Test the original receipt fault when that artifact exists. The newer
+    # shell includes the receipt parser, so the lazy conversation API gives
+    # the same test a real public dependency without moving the injection.
+    pending = list(entry["imports"])
+    seen = set()
+    while pending:
+        key = pending.pop()
+        if key in seen:
+            continue
+        seen.add(key)
+        pending.extend(entries[key].get("imports", ()))
+    receipts = [key for key in seen if Path(entries[key]["file"]).name.startswith("receipts-")]
+    if receipts:
+        dependency, = receipts
+    else:
+        dependency, = [key for key in entry["imports"]
+                       if Path(entries[key]["file"]).name.startswith("api-")]
+    return dependency
+
+
 def main():
     os.umask(0o077)
     verify_lab()
@@ -38,7 +59,7 @@ def main():
     manifest = (web / ".vite/manifest.json").read_bytes()
     entries = json.loads(manifest)
     entry = entries["src/conversations/Conversations.svelte"]
-    dependency = next(key for key in entry["imports"] if Path(entries[key]["file"]).name.startswith("receipts-"))
+    dependency = entry_dependency(entries, entry)
     assets = dict(entry=entry["file"], dependency=entries[dependency]["file"], css=entry["css"][0],
                   settings=entries["src/conversations/Settings.svelte"]["file"])
     for path in assets.values():

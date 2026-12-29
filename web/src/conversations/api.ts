@@ -4,8 +4,7 @@ import { clearComposition } from './composition.svelte'
 import { markRead, status } from './companion'
 import { follow, forgetObserver, ledgerFor, type Receipts } from './observer'
 import { syncActions } from './evidence'
-import { receipts } from '../versions/receipts'
-import { syncSnapshots } from '../versions/refresh'
+import { syncRunSnapshots } from '../versions/refresh'
 import * as sdk from '@sdk/sdk.gen'
 import { activities } from './live'
 import type {
@@ -397,8 +396,7 @@ function terminal(state?: string, unread?: boolean) {
 function reconcile(session: Session, ledger: Receipts, data?: RunResult) {
 	const result = ledger.take(data)
 	if (!result) return
-	const versions = receipts(result)
-	if (versions.length) void syncSnapshots(session, versions)
+	syncRunSnapshots(session, result)
 	void syncActions(session, result)
 	if (
 		result.operations?.some(

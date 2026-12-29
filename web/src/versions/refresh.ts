@@ -1,5 +1,6 @@
 import type { Session } from '../core/session'
-import type { VersionReceipt } from './receipts'
+import type { RunResult } from '@sdk/types.gen'
+import { receipts, type VersionReceipt } from './receipts'
 
 const removedViews = new WeakMap<Session, Map<number, Set<number>>>()
 
@@ -14,6 +15,11 @@ export function rememberRemovedViews(session: Session, project: number, ids: Set
 
 export function viewWasRemovedByRestore(session: Session, project: number, view: number) {
 	return !session.guest && !session.signal.aborted && removedViews.get(session)?.get(project)?.has(view)
+}
+
+export function syncRunSnapshots(session: Session, result: RunResult) {
+	const events = receipts(result)
+	if (events.length) void syncSnapshots(session, events)
 }
 
 // A completed run can restore the same project more than once. Invalidate the union of

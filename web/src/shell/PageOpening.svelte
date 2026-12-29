@@ -6,10 +6,13 @@
 	import { viewPageReachable } from '../core/viewAssets'
 	import { hasViewFailures, recoverViewAssets } from '../core/viewLoader'
 	import { chatTransfer } from '../core/chatGuard'
+	import { isNativeAndroid } from '../native/bridge'
 	import { pages, type PagePath } from './pages'
 
 	let { nav, zh, session }: { nav: Navigation; zh: boolean; session: Session } = $props()
 	const signal = $derived(session.signal)
+	// Android opens same-site target=_blank links in this WebView.
+	const singleWindow = isNativeAndroid()
 	type Attempt = { path: PagePath; label: string; from: URL; tries: number; arrived?: () => void }
 	let current = $state.raw<Attempt>()
 	let status = $state<'quiet' | 'slow' | 'failed'>('quiet')
@@ -215,7 +218,7 @@
 							? zh
 								? '设备显示离线。可尝试重新打开页面。'
 								: 'Your device reports it is offline. You can try opening the page again.'
-							: current.tries > 1
+							: current.tries > 1 && !singleWindow
 								? zh
 									? '页面资源仍不可用。可在新标签页打开，当前输入会留在这里。'
 									: 'Page files are still unavailable. Open a new tab to keep your work here.'
@@ -238,9 +241,13 @@
 				{#if transfer && phase !== 'idle'}
 					<p class="notice" role="status">
 						{phase === 'blocked'
-							? zh
-								? '暂时无法安全保留草稿，请留在本页或打开新标签页。'
-								: 'Could not preserve your draft safely. Stay here or open a new tab.'
+							? singleWindow
+								? zh
+									? '暂时无法安全保留草稿，请留在本页。'
+									: 'Could not preserve your draft safely. Stay on this page.'
+								: zh
+									? '暂时无法安全保留草稿，请留在本页或打开新标签页。'
+									: 'Could not preserve your draft safely. Stay here or open a new tab.'
 							: zh
 								? '仅将本条文字加密暂存于当前标签页，3 分钟内可恢复一次。刷新后请核对模型与权限。'
 								: 'Keep just this text encrypted in this tab for one reload within 3 minutes. Review the model and permissions afterwards.'}
@@ -277,7 +284,7 @@
 										: 'Reload with draft…'}
 						</button>
 					{/if}
-					{#if !confirming}<a
+					{#if !confirming && !singleWindow}<a
 							class="action frame"
 							target="_blank"
 							rel="noopener noreferrer"
