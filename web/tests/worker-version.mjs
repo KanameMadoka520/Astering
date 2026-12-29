@@ -2,7 +2,8 @@
 // handling the tab, including Firefox where the wrapper can stay "activating".
 export async function workerVersion(target) {
 	const sw = navigator.serviceWorker
-	const worker = target === 'waiting' ? (await sw.getRegistration())?.waiting : sw.controller
+	const type = target === 'waiting' || target === 'active' ? target : undefined
+	const worker = type ? (await sw.getRegistration('/'))?.[type] : sw.controller
 	if (!worker) throw new Error('Missing worker')
 	return new Promise((resolve, reject) => {
 		const channel = new MessageChannel()

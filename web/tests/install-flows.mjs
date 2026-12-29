@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { chromium, firefox, webkit, expect as baseExpect } from '@playwright/test'
 import { viewOrigin } from './view-origin.mjs'
 import { workerVersion } from './worker-version.mjs'
-import { instrument, versionReplies, olderReplies, silentRefresh } from './update-fences.mjs'
+import { coldSameVersion, instrument, versionReplies, olderReplies, silentRefresh } from './update-fences.mjs'
 const {
 	LAB_ORIGIN: target,
 	LAB_DATABASE: db,
@@ -157,6 +157,45 @@ async function silent() {
 	await expect(page.locator('[data-home-install]')).toHaveCount(0)
 	await finish('standalone suppresses both installation prompts')
 }
+async function installWaiting(page, javascript, version) {
+	build.worker = javascript
+	await page.evaluate(async () => {
+		const reg = await navigator.serviceWorker.getRegistration('/')
+		window.prior = reg.waiting
+		await reg.update()
+	})
+	await page.waitForFunction(
+		async () => {
+			const reg = await navigator.serviceWorker.getRegistration('/')
+			return reg.waiting && reg.waiting !== window.prior && reg.waiting.state === 'installed'
+		},
+		undefined,
+		{ timeout: 15000 },
+	)
+	assert.equal(await page.evaluate(workerVersion, 'waiting'), version)
+}
+async function oldColdSameVersion() {
+	const { context, page, login, enter, shot, finish } = await start(375, true)
+	await login()
+	await enter()
+	await page.waitForFunction(() => navigator.serviceWorker.controller?.state === 'activated')
+	const version = await page.evaluate(workerVersion)
+	assert.match(version, /2\.7\.1-aster\.81/)
+	const second = await context.newPage()
+	await second.goto(base + '/login')
+	await expect.poll(() => second.evaluate(workerVersion).catch(() => undefined)).toBe(version)
+	await page.bringToFront()
+	const response = await fetch(target + '/sw.js')
+	assert.equal(response.status, 200)
+	const script = instrument(await response.text())
+	await installWaiting(page, script, version)
+	await coldSameVersion(page, expect, update, page.locator('main h1').first())
+	assert.equal(await page.evaluate(workerVersion, 'active'), version)
+	assert.equal(await second.evaluate(workerVersion), version)
+	await shot('cold-same-version')
+	await finish('same-version worker queried after two fresh documents without a prompt or activation', 3)
+	build.worker = undefined
+}
 async function applications() {
 	const { context, page, login, enter, shot, finish } = await start(390, true)
 	await login()
@@ -168,22 +207,8 @@ async function applications() {
 	assert.equal(await page.evaluate(workerVersion), version)
 	let revision = 0
 	async function replace(value) {
-		build.worker =
-			script.replace(JSON.stringify(version), JSON.stringify(value)) + '\n// revision ' + ++revision
-		await page.evaluate(async () => {
-			const reg = await navigator.serviceWorker.getRegistration('/')
-			window.prior = reg.waiting
-			await reg.update()
-		})
-		await page.waitForFunction(
-			async () => {
-				const reg = await navigator.serviceWorker.getRegistration('/')
-				return reg.waiting && reg.waiting !== window.prior && reg.waiting.state === 'installed'
-			},
-			undefined,
-			{ timeout: 15000 },
-		)
-		assert.equal(await page.evaluate(workerVersion, 'waiting'), value)
+		await installWaiting(page,
+			script.replace(JSON.stringify(version), JSON.stringify(value)) + '\n// revision ' + ++revision, value)
 	}
 	// Acquire a second controller while there is no waiting worker. Firefox
 	// may otherwise promote a worker naturally when the last tab unloads.
@@ -209,6 +234,10 @@ async function applications() {
 	})
 	await page.bringToFront()
 	await versionReplies(page, expect, update)
+	await coldSameVersion(page, expect, update, page.locator('.identity:visible').first())
+	assert.equal(await page.evaluate(workerVersion, 'active'), version)
+	assert.equal(await second.evaluate(workerVersion), version)
+	await shot('cold-same-version')
 	await expect(second.locator('#peer-draft')).toHaveValue('unsent on second page')
 	await replace(next)
 	await expect(page.locator(update)).toContainText(next)
@@ -219,12 +248,13 @@ async function applications() {
 	await expect(second.locator('#peer-draft')).toHaveValue('unsent on second page')
 	await expect(page.locator('.identity')).toBeVisible()
 	await expect(page.locator(update)).toHaveCount(0)
-	await finish('real waiting worker, silent/late replies, guarded activation and peer document', 3)
+	await finish('real waiting worker, two same-version reloads, silent/late replies, guarded activation and peer document', 4)
 	build.worker = undefined
 }
 try {
 	await account()
-	if (!legacy) {
+	if (legacy) await oldColdSameVersion()
+	else {
 		await silent()
 		await applications()
 	}

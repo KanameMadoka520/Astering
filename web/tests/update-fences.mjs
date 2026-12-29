@@ -66,13 +66,32 @@ export async function versionReplies(page, expect, update) {
 		await expect(prompt).toHaveCount(0)
 		assert.equal((await probe(page)).activated, 0)
 	}
-	// Recover the same-version case following a real document reload.
 	await probe(page, 'normal')
-	await page.reload({ waitUntil: 'domcontentloaded' })
-	await expect(page.locator('.identity:visible').first()).toBeVisible()
-	await page.waitForTimeout(1450)
-	await expect(prompt).toHaveCount(0)
-	assert.equal((await probe(page)).activated, 0)
+}
+
+export async function coldSameVersion(page, expect, update, signedIn) {
+	await page.addInitScript((selector) => {
+		window.sameVersionBanners = 0
+		new MutationObserver((records) => {
+			for (const record of records) {
+				for (const node of record.addedNodes) {
+					if (node instanceof Element && (node.matches(selector) || node.querySelector(selector)))
+						window.sameVersionBanners++
+				}
+			}
+		}).observe(document, { childList: true, subtree: true })
+	}, update)
+	for (let index = 0; index < 2; index++) {
+		const prior = await probe(page)
+		await page.reload({ waitUntil: 'domcontentloaded' })
+		await expect(signedIn).toBeVisible()
+		await expect.poll(async () => (await probe(page)).count).toBeGreaterThan(prior.count)
+		// Match the old regression's period after the normal version-read timeout.
+		await page.waitForTimeout(1450)
+		await expect(page.locator(update)).toHaveCount(0)
+		assert.equal(await page.evaluate(() => window.sameVersionBanners), 0)
+		assert.equal((await probe(page)).activated, 0)
+	}
 }
 
 export async function silentRefresh(page, expect, update) {
