@@ -7,8 +7,13 @@
 		days,
 		value,
 		onchange,
-	}: Pick<Context, 'lang'> & { days: PublicDay[]; value?: PublicDay; onchange: (day?: PublicDay) => void } =
-		$props()
+		anchor,
+	}: Pick<Context, 'lang'> & {
+		days: PublicDay[]
+		value?: PublicDay
+		onchange: (day?: PublicDay) => void
+		anchor?: string
+	} = $props()
 	let zh = $derived(lang === 'zh-CN')
 	let date = $derived(display(lang))
 	let dayLabel = $derived(
@@ -31,7 +36,7 @@
 	}
 </script>
 
-<div class="calendar">
+<section class="calendar" id={anchor} tabindex="-1" aria-label={zh ? '按日查看' : 'Browse by day'}>
 	<div class="top">
 		<strong>{zh ? '按日查看' : 'Browse by day'}</strong>
 		<div class="legend">
@@ -93,13 +98,16 @@
 			? '色条概览每日 0 至 24 时的分布，准确时间见下方。'
 			: 'Bars show the 24-hour day. See the exact times below.'}
 	</p>
-</div>
+</section>
 
 <style>
 	.calendar {
 		padding: 10px clamp(14px, 4cqi, 50px) 15px;
 		border-bottom: 1px solid var(--line);
 		background: var(--paper);
+	}
+	.calendar:focus-visible {
+		outline-offset: -2px;
 	}
 	.top,
 	.legend,
@@ -257,6 +265,19 @@
 		}
 		.top strong {
 			font-size: 0.9rem;
+		}
+	}
+	@container publication (max-width:680px) and (max-width:24rem) {
+		.days {
+			grid-template-columns: repeat(auto-fill, minmax(min(100%, max(2.75rem, calc(25% - 1px))), 1fr));
+		}
+		.tile b {
+			font-family: var(--font);
+			font-variant-numeric: tabular-nums;
+		}
+		.tile b,
+		.days .all {
+			white-space: nowrap;
 		}
 	}
 </style>

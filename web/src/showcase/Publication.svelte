@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { openView } from '../core/viewLoader'
-	import { Globe2, Clock3, Layers3, CalendarDays } from '@lucide/svelte'
+	import { ArrowDown, Globe2, Clock3, Layers3, CalendarDays } from '@lucide/svelte'
 	import Brand from '../shell/Brand.svelte'
 	import Orbit from './Orbit.svelte'
 	import Week from './Week.svelte'
@@ -17,6 +17,9 @@
 	let selected = $state<number>()
 	let days = $derived(timetable(page)),
 		current = $derived(days.find((d) => d.start === selected))
+	let scheduleAnchor = $derived(
+		!embedded && !page.custom_layout && days.length ? 'public-schedule-days' : undefined,
+	)
 	let events = $derived(during(page.events, current)),
 		free = $derived(during(page.free, current))
 	let eventRows = $derived(events.slice(0, eventLimit)),
@@ -33,7 +36,7 @@
 </script>
 
 <article class="publication">
-	<div class="banner">
+	<div class={['banner', { 'with-jump': !!scheduleAnchor }]}>
 		<div class="lead">
 			<div class="eyebrow">
 				<span class="tape"></span><Globe2 size={15} /><span>{zh ? '个人日程' : 'Personal schedule'}</span>
@@ -46,6 +49,11 @@
 					{date.day(page.generated_at)} — {date.day(Date.parse(page.until) - 1)}
 				</strong>
 			</div>
+			{#if scheduleAnchor}
+				<a class="action schedule-jump" href={'#' + scheduleAnchor}>
+					{zh ? '查看日程' : 'Browse schedule'}<ArrowDown size={16} aria-hidden="true" />
+				</a>
+			{/if}
 			{#if page.intro}<p class="intro">{page.intro}</p>{/if}
 		</div>
 		<div class="orbit"><Orbit /></div>
@@ -67,7 +75,7 @@
 				<Layers3 size={16} />{#each page.projects as name}<span>{name}</span>{/each}
 			</div>
 		{/if}
-		{#if days.length}<Week {lang} {days} value={current} onchange={choose} />{/if}
+		{#if days.length}<Week {lang} {days} value={current} onchange={choose} anchor={scheduleAnchor} />{/if}
 		<div class="switch">
 			<button class="action" aria-pressed={!availability} onclick={() => (availability = false)}>
 				{zh ? '日程' : 'Schedule'} · {events.length}
@@ -182,6 +190,9 @@
 	.intro {
 		margin-top: 13px;
 		max-width: 62ch;
+	}
+	.schedule-jump {
+		display: none;
 	}
 	h1,
 	h3 {
@@ -348,6 +359,27 @@
 		}
 		.title {
 			border-bottom-width: 1px;
+		}
+	}
+	@container publication (max-width:680px) and (max-width:24rem) {
+		.banner.with-jump {
+			padding-block: 14px;
+		}
+		.with-jump h1 {
+			margin-top: 16px;
+		}
+		.schedule-jump {
+			display: inline-flex;
+			justify-content: space-between;
+			min-height: 44px;
+			margin-top: 10px;
+			color: var(--ink);
+			background: var(--paper);
+			border: 1px solid var(--ink);
+			border-inline-start: 4px solid var(--ink);
+		}
+		.schedule-jump:hover {
+			background: var(--dim);
 		}
 	}
 </style>
