@@ -216,9 +216,29 @@ class Inventory:
         }
 
 
+def rust_notices(server, supplements, name, version, checksum):
+    """Some crates omit the workspace notice from the published archive."""
+    entry = supplements.get(f"{name}@{version}")
+    if entry is None:
+        return {}, {}
+    if not checksum or entry["checksum"] != checksum:
+        fail("Rust notice does not match the locked archive")
+    files, origins = {}, {}
+    for label, notice in entry["files"].items():
+        if not re.fullmatch(r"[A-Za-z0-9._-]+\.txt", label):
+            fail("Invalid Rust notice filename")
+        path = contained(server, server / "notices" / label)
+        if file_hash(path) != notice["sha256"] or not notice["url"].startswith("https://"):
+            fail("Rust attribution source or text differs from the frozen record")
+        files[label] = path
+        origins[label] = notice["url"]
+    return files, origins
+
+
 def add_rust(inventory, source, cargo):
     server = source / "server"
     lock = rust_lock(server / "Cargo.lock")
+    supplements = json.loads(contained(server, server / "notices/cargo.json").read_bytes())
     for package, scopes in rust_graph(cargo["metadata"], server / "crates/app/Cargo.toml"):
         name, version, origin = (package[key] for key in ("name", "version", "source"))
         identity = name, version, origin
@@ -226,6 +246,9 @@ def add_rust(inventory, source, cargo):
             fail("Cargo metadata package missing from Cargo.lock")
         root = Path(package["manifest_path"]).resolve(strict=True).parent
         files = license_files(root, package.get("license_file"))
+        origins = {}
+        if not files:
+            files, origins = rust_notices(server, supplements, name, version, lock[identity])
         issues = []
         if declaration(package) is None:
             issues.append("license-declaration-unavailable")
@@ -238,6 +261,7 @@ def add_rust(inventory, source, cargo):
             "scopes": scopes,
             "source": "Cargo.lock",
             "checksum": lock[identity],
+            **({"notice_sources": origins} if origins else {}),
         }, files.items(), issues)
 
 

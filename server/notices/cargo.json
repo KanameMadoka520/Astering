@@ -1,0 +1,87 @@
+{
+  "asn1-rs-impl@0.2.0": {
+    "checksum": "7b18050c2cd6fe86c3a76584ef5e0baf286d038cda203eb6223df2cc413565f7",
+    "files": {
+      "asn1-rs-LICENSE-APACHE.txt": {
+        "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+        "url": "https://github.com/rusticata/asn1-rs/blob/a20e5f7319c896737ad0f2557037817b91ad854f/LICENSE-APACHE"
+      },
+      "asn1-rs-LICENSE-MIT.txt": {
+        "sha256": "a5c61b93b6ee1d104af9920cf020ff3c7efe818e31fe562c72261847a728f513",
+        "url": "https://github.com/rusticata/asn1-rs/blob/a20e5f7319c896737ad0f2557037817b91ad854f/LICENSE-MIT"
+      }
+    }
+  },
+  "base64-simd@0.8.0": {
+    "checksum": "339abbe78e73178762e23bea9dfd08e697eb3f3301cd4be981c0f78ba5859195",
+    "files": {
+      "simd-LICENSE.txt": {
+        "sha256": "71674605ec4c087fe9eb534e3e4f9e26eb2e4aabcd76a29fd156c6a844d44b3d",
+        "url": "https://github.com/Nugine/simd/blob/d74c030d9dc4f3cae02146d1f497ff62726ef09a/LICENSE"
+      }
+    }
+  },
+  "jsonschema-graph@0.67.0": {
+    "checksum": "562c65aecec1eaa9953d8e7bda8d1c45a62f99a25604bd40d7fb25013c9f185d",
+    "files": {
+      "jsonschema-LICENSE.txt": {
+        "sha256": "117829c3ca21efb132d81a44b55363d395ab8eea18526873bc828da4c0e5f038",
+        "url": "https://github.com/Stranger6667/jsonschema/blob/fbaca1d845dd9a5e74c61c6c87546c6fbe01bc0b/LICENSE"
+      }
+    }
+  },
+  "jsonschema-regex@0.67.0": {
+    "checksum": "5b5be83ca0dc377cc2faa38cfe82265c72a27fb84f520c86f0c3840624320b45",
+    "files": {
+      "jsonschema-LICENSE.txt": {
+        "sha256": "117829c3ca21efb132d81a44b55363d395ab8eea18526873bc828da4c0e5f038",
+        "url": "https://github.com/Stranger6667/jsonschema/blob/fbaca1d845dd9a5e74c61c6c87546c6fbe01bc0b/LICENSE"
+      }
+    }
+  },
+  "jsonschema-value@0.67.0": {
+    "checksum": "19679c4dfd7c10a27432b8159b09c5ab068b16e3f4d345553923cf52b5faaec2",
+    "files": {
+      "jsonschema-LICENSE.txt": {
+        "sha256": "117829c3ca21efb132d81a44b55363d395ab8eea18526873bc828da4c0e5f038",
+        "url": "https://github.com/Stranger6667/jsonschema/blob/fbaca1d845dd9a5e74c61c6c87546c6fbe01bc0b/LICENSE"
+      }
+    }
+  },
+  "qrcodegen@1.8.0": {
+    "checksum": "4339fc7a1021c9c1621d87f5e3505f2805c8c105420ba2f2a4df86814590c142",
+    "files": {
+      "qrcodegen-LICENSE.txt": {
+        "sha256": "f923540aad0c2c36a00895a141eedd086868282775a377e2f060cf9d2bf5b3df",
+        "url": "https://docs.rs/crate/qrcodegen/1.8.0/source/src/lib.rs"
+      }
+    }
+  },
+  "selectors@0.37.0": {
+    "checksum": "2cfaaa6035167f0e604e42723c7650d59ee269ef220d7bbe0565602c8a0173b9",
+    "files": {
+      "MPL-2.0.txt": {
+        "sha256": "1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5",
+        "url": "https://www.mozilla.org/en-US/MPL/2.0/"
+      }
+    }
+  },
+  "uuid-simd@0.8.0": {
+    "checksum": "23b082222b4f6619906941c17eb2297fff4c2fb96cb60164170522942a200bd8",
+    "files": {
+      "simd-LICENSE.txt": {
+        "sha256": "71674605ec4c087fe9eb534e3e4f9e26eb2e4aabcd76a29fd156c6a844d44b3d",
+        "url": "https://github.com/Nugine/simd/blob/d74c030d9dc4f3cae02146d1f497ff62726ef09a/LICENSE"
+      }
+    }
+  },
+  "vsimd@0.8.0": {
+    "checksum": "5c3082ca00d5a5ef149bb8b555a72ae84c9c59f7250f013ac822ac2e49b19c64",
+    "files": {
+      "simd-LICENSE.txt": {
+        "sha256": "71674605ec4c087fe9eb534e3e4f9e26eb2e4aabcd76a29fd156c6a844d44b3d",
+        "url": "https://github.com/Nugine/simd/blob/d74c030d9dc4f3cae02146d1f497ff62726ef09a/LICENSE"
+      }
+    }
+  }
+}

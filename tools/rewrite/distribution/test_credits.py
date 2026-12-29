@@ -19,6 +19,26 @@ class CreditTests(unittest.TestCase):
         path.write_text(data)
         return path
 
+    def test_rust_notices_are_bound_to_the_exact_crate_and_text(self):
+        body = self.put("notices/example.txt", "License text\n")
+        source = "https://example.test/notice"
+        records = {"sample@1.2.3": {"checksum": "abcd", "files": {
+            "example.txt": {"sha256": credits.file_hash(body), "url": source},
+        }}}
+        def notices(version, checksum):
+            return credits.rust_notices(self.root, records, "sample", version, checksum)
+
+        self.assertEqual(notices("1.2.3", "abcd"), ({"example.txt": body}, {"example.txt": source}))
+        self.assertEqual(notices("1.2.4", "abcd"), ({}, {}))
+        with self.assertRaisesRegex(ValueError, "locked archive"):
+            notices("1.2.3", "ffff")
+        body.write_bytes(b"Changed notice")
+        with self.assertRaisesRegex(ValueError, "frozen record"):
+            notices("1.2.3", "abcd")
+        records["sample@1.2.3"]["files"] = {"../other.txt": {}}
+        with self.assertRaisesRegex(ValueError, "filename"):
+            notices("1.2.3", "abcd")
+
     def test_target_graph_excludes_dev_and_separates_build_dependencies(self):
         entry = self.root / "server/crates/app/Cargo.toml"
         packages = [

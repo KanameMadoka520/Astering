@@ -69,3 +69,11 @@ python3 -B tools/rewrite/distribution/upstream_credits.py "$SOURCE" "$UPSTREAM_C
 - 自用构建所含 Arona PNG 的本地说明标注来源和权属。发现同字节 PNG 时，清单附该说明并标记缺单独可分发授权文本。YHMX 程序几何和视觉素材分别按归档的原通知记录，来源和使用说明见 [ARTWORK.md](ARTWORK.md) 与 [NOTES.md](NOTES.md)。
 
 发行包的归档、复验和系统范围见 [DISTRIBUTION.md](DISTRIBUTION.md)。
+
+## Rust 工作区内单独缺少的文本
+
+根据已锁定的包，在 [cargo.json](../../server/notices/cargo.json) 保存九个包的版本、归档 SHA-256、来源地址及文本 SHA-256。只在该归档缺少独立文本时才使用补充资料。包版本改变后不会沿用已有记录，归档或文本与记录不符时构建直接失败。清单的 `notice_sources` 标明匹配文本的来源。实际生成离线执行。
+
+- `asn1-rs-impl`、`base64-simd`、`uuid-simd`、`vsimd` 和三项 `jsonschema` 组件用发行包内 `.cargo_vcs_info.json` 给出的提交，逐一核对对应仓库根许可与该提交树中的文件对象。见 [asn1-rs](https://github.com/rusticata/asn1-rs/tree/a20e5f7319c896737ad0f2557037817b91ad854f)、[simd](https://github.com/Nugine/simd/tree/d74c030d9dc4f3cae02146d1f497ff62726ef09a)、[jsonschema](https://github.com/Stranger6667/jsonschema/tree/fbaca1d845dd9a5e74c61c6c87546c6fbe01bc0b)。
+- [qrcodegen 1.8.0](https://docs.rs/crate/qrcodegen/1.8.0/source/src/lib.rs) 从该版 crate 的源文件头提取原有声明、许可和免责文本，去掉注释边框。[selectors 0.37.0](https://docs.rs/crate/selectors/0.37.0/source/lib.rs) 的源码头指定 [Mozilla Public License 2.0](https://www.mozilla.org/en-US/MPL/2.0/)，收录 Mozilla 提供的纯文本，仅清理第 38 行末的空格。
+- 2026-12-29 本机 `cargo metadata --offline --locked --filter-platform` 配合 `credits.add_rust` 核对两个依赖图，GNU Linux x86_64 的 440 个、aarch64 的 438 个包均有许可声明与文本，两个图各命中 9 项补录。该计数包括工具辅助组件，不能用来代表链接进二进制的数量。ARM64 仅验证依赖图。12 项生成器测试包含文本变化、版本漂移、摘要错误和路径越界拒绝。
