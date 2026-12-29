@@ -30,7 +30,7 @@
 	})
 	function keydown(e: KeyboardEvent, date: string) {
 		const next =
-			monthKey(date, e.key, week) ??
+			monthKey(date, e.key, week, display.rtl) ??
 			(e.key === 'PageUp'
 				? addCalendarMonths(date, -1)
 				: e.key === 'PageDown'

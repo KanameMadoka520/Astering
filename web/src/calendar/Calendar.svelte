@@ -14,6 +14,8 @@
 		ListChecks,
 	} from '@lucide/svelte'
 	import { zoneFor, localDate } from '../history/dates'
+	import { direction } from '../i18n/locales'
+	import { messages } from '../i18n/messages.svelte'
 	import { calendarSegments, clampCalendarDate, type CalendarView, type CalendarSegment } from './calendar'
 	import {
 		labels,
@@ -147,8 +149,12 @@
 		new Set([...segments.values()].flatMap((events) => events.map((event) => event.taskId))).size,
 	)
 	let extra = $derived(Number(!!opts.project) + Number(!opts.hideDone) + Number(opts.important))
+	let rtl = $derived(direction(messages.active) === 'rtl')
+	let Previous = $derived(rtl ? ChevronRight : ChevronLeft)
+	let Next = $derived(rtl ? ChevronLeft : ChevronRight)
 	let display = $derived<Display>({
 		lang,
+		rtl,
 		zone,
 		today,
 		selected: opts.selected,
@@ -394,13 +400,13 @@
 		<div class="second">
 			<div class="steps">
 				<button class="icon-key" aria-label={zh ? '上一段' : 'Previous period'} onclick={() => shift(-1)}>
-					<ChevronLeft size={17} />
+					<Previous size={17} />
 				</button>
 				{#if !minimal}<button class="action" onclick={todayView}>
 						<Crosshair size={15} />{zh ? '今天' : 'Today'}
 					</button>{/if}
 				<button class="icon-key" aria-label={zh ? '下一段' : 'Next period'} onclick={() => shift(1)}>
-					<ChevronRight size={17} />
+					<Next size={17} />
 				</button>
 				<input
 					type="date"

@@ -81,13 +81,15 @@
 				{#if events.length}
 					<div class="stats">
 						<div>
-							{events.length}
-							{zh ? '条安排' : events.length === 1 ? 'event' : 'events'}
-							{#if minutes > 0}
-								· {zh ? '占用' : 'Busy'}
-								{elapsedText(minutes, display.lang)}{/if}
+							<bdi dir="ltr">
+								{events.length}
+								{zh ? '条安排' : events.length === 1 ? 'event' : 'events'}
+								{#if minutes > 0}
+									· {zh ? '占用' : 'Busy'}
+									{elapsedText(minutes, display.lang)}{/if}
+							</bdi>
 						</div>
-						{#if minutes > 0}<div class="occupancy" aria-hidden="true">
+						{#if minutes > 0}<div class="occupancy" dir="ltr" aria-hidden="true">
 								<div class="ruler" style:--hour-step={100 / (day / 60) + '%'}>
 									{#each bands as band}<i
 											style:left={(100 * band.start) / day + '%'}
@@ -107,7 +109,10 @@
 							onclick={(e) => display.inspect(event.taskId, single ? undefined : e.currentTarget)}
 							data-task-id={event.taskId}
 						>
-							<time class={{ deadline: event.kind === 'due' }}>
+							<time
+								dir={event.kind === 'range' ? 'ltr' : undefined}
+								class={{ deadline: event.kind === 'due' }}
+							>
 								{eventTime(event, display.zone, display.lang)}
 								{#if event.kind === 'all_day' && item.all_day_start && item.all_day_end && (event.continuesBefore || event.continuesAfter)}
 									<span class="span">

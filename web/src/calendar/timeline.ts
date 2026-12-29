@@ -53,6 +53,21 @@ export class TimelinePositions {
 	}
 }
 
+// Keep saved positions in chronological column coordinates. An RTL
+// scrollport starts at zero on the right and scrolls toward negative offsets.
+export function timelineInlineOffset(scrollLeft: number, maxOffset: number, rtl: boolean) {
+	return Math.max(0, Math.min(maxOffset, rtl ? -scrollLeft : scrollLeft))
+}
+
+export function timelineColumnOffset(
+	column: number,
+	columnWidth: number,
+	viewportWidth: number,
+	gutter: number,
+) {
+	return Math.max(0, column * columnWidth - Math.max(0, viewportWidth - gutter - columnWidth) / 2)
+}
+
 // The three-day view uses all three columns on a narrow phone. When text
 // is enlarged we allow panning instead of shrinking the type or time labels.
 export function trackWidths(width: number, days: number, compact: boolean, rem: number) {

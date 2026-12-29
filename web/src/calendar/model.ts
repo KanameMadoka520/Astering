@@ -25,6 +25,7 @@ export interface Slot {
 }
 export interface Display {
 	lang: Lang
+	rtl: boolean
 	zone: string
 	today: string
 	selected: string
@@ -162,11 +163,16 @@ export function occupied(events: CalendarSegment[]) {
 }
 export const fullDay = (date: string, lang: Lang) =>
 	calendarDateLabel(date, lang, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })
-export function monthKey(date: string, key: string, week: number) {
+export function horizontalDayStep(key: string, rtl: boolean) {
+	if (key === 'ArrowRight') return rtl ? -1 : 1
+	if (key === 'ArrowLeft') return rtl ? 1 : -1
+	return 0
+}
+export function monthKey(date: string, key: string, week: number, rtl: boolean) {
+	const horizontal = horizontalDayStep(key, rtl)
+	if (horizontal) return addCalendarDays(date, horizontal)
 	const index = (new Date(date + 'T00:00:00Z').getUTCDay() + 7 - week) % 7
 	const offset: Record<string, number> = {
-		ArrowLeft: -1,
-		ArrowRight: 1,
 		ArrowDown: 7,
 		ArrowUp: -7,
 		Home: -index,

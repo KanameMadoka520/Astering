@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { draft, prepare } from './draft'
 import { calendarSegments } from './calendar'
-import { monthKey, link, occupied, options, eventTime } from './model'
+import { eventTime, horizontalDayStep, link, monthKey, occupied, options } from './model'
 import { criteria, time, presets, grouped } from './upcoming'
 
 describe('Calendar navigation and display', () => {
@@ -29,11 +29,20 @@ describe('Calendar navigation and display', () => {
 			zoom: 100,
 		})
 	})
-	it('keeps focus in the current week across month boundaries', () => {
-		expect(monthKey('2024-03-01', 'Home', 1)).toBe('2024-02-26')
-		expect(monthKey('2024-03-01', 'End', 1)).toBe('2024-03-03')
-		expect(monthKey('2024-03-01', 'ArrowLeft', 0)).toBe('2024-02-29')
-		expect(monthKey('2024-03-01', 'Delete', 1)).toBeUndefined()
+	it.each([
+		{ rtl: false, left: '2024-02-29', right: '2024-03-02', step: 1 },
+		{ rtl: true, left: '2024-03-02', right: '2024-02-29', step: -1 },
+	])('moves focus along visual columns (RTL $rtl)', ({ rtl, left, right, step }) => {
+		const date = '2024-03-01'
+		expect(monthKey(date, 'ArrowLeft', 1, rtl)).toBe(left)
+		expect(monthKey(date, 'ArrowRight', 1, rtl)).toBe(right)
+		expect(horizontalDayStep('ArrowRight', rtl)).toBe(step)
+		expect(horizontalDayStep('ArrowLeft', rtl)).toBe(-step)
+		expect(horizontalDayStep('ArrowUp', rtl)).toBe(0)
+		expect(monthKey(date, 'ArrowUp', 1, rtl)).toBe('2024-02-23')
+		expect(monthKey(date, 'Home', 1, rtl)).toBe('2024-02-26')
+		expect(monthKey(date, 'End', 1, rtl)).toBe('2024-03-03')
+		expect(monthKey(date, 'Delete', 1, rtl)).toBeUndefined()
 	})
 	it('counts overlaps once, independent due dates and all-day spans add no fabricated busy time', () => {
 		const start = (hour: string) => '2026-04-04T' + hour + ':00Z'

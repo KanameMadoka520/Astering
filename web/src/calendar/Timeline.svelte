@@ -10,7 +10,7 @@
 		type CalendarSegment,
 	} from './calendar'
 	import { calendarLunarLabel } from './calendarDisplay'
-	import { eventTime, fullDay, theme, type Display } from './model'
+	import { eventTime, fullDay, horizontalDayStep, theme, type Display } from './model'
 	import { zoned } from '../views/schedule'
 	import {
 		dayMinutes as duration,
@@ -20,6 +20,8 @@
 		trackWidths,
 		labelBudget,
 		selectionRange,
+		timelineColumnOffset,
+		timelineInlineOffset,
 		zoomScroll,
 		type TimelinePositions,
 	} from './timeline'
@@ -47,6 +49,7 @@
 		show: (date: string, group?: CalendarSegment[]) => void
 	} = $props()
 	let zh = $derived(display.lang === 'zh-CN')
+	let rtl = $derived(display.rtl)
 	let zone = $derived(display.zone),
 		lang = $derived(display.lang),
 		compact = $derived(display.compact),
@@ -201,10 +204,7 @@
 	function keys(e: KeyboardEvent, d: number, h: number) {
 		if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return
 		e.preventDefault()
-		const day = Math.min(
-			data.length - 1,
-			Math.max(0, d + Number(e.key === 'ArrowRight') - Number(e.key === 'ArrowLeft')),
-		)
+		const day = Math.min(data.length - 1, Math.max(0, d + horizontalDayStep(e.key, rtl)))
 		const limit = data[day].slots.length - 1
 		const hour =
 			e.key === 'Home'
@@ -223,17 +223,24 @@
 	let expectedLeft = 0
 	let layoutWidth = 0
 	let layoutColumn = 0
+	let layoutRTL = false
 	function remember(viewport: HTMLElement) {
 		if (Math.abs(expectedScroll - viewport.scrollTop) > 1) anchor = undefined
+		const inlineOffset = timelineInlineOffset(
+			viewport.scrollLeft,
+			viewport.scrollWidth - viewport.clientWidth,
+			rtl,
+		)
 		// A resize can clamp the scroll offset before the new grid fits.
 		// Keep the previously visible date when that wider grid is temporary.
 		if (
 			viewport.clientWidth === layoutWidth &&
 			col === layoutColumn &&
+			rtl === layoutRTL &&
 			viewport.scrollWidth > layoutWidth &&
-			Math.abs(expectedLeft - viewport.scrollLeft) > 1
+			Math.abs(expectedLeft - inlineOffset) > 1
 		) {
-			expectedLeft = viewport.scrollLeft
+			expectedLeft = inlineOffset
 			columnAnchor = (expectedLeft + Math.max(0, layoutWidth - gutter - col) / 2) / col
 		}
 		if (activeWindow === positionKey) positions.save(activeWindow, viewport.scrollTop / px, columnAnchor)
@@ -245,7 +252,8 @@
 			viewport = scroller,
 			range = days,
 			availableWidth = width,
-			dayWidth = col
+			dayWidth = col,
+			rightToLeft = rtl
 		const targetStamp = requested,
 			destination = waypoint
 		if (!viewport || !range.length || !measured) return
@@ -265,7 +273,7 @@
 			stamp = destination ? targetStamp : ''
 			const first = activeWindow !== key
 			const saved = positions.get(key)
-			const resized = availableWidth !== layoutWidth || dayWidth !== layoutColumn
+			const resized = availableWidth !== layoutWidth || dayWidth !== layoutColumn || rightToLeft !== layoutRTL
 			const next =
 				locate && selected
 					? seek
@@ -284,10 +292,14 @@
 				if (first || locate || resized) {
 					layoutWidth = viewport.clientWidth
 					layoutColumn = dayWidth
-					// A wide column starts after the fixed scale so the first letters stay visible.
-					const inset = Math.max(0, layoutWidth - gutter - dayWidth) / 2
-					viewport.scrollLeft = Math.max(0, columnAnchor * dayWidth - inset)
-					expectedLeft = viewport.scrollLeft
+					layoutRTL = rightToLeft
+					const offset = timelineColumnOffset(columnAnchor, dayWidth, layoutWidth, gutter)
+					viewport.scrollLeft = rightToLeft ? -offset : offset
+					expectedLeft = timelineInlineOffset(
+						viewport.scrollLeft,
+						viewport.scrollWidth - layoutWidth,
+						rightToLeft,
+					)
 				}
 				const available =
 					viewport.clientHeight - (viewport.querySelector('.heads')?.clientHeight ?? headHeight)
@@ -305,7 +317,7 @@
 					if (saved) viewport.scrollTop = saved.minutes * factor
 					else {
 						const minutes = current ? (now - Date.parse(current.start_at)) / 60000 - 60 : 8 * 60
-						const from = Math.round(viewport.scrollLeft / col)
+						const from = Math.round(expectedLeft / col)
 						const count = Math.max(1, Math.round((viewport.clientWidth - gutter) / col))
 						viewport.scrollTop = initialTimelineScroll(
 							data.slice(from, from + count),
@@ -510,7 +522,7 @@
 						{const lines = $derived(Math.max(1, Math.min(lane < 11 * rem ? 5 : 3, lanes - Number(project))))}
 						{const wide = $derived(event.columnCount === 1 && col > visibleTrack)}
 						{#snippet caption()}
-							<b dir="auto">{event.item.title}</b><small>
+							<b dir="auto">{event.item.title}</b><small dir={event.kind === 'range' ? 'ltr' : undefined}>
 								{#if split}<time>{split[0]}–</time><wbr /><time>{split[1]}</time>{:else}{desc}{/if}
 							</small>
 							{#if project}<span class="project-label">{event.item.project_title}</span>{/if}
@@ -537,7 +549,7 @@
 							style:--lines={lines}
 							style:--tick={(event.topMinutes - event.visualTopMinutes) * px + 'px'}
 							style:--mark={Math.max(3, event.durationMinutes * px) + 'px'}
-							style:left={'calc(' + (event.column / event.columnCount) * 100 + '% + 2px)'}
+							style:inset-inline-start={'calc(' + (event.column / event.columnCount) * 100 + '% + 2px)'}
 							style:width={'calc(' + 100 / event.columnCount + '% - 4px)'}
 							onclick={() => display.inspect(event.taskId)}
 						>
@@ -558,7 +570,7 @@
 							aria-label={(zh ? '展开同时段安排' : 'View overlapping events') + ' · ' + group.segments.length}
 							style:top={group.visualTopMinutes * px + 'px'}
 							style:height={group.visualDurationMinutes * px - 2 + 'px'}
-							style:left={'calc(' + (group.column / group.columnCount) * 100 + '% + 2px)'}
+							style:inset-inline-start={'calc(' + (group.column / group.columnCount) * 100 + '% + 2px)'}
 							style:width={'calc(' + 100 / group.columnCount + '% - 4px)'}
 							onclick={() => show(day.date, group.segments)}
 						>
@@ -579,7 +591,7 @@
 							style:top={selectedRange.from * px + 'px'}
 							style:height={(selectedRange.to - selectedRange.from) * px + 'px'}
 						>
-							<strong class={{ above: selectedRange.from > minutes / 2 }}>
+							<strong dir="ltr" class={{ above: selectedRange.from > minutes / 2 }}>
 								{label(day, selectedRange.from, shift)}–{selectedRange.to === minutes
 									? '24:00'
 									: label(day, selectedRange.to, shift)}
@@ -635,9 +647,9 @@
 	.corner,
 	.hours {
 		position: sticky;
-		left: 0;
+		inset-inline-start: 0;
 		z-index: 3;
-		box-shadow: 1px 0 0 var(--line);
+		border-inline-end: 1px solid var(--line);
 		background: var(--paper);
 		color: var(--muted);
 	}
@@ -748,7 +760,7 @@
 		min-width: 22px;
 	}
 	.add {
-		margin-left: auto;
+		margin-inline-start: auto;
 	}
 	.all-day:not(.filled) .add {
 		width: 100%;
@@ -759,18 +771,17 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
-		text-align: left;
-		border-left: 3px solid var(--swatch);
+		text-align: start;
+		border-inline-start: 3px solid var(--swatch);
 		padding-inline: 6px;
 		background: color-mix(in srgb, var(--swatch) 15%, var(--surface));
 		font-weight: 620;
 	}
 	.pill.before {
-		border-left-style: dashed;
+		border-inline-start-style: dashed;
 	}
 	.pill.after {
-		border-right: 3px solid var(--swatch);
-		border-right-style: dashed;
+		border-inline-end: 3px dashed var(--swatch);
 	}
 	.hours span {
 		position: absolute;
@@ -790,7 +801,7 @@
 	.hours small {
 		display: block;
 		margin-top: 2px;
-		text-align: right;
+		text-align: end;
 		font: 500 0.65rem var(--font);
 		color: var(--blue);
 	}
@@ -825,9 +836,9 @@
 		scroll-margin-block-start: calc(var(--head) + 10px);
 	}
 	.slot {
-		left: 0;
+		inset-inline-start: 0;
 		width: 100%;
-		text-align: left;
+		text-align: start;
 		border-top: 1px solid var(--dim);
 		touch-action: pan-x pan-y;
 		-webkit-tap-highlight-color: transparent;
@@ -858,7 +869,7 @@
 	.slot small {
 		position: absolute;
 		top: 1px;
-		left: 4px;
+		inset-inline-start: 4px;
 		color: var(--muted);
 		font-size: 0.65rem;
 	}
@@ -961,10 +972,10 @@
 		z-index: 2;
 	}
 	.event.point {
-		border-left-style: dashed;
+		border-inline-start-style: dashed;
 	}
 	.event.deadline {
-		border-left-color: var(--error);
+		border-inline-start-color: var(--error);
 	}
 	.event.deadline small {
 		color: var(--error);
@@ -1068,7 +1079,7 @@
 		content: '';
 		position: absolute;
 		top: -3px;
-		left: -1px;
+		inset-inline-start: -1px;
 		width: 8px;
 		height: 8px;
 		border-radius: 50%;

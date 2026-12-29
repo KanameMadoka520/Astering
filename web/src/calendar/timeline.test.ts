@@ -1,9 +1,36 @@
 import { describe, expect, it } from 'vitest'
-import { TimelinePositions, dayMinutes, focusMinute, hourTicks, initialTimelineScroll } from './timeline'
+import {
+	TimelinePositions,
+	dayMinutes,
+	focusMinute,
+	hourTicks,
+	initialTimelineScroll,
+	timelineColumnOffset,
+	timelineInlineOffset,
+} from './timeline'
 
 const zone = 'America/New_York'
 const spring = { date: '2031-03-09', start_at: '2031-03-09T05:00:00Z', end_at: '2031-03-10T04:00:00Z' }
 const autumn = { date: '2031-11-02', start_at: '2031-11-02T04:00:00Z', end_at: '2031-11-03T05:00:00Z' }
+describe('Timeline horizontal position', () => {
+	it('centres the requested date in the usable area after the time ruler', () => {
+		expect(timelineColumnOffset(0, 164, 378, 50)).toBe(0)
+		expect(timelineColumnOffset(4, 164, 378, 50)).toBe(574)
+		expect(timelineColumnOffset(4, 400, 378, 50)).toBe(1600)
+	})
+	it.each([
+		{ rtl: false, scrollLeft: 574, overscrollStart: -12, overscrollEnd: 840 },
+		{ rtl: true, scrollLeft: -574, overscrollStart: 12, overscrollEnd: -840 },
+	])(
+		'saves the same logical offset in both directions (RTL $rtl)',
+		({ rtl, scrollLeft, overscrollStart, overscrollEnd }) => {
+			expect(timelineInlineOffset(scrollLeft, 820, rtl)).toBe(574)
+			expect(timelineInlineOffset(overscrollStart, 820, rtl)).toBe(0)
+			expect(timelineInlineOffset(overscrollEnd, 820, rtl)).toBe(820)
+			expect(timelineInlineOffset(scrollLeft, 0, rtl)).toBe(0)
+		},
+	)
+})
 describe('First visit to an unpositioned time grid', () => {
 	const at = (visualTopMinutes: number, visualDurationMinutes = 60) => ({
 		visualTopMinutes,
