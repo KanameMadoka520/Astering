@@ -140,6 +140,11 @@ pub(super) async fn run(cfg: &Config, opts: &[String]) -> Outcome<()> {
         .execute(&mut *tx)
         .await?;
     let rev = schema::inspect(&mut tx).await.map_err(Failure)?;
+    if rev != 0 && rev != schema::LATEST {
+        return Err(Failure(
+            "Partial migration. Use a PostgreSQL snapshot or finish a rehearsed migration first",
+        ));
+    }
     let mut manifest = Manifest {
         format: FORMAT.into(),
         revision: rev,

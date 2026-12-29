@@ -16,31 +16,54 @@ const SIGNATURES: &str = include_str!("../../../migrations/base/columns.sql");
 struct Change {
     key: &'static str,
     table: &'static str,
+    companions: &'static [&'static str],
     up: &'static str,
     down: &'static str,
 }
 macro_rules! change {
-    ($key:literal,$table:literal) => {
+    ($key:literal,$table:literal $(,$companion:literal)* $(,)?) => {
         Change {
             key: $key,
             table: $table,
+            companions: &[$($companion),*],
             up: include_str!(concat!("../../../migrations/", $key, ".up.sql")),
             down: include_str!(concat!("../../../migrations/", $key, ".down.sql")),
         }
     };
 }
 const CHANGES: &[Change] = &[
-    change!("0001_reminders", "astering_reminder_state"),
+    change!(
+        "0001_reminders",
+        "astering_reminder_state",
+        "astering_reminder_receipts"
+    ),
     change!("0002_account_cleanup", "astering_account_cleanup"),
     change!("0003_webhooks", "astering_webhook_outbox"),
     change!("0004_realtime", "astering_realtime_signal()"),
-    change!("0005_notification_mail", "astering_notification_outbox"),
+    change!(
+        "0005_notification_mail",
+        "astering_notification_outbox",
+        "astering_overdue_state",
+        "astering_overdue_receipts"
+    ),
     change!("0006_account_warnings", "astering_account_warnings"),
     change!("0007_totp_replay", "aster_totp_replay"),
     change!("0008_cleanup_receipts", "astering_cleanup_receipts"),
     change!("0009_note_creations", "astering_note_creations"),
     change!("0010_compass_creations", "astering_compass_creations"),
 ];
+
+pub(super) const LATEST: usize = CHANGES.len();
+
+/// Return only persistent application tables, in the order they were introduced.
+/// The schema ledger is rebuilt by the migrator, never copied from a ZIP.
+pub(super) fn data_tables(revision: usize) -> impl Iterator<Item = &'static str> {
+    CHANGES.iter().take(revision).flat_map(|change| {
+        std::iter::once(change.table)
+            .filter(|table| !table.ends_with("()"))
+            .chain(change.companions.iter().copied())
+    })
+}
 
 type Check<T> = Result<T, &'static str>;
 const READ: &str = "Cannot verify the current database schema";
@@ -193,15 +216,25 @@ async fn revision(db: &mut PgConnection) -> Check<usize> {
 }
 
 pub(super) async fn apply(db: &mut PgConnection, from: usize) -> Check<()> {
+    apply_range(db, from, LATEST).await
+}
+
+/// Restore the exact schema of a verified archive. Later upgrades remain
+/// explicit, just as they are for a PostgreSQL snapshot.
+pub(super) async fn restore_revision(db: &mut PgConnection, revision: usize) -> Check<()> {
+    if revision == 0 || revision > LATEST {
+        return Err(DRIFT);
+    }
+    apply_range(db, 0, revision).await
+}
+
+async fn apply_range(db: &mut PgConnection, from: usize, to: usize) -> Check<()> {
+    let changes = CHANGES.get(from..to).ok_or(DRIFT)?;
     if from == 0 {
         execute(db,"CREATE TABLE public.astering_schema_versions(version text PRIMARY KEY,digest text NOT NULL,installed_at timestamptz NOT NULL DEFAULT clock_timestamp())").await?;
     }
     let dialect = Dialect::detect(db).await?;
-    if dialect == Dialect::Pg95
-        && CHANGES[from..]
-            .iter()
-            .any(|c| c.key == "0005_notification_mail")
-    {
+    if dialect == Dialect::Pg95 && changes.iter().any(|c| c.key == "0005_notification_mail") {
         let ready:bool=sqlx::query_scalar("SELECT EXISTS(SELECT FROM pg_extension e JOIN pg_namespace n ON e.extnamespace=n.oid WHERE e.extname='pgcrypto' AND n.nspname='astering_crypto')")
             .fetch_one(&mut *db).await.map_err(|_|READ)?;
         if !ready {
@@ -210,7 +243,7 @@ pub(super) async fn apply(db: &mut PgConnection, from: usize) -> Check<()> {
             );
         }
     }
-    for c in &CHANGES[from..] {
+    for c in changes {
         execute(db, &dialect.up(c)).await?;
         sqlx::query("INSERT INTO public.astering_schema_versions(version,digest) VALUES ($1,$2)")
             .bind(c.key)
@@ -391,5 +424,29 @@ mod tests {
         assert!(!BASE.contains("INSERT INTO"));
         assert!(!BASE.contains("COPY "));
         assert!(CHANGES.windows(2).all(|p| p[0].key < p[1].key));
+    }
+
+    #[test]
+    fn archive_tracks_every_migration_table() {
+        for (i, change) in CHANGES.iter().enumerate() {
+            let created = change
+                .up
+                .lines()
+                .map(str::trim)
+                .filter_map(|line| {
+                    let table = line
+                        .strip_prefix("CREATE TABLE ")?
+                        .split_whitespace()
+                        .next()?;
+                    Some(table.trim_start_matches("public.").trim_end_matches('('))
+                })
+                .collect::<Vec<_>>();
+            let new = data_tables(i + 1)
+                .skip(data_tables(i).count())
+                .collect::<Vec<_>>();
+            assert_eq!(new, created, "{}", change.key);
+        }
+        let all: BTreeSet<_> = data_tables(LATEST).collect();
+        assert_eq!(all.len(), data_tables(LATEST).count());
     }
 }

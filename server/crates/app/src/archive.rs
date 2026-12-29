@@ -45,18 +45,8 @@ impl From<serde_json::Error> for Failure {
 const FORMAT: &str = "astering-pg-text-v1";
 const INVALID: Failure = Failure("Unrecognized, incomplete or damaged backup");
 const USAGE: &str = "dump [-p DIRECTORY] [-f NAME] | restore FILE --preserve-config [--dry-run]";
-const ADDITIONS: &[&str] = &[
-    "astering_reminder_state",
-    "astering_reminder_receipts",
-    "astering_account_cleanup",
-    "astering_webhook_outbox",
-    "astering_notification_outbox",
-    "astering_overdue_state",
-    "astering_overdue_receipts",
-    "astering_account_warnings",
-    "aster_totp_replay",
-];
-const CURRENT: usize = 7;
+// Revision 7 was the first extended schema supported by this archive format.
+const FIRST_EXTENDED: usize = 7;
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -90,15 +80,11 @@ impl Hash {
 }
 
 fn tables(rev: usize) -> Outcome<Vec<&'static str>> {
-    if !matches!(rev, 0 | CURRENT) {
-        return Err(Failure(
-            "Partial migration. Use a PostgreSQL snapshot or finish a rehearsed migration first",
-        ));
+    if rev != 0 && !(FIRST_EXTENDED..=schema::LATEST).contains(&rev) {
+        return Err(Failure("Unsupported archive schema revision"));
     }
     let mut list: Vec<_> = catalog().into_keys().collect();
-    if rev == CURRENT {
-        list.extend(ADDITIONS);
-    }
+    list.extend(schema::data_tables(rev));
     Ok(list)
 }
 
@@ -138,7 +124,7 @@ async fn inventory(db: &mut PgConnection, rev: usize) -> Outcome<Vec<String>> {
     .fetch_all(db)
     .await?;
     let mut required: BTreeSet<_> = tables(rev)?.into_iter().collect();
-    if rev == CURRENT {
+    if rev > 0 {
         required.insert("astering_schema_versions");
     }
     let mut sequences = Vec::new();

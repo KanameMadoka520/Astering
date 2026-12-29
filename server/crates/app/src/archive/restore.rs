@@ -208,11 +208,13 @@ async fn install(
     }
     schema::verify(db).await.map_err(Failure)?;
     if let Some(m) = manifest {
-        if m.revision == CURRENT {
-            schema::apply(db, 0).await.map_err(Failure)?;
+        if m.revision > 0 {
+            schema::restore_revision(db, m.revision)
+                .await
+                .map_err(Failure)?;
             // Replace only the bootstrap cursors in this newly created DB.
             sqlx::raw_sql("DELETE FROM astering_reminder_state; DELETE FROM astering_overdue_state; DELETE FROM aster_totp_replay;").execute(&mut *db).await?;
-            for table in ADDITIONS {
+            for table in schema::data_tables(m.revision) {
                 read_table(db, zip, m, table).await?;
             }
         }
@@ -241,6 +243,17 @@ async fn install(
     }
     if schema::inspect(db).await.map_err(Failure)? != manifest.map_or(0, |m| m.revision) {
         return Err(INVALID);
+    }
+    // COPY does not restore column distributions. Analyze the newly
+    // installed application tables before publishing either the DB or files.
+    // Names come from the compiled catalogue, never from the archive.
+    for table in tables(manifest.map_or(0, |m| m.revision))? {
+        if !ident(table) {
+            return Err(INVALID);
+        }
+        sqlx::query(&format!("ANALYZE public.\"{table}\""))
+            .execute(&mut *db)
+            .await?;
     }
     Ok(())
 }

@@ -1,4 +1,5 @@
 """Private archive CLI with legacy and native payloads. Never print data or env."""
+import json
 import os
 from contextlib import ExitStack
 from pathlib import Path
@@ -39,9 +40,52 @@ def install(db,root,name,fail=False,dry=False):
     cli(db,root,'restore',str(name),'--preserve-config',*options,fail=fail)
     if not fail and not dry:
         assert root.stat().st_mode & 0o777 == 0o700
+        assert out(*psql, db, '-c', """SELECT count(DISTINCT tablename) FROM pg_stats
+            WHERE schemaname='public' AND tablename IN ('tasks','task_positions','task_relations')""") == '3'
     if fail or dry:
         assert not root.exists()
         assert out(*psql,db,'-c',"SELECT to_regclass('public.migration') IS NULL")=='t'
+
+
+def receipts(db):
+    # Nonempty ledger data is essential. An empty table missing from the
+    # archive would not otherwise detect loss of retry protection.
+    assert db in created
+    out(*psql, db, '-c', """
+        INSERT INTO astering_cleanup_receipts(digest, user_id, expires_at, completed)
+        SELECT decode(repeat('1a',32),'hex'), min(id), 20, true FROM users;
+        INSERT INTO astering_note_creations(owner_id, request_id, expires_at)
+        SELECT min(id), '643a36c7-ec91-4ea6-81a2-42f96549bde0', to_timestamp(20) FROM users;
+        INSERT INTO astering_compass_creations(owner_id, request_id, expires_at)
+        SELECT min(id), 'cadb85ad-aa9c-45ab-8c26-d0259abf2e43', to_timestamp(20) FROM users;
+    """)
+
+
+def previous_revision(source, root):
+    # No columns or sequences changed between 7 and 10. Generate a fixture
+    # with exactly the v7 table manifest, keeping all shared bytes identical.
+    current = json.loads(source.read('MANIFEST.json'))
+    assert current['revision'] == 10
+    for relation in ('cleanup_receipts', 'note_creations', 'compass_creations'):
+        part = f'records/astering_{relation}.copy'
+        assert source.read(part)
+        del current['entries'][part]
+    current['revision'] = 7
+    path = root/'v7.zip'
+    with zipfile.ZipFile(path, 'x', compression=zipfile.ZIP_DEFLATED) as older:
+        for part in ['VERSION', *current['entries']]:
+            older.writestr(part, source.read(part))
+        older.writestr('MANIFEST.json', json.dumps(current))
+    with database('a') as older_db:
+        files = root/'older'
+        install(older_db, files, path)
+        count = "SELECT count(*) FROM astering_schema_versions"
+        assert out(*psql, older_db, '-c', count) == '7'
+        cli(older_db, files, 'dump', '-p', str(root), '-f', 'partial', fail=True)
+        assert not (root/'partial.zip').exists()
+        cli(older_db, files, 'migrate', 'up')
+        assert out(*psql, older_db, '-c', count) == '10'
+    print('Revision 7 fixture restored and upgraded; incomplete dump refused', flush=True)
 
 
 def exercise():
@@ -49,14 +93,15 @@ def exercise():
     verify_lab()
     with ExitStack() as stack:
         root=Path(stack.enter_context(tempfile.TemporaryDirectory()))
-        a,b,c=[stack.enter_context(database(label)) for label in 'abc']
+        b,c=[stack.enter_context(database(label)) for label in 'bc']
         fa,fb,fc=[root/label for label in 'abc']
         fa.mkdir()
         src=root/'dump'
-        restore(a,src,dump('reference',src))
-        with old(a,fa) as base:
-            one=write(base,'源站备份')
-        legacy=baseline(a,fa,root/'legacy')
+        with database('a') as a:
+            restore(a,src,dump('reference',src))
+            with old(a,fa) as base:
+                one=write(base,'源站备份')
+            legacy=baseline(a,fa,root/'legacy')
         cli(b,fb,'restore',str(legacy),fail=True)
         install(b,fb,legacy,dry=True)
         install(b,fb,legacy)
@@ -70,6 +115,7 @@ def exercise():
         private=fb/'.records'/'archive'
         private.mkdir(parents=True)
         (private/'sample').write_bytes(b'\x00\x01\x02\xf0')
+        receipts(b)
         expected=manifest(b,fb)
         dump_args=['dump','--path',str(root),'-f','native']
         unsafe = private / 'bad:name'
@@ -88,6 +134,7 @@ def exercise():
         print('Private output mode, no overwrite and no live DB restore passed',flush=True)
         with zipfile.ZipFile(native) as source:
             assert '.env' not in source.namelist()
+            previous_revision(source, root)
             for attack in ['../out','files/../../out','records/tasks.copy','files/.records/archive/sample']:
                 bad=root/'bad.zip'
                 with zipfile.ZipFile(bad,'w',compression=zipfile.ZIP_DEFLATED) as z:
