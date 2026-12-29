@@ -144,7 +144,7 @@ export type Options = {
 
 type Visit = VoiceLocation & { text: string }
 
-function mountedSurface(nav: Navigation) {
+export function mountedSurface(nav: Navigation) {
 	const ready = nav.current.project && nav.current.view
 	const table = ready
 		? document.querySelector<HTMLElement>('main .ba-board[data-view="table"] [data-voice-scroll="table"]')
@@ -452,6 +452,10 @@ export class Navigator {
 				case 'tablePan': {
 					check()
 					const board = surface === 'board' ? mountedBoard() : null
+					const timeline =
+						surface === 'calendar'
+							? document.querySelector<HTMLElement>('main [data-voice-scroll="timeline"]')
+							: null
 					let panel: HTMLElement | null | undefined
 					if (command.kind === 'tablePan') {
 						if (table?.isConnected && table.scrollWidth > table.clientWidth) panel = table
@@ -459,6 +463,8 @@ export class Navigator {
 						const station = activeLane(board)
 						if (Number.isSafeInteger(station))
 							panel = board.querySelector<HTMLElement>(`[data-viewport="${station}"]`)
+					} else if (timeline) {
+						panel = timeline
 					} else if (surface === 'notes') {
 						const root = document.querySelector('main .notebook')
 						const active = note ? root?.querySelector<HTMLElement>(`[data-note-panel="${note}"]`) : root
@@ -472,7 +478,11 @@ export class Navigator {
 							(el) => el.scrollHeight > el.clientHeight,
 						)
 					}
-					if (!panel || (board && panel.scrollHeight <= panel.clientHeight)) return { kind: 'unsupported' }
+					if (
+						!panel ||
+						(command.kind === 'scroll' && (!panel.clientHeight || panel.scrollHeight <= panel.clientHeight))
+					)
+						return { kind: 'unsupported' }
 					const d = command.direction
 					const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
 					if (command.kind === 'tablePan')

@@ -39,6 +39,8 @@ FLOWS = {
     "workspace-recent390": "appearance-pages.mjs",
     "workspace-title": "appearance-pages.mjs",
     "spoken": "appearance-pages.mjs",
+    "spoken-examples": "appearance-pages.mjs",
+    "spoken-shortcuts": "appearance-pages.mjs",
     "spoken-opening": "appearance-pages.mjs",
     "spoken-draft": "appearance-pages.mjs",
     "spoken-preferences": "appearance-pages.mjs",
@@ -132,7 +134,7 @@ def main():
         args.engine != "chromium"
         or args.flow not in (
             "start-reload", "dayBoard", "draft-reload", "shell", "workspace-recent", "spoken", "spoken-draft", "spoken-notes", "spoken-preferences",
-            "spoken-recordings", "spoken-opening",
+            "spoken-recordings", "spoken-opening", "spoken-examples", "spoken-shortcuts",
         )
     ):
         parser.error("--isolated is limited to Chromium functional tests using one loopback origin")
@@ -170,6 +172,8 @@ def main():
                 )
             if FLOWS[args.flow] == "appearance-pages.mjs":
                 profiles = [("meridian", "en"), ("arcadia", "zh-CN")]
+                if args.flow == "spoken-examples":
+                    profiles.append(("atlasvoice", "en"))
                 if args.flow == "driveAccess":
                     profiles.extend((f"archive{size}", "en") for size in (320, 390, 1440))
                 for who, locale in profiles:

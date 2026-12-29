@@ -35,6 +35,7 @@
 	import { calendarDateAt } from '../calendar/calendar'
 	import { pages, messages, faults } from './labels'
 	import AliasBook from './AliasBook.svelte'
+	import ExampleMenu from './ExampleMenu.svelte'
 	import './voice.css'
 	import { AudioIssue, upload } from './file'
 	let {
@@ -414,8 +415,13 @@
 			}
 		})
 	})
-	async function run(input: string | Choice, typing = false): Promise<boolean> {
+	async function run(
+		input: string | Choice,
+		source: 'live' | 'typed' | 'example' = 'live',
+	): Promise<boolean> {
 		if (working || signal.aborted) return false
+		const typing = source !== 'live'
+		const example = source === 'example'
 		const trace = ondictate ? undefined : (spoken ?? traceFor(mode))
 		spoken = undefined
 		trace?.submit(performance.now())
@@ -467,9 +473,11 @@
 			const previous = nav.url.href
 			const outcome = await commands.execute(session, nav, active, input, {
 				trail,
-				aliases: book?.aliases ?? [],
-				assistant: selected,
-				local,
+				// Built-in shortcuts have a fixed meaning, independent of custom
+				// aliases and model selection. Resolve resources with current access.
+				aliases: example ? [] : (book?.aliases ?? []),
+				assistant: example ? undefined : selected,
+				local: !example && local,
 				trace,
 				onroute: (href) => (capturePage = href),
 			})
@@ -655,7 +663,7 @@
 		const resume = reviewing && resumeRevision !== undefined && resumeRevision === session.connectionChanges
 		reviewing = false
 		resumeRevision = undefined
-		void run(input, !resume).then((ok) => {
+		void run(input, resume ? 'live' : 'typed').then((ok) => {
 			if (ok && resume && !show && !draft && !document.hidden && received === session.connectionChanges)
 				start(undefined, true)
 		})
@@ -976,7 +984,7 @@
 			>
 				<Square size={15} fill="currentColor" />
 			</button>
-		{:else if small || (compact && current)}
+		{:else if (small || compact) && current}
 			<button
 				class="icon-key"
 				disabled={!current || busy || loading || refreshing || failed || missingProfile}
@@ -1202,7 +1210,7 @@
 									: 'Type the next command'
 								: zh
 									? '试试“打开明天的日历”'
-									: 'Try “Open my calendar tomorrow”'}
+									: 'Try “Open my notes”'}
 						/>
 						<button
 							class="icon-key"
@@ -1482,6 +1490,9 @@
 							? '没有选定的语音服务。请先在模型与共享中配置语音识别。'
 							: 'No speech service selected. Configure speech in Models & sharing.'}
 					</small>
+				{/if}
+				{#if nav && !ondictate && !show && !refreshing && !missingProfile && !result && !text && !heard && !problem && !draft}
+					<ExampleMenu {nav} {zh} choose={(words) => void run(words, 'example')} />
 				{/if}
 			{/if}
 		{/if}

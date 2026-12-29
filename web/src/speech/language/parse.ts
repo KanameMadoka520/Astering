@@ -84,7 +84,7 @@ const views: Alias[] = [
 const projectSettings: Alias[] = [
 	[
 		'projectSharing',
-		/(?:谁(?:能|可以|有权限)(?:访问|看到?|编辑)|(?:跟|跟了|和|与)谁共享了?|共享(?:成员|设置|权限|界面|页面)|协作成员|成员权限|项目成员|分享设置|\b(?:sharing settings|project sharing|project members|who has access to)\b)/u,
+		/(?:谁(?:能|可以|有权限)(?:访问|看到?|编辑)|(?:跟|跟了|和|与)谁共享了?|共享(?:成员|设置|权限|界面|页面)|协作成员|成员权限|项目成员|分享设置|\b(?:sharing settings|project sharing(?: settings)?|project members|who has access to)\b)/u,
 	],
 	[
 		'projectBackground',

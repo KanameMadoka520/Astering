@@ -50,16 +50,20 @@ export type NoteCommand =
 
 export function notePosition(raw: string, inside: boolean): NoteCommand | undefined {
 	if (!inside && !/笔记|文章|\b(?:notes?|article)\b/iu.test(raw)) return
-	const position = raw
+	const phrase = raw
 		.replace(/^(?:接着|继续)?(?:读一下|阅读|读|翻到|点开)/u, '')
 		.replace(/^(?:笔记(?:本|列表)?(?:里(?:面)?|当?中|下(?:面)?)?的?|(?:the )?notes? )/iu, '')
-		.replace(/(?:的?笔记|文章|(?: in)? (?:my )?notes?)$/iu, '')
+	// "Next note" is a relative move. Stripping the noun first turns it into
+	// a search for a document literally named Next. Quoted titles stay intact.
+	const position = phrase.replace(/(?:的?笔记|文章|(?: in)? (?:my )?notes?)$/iu, '')
 	const ordinal = /^第([零〇一二两三四五六七八九十\d]+)(篇|页|条|个)$/u.exec(position)
 	const english =
 		/^(?:the )?(?:note |page )?(first|second|third|fourth|fifth|\d+)(?: (?:page|article|note))?$/iu.exec(
 			position,
 		)
-	const order = /^(?:上|前|下)一?(?:页|篇|条)$|^(?:next|previous) (?:note|page|article)$/iu.exec(position)
+	const order =
+		/^(?:上|前|下)一?(?:页|篇|条)$/u.test(position) ||
+		/^(?:next|previous) (?:note|page|article)$/iu.test(phrase)
 	if (order && inside) {
 		return {
 			kind: 'noteStep',

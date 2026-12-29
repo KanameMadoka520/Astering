@@ -1,15 +1,11 @@
 /** Post-transcription, against real synthetic projects and unprivileged sessions.
  * Microphone and external services must not be used by keyboard commands. */
 import assert from 'node:assert/strict'
-export async function spoken({ page, api, base, width, zh, legacy, expect, inside, shot }) {
+export async function spoken({ page, api, base, width, zh, legacy, expect, inside, shot, mode }) {
 	const alpha = await api('/projects', { title: '星海' })
-	const beta = await api('/projects', { title: '外勤' })
 	const first = await api('/projects/' + alpha.id)
 	const stage = first.views.find((view) => view.view_kind === 'kanban')
 	const board = '/projects/' + alpha.id + '/' + stage.id
-	const other = await api('/projects/' + beta.id + '/tasks', { title: '课前准备' })
-	const target = await api('/projects/' + alpha.id + '/tasks', { title: '课前准备' })
-	const outside = await api('/projects/' + beta.id + '/tasks', { title: '讲课计划' })
 	const panel = page.locator(legacy ? '[data-navigation-panel]' : 'dialog.voice-unit')
 	const field = legacy
 		? page.locator('[data-navigation-input]')
@@ -25,7 +21,7 @@ export async function spoken({ page, api, base, width, zh, legacy, expect, insid
 	page.on('request', (req) => {
 		const u = new URL(req.url())
 		if (req.resourceType() === 'document') documents++
-		if (u.pathname.endsWith('/ai/navigation/intent')) external.push(req.method())
+		if (u.pathname.includes('/ai/navigation/') && req.method() !== 'GET') external.push(req.method())
 		if (req.method() !== 'GET' && /^\/api\/v2\/(?:projects|tasks|ai\/conversations)\b/.test(u.pathname))
 			writes.push(req.method() + ' ' + u.pathname)
 	})
@@ -59,6 +55,37 @@ export async function spoken({ page, api, base, width, zh, legacy, expect, insid
 	async function arrive(path) {
 		await expect(page).toHaveURL((url) => url.pathname === path)
 	}
+	if (mode) {
+		const { destinations } = await import('./voice-examples.mjs')
+		await destinations({
+			page,
+			api,
+			base,
+			width,
+			zh,
+			legacy,
+			expect,
+			inside,
+			shot,
+			mode,
+			alpha,
+			board,
+			panel,
+			field,
+			open,
+			say,
+			arrive,
+		})
+		assert.equal(documents, 1)
+		assert.equal(await page.evaluate(() => window.micCount), 0)
+		assert.deepEqual(external, [])
+		assert.deepEqual(writes, [])
+		return
+	}
+	const beta = await api('/projects', { title: '外勤' })
+	const other = await api('/projects/' + beta.id + '/tasks', { title: '课前准备' })
+	const target = await api('/projects/' + alpha.id + '/tasks', { title: '课前准备' })
+	const outside = await api('/projects/' + beta.id + '/tasks', { title: '讲课计划' })
 	async function returnTrip() {
 		await page.goto(base + '/')
 		await expect(trigger).toBeVisible()

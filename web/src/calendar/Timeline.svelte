@@ -101,6 +101,28 @@
 		if (minute < 0 || minute >= duration(active)) return
 		return { minute, clock: calendarTimeLabel(new Date(now), zone, lang) }
 	})
+	// Use the very same elapsed minute for the location, label and guide.
+	// A civil time can be missing or repeated on an offset transition.
+	let requested = $derived(at ? display.selected + 'T' + at : '')
+	let waypoint = $derived.by(() => {
+		if (!requested) return
+		const day = days.find((d) => d.date === display.selected)
+		if (!day) return
+		const minute = focusMinute(day, requested, zone)
+		if (minute === undefined) return
+		const stamp = new Date(Date.parse(day.start_at) + minute * 60000)
+		return {
+			minute,
+			stamp: stamp.toISOString(),
+			spoken: calendarTimeLabel(stamp, zone, lang, false, duration(day) !== 1440),
+		}
+	})
+	function nearMarker(minute: number, mark?: { minute: number }) {
+		return !!mark && Math.abs((minute - mark.minute) * px) < rem * 1.65
+	}
+	function markerTop(minute: number) {
+		return 'clamp(0px,' + (minute * px - 0.58 * rem) + 'px,100% - 1.16rem)'
+	}
 	let drag = $state.raw<{ day: CalendarDay; top: number; end: number; id: number }>()
 	let tap: { button: EventTarget; day: CalendarDay; from: number; to: number } | undefined
 	let selectedRange = $derived(drag ? selectionRange(drag.top, drag.end, duration(drag.day)) : undefined)
@@ -207,10 +229,10 @@
 		const factor = px,
 			viewport = scroller,
 			range = days
-		const requested = at ? display.selected + 'T' + at : ''
+		const targetStamp = requested,
+			destination = waypoint
 		if (!viewport || !range.length || !measured) return
-		const timezone = zone,
-			key = positionKey,
+		const key = positionKey,
 			focus = focusNow
 		untrack(() => {
 			cancel()
@@ -220,15 +242,17 @@
 			const center = anchor ?? (viewport.scrollTop + middle) / (previousPx || factor)
 			const prev = previousPx
 			previousPx = factor
-			const locate = seek || (requested && requested !== stamp)
-			stamp = requested
+			const locate = seek || (destination && targetStamp !== stamp)
+			// A route can change before the dates have finished loading.
+			// Consume a location only once it can actually be displayed.
+			stamp = destination ? targetStamp : ''
 			const first = activeWindow !== key
 			const saved = positions.get(key)
 			const next =
 				locate && selected
 					? seek
 						? (now - Date.parse(selected.start_at)) / 60000
-						: focusMinute(selected, requested, timezone)
+						: destination?.minute
 					: undefined
 			const current = range.find((d) => d.date === display.today)
 			const version = ++generation
@@ -283,6 +307,7 @@
 <span class="measure" bind:offsetHeight={rem} aria-hidden="true"></span>
 <div
 	class={['viewport', { selecting, narrow: col < 110, shaded: zoom >= 85, detailed: zoom >= 170 }]}
+	data-voice-scroll="timeline"
 	bind:this={scroller}
 	bind:clientWidth={width}
 	onscroll={(e) => remember(e.currentTarget)}
@@ -375,12 +400,13 @@
 			{/if}
 		</div>
 		<div class="tracks" style:height={length * px + 'px'}>
-			<div class="hours" aria-hidden="true">
+			<div class="hours">
 				{#if !localScales}
 					{#each Array.from({ length: Math.ceil(length / step) }, (_, i) => i * step) as minute}
 						<span
 							class="digits"
-							hidden={!!currentTime && Math.abs((minute - currentTime.minute) * px) < rem * 1.35}
+							aria-hidden="true"
+							hidden={nearMarker(minute, currentTime) || nearMarker(minute, waypoint)}
 							style:top={minute * px + 'px'}
 						>
 							{#if singleShift}
@@ -390,11 +416,20 @@
 						</span>
 					{/each}
 				{/if}
-				{#if currentTime}
+				{#if waypoint}
 					<time
-						class="clock digits"
-						style:top={'clamp(0px,' + (currentTime.minute * px - 0.58 * rem) + 'px,100% - 1.16rem)'}
+						class="clock digits destination"
+						data-voice-time
+						datetime={waypoint.stamp}
+						aria-label={(zh ? '定位时间 ' : 'Selected time ') + waypoint.spoken}
+						title={waypoint.spoken}
+						style:top={markerTop(waypoint.minute)}
 					>
+						{at}
+					</time>
+				{/if}
+				{#if currentTime && !nearMarker(currentTime.minute, waypoint)}
+					<time class="clock digits" aria-hidden="true" style:top={markerTop(currentTime.minute)}>
 						{currentTime.clock}
 					</time>
 				{/if}
@@ -429,6 +464,9 @@
 							{#if localScales && minute % step === 0}<small>{spoken}</small>{/if}
 						</button>
 					{/each}
+					{#if waypoint && day.date === display.selected}
+						<div class="locator" aria-hidden="true" style:top={waypoint.minute * px + 'px'}></div>
+					{/if}
 					{#each layout.events as event (event.id)}
 						{const desc = $derived(eventTime(event, zone, lang))}
 						{const split = $derived(shift && event.kind === 'range' ? desc.split('–') : undefined)}
@@ -718,6 +756,18 @@
 		text-align: right;
 		font: 500 0.65rem var(--font);
 		color: var(--blue);
+	}
+	.destination {
+		background: var(--ink);
+		color: var(--surface);
+		box-shadow: inset 3px 0 var(--accent);
+		font-weight: 720;
+	}
+	.locator {
+		pointer-events: none;
+		position: absolute;
+		inset-inline: 0;
+		border-block-start: 1px dashed var(--blue);
 	}
 	.axis {
 		position: relative;

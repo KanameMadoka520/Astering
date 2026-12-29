@@ -1051,6 +1051,25 @@ try {
 			await opening({ ...actor, base, width, zh, legacy, expect })
 			await actor.finish('real site recognition, cold panel, no recording and deferred personal choices')
 		}
+	} else if (mode === 'spoken-examples' || mode === 'spoken-shortcuts') {
+		const { spoken } = await import('./voice-commands.mjs')
+		const shortcuts = mode === 'spoken-shortcuts'
+		for (const width of shortcuts ? [390] : [1440, 390, 320]) {
+			const zh = width === 390
+			const actor = await signedIn(
+				width,
+				width === 320 ? 650 : zh ? 844 : 900,
+				zh,
+				{},
+				width === 320 ? 'atlasvoice' : undefined,
+			)
+			await spoken({ ...actor, base, width, zh, legacy, expect, inside, mode })
+			await actor.finish(
+				shortcuts
+					? '21 in-app voice destinations without document reload'
+					: 'local examples, exact time, viewport scroll and contextual routes',
+			)
+		}
 	} else if (mode === 'spoken') {
 		const { spoken } = await import('./voice-commands.mjs')
 		for (const width of [1366, 390]) {
