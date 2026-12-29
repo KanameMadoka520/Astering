@@ -7,7 +7,7 @@
 	import type { Card } from '../board/hierarchy'
 	import type { BoardModel } from '../board/model.svelte'
 	import { dateKeys, dateShift, zoned } from '../views/schedule'
-	import { dateLabel } from './due'
+	import { dateLabel, preferredDueTime } from './due'
 	import { fields } from '../views/filters'
 	import Modal from '../drive/Modal.svelte'
 	import Palette from '../editor/Palette.svelte'
@@ -98,14 +98,8 @@
 	]
 	function tomorrow(value: string) {
 		const now = clock.local(new Date().toISOString())
-		const settings = board.props.session?.user.settings?.frontend_settings
-		const preferred =
-			settings && typeof settings === 'object' && 'default_due_time' in settings
-				? settings.default_due_time
-				: undefined
-		const fallback =
-			typeof preferred === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(preferred) ? preferred : '12:00'
-		const time = value.slice(11, 16) || fallback
+		const preferred = preferredDueTime(board.props.session?.user.settings?.frontend_settings)
+		const time = value.slice(11, 16) || preferred || '12:00'
 		return dateShift(now.slice(0, 10), 1) + 'T' + time + ':00'
 	}
 	function repeatOnSchedule(seconds: number) {

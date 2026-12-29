@@ -1,7 +1,22 @@
 import { describe, it, expect } from 'vitest'
 import { zoned, EMPTY } from '../views/schedule'
-import { monthGrid, otherMonth, dueOn, dueShortcuts } from './due'
+import { monthGrid, otherMonth, dueOn, dueShortcuts, preferredDueTime } from './due'
 describe('task date sheet', () => {
+	it('accepts a user-defined time including midnight and ignores invalid or unset values', () => {
+		for (const time of ['00:00', '09:45', '12:00', '23:59'])
+			expect(preferredDueTime({ default_due_time: time })).toBe(time)
+		for (const time of [null, 0, '9:45', '', '24:00', '12:60', '00:00:00', '09:22 '])
+			expect(preferredDueTime({ default_due_time: time })).toBeUndefined()
+		for (const invalid of [undefined, null, false, '12:55', {}, []])
+			expect(preferredDueTime(invalid)).toBeUndefined()
+	})
+	it('uses the account clock without overwriting existing timestamps or shifting through a gap', () => {
+		const local = zoned('America/New_York')
+		const time = preferredDueTime({ default_due_time: '09:45' })
+		expect(dueOn(local, '2026-03-08', EMPTY, time)).toBe('2026-03-08T13:45:00.000Z')
+		expect(dueOn(local, '2026-03-08', '2026-03-07T17:34:11Z', time)).toBe('2026-03-08T16:34:11.000Z')
+		expect(dueOn(local, '2026-03-08', EMPTY, '02:30')).toBeUndefined()
+	})
 	it('starts on the configured weekday and clamps month jumps', () => {
 		expect(monthGrid('2026-02-11', 0)[0]).toBe('2026-02-01')
 		expect(monthGrid('2026-02-11', 1)[0]).toBe('2026-01-26')

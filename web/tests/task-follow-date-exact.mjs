@@ -158,6 +158,7 @@ export async function taskDateNoon(ctx) {
 			const { path } = await project(owner, 'Verify calendar default time ' + width)
 			const zone = 'Asia/Shanghai'
 			const day = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+			const tomorrow = new Date(Date.parse(day + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10)
 			const picker = p.getByRole('dialog', { name: due, exact: true })
 			const trigger = button(p, due)
 			const square = picker.locator('[data-date="' + day + '"]')
@@ -169,6 +170,7 @@ export async function taskDateNoon(ctx) {
 				writes.set(pathname, (writes.get(pathname) ?? 0) + 1)
 			})
 			for (const [source, clock] of [['calendar', '12:00'], ['quick', '23:59'], ['manual', '08:42']]) {
+				const expectedDay = source === 'manual' ? tomorrow : day
 				const item = await create(path + '/tasks', { title: 'Choose time with ' + source })
 				const endpoint = taskPath(item)
 				const route = '/api/v2' + endpoint
@@ -179,10 +181,11 @@ export async function taskDateNoon(ctx) {
 					await press(button(picker, set))
 					await press(square)
 					await expect(time).toHaveValue('12:00')
-					await press(button(picker, today))
+					// The staged picker intentionally omits Today after 21:00 local time.
+					await press(button(picker, language === 'zh-CN' ? '明天' : 'Tomorrow'))
 					await expect(time).toHaveValue('23:59')
 					await time.fill(clock)
-					await press(square)
+					await press(picker.locator('[data-date="' + tomorrow + '"]'))
 					await expect(time).toHaveValue(clock)
 				}
 				assert.equal(writes.get(route) ?? 0, 0)
@@ -191,14 +194,14 @@ export async function taskDateNoon(ctx) {
 				if (source === 'calendar') await press(square)
 				else await press(button(picker, source === 'manual' ? confirm : today))
 				assert((await response).ok())
-				assert.equal(Date.parse((await read(endpoint)).due_date), Date.parse(day + 'T' + clock + ':00+08:00'))
+				assert.equal(Date.parse((await read(endpoint)).due_date), Date.parse(expectedDay + 'T' + clock + ':00+08:00'))
 				assert.equal(writes.get(route), 1)
 				if (source === 'manual') {
 					await expect(picker).toBeHidden()
 					await expect(trigger).toBeFocused()
 					await press(trigger)
 				}
-				await expect(picker.getByText(day + ' ' + clock, { exact: true })).toBeVisible()
+				await expect(picker.getByText(expectedDay + ' ' + clock, { exact: true })).toBeVisible()
 				assert.equal(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true)
 				await shot(source + '-actual-local-deadline')
 				await press(button(picker, done))

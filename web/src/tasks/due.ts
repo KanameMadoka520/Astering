@@ -23,6 +23,13 @@ export function otherMonth(cursor: string, direction: number) {
 	const last = dateShift(dateShift(start, 32).slice(0, 8) + '01', -1)
 	return dateShift(start, Math.min(Number(cursor.slice(-2)), Number(last.slice(-2))) - 1)
 }
+/** Only explicit, valid wall times override the calendar and shortcut defaults. */
+export function preferredDueTime(settings: unknown): string | undefined {
+	if (!settings || typeof settings !== 'object' || !('default_due_time' in settings)) return
+	const time = settings.default_due_time
+	if (typeof time === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return time
+}
+
 export function dueOn(clock: Clock, day: string, current?: string, fallbackTime = '23:59') {
 	if (!day) return EMPTY
 	if (!isDay(day)) return

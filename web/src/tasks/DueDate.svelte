@@ -6,7 +6,7 @@
 	import type { BoardModel } from '../board/model.svelte'
 	import { zoneFor, localDate } from '../history/dates'
 	import { dateShift, isDay, zoned, type DateKey } from '../views/schedule'
-	import { dateLabel, monthGrid, otherMonth, dueOn, dueShortcuts } from './due'
+	import { dateLabel, monthGrid, otherMonth, dueOn, dueShortcuts, preferredDueTime } from './due'
 	let {
 		board,
 		task,
@@ -20,8 +20,11 @@
 	const clock = $derived(zoned(zone))
 	const allDay = $derived(field !== 'due_date' && !!task.all_day)
 	const selected = $derived(clock.draft(task)[field])
-	const defaultTime = $derived(field === 'start_date' ? '00:00' : '23:59')
-	const calendarDueTime = '12:00'
+	const preferred = $derived(
+		field === 'due_date' ? preferredDueTime(board.props.session?.user.settings?.frontend_settings) : undefined,
+	)
+	const defaultTime = $derived(field === 'start_date' ? '00:00' : preferred ?? '23:59')
+	const calendarDueTime = $derived(preferred ?? '12:00')
 	const today = $derived(localDate(zone))
 	const start = $derived(board.props.session?.user.settings?.week_start ?? 1)
 	const weekdays = $derived((zh ? '日一二三四五六' : 'Sun Mon Tue Wed Thu Fri Sat').split(zh ? '' : ' '))
@@ -100,7 +103,7 @@
 		if (field === 'due_date') {
 			const due_date = timeChanged && day
 				? clock.utc(day + 'T' + proposedTime)
-				: dueOn(clock, day, task.due_date, fallbackTime)
+				: dueOn(clock, day, task.due_date, staged ? proposedTime : (fallbackTime ?? defaultTime))
 			if (due_date) changes = due_date === task.due_date || (!day && !selected) ? {} : { due_date }
 		} else {
 			const draft = clock.draft(task)
@@ -229,7 +232,7 @@
 						}}
 					/>
 				</label><small>{zone}{#if field === 'due_date' && !selected && !timeEdited}
-					· {zh ? '日历日期默认为 12:00' : 'Calendar days default to 12:00'}{/if}</small>{:else}
+					· {zh ? '日历日期默认为 ' : 'Calendar days default to '}{calendarDueTime}{/if}</small>{:else}
 					<small>{zh ? '全天，包含首尾两天' : 'All day, including both dates'}</small>
 				{/if}
 			{:else}
@@ -239,7 +242,9 @@
 				<button class="ba-control" onclick={enterTime} disabled={busy}>{zh ? '设置时刻' : 'Set time'}</button>
 				<small>{zone} · {selected
 					? (zh ? '保留时间' : 'Keep time')
-					: (zh ? '日历日期 12:00，快捷日期 23:59' : 'Calendar day 12:00, quick date 23:59')}</small>
+					: preferred || field !== 'due_date'
+						? (zh ? '默认时刻 ' : 'Default time ') + defaultTime
+						: (zh ? '日历日期 12:00，快捷日期 23:59' : 'Calendar day 12:00, quick date 23:59')}</small>
 			{/if}
 		</div>
 		<div class="month">
