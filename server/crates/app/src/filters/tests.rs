@@ -1,5 +1,27 @@
 use super::*;
 #[test]
+fn include_empty_is_shared_by_view_and_request_but_respects_a_strict_saved_search() {
+    let before = Page::parse(Some("filter=due_date%20%3C%20now"), 50).unwrap();
+    let view = json!({"filter_include_nulls":true});
+    let flags = Nulls::resolve(&before, Some(&view), None).unwrap();
+    assert!(flags.view && flags.request);
+    let page = Page::parse(
+        Some("filter=due_date%20%3C%20now&filter_include_nulls=true"),
+        50,
+    )
+    .unwrap();
+    let mut rule = Rule {
+        filter: "priority > 1".into(),
+        ..Rule::default()
+    };
+    let flags = Nulls::resolve(&page, None, Some(&mut rule)).unwrap();
+    assert!(!flags.view && flags.request && !rule.filter_include_nulls);
+    let flags = Nulls::resolve(&page, None, None).unwrap();
+    assert!(flags.view && flags.request);
+    let flags = Nulls::resolve(&before, Some(&view), Some(&mut rule)).unwrap();
+    assert!(flags.view && flags.request && rule.filter_include_nulls);
+}
+#[test]
 fn negative_ids_and_reserved_favorites() {
     for n in [1, 34, i64::MAX] {
         assert_eq!(from_project(ProjectId(virtual_id(n).unwrap())).unwrap(), n);

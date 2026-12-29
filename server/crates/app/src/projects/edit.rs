@@ -76,6 +76,33 @@ impl Fields {
     }
 }
 
+/// Two archives can name the same projects in opposite parent/child order.
+/// Reserve their distinct keys in the lock manager's order before writing
+/// either tree. Keep the per-insert existence check in a fresh statement.
+pub(crate) async fn reserve_import_codes(
+    db: &mut PgConnection,
+    projects: &[crate::imports::sources::Project],
+) -> Result<()> {
+    let codes = projects
+        .iter()
+        .filter(|p| !p.identifier.is_empty())
+        .map(|p| p.identifier.to_uppercase())
+        .collect::<Vec<_>>();
+    if codes.len() < 2 {
+        return Ok(());
+    }
+    if codes
+        .iter()
+        .any(|c| c.contains('\0') || c.chars().count() > 10)
+    {
+        return Err(Problem::invalid());
+    }
+    sqlx::query("SELECT pg_advisory_xact_lock(153, code) FROM
+        (SELECT DISTINCT hashtext(name) AS code FROM unnest($1::text[]) AS u(name) ORDER BY code) ordered")
+        .bind(codes).execute(db).await?;
+    Ok(())
+}
+
 async fn identifier(conn: &mut PgConnection, value: &str, id: i64) -> Result<()> {
     if value.is_empty() {
         return Ok(());
@@ -167,6 +194,7 @@ pub(crate) async fn imported(
     actor: &dyn Subject,
     project: &mut crate::imports::sources::Project,
     parent: Option<i64>,
+    reserved_project: Option<i64>,
 ) -> Result<ProjectId> {
     let mut fields = Fields {
         title: std::mem::take(&mut project.title),
@@ -185,7 +213,15 @@ pub(crate) async fn imported(
         Err(Problem::Request(StatusCode::BAD_REQUEST, 3007, _)) => fields.identifier.clear(),
         other => other?,
     }
-    let id = insert_checked(db, actor, fields, parent, !project.has_views()).await?;
+    let id = insert_checked(
+        db,
+        actor,
+        fields,
+        parent,
+        !project.has_views(),
+        reserved_project,
+    )
+    .await?;
     if project.created.is_some() || project.updated.is_some() || project.completed {
         // Never invent a historical completion date for a flag-only export.
         sqlx::query(
@@ -266,7 +302,7 @@ pub(super) async fn insert(
     parent: Option<i64>,
 ) -> Result<ProjectId> {
     identifier(db, &f.identifier, 0).await?;
-    insert_checked(db, actor, f, parent, true).await
+    insert_checked(db, actor, f, parent, true, None).await
 }
 
 async fn insert_checked(
@@ -275,13 +311,14 @@ async fn insert_checked(
     f: Fields,
     parent: Option<i64>,
     seed_views: bool,
+    reserved_project: Option<i64>,
 ) -> Result<ProjectId> {
     let creator = Creator::from_actor(actor);
     let (id,at)=sqlx::query_as::<_,(ProjectId,chrono::NaiveDateTime)>("INSERT INTO projects(title,owner_id,description,identifier,hex_color,
-         background_file_id,background_blur_hash,position,parent_project_id,is_archived,created,updated)
-         VALUES ($1,$2,$3,$4,$5,0,'',$6,$7,$8,now(),now()) RETURNING id,created")
+         background_file_id,background_blur_hash,position,parent_project_id,is_archived,created,updated,id)
+         VALUES ($1,$2,$3,$4,$5,0,'',$6,$7,$8,now(),now(),coalesce($9,nextval(pg_get_serial_sequence('projects','id')))) RETURNING id,created")
          .bind(f.title).bind(creator.owner).bind(f.description).bind(f.identifier).bind(f.hex_color)
-         .bind(f.position).bind(parent).bind(f.is_archived).fetch_one(&mut *db).await?;
+         .bind(f.position).bind(parent).bind(f.is_archived).bind(reserved_project).fetch_one(&mut *db).await?;
     creator.grant(db, id).await?;
     init_tree(db, id, parent).await?;
     if parent.is_some() {

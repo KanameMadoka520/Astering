@@ -44,22 +44,85 @@ pub(super) async fn lanes(
     })
 }
 
+/// Allocate from the destination's sequences only. Parent-first insertion
+/// and view order do not necessarily follow the exported numeric keys.
+async fn fresh_keys(db: &mut PgConnection, table: &'static str, count: usize) -> Result<Vec<i64>> {
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+    let mut fresh = sqlx::query_scalar::<_, i64>(
+        "SELECT nextval(pg_get_serial_sequence($1,'id')) FROM generate_series(1,$2)",
+    )
+    .bind(table)
+    .bind(count as i32)
+    .fetch_all(db)
+    .await?;
+    if fresh.len() != count {
+        return Err(Problem::conflict());
+    }
+    fresh.sort_unstable();
+    Ok(fresh)
+}
+
+pub(super) async fn reserve_projects(
+    db: &mut PgConnection,
+    projects: &[Project],
+) -> Result<HashMap<i64, i64>> {
+    let mut source: Vec<_> = projects.iter().map(|p| p.id).collect();
+    source.sort_unstable();
+    let fresh = fresh_keys(db, "projects", source.len()).await?;
+    Ok(source.into_iter().zip(fresh).collect())
+}
+
+/// Allocate fresh IDs in the order of the original global task keys, even
+/// when task indices, project traversal and per-view positions disagree.
+/// A saved "id > X" rule then still separates the same two sets of cards.
+pub(super) async fn reserve_ids(
+    db: &mut PgConnection,
+    projects: &[Project],
+) -> Result<HashMap<i64, Vec<i64>>> {
+    let mut keys = Vec::new();
+    let mut ids = HashMap::new();
+    for project in projects {
+        ids.insert(project.id, vec![0; project.tasks.len()]);
+        keys.extend(
+            project
+                .tasks
+                .iter()
+                .enumerate()
+                .map(|(i, task)| (task.id, project.id, i)),
+        );
+    }
+    keys.sort_unstable();
+    let fresh = fresh_keys(db, "tasks", keys.len()).await?;
+    for ((_, project, i), id) in keys.into_iter().zip(fresh) {
+        ids.get_mut(&project).ok_or_else(Problem::invalid)?[i] = id;
+    }
+    Ok(ids)
+}
+
 pub(super) async fn create(
     db: &mut PgConnection,
     user: i64,
     project: ProjectId,
     tasks: &[Task],
     lanes: Option<&Lanes>,
+    reserved: Option<Vec<i64>>,
 ) -> Result<Vec<i64>> {
     let mut ids = Vec::with_capacity(tasks.len());
     for block in tasks.chunks(256) {
         let first = ids.len() as i64 + 1;
         let mut sql = sqlx::QueryBuilder::new(
-            "INSERT INTO tasks(title,description,project_id,done,done_at,due_date,repeat_after,priority,start_date,end_date,hex_color,percent_done,index,uid,created,updated,created_by_id) ",
+            "INSERT INTO tasks(id,title,description,project_id,done,done_at,due_date,repeat_after,priority,start_date,end_date,hex_color,percent_done,index,uid,created,updated,created_by_id) ",
         );
         sql.push_values(block.iter().enumerate(), |mut row, (i, t)| {
             let created = t.created.unwrap_or_else(chrono::Utc::now);
             let done_at = t.done.then(|| t.done_at.unwrap_or(created).naive_utc());
+            if let Some(keys) = &reserved {
+                row.push_bind(keys[ids.len() + i]);
+            } else {
+                row.push("DEFAULT");
+            }
             row.push_bind(&t.title)
                 .push_bind(&t.description)
                 .push_bind(project)

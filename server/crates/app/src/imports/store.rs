@@ -35,11 +35,20 @@ pub(super) async fn write(
             .map_err(|_| Problem::invalid())??;
     let batch = Batch::stage(app, &mut projects).await?;
     let mut tx = actor.begin(app).await?;
+    crate::projects::edit::reserve_import_codes(&mut tx, &projects).await?;
     let mut keys = super::extras::Keys::default();
     let mut tasks = HashMap::new();
     let mut links = Vec::new();
     let mut labels = HashMap::new();
     let mut layouts = Vec::new();
+    let (mut project_keys, mut reserved) = if archive {
+        (
+            rows::reserve_projects(&mut tx, &projects).await?,
+            rows::reserve_ids(&mut tx, &projects).await?,
+        )
+    } else {
+        (HashMap::new(), HashMap::new())
+    };
     for mut project in projects {
         let parent = project
             .parent
@@ -50,7 +59,10 @@ pub(super) async fn write(
                     .ok_or_else(Problem::invalid)
             })
             .transpose()?;
-        let p = crate::projects::edit::imported(&mut tx, actor, &mut project, parent).await?;
+        let reserved_project = project_keys.remove(&project.id);
+        let p =
+            crate::projects::edit::imported(&mut tx, actor, &mut project, parent, reserved_project)
+                .await?;
         keys.projects.insert(project.id, p);
         batch.background(&mut tx, actor.id(), project.id, p).await?;
         let lanes = if project.has_views() {
@@ -58,7 +70,15 @@ pub(super) async fn write(
         } else {
             Some(rows::lanes(&mut tx, actor.id(), p, &project.buckets).await?)
         };
-        let ids = rows::create(&mut tx, actor.id(), p, &project.tasks, lanes.as_ref()).await?;
+        let ids = rows::create(
+            &mut tx,
+            actor.id(),
+            p,
+            &project.tasks,
+            lanes.as_ref(),
+            reserved.remove(&project.id),
+        )
+        .await?;
         if let Some(layout) = project.layout.take() {
             let cards = project
                 .tasks

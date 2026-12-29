@@ -1,6 +1,6 @@
 //! Use the same bounded lexer and date arithmetic as task filters, but a
 //! separate whitelist. Opaque filter values only ever become SQL parameters.
-use super::{Parser, Problem, Result};
+use super::{Problem, Result, Writer};
 use axum::http::StatusCode;
 
 const FIELD: Problem = Problem::Request(
@@ -13,7 +13,7 @@ const VALUE: Problem = Problem::Request(
     18004,
     "Invalid value for this time entry filter.",
 );
-impl Parser<'_> {
+impl Writer<'_> {
     pub(super) fn time_condition(&mut self, field: &str, op: &str, value: &str) -> Result<()> {
         let col = match field {
             "user_id" => "entry.user_id",

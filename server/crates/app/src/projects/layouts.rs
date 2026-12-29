@@ -122,7 +122,7 @@ pub(crate) struct ArchiveView {
     updated: Option<chrono::NaiveDateTime>,
 }
 impl ArchiveView {
-    pub(crate) fn remap_filters(&mut self, resolve: impl Fn(&str, i64) -> i64) -> Result<()> {
+    pub(crate) fn remap_filters(&mut self, resolve: impl Fn(&str, &str, i64) -> i64) -> Result<()> {
         let columns = self
             .columns
             .iter_mut()

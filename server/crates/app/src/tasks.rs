@@ -466,41 +466,45 @@ pub(crate) async fn listing(
         }
         None => scope.ids(),
     };
-    let view_filter = if let (Some(_), Some(v)) = (favorite, v) {
-        crate::projects::favorites::view(v)?["filter"].take()
+    let request = page.get("filter");
+    let saved_filter = saved.as_ref().map_or("", |s| s.filter.as_str());
+    let (view_filter, config) = if let (Some(_), Some(v)) = (favorite, v) {
+        (crate::projects::favorites::view(v)?["filter"].take(), None)
     } else if let Some(v) = v {
-        sqlx::query_scalar::<_, Option<Value>>(
-            "SELECT filter FROM project_views WHERE id=$1 AND project_id=$2",
+        // Keep ordinary list queries light even for boards with many rules.
+        let (preset, config) = sqlx::query_as::<_, (Option<Value>, Option<Value>)>(
+            "SELECT filter, CASE WHEN bucket_configuration_mode=2
+                AND ($3 OR position('bucket_id' in (filter->>'filter')) > 0)
+                THEN bucket_configuration END FROM project_views WHERE id=$1 AND project_id=$2",
         )
         .bind(v)
         .bind(p)
+        .bind(request.contains("bucket_id") || saved_filter.contains("bucket_id"))
         .fetch_optional(&mut *tx)
         .await?
-        .ok_or_else(Problem::no_view)?
-        .unwrap_or_default()
+        .ok_or_else(Problem::no_view)?;
+        (preset.unwrap_or_default(), config)
     } else {
-        Value::Null
+        (Value::Null, None)
     };
+    let columns = config.as_ref().and_then(Value::as_array).map(Vec::as_slice);
     let order = filter::sort(&page, v.is_some())?;
-    let request = page.get("filter");
     let preset = view_filter["filter"].as_str().unwrap_or_default();
-    let include_nulls = match page.get("filter_include_nulls") {
-        "" | "false" | "0" => false,
-        "true" | "1" => true,
-        _ => return Err(Problem::invalid()),
-    };
-    let zone = if [
-        preset,
-        request,
-        saved.as_ref().map_or("", |s| s.filter.as_str()),
-    ]
-    .iter()
-    .any(|q| {
-        q.contains("_date")
-            || q.contains("done_at")
-            || q.contains("created")
-            || q.contains("updated")
-    }) {
+    let nulls = crate::filters::Nulls::resolve(&page, Some(&view_filter), saved.as_mut())?;
+    let zone = if columns.is_some()
+        || [
+            preset,
+            request,
+            saved.as_ref().map_or("", |s| s.filter.as_str()),
+        ]
+        .iter()
+        .any(|q| {
+            q.contains("_date")
+                || q.contains("done_at")
+                || q.contains("reminders")
+                || q.contains("created")
+                || q.contains("updated")
+        }) {
         let zone = timezone(&mut tx, app, actor, page.get("filter_timezone")).await?;
         zone.parse::<chrono_tz::Tz>()
             .map_err(|_| Problem::invalid())?;
@@ -520,21 +524,20 @@ pub(crate) async fn listing(
                 .unwrap_or_else(|| page.get("q")),
         );
         if let Some(rule) = &saved {
-            rule.apply(&mut q, v, &zone)?;
+            rule.apply_in_view(&mut q, v, &zone, columns)?;
         }
         if let Some(uid) = favorite {
             crate::projects::favorites::restrict(&mut q, uid);
         }
-        filter::add(
+        filter::add_in_view(&mut q, preset, nulls.view, v.map(|id| id.0), &zone, columns)?;
+        filter::add_in_view(
             &mut q,
-            preset,
-            view_filter["filter_include_nulls"]
-                .as_bool()
-                .unwrap_or(false),
+            request,
+            nulls.request,
             v.map(|id| id.0),
             &zone,
+            columns,
         )?;
-        filter::add(&mut q, request, include_nulls, v.map(|id| id.0), &zone)?;
         Ok(q)
     };
     let (total, keys) = if page.has("expand", "subtasks") {

@@ -7,13 +7,32 @@ use sqlx::{Postgres, QueryBuilder};
 type Query = QueryBuilder<Postgres>;
 
 pub(crate) fn apply(q: &mut Query, source: &Value, v: ViewId, zone: &str) -> Result<()> {
+    apply_view(
+        q,
+        source,
+        v,
+        zone,
+        source["filter_include_nulls"].as_bool().unwrap_or(false),
+        None,
+    )
+}
+
+fn apply_view(
+    q: &mut Query,
+    source: &Value,
+    v: ViewId,
+    zone: &str,
+    nulls: bool,
+    columns: Option<&[Value]>,
+) -> Result<()> {
     tasks::filter::search(q, source["s"].as_str().unwrap_or_default());
-    tasks::filter::add(
+    tasks::filter::add_in_view(
         q,
         source["filter"].as_str().unwrap_or_default(),
-        source["filter_include_nulls"].as_bool().unwrap_or(false),
+        nulls,
         Some(v.0),
         zone,
+        columns,
     )
 }
 
@@ -77,7 +96,7 @@ async fn select(
     subset: Slice,
 ) -> Result<(Value, Vec<Value>)> {
     let (mut tx, scope) = app.snapshot(actor).await?;
-    let (saved, favorite) = match p.0 {
+    let (mut saved, favorite) = match p.0 {
         -1 => (
             None,
             Some(favorites::stored_board_owner(&mut tx, actor, v).await?),
@@ -113,6 +132,14 @@ async fn select(
         count(*) OVER (PARTITION BY b.bucket_id) AS total
         FROM tasks t LEFT JOIN task_positions pos ON pos.task_id=t.id AND pos.project_view_id=");
     query.push_bind(v);
+    let nulls = crate::filters::Nulls::resolve(&page, preset.as_ref(), saved.as_mut())?;
+    let columns = (mode == 2).then(|| {
+        config
+            .as_ref()
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    });
     let mut lanes = match mode {
         1 => {
             let lanes = buckets(&mut tx, p, v).await?;
@@ -146,11 +173,7 @@ async fn select(
             lanes
         }
         2 => {
-            let configs = config
-                .as_ref()
-                .and_then(Value::as_array)
-                .map(Vec::as_slice)
-                .unwrap_or_default();
+            let configs = columns.unwrap_or_default();
             if configs.len() > 50 {
                 return Err(Problem::invalid());
             }
@@ -172,7 +195,15 @@ async fn select(
                 if !column["filter"].is_object() {
                     return Err(Problem::invalid());
                 }
-                apply(&mut query, &column["filter"], v, &zone)?;
+                let rule = &column["filter"];
+                apply_view(
+                    &mut query,
+                    rule,
+                    v,
+                    &zone,
+                    nulls.view || rule["filter_include_nulls"] == true,
+                    None,
+                )?;
                 query.push(")");
                 out.push(json!({"id":id,"position":id,"project_view_id":v,"limit":0,"title":column["title"],
                     "created_by":creator,"created":at,"updated":at}));
@@ -188,7 +219,7 @@ async fn select(
             .push_bind(scope.ids())
             .push(")");
         if let Some(rule) = saved {
-            rule.apply(&mut query, Some(v), &zone)?;
+            rule.apply_in_view(&mut query, Some(v), &zone, columns)?;
         }
         if let Some(uid) = favorite {
             favorites::restrict(&mut query, uid);
@@ -199,15 +230,16 @@ async fn select(
             .push_bind(p);
     }
     if let Some(preset) = preset {
-        apply(&mut query, &preset, v, &zone)?;
+        apply_view(&mut query, &preset, v, &zone, nulls.view, columns)?;
     }
     tasks::filter::search(&mut query, page.get("q"));
-    tasks::filter::add(
+    tasks::filter::add_in_view(
         &mut query,
         page.get("filter"),
-        matches!(page.get("filter_include_nulls"), "1" | "true"),
+        nulls.request,
         Some(v.0),
         &zone,
+        columns,
     )?;
     if let Slice::One(id) = subset {
         query.push(" AND b.bucket_id=").push_bind(id);

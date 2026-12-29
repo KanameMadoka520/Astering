@@ -2,8 +2,12 @@
 //! tables here. Even values in saved project views are treated as user input.
 use super::{Page, Problem, Result};
 use chrono::{DateTime, NaiveDate, NaiveDateTime};
+use serde_json::Value;
 use sqlx::{Postgres, QueryBuilder};
 
+mod grammar;
+use grammar::{Condition, Group, Join, Term};
+mod relations;
 mod relative;
 mod search;
 pub(crate) use search::search;
@@ -89,103 +93,67 @@ pub(crate) fn sort(page: &Page, view: bool) -> Result<String> {
 
 struct ImportedId {
     field: String,
+    op: &'static str,
     from_end: (usize, usize),
     value: String,
 }
 
-struct Parser<'a> {
-    text: &'a str,
+struct Writer<'a> {
     output: &'a mut Sql,
     nulls: bool,
     view: Option<i64>,
     zone: &'a str,
-    count: usize,
     references: Option<Vec<ImportedId>>,
     time_entries: bool,
+    columns: Option<&'a [Value]>,
+    budget: grammar::Budget,
 }
-impl Parser<'_> {
-    fn take(&mut self, token: &str) -> bool {
-        self.text = self.text.trim_start();
-        if let Some(after) = self.text.strip_prefix(token) {
-            self.text = after;
-            true
-        } else {
-            false
-        }
-    }
-    fn group(&mut self, depth: usize) -> Result<()> {
-        if depth > 16 {
-            return Err(Problem::invalid());
-        }
+impl Writer<'_> {
+    fn group(&mut self, terms: Group<'_>) -> Result<()> {
+        // .81 combines task expressions from left to right at each nesting
+        // level. Close the prior group before each OR-to-AND transition so
+        // PostgreSQL cannot bind a later AND more tightly than the OR.
+        let task = !self.time_entries;
+        let wrap = |previous, next| task && previous == Join::Or && next == Join::And;
         self.output.push("(");
-        loop {
-            if self.take("(") {
-                self.group(depth + 1)?;
-                if !self.take(")") {
-                    return Err(Problem::invalid());
-                }
-            } else {
-                self.count += 1;
-                if self.count > 128 {
-                    return Err(Problem::invalid());
-                }
-                self.condition()?;
+        for pair in terms.windows(2) {
+            if wrap(pair[0].0, pair[1].0) {
+                self.output.push("(");
             }
-            if self.take("&&") {
-                self.output.push(" AND ");
-            } else if self.take("||") {
-                self.output.push(" OR ");
-            } else {
-                break;
+        }
+        let mut previous = Join::First;
+        for (join, term) in terms {
+            if wrap(previous, join) {
+                self.output.push(")");
             }
+            match join {
+                Join::First => (),
+                Join::And => {
+                    self.output.push(" AND ");
+                }
+                Join::Or => {
+                    self.output.push(" OR ");
+                }
+            }
+            match term {
+                Term::Nested(child) => self.group(child)?,
+                Term::Test(test) => self.condition(test)?,
+            }
+            previous = join;
         }
         self.output.push(")");
         Ok(())
     }
-    fn value(&mut self) -> Result<String> {
-        self.text = self.text.trim_start();
-        if let Some(c @ ('\'' | '"')) = self.text.chars().next() {
-            let mut quoted = String::new();
-            let mut chars = self.text[1..].chars();
-            while let Some(ch) = chars.next() {
-                if ch == c {
-                    self.text = chars.as_str();
-                    return Ok(quoted);
-                }
-                if ch == '\\' {
-                    quoted.push(chars.next().ok_or_else(Problem::invalid)?)
-                } else {
-                    quoted.push(ch)
-                }
-            }
-            return Err(Problem::invalid());
-        }
-        let end = self
-            .text
-            .find([')', '&', '|', '('])
-            .unwrap_or(self.text.len());
-        let value = self.text[..end].trim();
-        if value.is_empty() {
-            return Err(Problem::invalid());
-        }
-        self.text = &self.text[end..];
-        Ok(value.to_string())
-    }
-    fn condition(&mut self) -> Result<()> {
-        let n = self
-            .text
-            .bytes()
-            .take_while(|c| c.is_ascii_alphanumeric() || *c == b'_')
-            .count();
-        let name = &self.text[..n];
-        self.text = &self.text[n..];
-        let op = ["not in ", "in ", "!=", "<=", ">=", "=", "<", ">", "like "]
-            .into_iter()
-            .find(|t| self.take(t))
-            .ok_or_else(Problem::invalid)?;
-        self.text = self.text.trim_start();
-        let start = self.text.len();
-        let value = self.value()?;
+    fn condition(
+        &mut self,
+        Condition {
+            name,
+            op,
+            value,
+            from_end,
+            bounds,
+        }: Condition<'_>,
+    ) -> Result<()> {
         if self.time_entries {
             return self.time_condition(name, op, &value);
         }
@@ -194,28 +162,36 @@ impl Parser<'_> {
                 name,
                 "id" | "project" | "project_id" | "labels" | "bucket_id"
             )
-            && matches!(op, "=" | "!=" | "in " | "not in ")
+            && (matches!(name, "id" | "project" | "project_id")
+                || matches!(op, "=" | "!=" | "in " | "not in "))
         {
             keys.push(ImportedId {
                 field: name.to_owned(),
-                from_end: (start, self.text.len()),
+                op,
+                from_end,
                 value: value.clone(),
             });
         }
-        if name == "labels" || name == "assignees" {
+        if name == "reminders" {
+            return self.reminders(op, &value, bounds);
+        }
+        if name == "created_by" || name == "labels" || name == "assignees" {
             if !matches!(op, "=" | "!=" | "in " | "not in ") {
                 return Err(Problem::invalid());
             }
-            // The default .81 "My Open Tasks" filter stores a username.
-            // Resolve it only through the current task's assignments.
-            if name == "assignees" && value.split(',').any(|v| v.trim().parse::<i64>().is_err()) {
+            // Compare usernames on the original relation. Created-by does
+            // not imply membership in the task's assignee list.
+            if name == "created_by"
+                || name == "assignees" && value.split(',').any(|v| v.trim().parse::<i64>().is_err())
+            {
                 let usernames = value
                     .split(',')
                     .map(|s| s.trim().to_owned())
+                    .filter(|s| !s.is_empty())
                     .collect::<Vec<_>>();
-                if usernames.len() > 256
-                    || usernames.iter().any(|s| s.is_empty() || s.len() > 255)
-                    || (usernames.len() != 1 && matches!(op, "=" | "!="))
+                if usernames.is_empty()
+                    || usernames.len() > 256
+                    || usernames.iter().any(|s| s.len() > 255)
                 {
                     return Err(Problem::invalid());
                 }
@@ -223,8 +199,13 @@ impl Parser<'_> {
                 if matches!(op, "!=" | "not in ") {
                     self.output.push("NOT ");
                 }
-                self.output.push("EXISTS (SELECT 1 FROM task_assignees a JOIN users au ON au.id=a.user_id WHERE a.task_id=t.id AND au.username=ANY(").push_bind(usernames).push("))");
-                if self.nulls {
+                let query = if name == "created_by" {
+                    "EXISTS (SELECT 1 FROM users au WHERE au.id=t.created_by_id AND au.username=ANY("
+                } else {
+                    "EXISTS (SELECT 1 FROM task_assignees a JOIN users au ON au.id=a.user_id WHERE a.task_id=t.id AND au.username=ANY("
+                };
+                self.output.push(query).push_bind(usernames).push("))");
+                if self.nulls && name == "assignees" {
                     self.output.push(
                         " OR NOT EXISTS(SELECT 1 FROM task_assignees a WHERE a.task_id=t.id)",
                     );
@@ -232,16 +213,19 @@ impl Parser<'_> {
                 self.output.push(")");
                 return Ok(());
             }
-            let ids = value
+            let mut ids = value
                 .split(',')
                 .map(|s| number(s.trim()))
                 .collect::<Result<Vec<_>>>()?;
             if ids.len() > 256
-                || ids.iter().any(|id| *id < 1)
+                || ids.iter().any(|id| *id < 0 || *id == 0 && name != "labels")
                 || (ids.len() != 1 && matches!(op, "=" | "!="))
             {
                 return Err(Problem::invalid());
             }
+            // A missing archive label is represented by 0. Match no rows,
+            // even if the destination has a label with the old numeric ID.
+            ids.retain(|id| *id > 0);
             let (table, column) = if name == "labels" {
                 ("label_tasks", "label_id")
             } else {
@@ -267,6 +251,9 @@ impl Parser<'_> {
             }
             self.output.push(")");
             return Ok(());
+        }
+        if name == "bucket_id" {
+            return self.bucket(op, &value);
         }
         if matches!(op, "in " | "not in ") {
             let (field, kind) = column(name)?;
@@ -295,18 +282,6 @@ impl Parser<'_> {
                     .push("=0");
             }
             self.output.push(")");
-            return Ok(());
-        }
-        if name == "bucket_id" {
-            let v = self.view.ok_or_else(Problem::invalid)?;
-            if !matches!(op, "=" | "!=") {
-                return Err(Problem::invalid());
-            }
-            if op == "!=" {
-                self.output.push("NOT ");
-            }
-            self.output.push("EXISTS (SELECT 1 FROM task_buckets tb WHERE tb.task_id=t.id AND tb.project_view_id=")
-                .push_bind(v).push(" AND tb.bucket_id=").push_bind(number(&value)?).push(")");
             return Ok(());
         }
         let (field, kind) = column(name)?;
@@ -399,10 +374,20 @@ pub(crate) fn add(
     view: Option<i64>,
     zone: &str,
 ) -> Result<()> {
-    expression(q, text, nulls, view, zone, false)
+    add_in_view(q, text, nulls, view, zone, None)
+}
+pub(crate) fn add_in_view(
+    q: &mut Sql,
+    text: &str,
+    nulls: bool,
+    view: Option<i64>,
+    zone: &str,
+    columns: Option<&[Value]>,
+) -> Result<()> {
+    expression(q, text, nulls, view, zone, false, columns)
 }
 pub(crate) fn add_time_entry(q: &mut Sql, text: &str, zone: &str) -> Result<()> {
-    expression(q, text, false, None, zone, true)
+    expression(q, text, false, None, zone, true, None)
 }
 fn expression(
     q: &mut Sql,
@@ -411,61 +396,54 @@ fn expression(
     view: Option<i64>,
     zone: &str,
     time_entries: bool,
+    columns: Option<&[Value]>,
 ) -> Result<()> {
     if text.trim().is_empty() {
         return Ok(());
     }
-    if text.len() > 16384 || text.contains('\0') {
-        return Err(Problem::invalid());
-    }
+    let mut budget = grammar::Budget::default();
+    let terms = budget.parse(text)?;
     q.push(" AND ");
-    let mut parser = Parser {
-        text,
+    let mut writer = Writer {
         output: q,
         nulls,
         view,
         zone,
-        count: 0,
         references: None,
         time_entries,
+        columns,
+        budget,
     };
-    parser.group(0)?;
-    if !parser.text.trim().is_empty() {
-        return Err(Problem::invalid());
-    }
+    writer.group(terms)?;
     Ok(())
 }
 
 /// Remap only numeric identifiers parsed by the real grammar. A search
 /// expression inside an escaped quoted title must remain byte-for-byte intact.
-pub(crate) fn import_ids(text: &str, resolve: impl Fn(&str, i64) -> i64) -> Result<String> {
+pub(crate) fn import_ids(text: &str, resolve: impl Fn(&str, &str, i64) -> i64) -> Result<String> {
     if text.trim().is_empty() {
         return Ok(text.into());
     }
-    if text.len() > 16384 || text.contains('\0') {
-        return Err(Problem::invalid());
-    }
+    let mut budget = grammar::Budget::default();
+    let terms = budget.parse(text)?;
     let mut query = Sql::new("SELECT 1 WHERE true");
-    let mut parser = Parser {
-        text,
+    let mut writer = Writer {
         output: &mut query,
         nulls: false,
         view: Some(1),
         zone: "UTC",
-        count: 0,
         references: Some(Vec::new()),
         time_entries: false,
+        columns: None,
+        budget,
     };
-    parser.group(0)?;
-    if !parser.text.trim().is_empty() {
-        return Err(Problem::invalid());
-    }
+    writer.group(terms)?;
     let mut result = text.to_owned();
-    for key in parser.references.unwrap_or_default().into_iter().rev() {
+    for key in writer.references.unwrap_or_default().into_iter().rev() {
         let ids = key
             .value
             .split(',')
-            .map(|s| number(s.trim()).map(|n| resolve(&key.field, n).to_string()))
+            .map(|s| number(s.trim()).map(|n| resolve(&key.field, key.op, n).to_string()))
             .collect::<Result<Vec<_>>>()?;
         let (start, end) = key.from_end;
         result.replace_range(text.len() - start..text.len() - end, &ids.join(","));
@@ -476,6 +454,71 @@ pub(crate) fn import_ids(text: &str, resolve: impl Fn(&str, i64) -> i64) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn computed_lanes_bind_each_search_and_limit_the_combined_expansion() {
+        let lanes = [
+            serde_json::json!({"filter":{"s":"private search","filter":"priority > 1"}}),
+            serde_json::json!({"filter":{"filter":"due_date > 2034-05-01","filter_include_nulls":true}}),
+            serde_json::json!({"filter":{"filter":"bucket_id = 2"}}),
+        ];
+        let render = |text| -> Result<String> {
+            let mut query = Sql::new("SELECT 1 WHERE true");
+            add_in_view(
+                &mut query,
+                text,
+                false,
+                Some(12),
+                "Asia/Shanghai",
+                Some(&lanes),
+            )?;
+            Ok(query.sql().as_str().to_string())
+        };
+        let sql = render("bucket_id in 0,1,1 && title = 'bucket_id = 2'").unwrap();
+        assert!(!sql.contains("private search") && !sql.contains("bucket_id"));
+        assert!(sql.contains("t.title ILIKE") && sql.contains("t.priority"));
+        assert_eq!(sql.matches("t.due_date IS NULL").count(), 1);
+        assert_eq!(
+            render("bucket_id = 2")
+                .unwrap()
+                .matches("task_buckets")
+                .count(),
+            1
+        );
+        let repeated = vec!["bucket_id = 0"; 65].join(" || ");
+        assert!(render(&repeated).is_err());
+    }
+    #[test]
+    fn adjacent_mixed_connectors_fold_from_the_left_after_reminder_grouping() {
+        let sql = |text| {
+            let mut query = Sql::new("SELECT 1 WHERE true");
+            add(&mut query, text, false, None, "UTC").unwrap();
+            query.sql().as_str().to_string()
+        };
+        assert_eq!(
+            sql("done = true || priority = 1 && title ~ '5 || 6' || id = 21 && index > 2"),
+            sql("((done = true || priority = 1) && title like '5 || 6' || id = 21) && index > 2")
+        );
+        assert_eq!(
+            sql("done = true || reminders >= now && reminders < now+1d && priority = 5"),
+            sql("(done = true || reminders >= now && reminders < now+1d) && priority = 5")
+        );
+        assert_ne!(
+            sql("done = true || id = 1 && priority = 5"),
+            sql("done = true || (id = 1 && priority = 5)")
+        );
+    }
+
+    #[test]
+    fn view_import_handles_numeric_aliases_and_preserves_quoted_literals() {
+        let input = "bucket_id ?= 11,12 && title ~ 'id ?= 7,8' && (labels ?!= 4 || id > 30)";
+        assert_eq!(
+            import_ids(input, |_, _, key| key + 10).unwrap(),
+            "bucket_id ?= 21,22 && title ~ 'id ?= 7,8' && (labels ?!= 14 || id > 40)"
+        );
+        for bad in ["bucket_id = 1,2", "bucket_id ?= 1,x", "bucket_id > 4"] {
+            assert!(add(&mut Sql::new(""), bad, false, Some(11), "UTC").is_err());
+        }
+    }
     #[test]
     fn bounded_and_parameterized() {
         let mut q = Sql::new("SELECT 1 WHERE true");

@@ -77,6 +77,39 @@ pub(crate) struct Rule {
     pub(crate) filter: String,
     filter_include_nulls: bool,
 }
+
+/// A view and its ad-hoc filter normally share the include-empty option.
+/// A strict saved search keeps its own scope when only the ad-hoc filter
+/// asks for empty fields. The loaded Rule is local to this request.
+pub(crate) struct Nulls {
+    pub view: bool,
+    pub request: bool,
+}
+impl Nulls {
+    pub(crate) fn resolve(
+        page: &Page,
+        view: Option<&Value>,
+        saved: Option<&mut Rule>,
+    ) -> Result<Self> {
+        let requested = match page.get("filter_include_nulls") {
+            "" | "false" | "0" => false,
+            "true" | "1" => true,
+            _ => return Err(Problem::invalid()),
+        };
+        let mut common = view.is_some_and(|v| v["filter_include_nulls"] == true);
+        if let Some(rule) = saved {
+            common |= rule.filter_include_nulls
+                || (rule.filter.is_empty() && !page.get("filter").is_empty() && requested);
+            rule.filter_include_nulls = common;
+        } else {
+            common |= requested;
+        }
+        Ok(Self {
+            view: common,
+            request: common || requested,
+        })
+    }
+}
 impl Rule {
     pub(crate) fn defaults(&self, page: &mut Page) {
         // A request sorts first. The .81 task collection appends the stored
@@ -96,13 +129,23 @@ impl Rule {
         view: Option<ViewId>,
         zone: &str,
     ) -> Result<()> {
+        self.apply_in_view(q, view, zone, None)
+    }
+    pub(crate) fn apply_in_view(
+        &self,
+        q: &mut QueryBuilder<Postgres>,
+        view: Option<ViewId>,
+        zone: &str,
+        columns: Option<&[Value]>,
+    ) -> Result<()> {
         filter::search(q, &self.s);
-        filter::add(
+        filter::add_in_view(
             q,
             &self.filter,
             self.filter_include_nulls,
             view.map(|v| v.0),
             zone,
+            columns,
         )
     }
 }

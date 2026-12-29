@@ -73,11 +73,15 @@ pub(super) async fn restore(
         spec.source = key;
         spec.initial = map.get(&spec.initial).copied().unwrap_or_default();
         spec.done = map.get(&spec.done).copied().unwrap_or_default();
-        spec.remap_filters(|field, n| {
-            if field == "bucket_id" {
+        let computed = spec.mode == 2;
+        spec.remap_filters(|field, op, n| {
+            if field == "bucket_id" && computed {
+                // Zero-based rule index; there is no physical bucket to remap.
+                n
+            } else if field == "bucket_id" {
                 map.get(&n).copied().unwrap_or_default()
             } else {
-                keys.number(field, n)
+                keys.number(field, op, n)
             }
         })?;
         maps.push(map);

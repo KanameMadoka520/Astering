@@ -53,20 +53,7 @@ pub(super) fn prepare(mut projects: Vec<Project>, limit: usize) -> Result<Vec<Pr
         } else {
             queue.push_back((p.id, 0u16));
         }
-        // A portable archive may have gaps from deleted or moved tasks.
-        // Keep the readable numbers intact only for an unambiguous series.
-        let mut indices = HashSet::new();
-        if p.tasks
-            .iter()
-            .all(|t| t.index.is_some_and(|n| indices.insert(n)))
-        {
-            p.tasks.sort_unstable_by_key(|t| t.index);
-        } else {
-            p.tasks.sort_by(|a, b| a.position.total_cmp(&b.position));
-            for task in &mut p.tasks {
-                task.index = None;
-            }
-        }
+        order_tasks(&mut p.tasks);
         for t in &mut p.tasks {
             count += t.attachments.len()
                 + t.comments.len()
@@ -143,6 +130,36 @@ pub(super) fn prepare(mut projects: Vec<Project>, limit: usize) -> Result<Vec<Pr
     Ok(projects)
 }
 
+/// Keep all distinct readable numbers, including gaps in older backups.
+/// A missing/duplicate index must not renumber the rest of the project.
+/// Rows are paired with RETURNING results sorted by the final number.
+fn order_tasks(tasks: &mut [Task]) {
+    let mut used = HashSet::new();
+    let mut needs_number = false;
+    for task in tasks.iter_mut() {
+        if !task.index.is_some_and(|i| i > 0 && used.insert(i)) {
+            task.index = None;
+            needs_number = true;
+        }
+    }
+    if needs_number {
+        tasks.sort_by(|a, b| a.position.total_cmp(&b.position));
+        if used.is_empty() {
+            // External imports without task numbers use row order.
+            return;
+        }
+        let mut free = 1;
+        for task in tasks.iter_mut().filter(|t| t.index.is_none()) {
+            while used.contains(&free) {
+                free += 1;
+            }
+            task.index = Some(free);
+            free += 1;
+        }
+    }
+    tasks.sort_unstable_by_key(|t| t.index);
+}
+
 // A child with two parents becomes reachable only after both are processed.
 // This also catches a cycle along a secondary parent in an archived graph.
 fn check_parents(tasks: &HashSet<TaskKey>, edges: HashSet<(TaskKey, TaskKey)>) -> Result<()> {
@@ -179,6 +196,28 @@ fn check_parents(tasks: &HashSet<TaskKey>, edges: HashSet<(TaskKey, TaskKey)>) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fill_only_missing_numbers_without_changing_existing_cards() {
+        let mut tasks: Vec<_> = [Some(42), None, Some(7), Some(7), Some(1), Some(0)]
+            .into_iter()
+            .enumerate()
+            .map(|(i, index)| Task {
+                id: i as i64,
+                position: -(i as f64),
+                index,
+                ..Task::default()
+            })
+            .collect();
+        order_tasks(&mut tasks);
+        assert_eq!(
+            tasks
+                .iter()
+                .map(|t| (t.id, t.index.unwrap()))
+                .collect::<Vec<_>>(),
+            vec![(4, 1), (5, 2), (3, 3), (1, 4), (2, 7), (0, 42)]
+        );
+    }
 
     #[test]
     fn multiple_parents_are_valid_but_secondary_parent_cycles_are_not() {

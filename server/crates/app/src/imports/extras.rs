@@ -59,14 +59,35 @@ fn bad() -> Problem {
 
 #[derive(Default)]
 pub(super) struct Keys {
-    pub(super) projects: HashMap<i64, ProjectId>,
+    pub(super) projects: BTreeMap<i64, ProjectId>,
     pub(super) labels: HashMap<i64, i64>,
-    pub(super) tasks: HashMap<i64, i64>,
+    pub(super) tasks: BTreeMap<i64, i64>,
 }
 impl Keys {
-    pub(super) fn number(&self, field: &str, id: i64) -> i64 {
+    pub(super) fn number(&self, field: &str, op: &str, id: i64) -> i64 {
         if id <= 0 {
             return id;
+        }
+        if matches!(field, "id" | "project" | "project_id") && matches!(op, "<" | ">" | "<=" | ">=")
+        {
+            // A deleted boundary may be absent from the archive. Use
+            // the closest surviving lower bound, preserving strictness.
+            let last = if field == "id" {
+                self.tasks
+                    .range(..=id)
+                    .next_back()
+                    .map(|(&old, &new)| (old, new))
+            } else {
+                self.projects
+                    .range(..=id)
+                    .next_back()
+                    .map(|(&old, new)| (old, new.0))
+            };
+            let (old, prior) = last.unwrap_or_default();
+            if old == id {
+                return prior;
+            }
+            return prior + i64::from(matches!(op, "<" | ">="));
         }
         match field {
             "project" | "project_id" => self.projects.get(&id).map(|p| p.0),
@@ -219,8 +240,9 @@ impl Extras {
         }
         for mut filter in self.filters.unwrap_or_default() {
             if let Some(text) = filter["filters"]["filter"].as_str() {
-                let updated =
-                    crate::tasks::filter::import_ids(text, |field, id| keys.number(field, id))?;
+                let updated = crate::tasks::filter::import_ids(text, |field, op, id| {
+                    keys.number(field, op, id)
+                })?;
                 filter["filters"]["filter"] = Value::String(updated);
             }
             crate::filters::imported(db, app, actor, filter).await?;
@@ -239,12 +261,59 @@ mod tests {
         keys.labels.insert(51, 832);
         let source = "project_id in 5,7 && title like 'project_id = 5' && labels = 51";
         let result =
-            crate::tasks::filter::import_ids(source, |name, id| keys.number(name, id)).unwrap();
+            crate::tasks::filter::import_ids(source, |name, op, id| keys.number(name, op, id))
+                .unwrap();
         assert_eq!(
             result,
-            "project_id in 19,0&& title like 'project_id = 5' && labels = 832"
+            "project_id in 19,0 && title like 'project_id = 5' && labels = 832"
         );
     }
+    #[test]
+    fn project_range_and_task_range_use_independent_sequences() {
+        let mut keys = Keys::default();
+        keys.projects
+            .extend([(10, ProjectId(101)), (20, ProjectId(105))]);
+        keys.tasks.extend([(10, 78), (20, 98)]);
+        let result = crate::tasks::filter::import_ids(
+            "project_id <= 10 || (project > 14 && id < 14) || project_id >= 1",
+            |name, op, id| keys.number(name, op, id),
+        )
+        .unwrap();
+        assert_eq!(
+            result,
+            "project_id <= 101 || (project > 101 && id < 79) || project_id >= 1"
+        );
+    }
+    #[test]
+    fn archived_id_ranges_keep_their_boundary_even_if_a_task_is_missing() {
+        let mut keys = Keys::default();
+        keys.tasks.extend([(3, 27), (10, 52)]);
+        for id in [1, 3, 7, 10, 14] {
+            for op in [">", ">=", "<", "<="] {
+                let filtered =
+                    crate::tasks::filter::import_ids(&format!("id {op} {id}"), |field, op, id| {
+                        keys.number(field, op, id)
+                    })
+                    .unwrap();
+                let mapped = filtered
+                    .split_whitespace()
+                    .last()
+                    .unwrap()
+                    .parse::<i64>()
+                    .unwrap();
+                let matches = |a, b| match op {
+                    ">" => a > b,
+                    ">=" => a >= b,
+                    "<" => a < b,
+                    _ => a <= b,
+                };
+                for (&old, &new) in &keys.tasks {
+                    assert_eq!(matches(old, id), matches(new, mapped));
+                }
+            }
+        }
+    }
+
     #[test]
     fn notes_only_exports_need_a_complete_pair_and_a_matching_count() {
         let mut notes = Extras::default();
