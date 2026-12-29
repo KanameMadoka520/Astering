@@ -2,12 +2,15 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+import http.client
+import json
 import os
 from pathlib import Path
 import socket
 import subprocess as sp
 from tempfile import TemporaryDirectory
 import time
+from uuid import uuid4
 
 from entry_contract import call, signup
 from restore import database, lab, verify_lab
@@ -72,6 +75,74 @@ def process(db, files):
     assert child.returncode == 0
 
 
+def wait_for_held_write(db, child, port, result=None):
+    deadline = time.monotonic() + 6
+    while not sql(
+        db,
+        """SELECT 1 FROM pg_stat_activity
+        WHERE datname=current_database() AND wait_event='PgSleep'""",
+    ):
+        assert result is None or not result.done()
+        assert child.poll() is None and time.monotonic() < deadline
+        time.sleep(0.04)
+    child.terminate()
+    deadline = time.monotonic() + 1
+    while True:
+        with socket.socket() as test:
+            test.settimeout(0.18)
+            if test.connect_ex(("127.0.0.1", port)):
+                break
+        assert time.monotonic() < deadline
+        time.sleep(0.03)
+    assert child.poll() is None
+
+
+def protected_write(db, work, project, token):
+    # Keep the TCP connection alive through shutdown, then discard *all*
+    # response bytes. No HTTP status or new task ID reaches the caller.
+    path = f"/api/v2/projects/{project}/tasks/with-receipt"
+    headers = {
+        "Origin": lab["ORIGIN"],
+        "Authorization": "Bearer " + token,
+        "Content-Type": "application/json",
+        "Idempotency-Key": str(uuid4()),
+    }
+    task_title = "Retry once"
+    body = json.dumps({"title": task_title})
+    rows = "SELECT count(*) FROM astering_task_creations"
+    find = "SELECT id FROM tasks WHERE title='Retry once'"
+    initial = int(sql(db, rows))
+    with process(db, work) as (_, child, port):
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=9)
+        try:
+            conn.request("POST", path, body=body, headers=headers)
+            wait_for_held_write(db, child, port)
+            assert child.wait(timeout=7) == 0
+        finally:
+            conn.close()
+    expected = int(sql(db, find))
+    assert int(sql(db, rows)) == initial + 1
+    with process(db, work) as (base, _, port):
+        for data, status in ((body, 201), (json.dumps({"title": "Changed"}), 409), (body, 201)):
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=9)
+            try:
+                conn.request("POST", path, body=data, headers=headers)
+                response = conn.getresponse()
+                assert response.status == status, (status, response.status)
+                raw = response.read()
+                if status == 201:
+                    assert json.loads(raw)["id"] == expected
+            finally:
+                conn.close()
+        assert int(sql(db, rows)) == initial + 1
+        assert int(sql(db, find)) == expected
+        assert int(sql(db, "SELECT count(*) FROM tasks WHERE title='Changed'")) == 0
+        assert call(base, f"/tasks/{expected}", token=token)["title"] == task_title
+    print(
+        "PASS SIGTERM during protected insert, lost response, restart, original receipt twice, changed body refused"
+    )
+
+
 def check(db, work):
     sp.run(
         [BIN, "migrate", "init"], env=config(db, work), capture_output=True, timeout=30, check=True
@@ -87,7 +158,7 @@ def check(db, work):
             """CREATE FUNCTION hold_write() RETURNS trigger LANGUAGE plpgsql
              AS $$ BEGIN PERFORM pg_sleep(3); RETURN NEW; END $$;
              CREATE TRIGGER hold_write BEFORE INSERT ON tasks FOR EACH ROW
-             WHEN (NEW.title='Finish once') EXECUTE FUNCTION hold_write()""",
+             WHEN (NEW.title IN ('Finish once','Retry once')) EXECUTE FUNCTION hold_write()""",
         )
         with ThreadPoolExecutor(max_workers=1) as pool:
             result = pool.submit(
@@ -98,23 +169,7 @@ def check(db, work):
                 token=token,
                 data={"title": "Finish once"},
             )
-            deadline = time.monotonic() + 6
-            while not sql(
-                db,
-                """SELECT 1 FROM pg_stat_activity
-                WHERE datname=current_database() AND wait_event='PgSleep'""",
-            ):
-                assert not result.done() and time.monotonic() < deadline
-                time.sleep(0.04)
-            child.terminate()
-            deadline = time.monotonic() + 1
-            while True:
-                with socket.socket() as test:
-                    test.settimeout(0.18)
-                    if test.connect_ex(("127.0.0.1", port)):
-                        break
-                assert time.monotonic() < deadline
-                time.sleep(0.03)
+            wait_for_held_write(db, child, port, result)
             assert not result.done() and child.poll() is None
             task = result.result(timeout=7)["id"]
             assert child.wait(timeout=6) == 0
@@ -129,6 +184,7 @@ def check(db, work):
         print(
             "PASS all pollers restarted and stopped with exactly one task and the original session"
         )
+    protected_write(db, work, project, token)
 
 
 if __name__ == "__main__":

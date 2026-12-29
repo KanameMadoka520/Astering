@@ -69,7 +69,7 @@ exec docker-entrypoint.sh postgres -c ssl=on -c ssl_ca_file=/test/ca.crt \
             certificate(root,client,name,"Private "+name,"basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign")
             (client/(name+".crt")).write_bytes((root/(name+".crt")).read_bytes())
         certificate(root,client,"server","ephemeral",
-            "basicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:"+db_address)
+            "basicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:"+db_address+",DNS:db.fixture.invalid")
         certificate(root,client,"client","lab","basicConstraints=critical,CA:FALSE\nextendedKeyUsage=clientAuth")
         for path in ["server.crt","server.key","ca.crt"]:
             (fixture/path).write_bytes((root/path).read_bytes())
@@ -181,6 +181,26 @@ files:
             blocker.result()
         eventually(lambda: count()==1)
     print("PASS live HTTP mTLS, max four DB sessions for eight readers, retained one when idle")
+    # One private destination and one cert. The dial address is explicit, but
+    # the configured DNS identity still has to match the server certificate.
+    by_name=f"postgres://lab@db.fixture.invalid/lab?sslmode=verify-full&hostaddr={db}"
+    with rust(url=by_name) as base:
+        assert lab["call"](base,"/v2/user",token=token).json()["id"]==uid
+        assert sql("SELECT count(*) FROM pg_stat_ssl WHERE ssl AND client_dn='/CN=lab'")=="1"
+    for url,extra,allowed in (
+        (by_name, {}, True),
+        (by_name, {"PGHOSTADDR":db}, True),
+        (by_name.replace("db.fixture.invalid","other.fixture.invalid"), {}, False),
+        (by_name, {"ASTERING_DATABASE_SSLROOTCERT":"untrusted.crt"}, False),
+        (by_name.split("&hostaddr=")[0], {"PGHOSTADDR":db}, False),
+    ):
+        probe=sp.run([BIN,"healthcheck","--config",str(profile)],
+                     env={"DATABASE_URL":url,**extra},timeout=10,text=True,capture_output=True)
+        assert not any(part in probe.stderr+probe.stdout for part in (credentials,"PRIVATE KEY"))
+        assert (probe.returncode==0)==allowed, (allowed, list(extra))
+        if not allowed and "PGHOSTADDR" in extra:
+            assert "PGHOSTADDR" in probe.stderr
+    print("PASS explicit PG hostaddr with DNS SAN via HTTP and CLI, wrong name, CA and inherited override refused")
     with rust(MAXIDLECONNECTIONS="0") as base:
         lab["call"](base,"/v2/user",token=token)
         eventually(lambda: count()==0)

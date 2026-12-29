@@ -67,3 +67,7 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/database_http.py
 [账户脚本](../../tools/rewrite/defaults_http.py)使用内部测试网络及独立临时库，对照 .81 和 Rust 的真实账户、机器人、个人头像和原件边界，检查已有资料保持不变。[数据库脚本](../../tools/rewrite/database_http.py)只在新建、无外网、无对外端口的临时 PostgreSQL 容器使用生成的一次性证书和虚构账户，检查旧端与新端均可用、证书拒绝行为、Unix 连接、并发上限、回收和重新获取。
 
 数据库脚本还在同一个临时实例上执行两组验证。先让数据库默认指向空的 `other`，确认每次新建业务连接、`user list` 和 `doctor` 仍读取 `public`。再把合成数据整体移到 `selected`，分别用 `options=-csearch_path%3Dselected` 和 `options[search_path]=selected` 验证 HTTP 与账号命令读取同一用户，同时要求检查、迁移、备份、恢复和修复命令在读取或写入空的 `public` 前停止。这两组检查已在 gate46 的 PostgreSQL 15 隔离实例上通过。
+
+### PostgreSQL 证书名和连接地址分开配置
+
+2026-12-29，`pg-mtls330a.exit=0`。隔离专用 PostgreSQL 的临时证书同时声明了测试 IP 和 `db.fixture.invalid`。Rust `opt324` 在 `verify-full` 下由 URL 的 `hostaddr` 连接该 IP，再按 DNS 名校验证书。Web 读取同一合成账号且数据库看到客户端证书，CLI 健康检查成功。固定同一地址换用不匹配的 DNS 名、切换为不受信的 CA，或只从环境继承与配置主机不匹配的地址，都按预期拒绝。未修改服务器外部 DNS 或现网信任设置。
