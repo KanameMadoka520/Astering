@@ -551,3 +551,8 @@
 - 在表格、日历和近期任务打开详情，可先用快捷键帮助启用单键操作。表格按视图保存，日历和近期共用所属项目的日程偏好，不沿用看板的授权。切到其他窗口、编辑输入或存在未提交的变更时不会误触。读者可以查帮助，不能写任务。
 - `sol-web343/task-views-d-{candidate,legacy}-*` 在隔离 .81 和 Rust 上实测。新版三引擎都通过，.81 的 Chromium、Firefox 通过，旧版 WebKit 在打开日历时页面崩溃，保留未能对照的边界。用 `pw343cf` 和 `gate343h` 复查 Chromium，`task-343cf-chromium.exit` 为 0。W051、W052、E089、E105 和 E117 增加了直接操作证据。
 - 按顺序在私有环境跑 `tools/rewrite/lab run python3 -Bu tools/rewrite/browser_apps.py task-detail-views pw343cf NEW_NAME chromium --version candidate`，使用独立输出名和 ASTERING_TEST_PROFILE。
+
+### 2026-12-30 01:34 · 空间长名称和工作区最近位置
+- 星图阅读和空间选择器换行展示空间全名，处理 Enter、Esc 和按钮焦点返回。工作区转盘最近位置区可滚动，标题后半段可看全，搜索和关闭控件保持可用。实测同前缀的项目和空间能从末尾区分。
+- `pw343cf` 的 `mobile-chromium-b`、`mobile-webkit-b` 全程及各自 `mobile-header` 专项、`dial-343cf-chromium` 均退出 0。整站 320 英文和 390 中文触控检查包含快捷键、分辨两个同名前缀的空间、清除选择器、返回书库、进入另一个空间和读写入口。脚本在两次地址栏导航后将最新会话交给下一个隔离浏览器上下文，避免复用已过期的旧状态。移动流程还检查了真实三维工作区的选择、复位与屏幕像素变化。
+- 过程记录。首次私有性能比较在共享的 node_modules 链接上运行了 pnpm，自动切换未跟踪的依赖链接并报告下载一个包。这组结果已废弃。用主树锁文件离线恢复，`sol-web343-perf/dependencies-offline-restore.exit` 为 0，核对清单、锁文件与实际依赖版本，源码未变。后续构建在独立目录使用冻结锁离线安装。A/B 重测保留在 `sol-web343-perf/adjacent-conclusion.md`，候选的相邻首绘机会中位数从 156.0 到 158.8 ms，未采纳该改法。

@@ -2,7 +2,7 @@
 	import { localize } from '../i18n/messages.svelte'
 	import { openView } from '../core/viewLoader'
 	import { createQuery } from '@tanstack/svelte-query'
-	import { untrack } from 'svelte'
+	import { tick, untrack } from 'svelte'
 	import {
 		ArrowLeft,
 		ChevronDown,
@@ -51,6 +51,13 @@
 		creating = $state(false),
 		failed = $state(false),
 		q = $state('')
+	let pickerButton = $state<HTMLButtonElement>()
+	async function closePicker() {
+		const trigger = pickerButton
+		picker = false
+		await tick()
+		trigger?.focus({ preventScroll: true })
+	}
 	let enabled = $derived(can(space?.max_permission ?? 0))
 	let open = $derived(current.screen === 'space')
 	let back = $derived(
@@ -136,16 +143,23 @@
 		<header class="cs-head">
 			{#if current.screen === 'reader' && item && ready && !obscure}
 				<button class="action library-return" onclick={returnToLibrary}>
-					<ArrowLeft size={17} />{zh ? '书库' : 'Library'}
+					<ArrowLeft size={17} aria-hidden="true" />{zh ? '书库' : 'Library'}
 				</button>
 			{:else if !open}
 				<button class="icon-key" aria-label={zh ? '返回' : 'Back'} onclick={() => nav.go(back)}>
-					<ArrowLeft size={18} />
+					<ArrowLeft size={18} aria-hidden="true" />
 				</button>
 			{/if}
-			<button class="cs-browse" onclick={() => (picker = true)} aria-expanded={picker}>
-				<BookOpen size={16} />
-				<span>{space && !obscure ? space.title : zh ? '星图' : 'Compass'}</span><ChevronDown size={14} />
+			<button
+				class="cs-browse"
+				bind:this={pickerButton}
+				onclick={() => (picker = true)}
+				aria-haspopup="dialog"
+				aria-expanded={picker}
+			>
+				<BookOpen size={16} aria-hidden="true" />
+				<span>{space && !obscure ? space.title : zh ? '星图' : 'Compass'}</span>
+				<ChevronDown size={14} aria-hidden="true" />
 			</button>
 			{#if ready && open && space}
 				<small class="digits">{space.team_id ? (zh ? '团队共享' : 'Team') : zh ? '私人' : 'Private'}</small>
@@ -229,7 +243,9 @@
 					{zh ? '返回星图' : 'Back to Compass'}
 				</button>
 				{#if !unavailable}
-					<button class="action solid" onclick={retry}>{localize('sharing.retry', zh ? '重试' : 'Retry')}</button>
+					<button class="action solid" onclick={retry}>
+						{localize('sharing.retry', zh ? '重试' : 'Retry')}
+					</button>
 				{/if}
 			</div>
 		</div>
@@ -274,7 +290,7 @@
 </section>
 
 {#if picker}
-	<Modal {lang} title={zh ? '我的空间' : 'My spaces'} kicker="COMPASS / INDEX" close={() => (picker = false)}>
+	<Modal {lang} title={zh ? '我的空间' : 'My spaces'} kicker="COMPASS / INDEX" close={closePicker}>
 		<div class="switcher">
 			<input
 				type="search"
@@ -295,7 +311,10 @@
 							nav.go(library(target.id))
 						}}
 					>
-						{#if target.team_id}<UsersRound size={16} />{:else}<LockKeyhole size={16} />{/if}<strong>
+						{#if target.team_id}<UsersRound size={16} aria-hidden="true" />{:else}<LockKeyhole
+								size={16}
+								aria-hidden="true"
+							/>{/if}<strong>
 							{target.title}
 						</strong>
 						<small class="digits">{target.entry_count ?? 0}</small>
@@ -333,8 +352,12 @@
 		padding: 4px 5px;
 		min-height: 36px;
 		font-weight: 720;
+		text-align: start;
 	}
-	.library-return {
+	.cs-head > :is(.action, .icon-key, small),
+	.cs-browse :global(svg),
+	.space :global(svg),
+	.space small {
 		flex: none;
 	}
 	.cs-browse:hover,
@@ -343,10 +366,8 @@
 	}
 	.cs-browse span {
 		font-size: 0.92rem;
-		max-width: 43cqw;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		overflow: hidden;
+		min-inline-size: 0;
+		overflow-wrap: anywhere;
 	}
 	.cs-head small {
 		color: var(--muted);
@@ -379,6 +400,8 @@
 	}
 	.space strong {
 		flex: 1;
+		min-inline-size: 0;
+		overflow-wrap: anywhere;
 	}
 	.space[aria-current] {
 		background: var(--paper);
@@ -392,6 +415,7 @@
 	}
 	@container compass (max-width:540px) {
 		.cs-head small,
+		.cs-head .grow,
 		.cs-browse :global(svg:first-child) {
 			display: none;
 		}
@@ -400,6 +424,10 @@
 		}
 		.cs-head button {
 			min-height: 44px;
+		}
+		.cs-browse {
+			flex: 1 1 0;
+			justify-content: space-between;
 		}
 	}
 </style>

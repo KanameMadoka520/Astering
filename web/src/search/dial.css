@@ -389,10 +389,12 @@
 	background: var(--wd-field);
 }
 .wd-place {
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
 	flex: 1;
+	min-inline-size: 0;
+	overflow-wrap: anywhere;
+}
+.wd-recent button :is(.wd-no, svg) {
+	flex: none;
 }
 .wd-recent button:hover .wd-no {
 	color: inherit;
@@ -506,6 +508,16 @@
 		max-height: calc(100dvh - 14px - env(safe-area-inset-top));
 		grid-template-rows: auto auto auto;
 		gap: 6px;
+		scroll-padding-block-start: 56px;
+	}
+	.wd header {
+		position: sticky;
+		inset-block-start: 0;
+		z-index: 2;
+		background: var(--wd-shell);
+	}
+	.wd header :is(.action, .icon-key) {
+		flex: none;
 	}
 	.wd header .action {
 		padding: 5px 8px;

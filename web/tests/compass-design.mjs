@@ -1101,6 +1101,84 @@ async function mobile(person) {
 		}
 		await p.context().close()
 	}
+	await mobileHeader(person)
+}
+async function mobileHeader(person) {
+	for (const [width, height, en, prefix, suffixes] of [
+		[
+			320,
+			640,
+			true,
+			'Coastal observations and instrumentation field notes · ',
+			['West headland', 'East headland'],
+		],
+		[
+			390,
+			844,
+			false,
+			'海岸观测与跨站仪器校准长期记录·北方灯塔至南部航道调查·',
+			['西岬站站务手册', '东岬站站务手册'],
+		],
+	]) {
+		const titles = suffixes.map((suffix) => prefix + suffix)
+		const spaces = []
+		for (const title of titles) spaces.push(await person.api('/compass/spaces', { title, theme: 'aurora' }))
+		const article = await person.api('/compass/spaces/' + spaces[0].id + '/entries', {
+			title: 'Field instructions',
+			kind: 'note',
+			theme: 'inherit',
+			state: 'active',
+			content: '<p>Record the tide before asserting the measurement.</p>',
+		})
+		const p = await open(person, width, height, { en, mode: 'eco' })
+		await p.goto(url + '/compass/entries/' + article.id)
+		const trigger = btn(p, titles[0])
+		const back = btn(p, en ? 'Library' : '书库')
+		await expect(trigger).toHaveAccessibleName(titles[0])
+		await expect(trigger).toHaveAttribute('aria-haspopup', 'dialog')
+		const fullText = (locator) =>
+			locator.evaluate((node) => {
+				const range = document.createRange()
+				range.selectNodeContents(node)
+				const bounds = node.getBoundingClientRect()
+				return [...range.getClientRects()].every(
+					(line) => line.left >= bounds.left - 1 && line.right <= bounds.right + 1,
+				)
+			})
+		assert.ok(await fullText(trigger.locator('span')), 'The reader header must show the entire space title')
+		await back.tap()
+		await expect(p).toHaveURL(new RegExp('/compass/spaces/' + spaces[0].id + '(?:\\?|$)'))
+		await p.goto(url + '/compass/entries/' + article.id)
+		await trigger.press('Enter')
+		const picker = p.getByRole('dialog', { name: en ? 'My spaces' : '我的空间' })
+		const search = picker.getByRole('searchbox', { name: en ? 'Find a space' : '查找空间' })
+		const close = btn(picker, en ? 'Close' : '关闭')
+		await expect(trigger).toHaveAttribute('aria-expanded', 'true')
+		await expect(search).toBeVisible()
+		await p.keyboard.press('Escape')
+		await expect(trigger).toBeFocused()
+		await trigger.tap()
+		await close.tap()
+		await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+		await trigger.tap()
+		await search.fill(suffixes[1])
+		await expect(picker.getByRole('button', { name: new RegExp(titles[0]) })).toHaveCount(0)
+		const target = picker.getByRole('button', { name: new RegExp(titles[1]) })
+		assert.ok(
+			await fullText(target.locator('strong')),
+			'The picker must show the distinct suffix of each space',
+		)
+		await target.tap()
+		await expect(p).toHaveURL(new RegExp('/compass/spaces/' + spaces[1].id + '$'))
+		await expect(btn(p, titles[1])).toBeVisible()
+		await expect(btn(p, en ? 'Write' : '写条目')).toBeVisible()
+		await expect(btn(p, en ? 'Space settings' : '空间设置')).toBeVisible()
+		// The two full navigations to the reader also refreshed the session.
+		// Carry its latest cookie into the next viewport, as open() does.
+		sessions.set(person.auth, { cookies: await p.context().cookies(), origins: [] })
+		console.log('space title, picker and focus', width, en ? 'en' : 'zh-CN')
+		await p.context().close()
+	}
 }
 try {
 	const person = await setup()
@@ -1115,6 +1193,7 @@ try {
 	else if (SUITE === 'touch-video') await touchVideo(person)
 	else if (SUITE === 'stress') await stress(person)
 	else if (SUITE === 'mobile') await mobile(person)
+	else if (SUITE === 'mobile-header') await mobileHeader(person)
 	else throw new Error('Unknown suite')
 	assert.deepEqual(errors, [])
 } finally {

@@ -130,7 +130,9 @@ async function profile([width, height, language, tone, font = 16]) {
 	const zh = language === 'zh-CN',
 		mobile = width <= 840
 	const owner = await account(language)
-	const name = zh ? '海岸联络线 · 观测设备标定' : 'Coastal survey · Station calibration'
+	const name = zh
+		? '海岸联络线与跨站观测设备标定工作记录 · 东岬和北方航道调查'
+		: 'Coastal survey and cross-station calibration field notes · East headland'
 	const project = await owner.call('/projects', { title: name }, { status: 201 })
 	const { page, context, errors } = await session(
 		browser,
@@ -263,7 +265,30 @@ async function profile([width, height, language, tone, font = 16]) {
 		await expect(panel).toHaveCount(0)
 		await show()
 		await expect(selected).toHaveAttribute('data-station', 'calendar')
-		await press(panel.locator('[data-dial-recent]').getByTitle(name))
+		const recent = button(panel, '#' + project.id + ' ' + name)
+		await expect(recent).toHaveAccessibleName('#' + project.id + ' ' + name)
+		const titleFits = await recent.locator('.wd-place').evaluate((node) => {
+			const range = document.createRange()
+			range.selectNodeContents(node)
+			const bounds = node.getBoundingClientRect()
+			return [...range.getClientRects()].every(
+				(line) => line.left >= bounds.left - 1 && line.right <= bounds.right + 1,
+			)
+		})
+		assert.ok(titleFits, 'The recent project title must show its full suffix')
+		if (width < 600) {
+			await ready.evaluate((node) => (node.scrollTop = node.scrollHeight))
+			for (const label of zh ? ['搜索', '关闭'] : ['Search', 'Close']) {
+				const visible = await button(panel, label).evaluate((node) => {
+					const bounds = node.getBoundingClientRect()
+					return node.contains(
+						document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2),
+					)
+				})
+				assert.ok(visible, label + ' must remain reachable when the recent list scrolls')
+			}
+		}
+		await press(recent)
 		await expect(page).toHaveURL((url) => url.pathname.startsWith('/projects/' + project.id + '/'))
 		await expect(page.locator('.ba-project-heading')).toBeVisible()
 		await show()

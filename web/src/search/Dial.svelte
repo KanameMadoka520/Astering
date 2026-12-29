@@ -261,10 +261,10 @@
 		<h2><span class="wd-reticle" aria-hidden="true"></span>{zh ? '工作区转盘' : 'Workspace dial'}</h2>
 		<span class="wd-register" aria-hidden="true">ASTERING / NAV &nbsp; 08</span>
 		<button class="action" onclick={search} data-dial-search aria-label={zh ? '搜索' : 'Search'}>
-			<Search size={16} /><span>{zh ? '搜索' : 'Search'}</span>
+			<Search size={16} aria-hidden="true" /><span>{zh ? '搜索' : 'Search'}</span>
 		</button>
 		<button class="icon-key" onclick={close} aria-label={localize('misc.close', zh ? '关闭' : 'Close')}>
-			<X size={20} />
+			<X size={20} aria-hidden="true" />
 		</button>
 	</header>
 	<div class="wd-layout">
@@ -427,7 +427,7 @@
 					{#each recent as place (place.path)}
 						<button title={place.title} onclick={() => open(place.path, place.title)}>
 							{#if place.id}<span class="wd-no">#{place.id}</span>{/if}
-							<span class="wd-place">{place.title}</span><ArrowUpRight size={16} />
+							<span class="wd-place">{place.title}</span><ArrowUpRight size={16} aria-hidden="true" />
 						</button>
 					{/each}
 				</div>
