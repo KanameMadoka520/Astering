@@ -1,0 +1,474 @@
+import assert from 'node:assert/strict'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { chromium, expect } from '@playwright/test'
+
+const { site, proxy, password, output, widths, cases } = JSON.parse(readFileSync(0, 'utf8'))
+assert.match(site, /^http:\/\/127\.0\.0\.1:\d+$/)
+assert.ok(Number.isInteger(proxy) && password)
+const browser = await chromium.launch({
+	args: [
+		'--disable-background-networking',
+		'--disable-component-update',
+		'--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
+		`--proxy-server=http://127.0.0.1:${proxy}`,
+		'--proxy-bypass-list=127.0.0.1',
+	],
+})
+// Two synthetic, two-color PNGs. The different pixels expose cross-account reuse
+// even if a stale image is bound to the correct new file row.
+const blue = Buffer.from(
+	'iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAIAAABvFaqvAAAAJklEQVR4nGMQ9dhNFcQwatCoQaMG4TUo68oNqqBRg0YNGjUILwIAGcST7lVBTLoAAAAASUVORK5CYII=',
+	'base64',
+)
+const orange = Buffer.from(
+	'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAMElEQVR4nGO45ChKU8QwasGoBaMWjFowasGQsOD/qSiaolELRi0YtWDUglELhoQFAH4glltTIuxhAAAAAElFTkSuQmCC',
+	'base64',
+)
+const checks = expect.configure({ timeout: 10_000 })
+const drive = (page) => page.locator('.browser.drive-ui')
+const btn = (root, name) => root.getByRole('button', { name, exact: true })
+const card = (page, file) => drive(page).locator(`button.record[data-file="${file.file_id}"]`)
+const activeDialog = (page) => page.locator('dialog[open]').last()
+const searchPath = (name, trash = false) =>
+	'/drive?' + new URLSearchParams({ search: name, ...(trash ? { show: 'trash' } : {}) })
+const photoPath = (file) => `/api/v2/drive/files/${file.file_id}/preview`
+const foreignTraffic = (target) => {
+	const url = new URL(target)
+	return !['blob:', 'data:'].includes(url.protocol) && url.origin !== site
+}
+
+async function actor(username, width) {
+	const context = await browser.newContext({
+		baseURL: site,
+		locale: 'en-US',
+		viewport: { width, height: 844 },
+		isMobile: width < 600,
+		hasTouch: width < 600,
+		reducedMotion: 'reduce',
+		serviceWorkers: 'block',
+	})
+	await context.addInitScript((origin) => {
+		if (location.origin === origin) localStorage.setItem('astering.ui.drive-layout', 'list')
+	}, site)
+	const api = context.request
+	const login = await api.post('/api/v2/login', { data: { username, password } })
+	assert.equal(login.status(), 200)
+	const { token } = await login.json()
+	assert.ok(token)
+	const unexpected = []
+	context.on('request', (value) => {
+		if (foreignTraffic(value.url())) unexpected.push(new URL(value.url()).protocol)
+	})
+	context.on('page', (page) => page.on('pageerror', (error) => unexpected.push(error.name)))
+	const response = async (path, method, data, statuses = [200], headers = {}) => {
+		const result = await api.fetch('/api/v2' + path, {
+			method,
+			data,
+			headers: { Authorization: 'Bearer ' + token, ...headers },
+			maxRedirects: 0,
+		})
+		assert.ok(statuses.includes(result.status()), `${method} ${path} returned ${result.status()}`)
+		return result
+	}
+	await response('/user/settings/general', 'PATCH', { language: 'en' }, [200, 204, 304], {
+		'content-type': 'application/merge-patch+json',
+	})
+	return {
+		context,
+		response,
+		assertQuiet: () => assert.deepEqual(unexpected, []),
+		json: async (...args) => (await response(...args)).json(),
+		async upload(name, buffer = blue) {
+			const reply = await api.post('/api/v2/drive/files', {
+				headers: { Authorization: 'Bearer ' + token },
+				multipart: {
+					file: { name, mimeType: 'image/png', buffer },
+				},
+			})
+			assert.equal(reply.status(), 200)
+			return reply.json()
+		},
+	}
+}
+
+async function visit(page, path) {
+	try {
+		await page.goto(site + path, { waitUntil: 'domcontentloaded' })
+	} catch (error) {
+		if (!error.message.includes('ERR_NETWORK_CHANGED')) throw error
+		await page.goto(site + path, { waitUntil: 'domcontentloaded' })
+	}
+}
+
+async function decoded(locator) {
+	await checks(locator).toHaveCount(1)
+	await checks.poll(() => locator.evaluate((el) => el.complete && el.naturalWidth > 0)).toBe(true)
+	const url = await locator.getAttribute('src')
+	assert.match(url, /^blob:/)
+	return url
+}
+
+async function blobReleased(page, old) {
+	assert.equal(
+		await page.evaluate(async (url) => {
+			try {
+				return (await fetch(url)).ok
+			} catch {
+				return false
+			}
+		}, old),
+		false,
+		'retired object URL still resolves inside the same document',
+	)
+}
+
+// Hold the actual response after the service has authorized and rendered it.
+// The request is never replayed and the fixture never supplies replacement bytes.
+async function holdPreview(page, path, sizeQuery = false) {
+	const devtools = await page.context().newCDPSession(page)
+	await devtools.send('Network.enable')
+	const canceled = new Set()
+	let held
+	devtools.on('Network.loadingFailed', ({ requestId, canceled: stopped }) => {
+		if (stopped) canceled.add(requestId)
+	})
+	devtools.on('Fetch.requestPaused', (event) => {
+		if (!held) held = event
+		else void devtools.send('Fetch.continueResponse', { requestId: event.requestId }).catch(() => undefined)
+	})
+	await devtools.send('Fetch.enable', {
+		patterns: [{ urlPattern: site + path + (sizeQuery ? '?*' : '*'), requestStage: 'Response' }],
+	})
+	return {
+		async arrived() {
+			await checks
+				.poll(() => held?.responseStatusCode, { message: 'real preview response reached the gate' })
+				.toBe(200)
+			assert.equal(new URL(held.request.url).pathname, path)
+			const mime = held.responseHeaders?.find((header) => header.name.toLowerCase() === 'content-type')?.value
+			assert.match(mime, /^image\/(png|jpeg)$/)
+			return { status: held.responseStatusCode, mime }
+		},
+		async release() {
+			assert.ok(held)
+			let continuation = 'delivered'
+			try {
+				await devtools.send('Fetch.continueResponse', { requestId: held.requestId })
+			} catch (error) {
+				if (
+					!/Invalid InterceptionId|Invalid parameters|No resource with given identifier/i.test(error.message)
+				)
+					throw error
+				continuation = 'canceled'
+			}
+			if (held.networkId && canceled.has(held.networkId)) continuation = 'canceled'
+			await devtools.send('Fetch.disable')
+			await devtools.detach()
+			return continuation
+		},
+	}
+}
+
+async function monitor(page, selectors, { startOn, priorPhoto } = {}) {
+	await page.evaluate(
+		({ selectors, startOn, priorPhoto }) => {
+			window.driveWitness = { frames: 0, hits: 0, mutations: 0, checkedPhotos: 0 }
+			const canvas = document.createElement('canvas')
+			canvas.width = canvas.height = 8
+			const context = canvas.getContext('2d', { willReadFrequently: true })
+			const pixelsOf = (image) => {
+				if (!image?.complete || !image.naturalWidth) return
+				context.clearRect(0, 0, 8, 8)
+				context.drawImage(image, 0, 0, 8, 8)
+				return context.getImageData(0, 0, 8, 8).data.join(',')
+			}
+			const forbiddenPixels = priorPhoto ? pixelsOf(document.querySelector(priorPhoto)) : undefined
+			if (priorPhoto && !forbiddenPixels) throw new Error('previous Drive photo was not decoded')
+			const seen = new WeakMap()
+			let started = !startOn
+			function sample() {
+				started ||= !!document.querySelector(startOn)
+				if (!started) return
+				if (selectors.some((selector) => document.querySelector(selector))) window.driveWitness.hits++
+				if (forbiddenPixels) {
+					for (const image of document.querySelectorAll('.browser.drive-ui button.record img')) {
+						if (seen.get(image) === image.src) continue
+						const pixels = pixelsOf(image)
+						if (!pixels) continue
+						seen.set(image, image.src)
+						window.driveWitness.checkedPhotos++
+						if (pixels === forbiddenPixels) window.driveWitness.hits++
+					}
+				}
+			}
+			const observer = new MutationObserver(() => {
+				window.driveWitness.mutations++
+				sample()
+			})
+			observer.observe(document.body, {
+				childList: true,
+				subtree: true,
+				attributes: true,
+				attributeFilter: ['src'],
+			})
+			let animation
+			function paint() {
+				window.driveWitness.frames++
+				sample()
+				animation = requestAnimationFrame(paint)
+			}
+			animation = requestAnimationFrame(paint)
+			window.stopDriveWitness = () => {
+				cancelAnimationFrame(animation)
+				observer.disconnect()
+				return window.driveWitness
+			}
+		},
+		{ selectors, startOn, priorPhoto },
+	)
+	return async () => {
+		const seen = await page.evaluate(async () => {
+			for (let i = 0; i < 10; i++) await new Promise(requestAnimationFrame)
+			return window.stopDriveWitness()
+		})
+		assert.ok(seen.frames >= 10)
+		assert.equal(seen.hits, 0, 'retired preview/content appeared in the document')
+		return seen
+	}
+}
+
+const recordImage = (file) => `.browser.drive-ui button.record[data-file="${file.file_id}"] img`
+const screenshot = (page, width, name) =>
+	page.screenshot({ path: `${output}/${width}-${name}.png`, animations: 'disabled' })
+
+async function switchAccount(owner, visitor, width) {
+	const prefix = `handoff-${width}`
+	const first = await owner.upload(prefix + '-decoded.png')
+	const late = await owner.upload(prefix + '-pending.png')
+	const current = await visitor.upload(prefix + '-other.png', orange)
+	const page = await owner.context.newPage()
+	const gate = await holdPreview(page, photoPath(late))
+	await visit(page, searchPath(prefix))
+	const previous = card(page, first).locator('img')
+	const previousURL = await decoded(previous)
+	const before = await gate.arrived()
+	await checks(card(page, late).locator('img')).toHaveCount(0)
+	await page.evaluate(() => (window.originalDriveDocument = true))
+	const end = await monitor(page, [recordImage(first), recordImage(late)], {
+		startOn: 'input[autocomplete=username]',
+		priorPhoto: recordImage(first),
+	})
+	await page.locator('.identity').click()
+	await btn(page, 'Sign out').click()
+	const username = page.locator('input[autocomplete=username]')
+	await checks(username).toBeVisible()
+	await blobReleased(page, previousURL)
+	await username.fill('visitor')
+	await page.locator('#password').fill(password)
+	await btn(page, 'Sign in').click()
+	await checks(page.locator('.identity')).toBeVisible()
+	const link = page.getByRole('link', { name: 'Drive', exact: true })
+	if (!(await link.isVisible())) await btn(page, 'Open navigation').click()
+	await link.click()
+	await checks(card(page, current)).toBeVisible()
+	const release = await gate.release()
+	await decoded(card(page, current).locator('img'))
+	await checks(card(page, first)).toHaveCount(0)
+	await checks(card(page, late)).toHaveCount(0)
+	assert.equal(await page.evaluate(() => window.originalDriveDocument), true)
+	const seen = await end()
+	assert.ok(seen.checkedPhotos > 0, 'new Drive image was not observed')
+	await screenshot(page, width, 'switched-account')
+	return { before, release, seen }
+}
+
+async function moveWhilePending(owner, width) {
+	const file = await owner.upload(`move-${width}.png`)
+	const page = await owner.context.newPage()
+	await visit(page, searchPath(file.file.name))
+	await decoded(card(page, file).locator('img'))
+	const gate = await holdPreview(page, photoPath(file), true)
+	await card(page, file).click()
+	const before = await gate.arrived()
+	await btn(activeDialog(page), 'Move to trash').click()
+	await btn(activeDialog(page), 'Confirm move to trash').click()
+	await checks(activeDialog(page)).toHaveCount(0)
+	await checks(card(page, file)).toHaveCount(0)
+	const end = await monitor(page, [recordImage(file), 'dialog[open] .sample img'])
+	const release = await gate.release()
+	const seen = await end()
+	await btn(drive(page), 'Trash').click()
+	await checks(card(page, file)).toBeVisible()
+	await decoded(card(page, file).locator('img'))
+	assert.deepEqual(await (await owner.response(`/drive/files/${file.file_id}/download`, 'GET')).body(), blue)
+	await screenshot(page, width, 'trash-retains-file')
+	return { before, release, seen, originalBytes: blue.length }
+}
+
+async function attached(owner, prefix, count) {
+	const project = await owner.json('/projects', 'POST', { title: prefix + ' project' }, [200, 201])
+	const title = prefix + ' private task'
+	const task = await owner.json(`/projects/${project.id}/tasks`, 'POST', { title }, [200, 201])
+	const path = `/tasks/${task.id}`
+	const files = []
+	for (let i = 0; i < count; i++) {
+		const file = await owner.upload(`${prefix}-linked-${i}.png`, i ? orange : blue)
+		const saved = await owner.json(`/drive/files/${file.file_id}/attach`, 'POST', {
+			task_id: task.id,
+			revision: file.revision,
+		})
+		files.push({ file, shared: path + `/attachments/${saved.id}` })
+	}
+	return { project, title, path, files }
+}
+
+async function cleanupWhilePending(owner, width) {
+	const prefix = `cleanup-${width}`
+	const {
+		title,
+		files: [kept],
+	} = await attached(owner, prefix, 1)
+	const disposed = await owner.upload(prefix + '-disposable.png', orange)
+	for (const file of [kept.file, disposed]) {
+		const live = await owner.json('/drive/files?' + new URLSearchParams({ search: file.file.name }), 'GET')
+		assert.equal(live.total, 1)
+		assert.equal(live.files[0].file_id, file.file_id)
+		await owner.response(`/drive/files/${file.file_id}`, 'PATCH', {
+			revision: live.files[0].revision,
+			action: 'trash',
+			confirm: true,
+		})
+	}
+	const view = await owner.context.newPage()
+	const gate = await holdPreview(view, photoPath(disposed))
+	await visit(view, searchPath(prefix, true))
+	const before = await gate.arrived()
+	await decoded(card(view, kept.file).locator('img'))
+	const page = await owner.context.newPage()
+	await visit(page, '/user/settings/storage')
+	await page.getByLabel('Action', { exact: true }).selectOption('purge')
+	const checkbox = (file) => page.getByRole('checkbox', { name: file.file.name, exact: true })
+	await checkbox(disposed).check()
+	await checkbox(kept.file).check()
+	await btn(page, 'Review').click()
+	const dialog = activeDialog(page)
+	await checks(dialog.getByText('Still in use', { exact: false })).toBeVisible()
+	await checks(dialog.getByRole('button', { name: new RegExp(title) }).first()).toBeVisible()
+	await screenshot(page, width, 'cleanup-protected-review')
+	await btn(dialog, 'Review deletion · 1').click()
+	const erase = btn(dialog, 'Delete permanently · 1')
+	await checks(erase).toBeDisabled()
+	await dialog.getByRole('checkbox').check()
+	await dialog.getByLabel('Type DELETE to confirm').fill('DELETE')
+	await erase.click()
+	await checks(dialog.getByText('Completed', { exact: true })).toBeVisible()
+	await btn(dialog, 'Done').click()
+	await checks(checkbox(disposed)).toHaveCount(0)
+	await checks(checkbox(kept.file)).toBeVisible()
+	await btn(drive(view), 'Refresh').click()
+	await checks(card(view, disposed)).toHaveCount(0)
+	const end = await monitor(view, [recordImage(disposed)])
+	const release = await gate.release()
+	const seen = await end()
+	await checks(card(view, kept.file)).toBeVisible()
+	await decoded(card(view, kept.file).locator('img'))
+	await owner.response(`/drive/files/${disposed.file_id}/download`, 'GET', undefined, [404])
+	for (const path of [kept.shared, `/drive/files/${kept.file.file_id}/download`])
+		assert.deepEqual(await (await owner.response(path, 'GET')).body(), blue)
+	await screenshot(view, width, 'cleanup-retains-linked-original')
+	return { before, release, seen, retainedBytes: blue.length, removedBytes: orange.length }
+}
+
+async function revokeWhilePending(owner, visitor, width) {
+	const {
+		project,
+		path,
+		files: [first, late],
+	} = await attached(owner, `revocation-${width}`, 2)
+	const grant = `/projects/${project.id}/users`
+	await owner.response(grant, 'POST', { username: 'visitor', permission: 0 }, [200, 201])
+	const bodyText = `Synthetic attachment content ${width}`
+	await owner.response(
+		path,
+		'PATCH',
+		[
+			{
+				op: 'replace',
+				path: '/description',
+				value: `<p>${bodyText}</p><p><img src="${site}/api/v2${first.shared}" alt="Ready sample"></p><p><img src="${site}/api/v2${late.shared}" alt="Held sample"></p>`,
+			},
+		],
+		[200],
+		{ 'content-type': 'application/json-patch+json' },
+	)
+	const memberPage = await visitor.context.newPage()
+	const gate = await holdPreview(memberPage, '/api/v2' + late.shared + '/preview')
+	await visit(memberPage, path)
+	const body = memberPage.locator('.task-body').filter({ hasText: bodyText })
+	const previousURL = await decoded(body.locator('img[alt="Ready sample"]'))
+	const before = await gate.arrived()
+	await checks(body.locator('img[alt="Held sample"][src^="blob:"]')).toHaveCount(0)
+	const ownerPage = await owner.context.newPage()
+	await visit(ownerPage, `/projects/${project.id}/settings/share`)
+	const person = ownerPage.locator('.access .sharing-record').filter({ hasText: 'visitor' })
+	await btn(person, 'Revoke').click()
+	const revoked = ownerPage.waitForResponse(
+		(response) =>
+			new URL(response.url()).pathname === '/api/v2' + grant + '/visitor' &&
+			response.request().method() === 'DELETE',
+	)
+	const restricted = memberPage.waitForResponse(
+		(response) =>
+			new URL(response.url()).pathname === '/api/v2' + path && [403, 404].includes(response.status()),
+	)
+	await btn(ownerPage.getByRole('dialog', { name: 'Revoke direct permission' }), 'Revoke access').click()
+	assert.ok((await revoked).ok())
+	await memberPage.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+	const denying = await restricted
+	await checks(body).toHaveCount(0)
+	await blobReleased(memberPage, previousURL)
+	const end = await monitor(memberPage, [
+		'.task-body img[alt="Ready sample"], .task-body img[alt="Held sample"]',
+	])
+	const release = await gate.release()
+	const seen = await end()
+	assert.deepEqual(await (await owner.response(late.shared, 'GET')).body(), orange)
+	await screenshot(memberPage, width, 'revoked-task')
+	return { before, release, seen, observedDenied: denying.status() }
+}
+
+const results = { browser: browser.version(), cases: {} }
+const persist = () => writeFileSync(output + '/results.json', JSON.stringify(results, null, 2) + '\n')
+// The switch fixture signs out the primary browser session, so run it last.
+const ordered = [...cases.filter((name) => name !== 'switch'), ...cases.filter((name) => name === 'switch')]
+try {
+	for (const width of widths) {
+		const owner = await actor('mapper', width)
+		const visitor = ordered.some((name) => ['switch', 'revoke'].includes(name))
+			? await actor('visitor', width)
+			: undefined
+		const contexts = [owner.context, visitor?.context].filter(Boolean)
+		try {
+			for (const name of ordered) {
+				const key = `${width}-${name}`
+				const scenario = {
+					switch: () => switchAccount(owner, visitor, width),
+					trash: () => moveWhilePending(owner, width),
+					cleanup: () => cleanupWhilePending(owner, width),
+					revoke: () => revokeWhilePending(owner, visitor, width),
+				}[name]
+				results.cases[key] = await scenario()
+				owner.assertQuiet()
+				visitor?.assertQuiet()
+				console.log('PASS', key, JSON.stringify(results.cases[key]))
+				persist()
+				await Promise.all(contexts.flatMap((context) => context.pages().map((page) => page.close())))
+			}
+		} finally {
+			persist()
+			await Promise.all(contexts.map((context) => context.close()))
+		}
+	}
+} finally {
+	await browser.close()
+}

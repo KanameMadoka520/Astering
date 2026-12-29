@@ -1,0 +1,90 @@
+"""Verify Drive preview lifetime on a disposable Rust application and Chromium."""
+
+import argparse
+from contextlib import contextmanager
+from hashlib import file_digest
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+from tempfile import TemporaryDirectory
+from threading import Thread
+
+from drive_scale_stress import backend, browser_env, cli, config
+from postgres_versions import database
+from restore import ROOT, candidate_binary, verify_lab
+from stop_live_work import interrupted
+
+
+@contextmanager
+def rejecting_proxy():
+    class Reject(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+    with HTTPServer(("127.0.0.1", 0), Reject) as proxy:
+        thread = Thread(target=proxy.serve_forever)
+        thread.start()
+        try:
+            yield proxy.server_port
+        finally:
+            proxy.shutdown()
+            thread.join(5)
+
+
+def run(binary, web, output, cases, widths):
+    with database("18") as (ip, _), TemporaryDirectory(dir=output.parent) as temp:
+        files = Path(temp) / "files"
+        files.mkdir()
+        env = config(ip, files)
+        cli(binary, env, "migrate", "init")
+        for user in ("mapper", "visitor"):
+            cli(binary, env, "user", "create", "-u", user, "-e", user + "@example.test",
+                "--password-stdin", data=os.environ["LAB_LOGIN"] + "\n")
+        with backend(binary, env, web) as (site, _), rejecting_proxy() as proxy:
+            settings = {"site": site, "proxy": proxy, "password": os.environ["LAB_LOGIN"],
+                        "output": str(output), "widths": widths, "cases": cases}
+            subprocess.run(["node", ROOT / "web/tests/drive-preview-session.mjs"], cwd=ROOT / "web",
+                           env=browser_env(), input=json.dumps(settings), text=True, timeout=210, check=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--web", type=Path, required=True)
+    parser.add_argument("--width", type=int, action="append", choices=(390, 1366))
+    parser.add_argument("--case", action="append", choices=("switch", "trash", "cleanup", "revoke"))
+    args = parser.parse_args()
+    os.umask(0o077)
+    signal.signal(signal.SIGTERM, interrupted)
+    verify_lab()
+    lab_dir = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True)
+    output = args.output.resolve()
+    assert output.is_relative_to(lab_dir) and re.fullmatch(r"drive-preview-session-[a-zA-Z0-9-]+", output.name)
+    web = args.web.resolve(strict=True)
+    manifest = web / ".vite/manifest.json"
+    assert web.is_relative_to(lab_dir) and manifest.is_file()
+    assert not any(path.is_symlink() for path in web.rglob("*"))
+    binary = candidate_binary().resolve(strict=True)
+    assert binary.is_relative_to(ROOT / "server/target") and binary.is_file()
+    output.mkdir()
+    artifacts = {"profile": binary.parent.name, "web": web.name}
+    for key, path in (("backend_sha256", binary), ("manifest_sha256", manifest)):
+        with path.open("rb") as source:
+            artifacts[key] = file_digest(source, "sha256").hexdigest()
+    (output / "artifacts.json").write_text(json.dumps(artifacts, indent=2) + "\n")
+    status = 1
+    try:
+        run(binary, web, output, args.case or ["switch", "trash", "cleanup", "revoke"],
+            args.width or [390, 1366])
+        status = 0
+    finally:
+        (output / "checks.exit").write_text(f"{status}\n")
+    return status
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
