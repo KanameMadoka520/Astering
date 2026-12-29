@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '../core/session'
-import { preferences, persist, restoreChoice, profileKey, key, pinnedProvider } from './preferences'
+import { dictationSource, preferences, persist, restoreChoice, profileKey, key, pinnedProvider } from './preferences'
 import { parseCommand, unclearOpening } from './language/parse'
 
 const map = new Map<string, string>()
@@ -9,6 +9,35 @@ const field = JSON.stringify(['voice-control', 'https://fixture.invalid/api/v2',
 const clear = { engine: 'clear', name: 'Site', id: '', stream: true, rate: 16000 } as const
 const another = { name: 'other preset', id: 'other', stream: true, rate: 24000 } as const
 const profile = { id: 'fast', connection_id: 'connected', model: 'test-model' }
+describe('chat dictation source', () => {
+	const site = { ...clear, engine: 'balanced' } as const
+	const shared = { ...another, id: 'shared-one' }
+	const changed = { ...another, id: 'shared-two' }
+	const list = [site, shared, changed]
+
+	it('follows an authorized account default while keeping a manual source for this login', () => {
+		const session = account()
+		const pref = preferences(session, true)
+		pref.source = dictationSource(pref, list, shared.id)
+		expect(pref.source).toBe(key(shared))
+		expect(dictationSource(pref, list, changed.id)).toBe(key(changed))
+		pref.dictationOverride = true
+		expect(dictationSource(pref, list, changed.id)).toBe(key(shared))
+		expect(preferences(session, false).source).toBeUndefined()
+		expect(dictationSource(preferences(account(), true), list, changed.id)).toBe(key(changed))
+	})
+
+	it('does not silently switch to another provider when a default is cleared or revoked', () => {
+		const pref = preferences(account(), true)
+		expect(dictationSource(pref, list)).toBe(key(site))
+		pref.source = key(shared)
+		expect(dictationSource(pref, list)).toBe('')
+		expect(dictationSource(pref, [site, changed])).toBe(key(shared))
+		pref.source = ''
+		pref.dictationOverride = true
+		expect(dictationSource(pref, list, changed.id)).toBe('')
+	})
+})
 describe('voice command device settings', () => {
 	beforeEach(() => {
 		map.clear()

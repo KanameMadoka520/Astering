@@ -6,6 +6,7 @@ export type Pause = 'adaptive' | 0.5 | 0.8 | 1.2
 type Local = {
 	mode: Mode
 	source?: string
+	dictationOverride?: boolean
 	rememberSpeech: boolean
 	profile?: string
 	// Sending unfinished speech is opt-in for one signed-in model binding.
@@ -67,6 +68,18 @@ export function preferences(session: Session, dictation: boolean): Local {
 export const key = (v: Recognizer) =>
 	v.engine ? 'site/' + v.engine : JSON.stringify([v.id, v.model, v.rate, v.stream])
 export const profileKey = (v: VoiceChoice) => JSON.stringify([v.id, v.connection_id, v.model])
+
+export function dictationSource(pref: Local, items: Recognizer[], defaultId?: string) {
+	const previous = pref.source
+	if (pref.dictationOverride) return previous ?? ''
+	const selected = defaultId && items.find((item) => item.id === defaultId)
+	if (selected) return key(selected)
+	if (previous === undefined) return items.some((item) => item.engine === 'balanced') ? 'site/balanced' : ''
+	// A removed or revoked default leaves recording unarmed. Keep the missing
+	// connection selected as a warning when its grant disappears.
+	if (previous.startsWith('site/') || !items.some((item) => key(item) === previous)) return previous
+	return ''
+}
 
 /** Revalidate explicit external choices before exposing any recording controls.
  * The site engine and basic commands don't require the provider directory. */

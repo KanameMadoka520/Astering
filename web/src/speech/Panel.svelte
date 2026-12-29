@@ -13,6 +13,7 @@
 		profileKey,
 		restoreChoice,
 		pinnedProvider,
+		dictationSource,
 		type Pause,
 	} from './preferences'
 	import { parseCommand, unclearOpening } from './language/parse'
@@ -342,15 +343,15 @@
 			profiles = choices?.profiles ?? []
 			const list = [...siteRecognizers(caps, zh), ...(choices?.list ?? [])]
 			recognizers = list
-			const selectedId = choices?.defaultSpeech
-			const match = selectedId && list.find((item) => item.id === selectedId)
 			// A dictation default must never opt voice control into a remote
 			// service, even on a site that has no local recognition worker.
-			const preferred = match && ondictate ? key(match) : local ? 'site/balanced' : ''
+			const preferred = local ? 'site/balanced' : ''
 			// A grant appearing, expiring, or being renamed must never
 			// redirect audio, change the assistant or discard an alias draft.
 			const saved = ondictate || refresh ? undefined : restoreChoice(session, list, profiles)
-			source = source || (pref.source ?? saved?.source ?? preferred)
+			source = ondictate
+				? dictationSource(pref, list, choices?.defaultSpeech)
+				: source || (pref.source ?? saved?.source ?? preferred)
 			profile = profile || (pref.profile ?? saved?.profile ?? '')
 			pref.source = source
 			pref.profile = profile
@@ -897,6 +898,7 @@
 					// Never arm the old grant (or transparently pick another
 					// account's default) while waiting for the account event.
 					source = pref.source = ''
+					if (ondictate) pref.dictationOverride = true
 					show = true
 					if (!refreshing && !signal.aborted) {
 						received = session.connectionChanges
@@ -1340,6 +1342,7 @@
 							disabled={refreshing}
 							onchange={(e) => {
 								source = e.currentTarget.value
+								if (ondictate) pref.dictationOverride = true
 								rememberSpeech = false
 								problem = ''
 								save()
