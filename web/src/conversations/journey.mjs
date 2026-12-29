@@ -60,6 +60,130 @@ async function shot(page, name) {
 	await page.screenshot({ path: out + '/' + name + '.png' })
 	assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, name)
 }
+async function compactFailureReading(p, name) {
+	// The native dialog makes the transcript inert while it remains measurable.
+	const viewport = p.locator('.ar-viewport')
+	const failure = p.locator('[data-compact-failure]')
+	const status = failure.getByRole('status')
+	const retry = failure.getByRole('button', { name: 'Retry summary', exact: true })
+	const diagnostics = failure.getByRole('button', { name: 'Compaction diagnostics', exact: true })
+	const report = p.getByRole('dialog', { name: 'Compaction diagnostics', exact: true })
+	const details = report.locator('[data-report-summary]')
+	const measure = () =>
+		viewport.evaluate((view) => {
+			const bounds = view.getBoundingClientRect()
+			const rows = Array.from(view.querySelectorAll('article[data-index]'))
+			const anchor = rows.find((row) => {
+				const rect = row.getBoundingClientRect()
+				return rect.top < bounds.bottom - 16 && rect.bottom > bounds.top + 16
+			})
+			const last = rows.find((row) => row.dataset.index === '999')
+			const compact = document.querySelector('[data-compact-failure]')
+			return {
+				height: Math.round(Math.min(bounds.bottom, innerHeight) - Math.max(bounds.top, 0)),
+				items: rows.length,
+				top: view.scrollTop,
+				gap: last ? bounds.bottom - last.getBoundingClientRect().bottom : null,
+				anchor: anchor?.dataset.index,
+				offset: anchor?.getBoundingClientRect().top,
+				overflow: Math.max(
+					view.scrollWidth - view.clientWidth,
+					compact.scrollWidth - compact.clientWidth,
+					document.documentElement.scrollWidth - innerWidth,
+				),
+			}
+		})
+	const settled = () =>
+		viewport.evaluate(
+			(view) =>
+				new Promise((resolve, reject) => {
+					let top = view.scrollTop
+					let frames = 0
+					const deadline = performance.now() + 2000
+					function sample() {
+						frames = view.scrollTop === top ? frames + 1 : 0
+						top = view.scrollTop
+						if (frames >= 8) resolve()
+						else if (performance.now() > deadline) reject(new Error('Transcript scroll did not settle'))
+						else requestAnimationFrame(sample)
+					}
+					requestAnimationFrame(sample)
+				}),
+		)
+	function readable(position) {
+		assert.ok(
+			position.height >= 480 && position.items < 20 && position.anchor !== undefined,
+			JSON.stringify(position),
+		)
+		assert.equal(position.overflow, 0)
+	}
+	function latest(position) {
+		readable(position)
+		assert.ok(position.gap !== null && Math.abs(position.gap) < 5, JSON.stringify(position))
+	}
+	function sameText(before, after) {
+		readable(after)
+		assert.equal(after.anchor, before.anchor)
+		assert.ok(Math.abs(after.offset - before.offset) < 5, JSON.stringify({ before, after }))
+	}
+	async function inspect(before, screenshot) {
+		await diagnostics.press('Enter')
+		await expect(report).toBeVisible()
+		await expect(details).toContainText('Input Not reported · Output Not reported')
+		await expect(details).toContainText('Stop reason · Not reported')
+		assert.equal(await report.evaluate((node) => node.scrollWidth - node.clientWidth), 0)
+		await settled()
+		sameText(before, await measure())
+		if (screenshot) await shot(p, screenshot)
+		await p.keyboard.press('Escape')
+		await expect(report).toBeHidden()
+		await expect(diagnostics).toBeFocused()
+		await settled()
+		const after = await measure()
+		sameText(before, after)
+		return after
+	}
+	await expect(status).toContainText('The last summary failed.')
+	await expect(status).toContainText('Conversation history is preserved.')
+	await expect(status).toBeInViewport({ ratio: 1 })
+	await expect(failure).not.toContainText('Not reported')
+	await expect(retry).toBeEnabled()
+	await expect(retry).toBeInViewport({ ratio: 1 })
+	assert.ok(
+		await retry.evaluate((button) => {
+			const rect = button.getBoundingClientRect()
+			const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+			return rect.height >= 44 && button.contains(hit)
+		}),
+		'The retry action should be directly tappable',
+	)
+	await expect(diagnostics).toBeInViewport({ ratio: 1 })
+	await settled()
+	const bottom = await measure()
+	latest(bottom)
+	await shot(p, name + '-compact-failure')
+	latest(await inspect(bottom))
+	await viewport.focus()
+	await p.keyboard.press('PageUp')
+	await expect.poll(async () => bottom.top - (await measure()).top).toBeGreaterThan(150)
+	await settled()
+	const reading = await measure()
+	readable(reading)
+	const after = await inspect(reading, name + '-compact-diagnostics')
+	console.log(
+		'320 summary failure',
+		JSON.stringify({
+			height: bottom.height,
+			gap: bottom.gap,
+			manualMovement: bottom.top - reading.top,
+			drift: after.offset - reading.offset,
+		}),
+	)
+	await p.getByRole('button', { name: 'Latest turn', exact: true }).click()
+	await p.locator('.ar-viewport article[data-index="999"]').waitFor()
+	await settled()
+	latest(await measure())
+}
 async function check(width, lang = 'zh-CN') {
 	const mobile = width <= 760
 	const name = width + '-' + lang
@@ -216,6 +340,7 @@ async function check(width, lang = 'zh-CN') {
 		})
 		console.log('viewport', name, JSON.stringify(dims))
 		assert.ok(dims.items < 20 && Math.abs(dims.gap) < 5 && dims.overflow === 0)
+		if (width === 320 && lang === 'en') await compactFailureReading(p, name)
 		if (!mobile) {
 			await expect.poll(() => reads.some((url) => url.includes(long))).toEqual(true)
 			await expect(p.locator('.ar-entry.here .ar-unread')).toHaveCount(0)

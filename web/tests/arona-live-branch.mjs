@@ -84,9 +84,17 @@ try {
 		await startSummary()
 		await expect.poll(async () => (await record()).compact_error).toBe('OUTPUT_LIMIT')
 		await expect(failure).toBeVisible()
-		await expect(failure).toContainText('Batch 1/1 · Attempt 2/2')
-		await expect(failure).toContainText('Input 200 · Output 4,096 · Partial totals')
-		await expect(failure).toContainText('Stop reason · length')
+		await expect(failure).toContainText('Conversation history is preserved.')
+		await expect(failure).not.toContainText('Batch 1/1')
+		const diagnostics = failure.getByRole('button', { name: 'Compaction diagnostics' })
+		const report = page.getByRole('dialog', { name: 'Compaction diagnostics' })
+		const details = report.locator('[data-report-summary]')
+		await diagnostics.click()
+		await expect(details).toContainText('Batch 1/1 · Attempt 2/2')
+		await expect(details).toContainText('Input 200 · Output 4,096 · Partial totals')
+		await expect(details).toContainText('Stop reason · length')
+		await page.keyboard.press('Escape')
+		await expect(diagnostics).toBeFocused()
 		const failed = await record()
 		assert.deepEqual(failed.turns, before.turns)
 		assert.equal(failed.latest_reply_id, before.latest_reply_id)
@@ -95,16 +103,19 @@ try {
 		const progress = failed.compact_progress
 		assert.equal(progress.error_code, 'OUTPUT_LIMIT')
 		assert.equal(progress.attempt, 2)
-		assert.deepEqual(progress.steps.map((step) => [step.http_status, step.stop_reason]), [
-			[200, 'length'], [200, 'length'],
-		])
+		assert.deepEqual(
+			progress.steps.map((step) => [step.http_status, step.stop_reason]),
+			[
+				[200, 'length'],
+				[200, 'length'],
+			],
+		)
 		assert.equal(progress.steps[0].usage.input, 0)
 		assert.equal(progress.steps[0].usage.output, 4096)
 		assert.equal(progress.steps[1].usage.output_reported, false)
 		await page.reload()
-		await expect(failure).toContainText('Batch 1/1 · Attempt 2/2')
-		const report = page.getByRole('dialog', { name: 'Compaction diagnostics' })
-		await failure.getByRole('button', { name: 'Compaction diagnostics' }).click()
+		await diagnostics.click()
+		await expect(details).toContainText('Batch 1/1 · Attempt 2/2')
 		const text = await report.getByRole('textbox', { name: 'Diagnostic report' }).inputValue()
 		const publicReport = JSON.parse(text)
 		assert.equal(publicReport.includes_private_details, false)
@@ -114,7 +125,12 @@ try {
 		assert.equal(metadata.steps[1].usage.output, undefined)
 		assert.equal(metadata.steps[1].stop_reason, 'length')
 		assert.equal(metadata.steps[1].http_status, 200)
-		for (const marker of ['https://', exchanges[0][0], exchanges[0][1], 'Undelivered synthetic summary fragment.']) {
+		for (const marker of [
+			'https://',
+			exchanges[0][0],
+			exchanges[0][1],
+			'Undelivered synthetic summary fragment.',
+		]) {
 			assert.ok(!text.includes(marker))
 		}
 		await page.keyboard.press('Escape')
@@ -124,8 +140,13 @@ try {
 		await input.fill(laterDraft)
 		await writeFile(mode, 'no-summary-usage')
 		await failure.getByRole('button', { name: 'Retry summary', exact: true }).click()
-		await expect(failure).toContainText('Input Not reported · Output Not reported')
-		await expect(failure).toContainText('Stop reason · length')
+		await expect.poll(async () => (await record()).compact_progress.usage?.reported).toBe(false)
+		await expect(failure).not.toContainText('Not reported')
+		await diagnostics.click()
+		await expect(details).toContainText('Input Not reported · Output Not reported')
+		await expect(details).toContainText('Stop reason · length')
+		await page.keyboard.press('Escape')
+		await expect(diagnostics).toBeFocused()
 		const unreported = await record()
 		assert.equal(unreported.compact_progress.usage.reported, false)
 		assert.equal(unreported.compact_progress.steps.length, 2)
@@ -240,7 +261,9 @@ try {
 	assert.deepEqual(issues, [])
 	console.log(
 		'PASS real Rust summary reuse, authorized branch isolation, 503 retry, and long response',
-		browser.browserType().name(), width, diagnosing ? 'with failed summary diagnostics' : '',
+		browser.browserType().name(),
+		width,
+		diagnosing ? 'with failed summary diagnostics' : '',
 	)
 } catch (error) {
 	await page.screenshot({ path: join(evidence, 'branch-test-failure.png') })

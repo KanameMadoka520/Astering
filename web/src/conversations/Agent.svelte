@@ -924,31 +924,33 @@
 					{compactFailure}
 				</strong>
 				<small>{zh ? '对话历史已保留。' : 'Conversation history is preserved.'}</small>
-				{#if compact?.batch && compact.batches && compact.attempt}
-					<small>
-						{zh
-							? `批次 ${compact.batch}/${compact.batches} · 第 ${compact.attempt}/2 次尝试`
-							: `Batch ${compact.batch}/${compact.batches} · Attempt ${compact.attempt}/2`}
-					</small>
-				{/if}
-				<small>
-					{zh ? '输入' : 'Input'}
-					{compactInput?.toLocaleString(zh ? 'zh-CN' : 'en') ?? notReported}
-					· {zh ? '输出' : 'Output'}
-					{compactOutput?.toLocaleString(zh ? 'zh-CN' : 'en') ?? notReported}
-					{#if compact?.usage?.partial && (compactInput !== undefined || compactOutput !== undefined)}
-						· {zh ? '部分请求已报告' : 'Partial totals'}
-					{/if}
-				</small>
-				<small>{zh ? '停止原因' : 'Stop reason'} · {compactStop ?? notReported}</small>
 			</div>
 			<div class="ar-line">
-				<ReportButton {zh} snapshot={{ compact, failed: true }} />
 				{#if canCompact}
 					<button class="action" disabled={lock || !model} onclick={startSummary}>
 						<RotateCw size={15} />{zh ? '重试压缩' : 'Retry summary'}
 					</button>
 				{/if}
+				<ReportButton {zh} snapshot={{ compact, failed: true }}>
+					<strong>{compactFailure}</strong>
+					{#if compact?.batch && compact.batches && compact.attempt}
+						<small>
+							{zh
+								? `批次 ${compact.batch}/${compact.batches} · 第 ${compact.attempt}/2 次尝试`
+								: `Batch ${compact.batch}/${compact.batches} · Attempt ${compact.attempt}/2`}
+						</small>
+					{/if}
+					<small>
+						{zh ? '输入' : 'Input'}
+						{compactInput?.toLocaleString(zh ? 'zh-CN' : 'en') ?? notReported}
+						· {zh ? '输出' : 'Output'}
+						{compactOutput?.toLocaleString(zh ? 'zh-CN' : 'en') ?? notReported}
+						{#if compact?.usage?.partial && (compactInput !== undefined || compactOutput !== undefined)}
+							· {zh ? '部分请求已报告' : 'Partial totals'}
+						{/if}
+					</small>
+					<small>{zh ? '停止原因' : 'Stop reason'} · {compactStop ?? notReported}</small>
+				</ReportButton>
 			</div>
 		</div>
 	{/if}
@@ -1209,7 +1211,11 @@
 >
 	<header class="ar-line">
 		<strong>{zh ? '本次对话' : 'This conversation'}</strong>
-		<button class="icon-key" onclick={() => dialog?.close()} aria-label={localize('misc.close', zh ? '关闭' : 'Close')}>
+		<button
+			class="icon-key"
+			onclick={() => dialog?.close()}
+			aria-label={localize('misc.close', zh ? '关闭' : 'Close')}
+		>
 			<X size={19} />
 		</button>
 	</header>
@@ -1413,7 +1419,11 @@
 	{#if operation}
 		<header class="ar-line">
 			<strong>{reviewTitle}</strong>
-			<button class="icon-key" onclick={() => review?.close()} aria-label={localize('misc.close', zh ? '关闭' : 'Close')}>
+			<button
+				class="icon-key"
+				onclick={() => review?.close()}
+				aria-label={localize('misc.close', zh ? '关闭' : 'Close')}
+			>
 				<X size={19} />
 			</button>
 		</header>

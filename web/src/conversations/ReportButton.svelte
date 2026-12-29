@@ -1,16 +1,24 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte'
 	import { localize } from '../i18n/messages.svelte'
 	import { Activity, Clipboard, Download, X } from '@lucide/svelte'
 	import { save } from './api'
 	import { report, type Snapshot } from './report'
-	import { modal } from '../shell/modal'
-	let { snapshot, zh }: { snapshot: Snapshot; zh: boolean } = $props()
+	import { closeModal, modal } from '../shell/modal'
+	let { snapshot, zh, children }: { snapshot: Snapshot; zh: boolean; children?: Snippet } = $props()
 	let text = $state('')
 	let copied = $state<boolean>()
 	let field = $state<HTMLTextAreaElement>()
-	function close() {
-		text = ''
-		copied = undefined
+	let trigger: HTMLButtonElement
+	function close(event: Event) {
+		event.preventDefault()
+		closeModal(event, () => {
+			text = ''
+			copied = undefined
+			// A touch or mouse click in WebKit need not focus its button.
+			// Return there without shifting the transcript the user is reading.
+			trigger?.focus({ preventScroll: true })
+		})
 	}
 	async function copy() {
 		const mode = text
@@ -31,24 +39,34 @@
 </script>
 
 <button
+	bind:this={trigger}
 	type="button"
 	class="action ar-report-button"
+	aria-label={label}
 	data-report
 	onclick={() => {
 		text = report(snapshot)
 		copied = undefined
 	}}
 >
-	<Activity size={16} />{label}
+	<Activity size={16} />{children ? (zh ? '诊断' : 'Diagnostics') : label}
 </button>
 {#if text}
 	<dialog class="ar-modal ar-report" aria-label={label} {@attach modal} oncancel={close}>
 		<div class="ar-line">
 			<strong>{label}</strong>
-			<button class="icon-key" type="button" aria-label={localize('misc.close', zh ? '关闭' : 'Close')} onclick={close}>
+			<button
+				class="icon-key"
+				type="button"
+				aria-label={localize('misc.close', zh ? '关闭' : 'Close')}
+				onclick={close}
+			>
 				<X size={18} />
 			</button>
 		</div>
+		{#if children}
+			<div class="ar-report-summary" data-report-summary>{@render children()}</div>
+		{/if}
 		<p>
 			{zh
 				? '报告在本机生成。只包含状态、追踪编号、用量和耗时等运行信息，分享前请检查内容。'
@@ -104,6 +122,14 @@
 	}
 	.ar-line {
 		justify-content: space-between;
+	}
+	.ar-report-summary {
+		display: grid;
+		gap: 4px;
+		padding: 10px;
+		border-inline-start: 2px solid var(--error);
+		background: var(--paper);
+		overflow-wrap: anywhere;
 	}
 	.options {
 		display: flex;
