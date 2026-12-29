@@ -314,7 +314,11 @@ async function editor({ page, request }) {
 const hour = 3_600_000
 const day = 24 * hour
 const shanghai = 8 * hour
-const civil = Math.floor((Date.now() + shanghai) / day) * day - shanghai + 2 * day
+const shanghaiMidnight = (instant) => Math.floor((instant + shanghai) / day) * day - shanghai
+const civil = shanghaiMidnight(Date.now()) + 2 * day
+// Keep the contact day in the future across preview and publish. Today's
+// contact window legitimately starts at each request's current server time.
+const contactWeekday = new Date(civil + shanghai).getUTCDay()
 const time = (h) => new Date(civil + h * hour).toISOString()
 const internal = {
 	project: 'PRIVATE-FIXTURE-ALPHA',
@@ -322,12 +326,19 @@ const internal = {
 	unlisted: 'PRIVATE-FIXTURE-UNLISTED',
 	event: 'PRIVATE-FIXTURE-EVENT',
 	deadline: 'PRIVATE-FIXTURE-DEADLINE',
+	midnight: 'PRIVATE-FIXTURE-MIDNIGHT',
 	hidden: 'PRIVATE-FIXTURE-HIDDEN',
 	retained: 'PRIVATE-FIXTURE-SHARED',
 	absent: 'PRIVATE-FIXTURE-OUTSIDE',
 	notes: 'PRIVATE-FIXTURE-DESCRIPTION',
 }
-const visible = { project: '山间工作台', shared: '暂借观测台', event: '公开时段甲', deadline: '公开截止乙' }
+const visible = {
+	project: '山间工作台',
+	shared: '暂借观测台',
+	event: '公开时段甲',
+	deadline: '公开截止乙',
+	midnight: '午夜交接',
+}
 
 async function create(request, path, item) {
 	const result = await request(path, item)
@@ -343,10 +354,14 @@ function assertPublic(view) {
 		/PRIVATE-FIXTURE|"(?:sources|project_id|task_id|description|assignees)"\s*:/,
 	)
 	assert.deepEqual(new Set(view.projects), new Set([visible.project, visible.shared]))
+	const today = shanghaiMidnight(Date.parse(view.generated_at))
+	assert.ok(today < civil && civil < today + 7 * day)
+	assert.equal(Date.parse(view.until), today + 7 * day)
 	const slot = view.events.find((event) => event.title === visible.event)
 	const deadline = view.events.find((event) => event.title === visible.deadline)
+	const midnight = view.events.find((event) => event.title === visible.midnight)
 	const busy = view.events.find((event) => event.title === '忙碌')
-	assert.equal(view.events.length, 3)
+	assert.equal(view.events.length, 4)
 	assert.equal(slot.kind, 'busy')
 	assert.equal(Date.parse(slot.start), Date.parse(time(10)))
 	assert.equal(Date.parse(slot.end), Date.parse(time(11)))
@@ -355,6 +370,17 @@ function assertPublic(view) {
 	assert.equal(Date.parse(busy.end), Date.parse(time(13)))
 	assert.equal(deadline.kind, 'deadline')
 	assert.equal(Date.parse(deadline.start), Date.parse(time(15)))
+	assert.equal(midnight.kind, 'deadline')
+	assert.equal(Date.parse(midnight.start), civil)
+	assert.equal(Date.parse(midnight.end), civil)
+	assert.deepEqual(
+		view.free.map(({ start, end }) => [Date.parse(start), Date.parse(end)]),
+		[
+			[9, 10],
+			[11, 12],
+			[13, 21],
+		].map((interval) => interval.map((h) => Date.parse(time(h)))),
+	)
 	assert.ok(
 		view.free.some(
 			(interval) =>
@@ -381,6 +407,7 @@ async function privacy(owner) {
 	const event = await task(primary, internal.event, slot(10, 11))
 	const hidden = await task(primary, internal.hidden, slot(11, 12))
 	const deadline = await task(primary, internal.deadline, { due_date: time(15) })
+	const midnight = await task(primary, internal.midnight, { due_date: time(0) })
 	await task(shared, internal.retained, slot(12, 13), second.request)
 	await task(unlisted, internal.absent, slot(13, 14))
 	const draft = {
@@ -389,7 +416,7 @@ async function privacy(owner) {
 		days: 7,
 		start_hour: 9,
 		end_hour: 21,
-		weekdays: [0, 1, 2, 3, 4, 5, 6],
+		weekdays: [contactWeekday],
 		format: 'markdown',
 		intro: '',
 		content: '',
@@ -402,6 +429,7 @@ async function privacy(owner) {
 			{ id: event, alias: visible.event, hidden: false },
 			{ id: hidden, alias: '', hidden: true },
 			{ id: deadline, alias: visible.deadline, hidden: false },
+			{ id: midnight, alias: visible.midnight, hidden: false },
 		],
 	}
 	assert.ok((await request('/showcase/settings', draft)).ok())
@@ -493,6 +521,18 @@ async function witnessVisitor(second, request, shared) {
 		)
 	await visitor.bringToFront()
 	await shot(visitor, 'privacy-visitor-320')
+	if (!legacy) {
+		const byDay = (start) => visitor.locator(`button[data-day="${start}"]`)
+		const atMidnight = visitor.getByText(visible.midnight, { exact: true })
+		await byDay(civil - day).tap()
+		await expect(atMidnight).toHaveCount(0)
+		await byDay(civil).tap()
+		await expect(atMidnight).toBeVisible()
+		await expect(atMidnight.locator('..').getByText(/00:00/)).toBeVisible()
+		await shot(visitor, 'privacy-shanghai-midnight-320')
+		await button(visitor, '全部').tap()
+		console.log(version, 'New York browser puts the Shanghai midnight deadline on the correct civil day')
+	}
 
 	stage = 'privacy-project-revocation'
 	const gone = await second.request('/projects/' + shared + '/users/mapper', undefined, 'DELETE')
