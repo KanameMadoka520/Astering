@@ -61,11 +61,25 @@ python3 -B tools/rewrite/distribution/upstream_credits.py "$SOURCE" "$UPSTREAM_C
 
 `credits-web-build-d.log` 和 `credits-generation-d.log` 记录真实 Vite 构建和两次独立 AMD64 暂存复验。159 个 JS 文件逐一核对，表情来源行及两个 base64 实例均进入清单，原 PNG 仍保留原来源标记。站点多出两份纯文本署名，未交付原始取证 JSON 和上游归档。两份新署名共 70,185 B，分别 gzip 后合计 14,295 B。连同组件清单、合并署名、Rust 标准库版权文档，五份文件逐字节一致。11 项 Python 单测全通过。
 
+## 内置 API 文档查看器
+
+- **ReDoc 2.5.2**。官方发布归档中的脚本与服务端内置脚本逐字节相同。归档中的 source map 包含 435 个来源记录，282 个记录属于依赖，涉及 58 个物理包实例。把映射路径与发布提交中由 `npm ci` 使用的锁文件对应，57 个 npm 实例有确定版本。锁定的 `workerize-loader` Git fork 的 `dist/rpc-wrapper.js` 与映射片段逐字节相同，归档原有 ReDoc MIT 和 Webpack notices 继续随包分发。[npm 版本元数据](https://registry.npmjs.org/redoc/2.5.2) · [发布工作流](https://github.com/Redocly/redoc/blob/34623575ce4741280df4c960f926c3751022b026/.github/workflows/publish.yml) · [锁文件](https://github.com/Redocly/redoc/blob/34623575ce4741280df4c960f926c3751022b026/package-lock.json)
+- **Scalar 1.44.20**。官方 npm 归档的脚本与服务端内置脚本逐字节相同。同一归档的模块统计记录 2,117 个来源，同一入口分块内的 pnpm 路径给出 189 个具体 npm 版本。归档 SHA-512 与 npm 发布来源声明中的 subject 摘要相符，声明指向上游提交 `f450c21cc78b1bcbb08ea9d4a4e88ef0c1022eed`。另外 20 个 Scalar 工作区目录与该提交各自包清单匹配，根 MIT 和现有署名字节相同。统计在样式注入和许可横幅的最终处理前记录资源大小，模块列表为 JS 分块的来源证据。[npm 版本元数据](https://registry.npmjs.org/@scalar%2fapi-reference/1.44.20) · [npm 来源声明](https://registry.npmjs.org/-/npm/v1/attestations/@scalar%2fapi-reference@1.44.20) · [上游构建配置](https://github.com/scalar/scalar/blob/f450c21cc78b1bcbb08ea9d4a4e88ef0c1022eed/packages/api-reference/vite.standalone.config.ts) · [上游根许可](https://github.com/scalar/scalar/blob/f450c21cc78b1bcbb08ea9d4a4e88ef0c1022eed/LICENSE)
+
+两个查看器共涉及 245 个去重的 npm 发布归档，全部经 SRI 校验，从 221 个归档取得许可或署名文件，另为 21 个缺正文的包从各自的发布提交或版本标签取得原文。相同文本在新 NOTICE 中合并索引。归档、源脚本和许可原文先按原始字节校验，再生成仅调整换行与行尾空白的展示文档。组件清单分别保留来源、版本、声明和原文指纹。原上游归档、锁文件、模块统计、来源声明与证明文件只用于复验，归档仅携带所需署名和清单。
+
+```bash
+python3 -B -m unittest discover -s tools/rewrite/distribution
+python3 -B tools/rewrite/distribution/upstream_credits.py "$SOURCE" "$UPSTREAM_CACHE" --viewers
+```
+
+离线复验读取 [取证清单](../../web/viewer-provenance.json) 指定的包归档和原样输入。缓存中的 npm 归档以 `<包名>-<版本>.tgz` 保存，作用域包名中的斜杠替换为两个连字符。其余输入由清单明确文件名、地址和 SHA-256。部署时从站点 `credits/COMPONENTS.json` 和 `credits/embedded-api-viewers-NOTICE.txt` 查看上述信息。
+
 ## 待补的上游证据
 
 - AMD64 冻结图中有九个 Rust 包有许可声明，包内未找到独立许可全文，包括 MPL-2.0 的 `selectors` 以及 `asn1-rs-impl`、`base64-simd`、`jsonschema-graph`、`jsonschema-regex`、`jsonschema-value`、`qrcodegen`、`uuid-simd`、`vsimd`。清单保留锁定版本，对上游文件需另核对。
-- `@swc/helpers` 的十个可匹配发布版包含相同的已交付函数，精确版本仍未知。各候选版的两种真实许可文本均已收录。DFA 和 Brotli 的包清单明确声明 MIT，在各自发布归档和对应源码提交未找到单独的项目 MIT 全文。Brotli 的嵌入源文件另含已附的 Apache-2.0 版权头与全文。
-- ReDoc 2.5.2 有 MIT 和其附带的独立 JS notices，Scalar 1.44.20 有源码头指向的 MIT。两份完整独立包的逐模块版本清单没有随其上游脚本取得。
+- `@swc/helpers` 的十个可匹配发布版包含相同的已交付函数，精确版本仍未知。各候选版的两种真实许可文本均已收录。DFA 和 Brotli 的包清单明确声明 MIT，在各自发布归档和对应源码提交未找到单独的项目 MIT 全文。Brotli 的嵌入源文件另含已附的 Apache-2.0 版权头与全文。pdfmake 上游发布记录的构建时间晚于全部十个匹配的 SWC 发布版，仍无证据缩小范围。[pdfmake 归档发布声明](https://registry.npmjs.org/-/npm/v1/attestations/pdfmake@0.3.13) · [DFA 固定提交](https://github.com/foliojs/dfa/tree/3f5e603e5082caedabefefdf53e8a6ca3111e966) · [Brotli 固定提交](https://github.com/foliojs/brotli.js/tree/e36051345f6d27a56e5f39ea70d2f789b8574046)
+- ReDoc 的 Git fork `workerize-loader@1.3.0` 保留明确署名和 MIT 声明。该提交无独立许可全文，README 的许可链接当前转向域名根页。Scalar 收录的 `@replit/codemirror-css-color-picker@6.3.0` 和 `packrup@0.1.2` 声明 MIT，仍待确认独立许可正文。实收的 `neverpanic@0.0.5` 在发布归档和相应源码提交中缺声明及正文。[workerize-loader 原署名](https://github.com/Redocly/workerize-loader/blob/6897b3fa5784c8f4970c81e04dbc8025f3c60938/README.md#license) · [Replit 发行源码](https://github.com/replit/Codemirror-CSS-color-picker/tree/2eb228cdf8140b0bb586f5c561cf5347d05d4cc6) · [Packrup 发行源码](https://github.com/harlan-zw/packrup/tree/0185f9a29923c5e4e2a098c7547dfa9c5617e249) · [Neverpanic 发行源码](https://github.com/bgrcs/neverpanic/tree/5dd16b45143edd8901da1c42b7ecaf336a6fc87f)
 - 自用构建所含 Arona PNG 的本地说明标注来源和权属。发现同字节 PNG 时，清单附该说明并标记缺单独可分发授权文本。YHMX 程序几何和视觉素材分别按归档的原通知记录，来源和使用说明见 [ARTWORK.md](ARTWORK.md) 与 [NOTES.md](NOTES.md)。
 
 发行包的归档、复验和系统范围见 [DISTRIBUTION.md](DISTRIBUTION.md)。

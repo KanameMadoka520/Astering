@@ -10,7 +10,10 @@ import re
 import subprocess
 import tomllib
 
-from upstream_credits import EMOJI_NOTICE, PDF_NOTICE, PROVENANCE, checked_json, pdf_instances
+from upstream_credits import (
+    EMOJI_NOTICE, PDF_NOTICE, PROVENANCE, VIEWER_NOTICE, VIEWER_PROVENANCE,
+    checked_json, pdf_instances, viewer_proof,
+)
 
 
 MODULES_SCHEMA = "astering.web-modules.1"
@@ -677,7 +680,7 @@ def add_emoji(inventory, path, artifacts, proof):
     }, [(f"{base['package']} upstream LICENSE", notice)])
 
 
-def add_viewers(inventory, source):
+def add_viewers(inventory, source, proof=None):
     api = source / "pkg/routes/api"
     # The frozen JS matched byte-for-byte against these versioned upstream archives.
     viewers = (
@@ -688,13 +691,14 @@ def add_viewers(inventory, source):
          "f349c815d31be09d11e386726da989e3af50c2f1885910764b51f5b0fae9e28e",
          ("scalar-LICENSE.txt",)),
     )
+    notice = origin_notice(inventory, VIEWER_NOTICE, proof) if proof else None
     for name, version, relative, expected, credits in viewers:
         path = contained(source, api / relative)
         digest = file_hash(path)
         if digest != expected:
             fail(f"Update the verified version and attribution of the embedded {name} bundle")
         files = [(credit, contained(inventory.credits, inventory.credits / credit)) for credit in credits]
-        inventory.add({
+        component = {
             "id": f"embedded:docs:{name}",
             "version": version,
             "license": "MIT",
@@ -702,7 +706,69 @@ def add_viewers(inventory, source):
             "source": path.relative_to(source).as_posix(),
             "source_sha256": digest,
             "artifacts": ["astering"],
-        }, files, ["embedded-source-inventory-unavailable"])
+        }
+        if not proof:
+            inventory.add(component, files, ["embedded-source-inventory-unavailable"])
+            continue
+
+        evidence = proof["viewers"][name]
+        if (evidence["source"], evidence["archive"]["version"], evidence["script_sha256"]) != (
+            path.relative_to(source).as_posix(), version, digest
+        ):
+            fail(f"The upstream evidence belongs to a different {name} bundle")
+        component["archive"] = {
+            "url": evidence["archive"]["url"], "integrity": evidence["archive"]["integrity"],
+        }
+        component["upstream_source_commit"] = evidence["source_commit"]
+        component["module_evidence"] = {
+            "archive_member": evidence["modules"], "sha256": evidence["modules_sha256"],
+            "records": evidence["module_count"],
+        }
+        inventory.add(component, files + [(VIEWER_NOTICE, notice)])
+        if name == "redoc":
+            members = set(evidence["instances"].values())
+        else:
+            members = set(evidence["registry_packages"])
+            for workspace in evidence["workspaces"].values():
+                inventory.add({
+                    "id": f"embedded:docs:{name}:{workspace['package']}@{workspace['version']}",
+                    "version": workspace["version"], "license": workspace["license"],
+                    "scopes": ["server-runtime"], "artifacts": ["astering"],
+                    "embedded_in": component["id"], "source": workspace["manifest"]["url"],
+                    "source_sha256": workspace["manifest"]["sha256"],
+                }, files)
+        for identity in sorted(members):
+            if "#" in identity:
+                key, commit = identity.split("#", 1)
+                fork = evidence["git_dependencies"][key]
+                inventory.add({
+                    "id": f"embedded:docs:{name}:{identity}",
+                    "version": fork["version"], "license": fork["license"],
+                    "scopes": ["server-runtime"], "artifacts": ["astering"],
+                    "embedded_in": component["id"], "source": fork["source"]["url"],
+                    "source_sha256": fork["source"]["sha256"], "upstream_source_commit": commit,
+                    "notice_sections": {"README license section": sha256(fork["attribution"].encode())},
+                }, [(VIEWER_NOTICE, notice)], ["license-text-unavailable"])
+                continue
+            release = proof["packages"][identity]
+            sections = dict(release["texts"])
+            if "upstream_notice" in release:
+                sections[release["upstream_notice"]["notice"]["url"]] = release["upstream_notice"]["notice"]["sha256"]
+            issues = []
+            license_name = release["license"] or release.get("license_from_text", {}).get("name")
+            attribution = release.get("partial_attribution")
+            if not license_name:
+                issues.append("license-declaration-unavailable")
+            if not sections:
+                issues.append("license-text-unavailable")
+            inventory.add({
+                "id": f"embedded:docs:{name}:{identity}",
+                "version": release["version"], "license": license_name,
+                "scopes": ["server-runtime"], "artifacts": ["astering"],
+                "embedded_in": component["id"], "source": release["url"],
+                "integrity": release["integrity"], "notice_sections": sections,
+                **({"attribution_section": sha256(attribution["text"].encode())} if attribution else {}),
+            }, [(VIEWER_NOTICE, notice)] if sections or attribution else (), issues)
 
 
 def generate(source, site, web_modules_path, cargo):
@@ -720,12 +786,15 @@ def generate(source, site, web_modules_path, cargo):
     copyright = add_standard_library(inventory, cargo.get("std", {}))
     in_tree = add_web(inventory, source, site, module_data, provenance.get("pdfmake"))
     add_assets(inventory, source, site, in_tree, provenance.get("emoji"))
-    add_viewers(inventory, source)
+    viewer_path = source / VIEWER_PROVENANCE
+    viewers = viewer_proof(contained(source, viewer_path)) if viewer_path.is_file() else None
+    add_viewers(inventory, source, viewers)
     return inventory.output({
         "server/Cargo.lock": file_hash(source / "server/Cargo.lock"),
         "web/pnpm-lock.yaml": file_hash(source / "web/pnpm-lock.yaml"),
         "vite_chunk_inventory_sha256": file_hash(web_modules_path),
         **({PROVENANCE: file_hash(proof_path)} if provenance else {}),
+        **({VIEWER_PROVENANCE: file_hash(viewer_path)} if viewers else {}),
     }, cargo["target"], copyright)
 
 

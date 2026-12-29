@@ -1,10 +1,11 @@
 import json
+import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
 import credits
-from upstream_credits import pdf_instances
+from upstream_credits import notice_file, pdf_instances, redoc_sources, scalar_sources, viewer_proof
 
 
 class CreditTests(unittest.TestCase):
@@ -18,6 +19,71 @@ class CreditTests(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(data)
         return path
+
+    def test_redoc_map_resolves_the_physical_lock_instance_and_git_dependency(self):
+        path = "webpack://Redoc/./node_modules/@related/a/node_modules/value/index.js"
+        other = "webpack://Redoc/./node_modules/value/index.js"
+        data = json.dumps({"sources": [path, other], "sourcesContent": ["nested", "top"]})
+        lock = {"packages": {
+            "node_modules/@related/a/node_modules/value": {
+                "version": "2.0.0", "integrity": "sha512-test", "resolved": "https://example.test/tar",
+            },
+            "node_modules/value": {"version": "1.0.0", "resolved": "git+https://example.test/value"},
+        }}
+        count, resolved, sources = redoc_sources(data, lock)
+        self.assertEqual(count, 2)
+        self.assertEqual(resolved["node_modules/@related/a/node_modules/value"][:3],
+                         ("value", "2.0.0", "sha512-test"))
+        self.assertEqual(resolved["node_modules/value"][:3], ("value", "1.0.0", None))
+        self.assertEqual(sources["node_modules/value"], {"index.js": b"top"})
+        lock["packages"]["node_modules/value"]["name"] = "aliased"
+        with self.assertRaisesRegex(ValueError, "Aliased ReDoc dependency"):
+            redoc_sources(data, lock)
+
+    def test_scalar_module_statistics_reject_other_chunks_and_ambiguous_names(self):
+        modules = [{
+            "name": "../../node_modules/.pnpm/@scope+pkg@1.2.3-beta.1_a@0/node_modules/@scope/pkg/foo",
+            "chunks": ["entry"],
+        }, {"name": "../api-client/src/page.ts", "chunks": ["entry"]},
+            {"name": "./src/runtime.ts", "chunks": ["entry"]}]
+        stats = {"modules": modules, "chunks": [{"id": "entry", "entry": True, "files": ["standalone.js"]}],
+                 "assets": [{"name": "standalone.js", "size": 20}]}
+        self.assertEqual(scalar_sources(json.dumps(stats), 20), (3, ["@scope/pkg@1.2.3-beta.1"], ["api-client"]))
+        modules[0]["chunks"] = ["other"]
+        with self.assertRaisesRegex(ValueError, "different chunk"):
+            scalar_sources(json.dumps(stats), 20)
+        modules[0]["chunks"] = ["entry"]
+        modules[0]["name"] = "../../node_modules/.pnpm/alias@1.2.3/node_modules/@scope/pkg/foo"
+        with self.assertRaisesRegex(ValueError, "Unresolved Scalar instance"):
+            scalar_sources(json.dumps(stats), 20)
+
+    def test_normalized_viewer_notice_retains_the_original_byte_digest(self):
+        raw = b"Copyright  part \r\n\r\n\tTwo words\rThird line\t\r\n\r\n"
+        report = notice_file("Example", {"Source": raw}, normalize=True)
+        self.assertIn(credits.sha256(raw).encode(), report)
+        self.assertIn(b"Copyright  part\n\n\tTwo words\nThird line\n", report)
+        self.assertNotIn(b"\r", report)
+        self.assertIn(raw, notice_file("Original", {"Source": raw}))
+
+    def test_viewers_inventory_preserves_sites_original_notices_and_unresolved_items(self):
+        source = Path(__file__).resolve().parents[3]
+        proof = viewer_proof(source / credits.VIEWER_PROVENANCE)
+        notices = self.root / "site/credits"
+        shutil.copytree(source / "web/public/credits", notices)
+        inventory = credits.Inventory(notices.parent)
+        credits.add_viewers(inventory, source, proof)
+        components = {item["id"]: item for item in inventory.entries}
+        self.assertEqual(len(components), 269)
+        self.assertEqual(components["embedded:docs:redoc"]["issues"], [])
+        self.assertEqual(components["embedded:docs:scalar"]["module_evidence"]["records"], 2117)
+        self.assertIn("scalar-LICENSE.txt", {
+            item["path"] for item in components["embedded:docs:scalar:@scalar/components@0.19.4"]["texts"]
+        })
+        neverpanic = components["embedded:docs:scalar:neverpanic@0.0.5"]
+        self.assertEqual(neverpanic["issues"], ["license-declaration-unavailable", "license-text-unavailable"])
+        (notices / credits.VIEWER_NOTICE).write_text("Altered notice")
+        with self.assertRaisesRegex(ValueError, "Upstream attribution bytes differ"):
+            credits.add_viewers(credits.Inventory(notices.parent), source, proof)
 
     def test_rust_notices_are_bound_to_the_exact_crate_and_text(self):
         body = self.put("notices/example.txt", "License text\n")
