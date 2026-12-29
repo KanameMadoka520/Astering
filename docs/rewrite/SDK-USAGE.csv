@@ -49,7 +49,7 @@
 "SDK-048","voiceAliases","GET","两端","client/queries/navigation.ts","speech/AliasBook.svelte speech/Panel.svelte"
 "SDK-049","voiceAliasesSave","POST","两端","client/queries/navigation.ts","speech/AliasBook.svelte"
 "SDK-050","navigationInterpret","POST","两端","client/queries/navigation.ts","speech/commands.ts"
-"SDK-051","voiceControlOptions","GET","两端","client/queries/navigation.ts","speech/sources.ts"
+"SDK-051","voiceControlOptions","GET","两端","client/queries/navigation.ts","speech/commands.ts speech/sources.ts"
 "SDK-052","navigationTranscribe","POST","两端","client/queries/navigation.ts","speech/file.ts"
 "SDK-053","tcyAiPreferences","GET","两端","client/queries/assistantPreferences.ts","conversations/profile-io.ts"
 "SDK-054","tcyAiSavePreferences","POST","两端","client/queries/assistantPreferences.ts","conversations/profile-io.ts"
