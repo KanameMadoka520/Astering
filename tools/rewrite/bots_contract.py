@@ -151,7 +151,10 @@ def lifecycle(db, servers, actor, outsider, admin, candidate):
     assert bid != uid and bot['bot_owner_id'] == uid and bot['status'] == 0
     config = defaults(db, bid)
     assert config.startswith('local|')
-    tag = detail(servers, token, bot).headers['ETag']
+    first = detail(servers, token, bot)
+    tag = first.headers['ETag']
+    rust = host if candidate else peer
+    rust_before = request(rust, token, path).headers['ETag']
     invalid(db, host, token, bot, candidate)
     assert detail(servers, token, bot).headers['ETag'] == tag
     key = call(host, KEYS, token=token, code=201, data={
@@ -168,7 +171,17 @@ def lifecycle(db, servers, actor, outsider, admin, candidate):
     request(host, token, path, 'PATCH', ops, media=OPS)
     bot.update(name='暂停', status=2)
     echo = detail(servers, token, bot)
-    assert echo.headers['ETag'] != tag
+    # .81 generates a tag from (updated, permission) only. If the legacy
+    # timestamp did not advance, its unchanged tag cannot validate a new
+    # representation. Always require the Rust read to return the new body,
+    # including when the preceding write was performed by .81.
+    changed = request(rust, token, path, none=rust_before)
+    assert changed.headers['ETag'] != rust_before
+    assert changed.json()['name'] == bot['name'] and changed.json()['status'] == 2
+    if echo.headers['ETag'] == tag:
+        assert not candidate and first.json()['updated'] == echo.json()['updated']
+        request(host, token, path, none=tag, code=304)
+        print('OBSERVED .81 reused a validator while the bot name and status changed')
     for reader in servers:
         projection(reader, key, None)
     request(peer, token, path, 'PATCH', dict(name='待恢复'), media=MERGE)
@@ -213,6 +226,32 @@ def retained(db, servers, actor):
     request(host, token, path, 'DELETE', code=204)
     assert not version(db, bid)
     print('PASS retained 251-byte identity remains readable, editable, suspendable and removable')
+
+
+def same_timestamp(db, legacy, rust, actor):
+    """Reproduce a second-precision update deterministically in the isolated database."""
+    uid, token = actor
+    bot = request(legacy, token, BOTS, 'POST', dict(username=fresh(), name='原记录'), 201).json()
+    bid = bot['id']
+    assert type(bid) is int and bid > 0 and type(uid) is int and uid > 0
+    path = BOTS + '/' + str(bid)
+    before = [request(host, token, path) for host in (legacy, rust)]
+    sql(db, f"UPDATE users SET name='新记录',status=2 WHERE id={bid} AND bot_owner_id={uid}")
+    bot.update(name='新记录', status=2)
+    current = detail((legacy, rust), token, bot)
+    old, tag = (reply.headers['ETag'] for reply in before)
+    assert current.json()['updated'] == before[0].json()['updated'] and current.headers['ETag'] == old
+    request(legacy, token, path, none=old, code=304)
+    fresh_read = request(rust, token, path, none=tag)
+    assert fresh_read.headers['ETag'] != tag
+    assert normalized(fresh_read) == normalized(current)
+    snapshot = version(db, bid)
+    request(rust, token, path, 'PATCH', dict(name='过期写入'), code=412, match=tag)
+    request(rust, token, path, 'DELETE', code=412, match=tag)
+    assert version(db, bid) == snapshot
+    request(rust, token, path, 'DELETE', code=204, match=fresh_read.headers['ETag'])
+    assert not version(db, bid)
+    print('PASS same timestamp: .81 reports 304, Rust reads the new state and rejects stale writes')
 
 
 def race(db, files, legacy, rust, left, right):
@@ -333,6 +372,7 @@ def main():
         assert a == b
         print('PASS database defaults agree, including reminders, discovery, language and avatar')
         retained(db, (rust, legacy), right)
+        same_timestamp(db, legacy, rust, right)
         race(db, files, legacy, rust, left, right)
         scale(db, (legacy, rust), (left, right), admin)
 
