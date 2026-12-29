@@ -54,7 +54,7 @@
 		deleted: boolean
 		page: number
 		stale: boolean
-		reload: () => Promise<Article>
+		reload: (checkingRemoval?: boolean) => Promise<Article>
 		zone: string
 	} = $props()
 	let zh = $derived(lang === 'zh-CN')
@@ -83,6 +83,7 @@
 		confirming = $state(false),
 		comparing = $state(false),
 		organizing = $state(false)
+	let removalCheck = $state<'' | 'pending' | 'present'>('')
 	let area = $state<HTMLTextAreaElement>()
 	let moreButton = $state<HTMLButtonElement>()
 	let touch = $state(false)
@@ -101,6 +102,10 @@
 			? '无法读取最新版本，请检查网络和权限。'
 			: 'Could not read the latest version. Check access and connection.',
 		deleted: zh ? '删除未确认。请重新读取后核对。' : 'Deletion not confirmed. Reload to check.',
+		pending: zh
+			? '删除未确认。请核对服务器中的笔记。'
+			: 'Deletion not confirmed. Check the note on the server.',
+		present: zh ? '删除未确认。服务器仍可读取这篇笔记。' : 'Deletion not confirmed. The note is still available.',
 		review: zh ? '已保留草稿，请先检查内容，再点保存。' : 'Draft kept. Review before saving.',
 		refresh: zh ? '无法刷新笔记。请检查网络。' : 'Refresh failed. Check your connection.',
 		append: zh ? '本次追加会超过 8 MiB，正文未修改。' : 'Appending would exceed 8 MiB. No changes were made.',
@@ -320,7 +325,7 @@
 	}
 	let removal = $state.raw<Article>()
 	function ask() {
-		if (lock || recording || dirty || conflict || segmentDraft) return
+		if (lock || recording || dirty || conflict || segmentDraft || removalCheck === 'pending') return
 		more = false
 		removal = note
 		confirming = true
@@ -330,24 +335,48 @@
 			lock ||
 			recording ||
 			dirty ||
+			conflict ||
+			segmentDraft ||
+			removalCheck === 'pending' ||
 			!removal ||
 			removal?.revision !== note.revision ||
 			removal?.segment_count !== note.segment_count
 		)
 			return
 		deleting = true
+		removalCheck = ''
 		try {
 			await remove(session, removal, life.signal)
-			if (life.signal.aborted) return
+			if (life.signal.aborted || session.signal.aborted) return
 			confirming = false
 			bypass = true
 			nav.go(target(0, page), true)
 		} catch (e) {
-			message = 'deleted'
-			confirming = false
-			if ((e as { status: number })?.status === 409) void reload().catch(() => {})
+			if (life.signal.aborted || session.signal.aborted) return
+			closeDelete()
+			const status = e instanceof Failure ? e.status : 0
+			if (!status || [401, 403, 404, 408, 429].includes(status) || status >= 500) await checkRemoval()
+			else {
+				message = 'deleted'
+				if (status === 409) void reload().catch(() => {})
+			}
 		} finally {
 			deleting = false
+		}
+	}
+	async function checkRemoval() {
+		if (loading || life.signal.aborted || session.signal.aborted) return
+		loading = true
+		removalCheck = 'pending'
+		try {
+			const fresh = await reload(true)
+			if (life.signal.aborted || session.signal.aborted) return
+			reconcile(fresh)
+			removalCheck = 'present'
+		} catch {
+			// The detail query hides an inaccessible note. Other failures leave the check open.
+		} finally {
+			loading = false
 		}
 	}
 	function append(value: string) {
@@ -500,15 +529,19 @@
 				<Ellipsis size={18} />
 			</button>
 		</header>
-		{#if conflict || message || stale}<div class="notice" role="alert">
+		{#if conflict || message || stale || removalCheck}<div class="notice" role="alert">
 				<span>
-					{conflict
-						? zh
-							? '服务器已有更新。自动保存已暂停，草稿已保留。'
-							: 'The server has a new version. Autosave paused. Draft retained.'
-						: reason[message || 'refresh']}
+					{removalCheck === 'pending'
+						? reason.pending
+						: conflict
+							? zh
+								? '服务器已有更新。自动保存已暂停，草稿已保留。'
+								: 'The server has a new version. Autosave paused. Draft retained.'
+							: reason[message || removalCheck || 'refresh']}
 				</span>
-				{#if conflict || stale || message === 'deleted'}<button
+				{#if removalCheck === 'pending'}<button class="action frame" disabled={lock} onclick={checkRemoval}>
+						{zh ? '核对删除结果' : 'Check deletion'}
+					</button>{:else if conflict || stale || message === 'deleted'}<button
 						class="action frame"
 						disabled={lock}
 						onclick={refresh}
@@ -662,7 +695,7 @@
 		</p>
 		{#snippet footer()}<button
 				class="action danger"
-				disabled={lock || recording || dirty || conflict || segmentDraft}
+				disabled={lock || recording || dirty || conflict || segmentDraft || removalCheck === 'pending'}
 				onclick={ask}
 			>
 				<Trash2 size={16} />{zh ? '删除笔记' : 'Delete note'}

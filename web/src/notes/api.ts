@@ -166,6 +166,21 @@ export async function remove(session: Session, note: Article, signal: AbortSigna
 	session.cache.removeQueries({ queryKey: lists, type: 'inactive' })
 	changed(session, true)
 }
+export async function forgetUnavailableNote(session: Session, id: number, signal: AbortSignal) {
+	guard(session, signal)
+	const segments = { queryKey: pages(id) }
+	const directory = { queryKey: lists }
+	await Promise.all([session.cache.cancelQueries(segments), session.cache.cancelQueries(directory)])
+	guard(session, signal)
+	session.cache.removeQueries(segments)
+	type Directory = Awaited<ReturnType<ReturnType<typeof library>['queryFn']>>
+	session.cache.setQueriesData<Directory>(directory, (current) => {
+		const items = current?.items.filter((note) => note.id !== id)
+		if (!current || !items || items.length === current.items.length) return current
+		return { ...current, items, total: current.total - 1 }
+	})
+	void session.cache.invalidateQueries(directory)
+}
 export async function append(
 	session: Session,
 	id: number,

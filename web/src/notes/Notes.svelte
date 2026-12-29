@@ -26,7 +26,7 @@
 	} from '../core/creation'
 	import { size } from '../drive/model'
 	import { zoneFor, localDate } from '../history/dates'
-	import { add, changed, library, noteQuery } from './api'
+	import { add, changed, forgetUnavailableNote, library, noteQuery } from './api'
 	import { attachDirectory } from './directory'
 	import { watchNotebook } from './sync'
 	import { dateTime, target, pageParam, isId, searchBody, type Lookup, type Context } from './model'
@@ -75,7 +75,8 @@
 	const record = createQuery(() => noteQuery(session, id))
 	const deletion = createQuery<NoteDeletion>(() => ({ queryKey: noteDeletionKey(id), enabled: false }))
 	let httpStatus = $derived(record.error instanceof Failure ? record.error.status : undefined)
-	let denied = $derived(httpStatus === 401 || httpStatus === 403 || httpStatus === 404)
+	const unavailable = (status: number | undefined) => status === 401 || status === 403 || status === 404
+	let denied = $derived(unavailable(httpStatus))
 	let missing = $derived(httpStatus === 404 && record.data?.id === id)
 	let deleted = $derived(
 		!session.guest &&
@@ -84,7 +85,9 @@
 			record.data?.id === id &&
 			deletion.data.revision >= record.data.revision,
 	)
-	let rows = $derived(!invalid && !directories.isError ? (directories.data?.items ?? []) : [])
+	let rows = $derived(
+		!invalid && !directories.isError ? (directories.data?.items ?? []).filter((row) => !denied || row.id !== id) : [],
+	)
 	let total = $derived(directories.data?.total ?? 0)
 	let count = $derived(directories.data?.pages ?? 1)
 	let listing = $state<HTMLElement>()
@@ -134,6 +137,20 @@
 	$effect(() => {
 		page = start
 	})
+	async function reload(checkingRemoval = false) {
+		const previous = id
+		const owner = session
+		const result = await record.refetch()
+		if (life.signal.aborted || owner.signal.aborted || owner !== session || id !== previous)
+			throw new DOMException('Note changed', 'AbortError')
+		if (result.error) {
+			if (checkingRemoval && result.error instanceof Failure && unavailable(result.error.status))
+				await forgetUnavailableNote(owner, previous, life.signal)
+			throw result.error
+		}
+		if (result.data?.id !== previous) throw new Error('Unavailable')
+		return result.data
+	}
 	$effect(() => {
 		const pending = field
 		const timer = setTimeout(() => {
@@ -433,11 +450,7 @@
 					{missing}
 					{deleted}
 					stale={record.isError}
-					reload={async () => {
-						const result = await record.refetch()
-						if (result.error || result.data?.id !== id) throw new Error('Unavailable')
-						return result.data
-					}}
+					{reload}
 				/>{/key}
 		{:else}<div class="stage">
 				<div class="tape"></div>
