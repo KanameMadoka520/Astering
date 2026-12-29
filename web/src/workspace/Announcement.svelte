@@ -7,8 +7,7 @@
 	import type { Lang, Project } from '../board/types'
 	import type { Session } from '../core/session'
 	import { Failure } from '../core/session'
-	import Document from '../editor/Document.svelte'
-	import { safeMarkup } from '../editor/clean'
+	import { dateLocale, localize } from '../i18n/messages.svelte'
 	let {
 		session,
 		lang,
@@ -28,6 +27,8 @@
 		discard = $state(false),
 		dirty = $state(false)
 	let dialog: HTMLDialogElement
+	let opened = $state(false)
+	let bodyAttempt = $state(0)
 	let titleInput = $state<HTMLInputElement>()
 	let editorVersion = $state(0)
 	let path = $derived({ project: project.id! })
@@ -57,17 +58,7 @@
 	let canEdit = $derived(!project.is_archived && (doc?.max_permission ?? 0) > 0)
 	let label = $derived(zh ? '项目公告' : 'Announcement')
 	let collapsed = $derived(!!doc?.revision && doc.revision === folded)
-	let heading = $derived(doc?.title || (collapsed && doc?.content ? firstLine(doc.content) : '') || label)
 	let ownRevision = $derived(!session.guest && !!doc?.updated_by_id && doc.updated_by_id === session.user.id)
-	function firstLine(html: string) {
-		const phrase = document.createElement('template')
-		phrase.innerHTML = safeMarkup(html)
-		return (
-			phrase.content.querySelector('p,h1,h2,h3,li,blockquote')?.textContent ?? phrase.content.textContent
-		)
-			?.trim()
-			.split('\n')[0]
-	}
 	function toggle() {
 		folded = collapsed ? 0 : (doc?.revision ?? 0)
 		if (!preference) return
@@ -80,9 +71,11 @@
 	}
 	function open(startEditing = false) {
 		if ((startEditing || !shown) && canEdit) edit()
+		opened = true
 		dialog.showModal()
 	}
 	async function hide() {
+		opened = false
 		dialog.close()
 		await tick()
 		if (!dialog?.isConnected || session.signal.aborted || document.activeElement !== document.body) return
@@ -167,11 +160,35 @@
 	}
 </script>
 
+{#snippet body(html: string | undefined, summary?: string)}
+	{#if html}
+		{#key bodyAttempt}
+			{#await openView('workspace/AnnouncementBody', () => import('./AnnouncementBody.svelte'), bodyAttempt > 0)}
+				{summary ?? localize('misc.loading', zh ? '正在载入…' : 'Loading…')}
+			{:then module}
+				<module.default {html} {summary} />
+			{:catch}
+				{#if summary !== undefined}
+					{summary}
+				{:else}
+					<button type="button" class="action" onclick={() => bodyAttempt++}>
+						{zh ? '重新载入公告正文' : 'Reload announcement text'}
+					</button>
+				{/if}
+			{/await}
+		{/key}
+	{/if}
+{/snippet}
+
 {#if inline && shown}
 	<section class="announcement" aria-label={label}>
 		<div class="announcement-head">
 			<Megaphone size={18} />
-			<h2>{heading}</h2>
+			<h2>
+				{#if !doc?.title && collapsed && doc?.content}
+					{@render body(doc.content, label)}
+				{:else}{doc?.title || label}{/if}
+			</h2>
 			{#if ownRevision}<span class="announcement-author">{zh ? '由你发布' : 'by you'}</span>{/if}
 			<button
 				class="icon-key"
@@ -207,8 +224,8 @@
 				{#if collapsed}<ChevronDown size={18} />{:else}<ChevronUp size={18} />{/if}
 			</button>
 		</div>
-		{#if !collapsed}
-			<div class="announcement-preview"><Document html={doc?.content ?? ''} /></div>
+		{#if !collapsed && doc?.content}
+			<div class="announcement-preview">{@render body(doc.content)}</div>
 		{/if}
 	</section>
 {:else if !inline && (!emptyOnly || !shown) && (shown || canEdit || announcement.isError)}
@@ -273,7 +290,7 @@
 						? '有成员已更新公告。下面是最新版本，请对照上方草稿。'
 						: 'The announcement changed. Compare the latest version below with your draft above.'}
 				</p>
-				<strong>{doc.title}</strong><Document html={doc.content ?? ''} />
+				<strong>{doc.title}</strong>{@render body(doc.content)}
 				<div class="review-actions">
 					<button
 						class="action"
@@ -292,12 +309,12 @@
 				</div>
 			</div>
 		{/if}
-	{:else if shown}
+	{:else if shown && opened}
 		<h3>{doc?.title}</h3>
-		<Document html={doc?.content ?? ''} />
+		{@render body(doc?.content)}
 		<p class="meta">
 			{zh ? '修订' : 'Revision'}
-			{doc?.revision} · {new Intl.DateTimeFormat(lang, {
+			{doc?.revision} · {new Intl.DateTimeFormat(dateLocale(lang), {
 				dateStyle: 'medium',
 				timeStyle: 'short',
 				timeZone: session.user.settings?.timezone || 'UTC',

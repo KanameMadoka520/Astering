@@ -31,6 +31,10 @@ async function verifyEditing(writer, reader, list, views) {
 	const inspect = () => request(writer, endpoint)
 	const update = (announcement) => request(writer, endpoint, announcement)
 	const openView = (actor, v) => actor.p.goto(base + root + '/' + v.id)
+	const bodies = []
+	p.on('request', (req) => {
+		if (/\/assets\/AnnouncementBody-[\w-]{8}\.js$/.test(req.url())) bodies.push(req.method())
+	})
 	const empty = receive(reader.p, 'GET')
 	await openView(reader, list)
 	assert.equal((await empty).status(), 200)
@@ -41,6 +45,7 @@ async function verifyEditing(writer, reader, list, views) {
 	await openView(writer, list)
 	await expect(open).toBeVisible()
 	await expect(notice).toBeHidden()
+	assert.equal(bodies.length, 0, 'an empty project does not request the rich announcement reader')
 	await open.click()
 	await expect(publish).toBeDisabled()
 	await title.fill('North ridge notes')
@@ -135,12 +140,35 @@ async function verifyEditing(writer, reader, list, views) {
 	assert.equal(cleared.content, '')
 	assert.equal(cleared.revision, latest.revision + 1)
 	await expect(open).toBeVisible()
+	assert.ok(bodies.length > 0, 'rich announcements used the lazy reader')
 	console.log(
 		'PASS',
 		engine,
 		1366,
 		'publish and read in four views, both real conflict resolutions, role and archive guards, clear',
 	)
+}
+
+async function verifySummary(writer, list) {
+	const { p } = writer
+	const { revision } = await request(writer, endpoint)
+	await request(writer, endpoint, {
+		title: '',
+		content: '<p>Survey <strong>route</strong></p><p>Second paragraph</p>',
+		revision,
+	})
+	await p.goto(base + root + '/' + list.id)
+	const strip = p.locator('.announcement')
+	await expect(strip.locator('.prose strong')).toHaveText('route')
+	await button(strip, 'Collapse announcement').click()
+	await expect(strip.locator('h2')).toHaveText('Survey route')
+	await expect(strip.locator('h2 strong')).toHaveCount(0)
+	await p.reload()
+	await expect(strip.locator('h2')).toHaveText('Survey route')
+	await button(strip, 'Expand announcement').click()
+	await expect(strip.locator('.prose')).toContainText('Second paragraph')
+	await expect(p.locator('dialog:not([open]) .prose')).toHaveCount(0)
+	console.log('PASS', engine, 'rich reader stays lazy, titleless summary survives reload, closed readers are not mounted')
 }
 
 async function verifyPhone(writer, list) {
@@ -179,6 +207,7 @@ try {
 		list,
 		views.filter(({ id }) => id !== list.id),
 	)
+	await verifySummary(writer, list)
 	await verifyPhone(writer, list)
 	assert.deepEqual(errors, [])
 } finally {
