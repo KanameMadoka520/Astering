@@ -105,7 +105,7 @@
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex (keyboard users need a focus target for native scrolling) -->
 	<div
 		class="scroll"
-		data-voice-scroll="table"
+		data-voice-scroll={board.mask ? undefined : 'table'}
 		role="region"
 		aria-label={zh ? '可滚动表格区域' : 'Scrollable task table'}
 		tabindex="0"
@@ -155,7 +155,7 @@
 				{#each tasks as task (task.id)}
 					{const key = $derived('task:' + task.id)}
 					{const late = $derived(!completed(task) && dueTime(task) < board.now)}
-					<tr class={{ done: completed(task) }} data-row={task.id}>
+					<tr class={{ done: completed(task) }} data-row={board.mask ? undefined : task.id}>
 						{#each active as column (column)}
 							<td
 								class={{

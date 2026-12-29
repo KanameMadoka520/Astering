@@ -612,7 +612,7 @@
 					{#each board.lanes as lane, i (lane.id)}
 						<button
 							class={['ba-stop', { folded: board.folded.has(lane.id) }]}
-							data-station={lane.id}
+							data-station={mask ? undefined : lane.id}
 							aria-label={board.folded.has(lane.id)
 								? t('unfoldLane') + ' ' + (i + 1) + ' · ' + lane.title
 								: undefined}

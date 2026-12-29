@@ -184,7 +184,7 @@
 	style:--level={Math.min(row.depth, 2)}
 	aria-label={name}
 	aria-busy={pending}
-	data-card={row.context ? undefined : task.id}
+	data-card={board.mask || row.context ? undefined : task.id}
 	onclick={selectBody}
 >
 	{#if !row.context && !board.mask && !compact && !ledger && task.cover_image_attachment_id && board.display.showCovers && board.props.getcover}

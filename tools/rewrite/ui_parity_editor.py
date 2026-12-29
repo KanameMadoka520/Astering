@@ -8,6 +8,8 @@ import subprocess as sp
 from tempfile import TemporaryDirectory
 from urllib.request import Request, urlopen
 
+from browser_env import browser_env
+from browser_loopback import browser_test
 from restore import ROOT, candidate_binary, database, dump, new, psql, restore, session, verify_lab
 
 
@@ -23,6 +25,7 @@ def main():
     parser.add_argument("case", nargs="?", default="editor",
                         choices=[c for c in cases if (ROOT / f"web/tests/ui-parity-{c}.mjs").is_file()])
     parser.add_argument("--probe", action="store_true", help="Collect pre-fix observations only")
+    parser.add_argument("--isolated", action="store_true", help="Use a private Linux loopback network")
     args = parser.parse_args()
     verify_lab()
     os.umask(0o077)
@@ -109,10 +112,13 @@ def main():
                                                f"UPDATE tasks SET {dates} WHERE id={task_id} RETURNING id"], text=True)
                     assert int(updated.strip()) == task_id
                     params[key] = task_id
-            env = {k: v for k, v in os.environ.items() if not k.startswith(("LAB_", "ASTERING_", "DATABASE_"))}
-            sp.run(["node", f"tests/ui-parity-{args.case}.mjs"], cwd=ROOT / "web", env=env,
-                   input=json.dumps(params), text=True, timeout=420, check=True)
+            env = browser_env(lab, os.environ.get("ENGINE", "chromium"))
+            if "BROWSER_PATH" in os.environ:
+                env["BROWSER_PATH"] = os.environ["BROWSER_PATH"]
+            return browser_test(params["base"], f"tests/ui-parity-{args.case}.mjs",
+                                cwd=ROOT / "web", env=env, isolated=args.isolated,
+                                timeout=420, payload=json.dumps(params))
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

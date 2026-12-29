@@ -347,7 +347,7 @@
 			{const favorite = $derived(!locked && !session.guest)}
 			<li
 				class={{ done: completed(task), context: row.context, lifted: grip?.index === i }}
-				data-row={task.id}
+				data-row={board.mask ? undefined : task.id}
 				data-index={i}
 				aria-posinset={i + 1}
 				aria-setsize={rows.length}

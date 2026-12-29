@@ -16,8 +16,14 @@ async function run(width) {
 	const path = '/projects/' + project
 	const { views } = await request(path)
 	const mask = p.getByRole('button', { name: zh ? '截图脱敏' : 'Mask for screenshot', exact: true })
-	const preview = p.getByRole('dialog', { name: zh ? '隐私截图预览' : 'Private screenshot preview', exact: true })
-	const unmask = preview.getByRole('button', { name: zh ? '恢复真实内容' : 'Restore real content', exact: true })
+	const preview = p.getByRole('dialog', {
+		name: zh ? '隐私截图预览' : 'Private screenshot preview',
+		exact: true,
+	})
+	const unmask = preview.getByRole('button', {
+		name: zh ? '恢复真实内容' : 'Restore real content',
+		exact: true,
+	})
 	const writes = []
 	const exports = []
 	let downloads = 0
@@ -32,14 +38,22 @@ async function run(width) {
 		if (['POST', 'PATCH', 'PUT', 'DELETE'].includes(request.method()) && !url.pathname.includes('/refresh'))
 			writes.push(url.pathname)
 	})
-	for (const kind of ['list', 'kanban']) {
+	for (const kind of ['list', 'kanban', 'table', 'gantt']) {
 		const view = views.find((v) => v.view_kind === kind)
 		const original = 'Original private test ' + width + ' ' + kind
 		const changed = 'Changed private test ' + width + ' ' + kind
-		const task = await request(path + '/tasks', { title: original, description: '<p>Draft sensitive fixture</p>' })
+		const task = await request(path + '/tasks', {
+			title: original,
+			description: '<p>Draft sensitive fixture</p>',
+			...(kind === 'gantt'
+				? { start_date: new Date().toISOString(), end_date: new Date(Date.now() + 3600000).toISOString() }
+				: {}),
+		})
 		const taskPath = '/tasks/' + task.id
-		const card = p.locator('[data-open="' + task.id + '"]')
-		const href = base + path + '/' + view.id + '?s=' + encodeURIComponent('private test ' + width + ' ' + kind)
+		const control = p.locator('[data-open="' + task.id + '"]')
+		const card = kind === 'gantt' ? control.locator('b') : control
+		const href =
+			base + path + '/' + view.id + '?s=' + encodeURIComponent('private test ' + width + ' ' + kind)
 		await p.goto(href)
 		await expect(card).toHaveText(original, { timeout: 20000 })
 		const newName = zh ? '新建任务' : 'New task'
@@ -47,8 +61,7 @@ async function run(width) {
 		const title = drawer.getByLabel(zh ? '任务标题' : 'Task title', { exact: false })
 		const draft = 'Retained draft ' + width
 		const enable = async () => {
-			if (zh && kind === 'kanban')
-				await tap(p.getByRole('button', { name: '显示设置', exact: true }))
+			if (zh && kind === 'kanban') await tap(p.getByRole('button', { name: '显示设置', exact: true }))
 			await tap(mask)
 			await expect(unmask).toBeVisible()
 		}
@@ -59,7 +72,37 @@ async function run(width) {
 		}
 		await enable()
 		await expect(preview).toContainText(zh ? '示例项目' : 'Example project')
-		await expect(card).toHaveCount(0)
+		await expect(
+			preview.locator(
+				'a, img, iframe, canvas, video, audio, input, textarea, form, [data-open], [data-voice-reference]',
+			),
+		).toHaveCount(0)
+		await expect(preview.getByRole('button')).toHaveCount(1)
+		await expect(preview.locator('[data-example-view]')).toHaveAttribute('data-example-view', kind)
+		await expect(
+			preview.locator(kind === 'kanban' ? 'article' : kind === 'list' ? 'li' : 'tbody tr'),
+		).toHaveCount(8)
+		if (kind === 'kanban') await expect(preview.locator('section')).toHaveCount(4)
+		if (kind === 'gantt') await expect(preview.locator('thead th')).toHaveCount(8)
+		assert.ok(
+			await preview.evaluate(
+				(dialog) =>
+					dialog.scrollWidth <= dialog.clientWidth + 1 &&
+					[
+						[1, 1],
+						[innerWidth - 1, 1],
+						[1, innerHeight - 1],
+						[innerWidth - 1, innerHeight - 1],
+					].every(([x, y]) => dialog.contains(document.elementFromPoint(x, y))),
+			),
+		)
+		await expect(control).toHaveCount(0)
+		await expect(
+			p.locator(
+				'.ba-board :is([data-open],[data-card],[data-station],[data-lane],[data-viewport],[data-fold],[data-voice-scroll])',
+			),
+		).toHaveCount(0)
+		if (kind !== 'kanban') await expect(p.locator('.ba-board [data-row]')).toHaveCount(0)
 		await expect(p.locator('body')).not.toContainText(original)
 		await expect(p.locator('body')).not.toContainText('North ridge')
 		await expect(p.locator('body')).not.toContainText('Draft sensitive fixture')
@@ -70,13 +113,38 @@ async function run(width) {
 		await p.keyboard.press('o')
 		await expect(p).toHaveURL(href)
 		await expect(p.locator('dialog[open]')).toHaveCount(1)
-		const identity = p.getByRole('button', { name: zh ? '账户与显示' : 'Account and display', exact: true, includeHidden: true })
+		const identity = p.getByRole('button', {
+			name: zh ? '账户与显示' : 'Account and display',
+			exact: true,
+			includeHidden: true,
+		})
 		await identity.evaluate((button) => button.focus())
 		await expect(unmask).toBeFocused()
-		await expect(p.locator('a[href^="/user/settings/data-export"], a[href^="/user/export/download"]')).toHaveCount(0)
+		await expect(
+			p.locator('a[href^="/user/settings/data-export"], a[href^="/user/export/download"]'),
+		).toHaveCount(0)
 		await request(taskPath, { title: changed }, 'PATCH', other)
 		await expect(p.locator('body')).not.toContainText(changed)
 		await p.screenshot({ path: folder + '/masked-' + kind + '-' + width + '.png' })
+		if (width === 320 && kind !== 'list') {
+			const pan = preview.getByRole('region')
+			await pan.evaluate((node) => (node.scrollLeft = node.scrollWidth))
+			await expect.poll(() => pan.evaluate((node) => node.scrollLeft)).toBeGreaterThan(50)
+			await p.screenshot({ path: folder + '/last-' + kind + '-' + width + '.png' })
+		}
+		if (width === 320) {
+			await p.evaluate(() => (document.documentElement.style.fontSize = '200%'))
+			await expect(unmask).toBeInViewport({ ratio: 0.99 })
+			assert.ok(await preview.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+			if (kind === 'table' || kind === 'gantt') {
+				const pan = preview.getByRole('region')
+				await pan.evaluate((node) => (node.scrollLeft = node.scrollWidth))
+				await expect(preview.locator('thead th').last()).toBeInViewport({ ratio: 0.97 })
+				await expect(preview.locator('thead th').first()).not.toBeInViewport()
+			}
+			await p.screenshot({ path: folder + '/zoom-' + kind + '-' + width + '.png' })
+			await p.evaluate(() => document.documentElement.style.removeProperty('font-size'))
+		}
 		await tap(unmask)
 		await expect(card).toHaveText(changed)
 		if (zh && kind === 'kanban')
@@ -88,6 +156,13 @@ async function run(width) {
 			await tap(drawer.getByRole('button', { name: zh ? '关闭' : 'Close', exact: true }))
 		}
 		await enable()
+		if (width === 320 && kind !== 'list') {
+			const pan = preview.getByRole('region')
+			await pan.focus()
+			await expect(pan).toBeFocused()
+			await p.keyboard.press('ArrowRight')
+			await expect.poll(() => pan.evaluate((node) => node.scrollLeft)).toBeGreaterThan(0)
+		}
 		await p.keyboard.press('Escape')
 		await expect(card).toHaveText(changed)
 		assert.equal((await request(taskPath)).description, '<p>Draft sensitive fixture</p>')
@@ -97,7 +172,12 @@ async function run(width) {
 	assert.equal(downloads, 0)
 	await actor.ctx.close()
 	await other.ctx.close()
-	console.log('PASS', engine, width, 'masked board and list hide titles and export entry, block shortcuts, retain drafts after remote update and perform no writes or exports')
+	console.log(
+		'PASS',
+		engine,
+		width,
+		'four masked views hide titles and export entry, block shortcuts, retain drafts after remote update and perform no writes or exports',
+	)
 }
 try {
 	for (const width of [1366, 320]) await run(width)

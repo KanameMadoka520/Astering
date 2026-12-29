@@ -349,6 +349,13 @@
 		board.setMask(false)
 		await tick()
 		privacyTrigger?.focus()
+		// WebKit can leave the document inert for the remainder of the
+		// dialog's closing update. Never take focus from a later action.
+		if (document.activeElement === document.body)
+			requestAnimationFrame(() => {
+				if (!masked && document.activeElement === document.body && privacyTrigger?.isConnected)
+					privacyTrigger.focus()
+			})
 	}
 	function hotkeys(e: KeyboardEvent) {
 		if (

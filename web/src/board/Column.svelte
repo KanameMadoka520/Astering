@@ -319,7 +319,7 @@
 		},
 	]}
 	aria-label={name}
-	data-lane={lane.id}
+	data-lane={board.mask ? undefined : lane.id}
 	style:flex-basis={folded ? 'max(46px, 2rem)' : undefined}
 	style:min-width={folded ? 'max(46px, 2rem)' : undefined}
 	bind:this={owner}
@@ -333,7 +333,7 @@
 >
 	{#if folded}
 		<button
-			data-fold={lane.id}
+			data-fold={board.mask ? undefined : lane.id}
 			class="restore"
 			aria-label={foldTitle}
 			title={foldTitle}
@@ -358,7 +358,7 @@
 				{#if canFold}
 					<button
 						class="fold"
-						data-fold={lane.id}
+						data-fold={board.mask ? undefined : lane.id}
 						title={foldTitle}
 						aria-label={foldTitle}
 						aria-expanded="true"
@@ -475,7 +475,7 @@
 		{/if}
 		<div
 			class="viewport"
-			data-viewport={lane.id}
+			data-viewport={board.mask ? undefined : lane.id}
 			bind:this={viewport}
 			role="region"
 			aria-label={t('cards') + ' · ' + name}

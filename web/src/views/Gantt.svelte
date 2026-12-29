@@ -424,7 +424,7 @@
 			<div
 				class={['line', { selected: selected === task.id, context: row.context }]}
 				bind:offsetHeight={height}
-				data-row={task.id}
+				data-row={board.mask ? undefined : task.id}
 				role="listitem"
 				aria-posinset={i + 1}
 				aria-setsize={rows.length}
@@ -446,7 +446,7 @@
 					<button
 						class="name"
 						disabled={row.context || board.mask}
-						data-open={task.id}
+						data-open={board.mask ? undefined : task.id}
 						title={title +
 							' · ' +
 							tip +

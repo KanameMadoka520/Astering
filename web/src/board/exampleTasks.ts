@@ -1,0 +1,78 @@
+// Fictional data only. Keep the four views of this project consistent.
+export function exampleTasks(zh: boolean) {
+	const tasks = [
+		{
+			title: zh ? '示例任务 · 规划北坡路线' : 'Example task · Plan a north ridge route',
+			status: 0,
+			label: 1,
+			start: 3,
+			end: 6,
+			time: '15:30',
+			progress: 0,
+		},
+		{
+			title: zh ? '整理观测手册' : 'Prepare a field guide',
+			status: 0,
+			label: 2,
+			start: 4,
+			end: 7,
+			time: '17:00',
+			progress: 0,
+		},
+		{
+			title: zh ? '绘制山脊等高线' : 'Map the ridge contours',
+			status: 1,
+			label: 1,
+			start: 1,
+			end: 5,
+			time: '14:00',
+			progress: 60,
+		},
+		{
+			title: zh ? '记录沿途海拔' : 'Log elevations along the route',
+			status: 1,
+			label: 0,
+			start: 1,
+			end: 4,
+			time: '09:45',
+			progress: 40,
+		},
+		{
+			title: zh ? '复核观测点坐标' : 'Check survey coordinates',
+			status: 2,
+			label: 0,
+			start: 1,
+			end: 3,
+			time: '12:00',
+			progress: 90,
+		},
+		{
+			title: zh ? '归档勘测影像' : 'Archive field photographs',
+			status: 2,
+			label: 2,
+			start: 0,
+			end: 4,
+			time: '16:30',
+			progress: 80,
+		},
+		{
+			title: zh ? '校准测距仪' : 'Calibrate the rangefinder',
+			status: 3,
+			label: 0,
+			start: 0,
+			end: 1,
+			time: '10:00',
+			progress: 100,
+		},
+		{
+			title: zh ? '建立观测档案' : 'Create the survey log',
+			status: 3,
+			label: 2,
+			start: 0,
+			end: 2,
+			time: '13:45',
+			progress: 100,
+		},
+	]
+	return tasks.map((item, i) => ({ ...item, id: 'RIG–0' + (i + 1) }))
+}
