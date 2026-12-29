@@ -110,7 +110,7 @@ function watchNetwork(cdp, page) {
 	const requests = new Map()
 	const responses = new Map()
 	const problems = []
-	const pages = { live: false, refresh: null, foreign: 0, pageErrors: 0 }
+	const pages = { live: false, refresh: null, foreign: 0, pageErrors: 0, privateHistory: 0 }
 	let activity = Date.now()
 	for (const event of ['requestWillBeSent', 'responseReceived', 'loadingFinished', 'loadingFailed']) {
 		cdp.on('Network.' + event, () => {
@@ -133,6 +133,8 @@ function watchNetwork(cdp, page) {
 	cdp.on('Network.requestWillBeSent', (event) => {
 		const { type, requestId, request } = event
 		if (!/^https?:/.test(request.url)) return
+		if (/^\/api\/v2\/ai\/conversations\/[^/]+(?:\/|$)/.test(new URL(request.url).pathname))
+			pages.privateHistory++
 		const category = resource(request.url, null, type === 'Document')
 		if (!category) {
 			pages.foreign++
@@ -340,6 +342,10 @@ async function sample(label, width, round) {
 	let end = null
 	try {
 		if (authenticated) await context.addCookies(cookies)
+		if (input.saveData)
+			await context.addInitScript(() => {
+				Object.defineProperty(navigator, 'connection', { value: { saveData: true, effectiveType: '4g' } })
+			})
 		await context.addInitScript(initPage, { ...target, cap: resourceCap })
 		stage = 'network-enable'
 		await cdp.send('Network.enable')
@@ -358,6 +364,7 @@ async function sample(label, width, round) {
 		stage = 'settle'
 		quiet = await waitQuiet(page, network, marker.time, authenticated)
 		assert.ok(quiet)
+		if (label === 'ai') assert.equal(network.pages.privateHistory, 0)
 		stage = 'identity'
 		assert.equal(network.pages.refresh, authenticated ? 200 : 401)
 		assert.equal(network.pages.live, authenticated)
@@ -368,6 +375,14 @@ async function sample(label, width, round) {
 		;({ end, bodies } = await snapshot(page, network, marker))
 		if (!failure) {
 			const scripts = bodies.filter((body) => body.kind === 'js' && body.bytes)
+			if (input.saveData) {
+				assert.equal(await page.evaluate(() => navigator.connection.saveData), true)
+				assert.equal(
+					scripts.some((body) => /^src\/conversations\/(Transcript|RichMessage)\.svelte$/.test(body.source ?? '')),
+					false,
+					'data saver should not prepare a reader before a conversation is selected',
+				)
+			}
 			const precompressed = scripts.filter(
 				(body) => publicFiles[body.asset]?.gzip && body.encoding === 'gzip',
 			)

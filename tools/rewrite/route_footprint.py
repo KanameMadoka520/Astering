@@ -62,10 +62,10 @@ def assets(web):
     return public
 
 
-def prepare(api):
+def prepare(api, recent_files=None):
     person = signup()
     credentials = {field: person[field] for field in ("username", "password")}
-    call(api, "/register", 201, data=person)
+    owner = call(api, "/register", 201, data=person)["id"]
     token = call(api, "/login", data=credentials)["token"]
     call(api, "/user/settings/general", token=token, data=dict(timezone="UTC"), method="PATCH")
     project = call(api, "/projects", 201, token=token, data=dict(title=PROJECT))
@@ -74,7 +74,16 @@ def prepare(api):
     task = call(api, f"/projects/{project['id']}/tasks", 201, token=token,
                 data=dict(title=TASK, due_date=day + "T09:00:00Z"))
     call(api, "/notes", 201, token=token, data=dict(title=NOTE, content="填入潮汐水位和测点时间。"))
-    call(api, "/ai/conversations", 201, token=token, data=dict(title=CHAT))
+    if recent_files is None:
+        chat_title = CHAT
+        call(api, "/ai/conversations", 201, token=token, data=dict(title=chat_title))
+    else:
+        from arona_history_window import fill
+        fill(recent_files, owner)
+        directory = call(api, "/ai/conversations?scope=active&page=1&per_page=30", token=token)
+        latest = directory["items"][0]
+        assert latest["latest_reply_id"] and latest["title"] == "Atlas 1"
+        chat_title = latest["title"]
     space = call(api, "/compass/spaces", 201, token=token, data=dict(title=SPACE))
     call(api, f"/compass/spaces/{space['id']}/entries", 201, token=token,
          data=dict(title=ENTRY, content="<p>岸线与水尺初次观测。</p>", kind="memory", theme="inherit", state="active"))
@@ -88,7 +97,7 @@ def prepare(api):
             "board": dict(url=f"/projects/{project['id']}/{board}",
                           selectors=[dict(by="main [data-open]", text=TASK)]),
             "notes": dict(url="/notes", selectors=[dict(by="main a[data-note] strong", text=NOTE)]),
-            "ai": dict(url="/ai", selectors=[dict(by="main button.ar-recent", text=CHAT)]),
+            "ai": dict(url="/ai", selectors=[dict(by="main button.ar-recent", text=chat_title)]),
             "calendar": dict(url="/calendar", selectors=[dict(by=f'.calendar-screen [data-day="{day}"] .band', text=TASK)],
                              alternate=[dict(by=f'.calendar-screen [data-event^="{task["id"]}:"]', text=TASK),
                                         dict(by=f'.calendar-screen [data-task-id="{task["id"]}"]', text=TASK)]),
@@ -99,7 +108,7 @@ def prepare(api):
     )
 
 
-def journey(lab, web, evidence, rounds, routes, expand):
+def journey(lab, web, evidence, rounds, routes, expand, recent, save_data):
     settings = dict(
         WEB_ROOT=str(web), SERVICE_ENABLEREGISTRATION="true", MAILER_ENABLED="false", WEBHOOKS_ENABLED="false",
         JOBS_AUTH_MAINTENANCE="0", JOBS_AUTOMATIONS="0", JOBS_MAIL="0", JOBS_NOTIFICATION_MAIL="0",
@@ -111,13 +120,13 @@ def journey(lab, web, evidence, rounds, routes, expand):
         cli(db, files, "migrate", "init")
         cli(db, files, "migrate", "up")
         with candidate(db, files, **settings, **same_origin()) as origin:
-            fixture = prepare(origin + "/api")
+            fixture = prepare(origin + "/api", files if recent else None)
             phase(evidence, "browser-start")
             return browser_test(
                 origin, "tests/route-footprint.mjs", cwd=ROOT / "web", env=browser_env(lab, "chromium"),
                 isolated=True, timeout=360,
                 payload=json.dumps(dict(origin=origin, evidence=str(evidence), rounds=rounds,
-                                        only=routes, expand=expand, public=assets(web), **fixture)),
+                                        only=routes, expand=expand, saveData=save_data, public=assets(web), **fixture)),
             )
 
 
@@ -128,9 +137,15 @@ def main():
     parser.add_argument("--app-sha256")
     parser.add_argument("--manifest-sha256")
     parser.add_argument("--smoke", action="store_true", help="one round")
+    parser.add_argument("--recent", action="store_true", help="seed existing replies in the isolated AI directory")
+    parser.add_argument("--save-data", action="store_true", help="emulate the browser's data saver preference")
     parser.add_argument("--expand", action="store_true", help="measure user-opened 3D after the default home and Compass samples")
     parser.add_argument("--routes", choices=("login", "home", "board", "notes", "ai", "calendar", "compass"), nargs="+")
     args = parser.parse_args()
+    if args.recent and args.routes != ["ai"]:
+        parser.error("--recent requires --routes ai")
+    if args.save_data and not args.recent:
+        parser.error("--save-data requires --recent")
     os.umask(0o077)
     verify_lab()
     if not re.fullmatch(r"route-footprint-[a-z0-9][a-z0-9-]{0,40}", args.evidence):
@@ -153,9 +168,11 @@ def main():
     status = 1
     try:
         (evidence / "build.json").write_text(json.dumps(dict(profile=binary.parent.name, bundle=web.name,
-            backend_sha256=app_hash, manifest_sha256=manifest_hash, smoke=args.smoke, routes=args.routes, expand=args.expand), indent=2) + "\n")
+            backend_sha256=app_hash, manifest_sha256=manifest_hash, smoke=args.smoke, routes=args.routes,
+            expand=args.expand, recent=args.recent, save_data=args.save_data), indent=2) + "\n")
         phase(evidence, "fixture-start")
-        status = journey(lab, web, evidence, rounds=1 if args.smoke else 2, routes=args.routes, expand=args.expand)
+        status = journey(lab, web, evidence, rounds=1 if args.smoke else 2, routes=args.routes,
+                         expand=args.expand, recent=args.recent, save_data=args.save_data)
         phase(evidence, "fixture-cleanup-complete")
     except Exception as error:
         phase(evidence, f"failed-{type(error).__name__}")

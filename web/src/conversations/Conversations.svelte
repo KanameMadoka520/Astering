@@ -153,6 +153,26 @@
 	}))
 	let filtering = $derived(filter.trim() !== q)
 	let data = $derived(filtering || result.isLoadingError || denied(result.error) ? undefined : result.data)
+	let recentReplies = $derived(data?.items?.slice(0, 3).some((item) => item.latest_reply_id))
+	function prepareReader() {
+		if (!document.hidden && navigator.onLine && !session.signal.aborted && anticipateFormatting())
+			void transcriptModule()
+	}
+	// The directory can render now. Only prepare public code for a likely
+	// next action once the title list has painted. Replies stay private.
+	$effect(() => {
+		if (id || dock || !visible || !recentReplies || manager) return
+		let idle: number | undefined
+		let frame = requestAnimationFrame(() => {
+			if (typeof requestIdleCallback === 'function' && typeof cancelIdleCallback === 'function')
+				idle = requestIdleCallback(prepareReader)
+			else frame = requestAnimationFrame(prepareReader)
+		})
+		return () => {
+			cancelAnimationFrame(frame)
+			if (idle !== undefined) cancelIdleCallback(idle)
+		}
+	})
 	let unnamed = $derived(zh ? '未命名对话' : 'Untitled chat')
 	let chatTitle = $derived(chat?.title || unnamed)
 	let transfers = $state<ReturnType<typeof Transfers>>()
@@ -831,8 +851,8 @@
 						{#each data?.items?.slice(0, 3) ?? [] as row (row.id)}
 							<button
 								class="ar-recent"
-								onpointerenter={anticipateFormatting}
-								onfocus={anticipateFormatting}
+								onpointerenter={prepareReader}
+								onfocus={prepareReader}
 								onclick={() => open(row.id!)}
 							>
 								<span>{row.title || unnamed}</span><time>{stamp(row.updated, true)}</time><ArrowUpRight

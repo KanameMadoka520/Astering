@@ -17,8 +17,9 @@
 	export function anticipateFormatting() {
 		const link = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } })
 			.connection
-		if (link?.saveData || ['slow-2g', '2g'].includes(link?.effectiveType ?? '')) return
+		if (link?.saveData || ['slow-2g', '2g'].includes(link?.effectiveType ?? '')) return false
 		untrack(() => void prepareFormatting())
+		return true
 	}
 	async function prepareFormatting(retry = false) {
 		if (Formatted || pending || (failed && !retry)) return
