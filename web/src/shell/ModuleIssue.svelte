@@ -7,6 +7,9 @@
 	let unsaved = $state(false)
 	let checking = $state(false)
 	let unreachable = $state(false)
+	let currentPage = $derived(
+		nav.url.origin === location.origin ? nav.url.origin + nav.url.pathname + nav.url.search : undefined,
+	)
 	let probe: AbortController | undefined
 	onDestroy(() => probe?.abort())
 	// Browser module maps can remember a failed import until the document is replaced.
@@ -51,11 +54,11 @@
 <svelte:window bind:online />
 
 <div class="stage" role="status" data-module-issue>
-	<p>{zh ? '此页面的部分资源未能加载。' : 'Some files for this page could not be loaded.'}</p>
+	<strong>{zh ? '暂时无法打开此页面' : 'Could not open this page'}</strong>
 	{#if unsaved}<p>
 			{zh
-				? '请先处理未发送的消息、保存修改或结束录音，再刷新页面。'
-				: 'Check unsent messages, save edits or finish recording before reloading.'}
+				? '此标签页还有未处理的内容。请先返回草稿、保存修改或结束录音，再刷新。'
+				: 'This tab has unfinished work. Return to your draft, save edits or finish recording before reloading.'}
 		</p>
 	{:else if !online}<p>
 			{#if unreachable}
@@ -70,16 +73,30 @@
 		</p>
 	{:else}<p>
 			{zh
-				? '请确认网络正常，保存好当前工作后再刷新。'
-				: 'Check your connection and save your work before reloading.'}
+				? '部分页面文件未能加载。可以手动刷新，或在新标签页重试并保留此标签页。'
+				: 'Some page files did not load. Reload this page, or try in a new tab to keep this one open.'}
 		</p>{/if}
-	<button class="action solid" onclick={reload} disabled={checking}>
-		<RefreshCw size={16} />{checking
-			? zh
-				? '正在检查连接…'
-				: 'Checking connection…'
-			: zh
-				? '刷新此页面'
-				: 'Reload this page'}
-	</button>
+	<div class="actions">
+		<button class="action solid" onclick={reload} aria-disabled={checking}>
+			<RefreshCw size={16} />{checking
+				? zh
+					? '正在检查连接…'
+					: 'Checking connection…'
+				: zh
+					? '刷新此页面'
+					: 'Reload this page'}
+		</button>
+		{#if currentPage}<a class="action frame" href={currentPage} target="_blank" rel="noopener noreferrer">
+				{zh ? '在新标签页打开' : 'Open in a new tab'}
+			</a>{/if}
+	</div>
 </div>
+
+<style>
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: 0.5rem;
+	}
+</style>

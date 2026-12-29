@@ -5,6 +5,7 @@ const recent: number[] = []
 const rebound = new Map<string, Promise<unknown>>()
 const attempts = new Map<string, number>()
 const failed = new Set<string>()
+const blocked = new Set<string>()
 const rejectedByWorker = new Set<string>()
 let watching = false
 
@@ -28,11 +29,69 @@ export function retryKind(error: unknown) {
 		return 'normal'
 }
 
-function transient(url: string) {
-	const entries = performance.getEntriesByName(url, 'resource')
-	const timing = entries.at(-1) as PerformanceResourceTiming | undefined
-	const code = timing?.responseStatus
-	return !timing?.redirectStart && (!code || code === 502 || code === 503 || code === 504)
+function staticPath(value: string) {
+	try {
+		const url = new URL(value, location.origin)
+		if (
+			url.origin === location.origin &&
+			!url.search &&
+			!url.hash &&
+			/^\/assets\/[\w-]+-[\w-]{8}\.(?:js|css)$/.test(url.pathname)
+		)
+			return url.pathname
+	} catch {
+		return undefined
+	}
+}
+
+export function recoveryProof(status: number | undefined, redirected: boolean) {
+	if (redirected) return
+	if (status === 502 || status === 503 || status === 504) return 'transient'
+	if (!status) return 'verify'
+}
+
+function evidence(path: string) {
+	if (blocked.has(path)) return
+	const url = location.origin + path
+	const entries = performance.getEntriesByName(url, 'resource') as PerformanceResourceTiming[]
+	const timing = entries.filter((entry) => ['link', 'script'].includes(entry.initiatorType)).at(-1)
+	return recoveryProof(timing?.responseStatus, !!timing?.redirectStart)
+}
+
+// Some engines hide the status and redirect chain behind a module-map error.
+// Check the exact public asset without following a redirect or sending cookies.
+async function available(path: string) {
+	const proof = evidence(path)
+	if (proof !== 'verify') return proof === 'transient'
+	try {
+		const response = await fetch(path, {
+			method: 'HEAD',
+			mode: 'same-origin',
+			credentials: 'omit',
+			redirect: 'error',
+			cache: 'no-store',
+			referrerPolicy: 'no-referrer',
+			signal: AbortSignal.timeout(1500),
+		})
+		const control =
+			response.headers
+				.get('cache-control')
+				?.toLowerCase()
+				.split(/\s*,\s*/) ?? []
+		const type = response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase()
+		const expected = path.endsWith('.css') ? ['text/css'] : ['application/javascript', 'text/javascript']
+		return (
+			!blocked.has(path) &&
+			response.status === 200 &&
+			expected.includes(type ?? '') &&
+			control.includes('public') &&
+			control.includes('immutable') &&
+			!control.includes('private') &&
+			!control.includes('no-store')
+		)
+	} catch {
+		return false
+	}
 }
 
 function controller() {
@@ -67,17 +126,17 @@ function watch() {
 		'error',
 		(event) => {
 			const link = event.target
-			if (
-				link instanceof HTMLLinkElement &&
-				link.rel === 'modulepreload' &&
-				link.href.startsWith(location.origin + '/assets/') &&
-				failed.size < 96
-			) {
-				failed.add(link.href)
-			}
+			if (!(link instanceof HTMLLinkElement) || !['modulepreload', 'stylesheet'].includes(link.rel)) return
+			const path = staticPath(link.href)
+			if (path && failed.size < 96) failed.add(path)
 		},
 		true,
 	)
+	window.addEventListener('securitypolicyviolation', (event) => {
+		if (event.disposition !== 'enforce') return
+		const path = staticPath(event.blockedURI)
+		if (path && blocked.size < 96) blocked.add(path)
+	})
 }
 
 export function openView<T>(id: string, load: () => Promise<T>, manual = false): Promise<T> {
@@ -102,17 +161,16 @@ export function openView<T>(id: string, load: () => Promise<T>, manual = false):
 		// WebKit can report offline with a reachable private origin. Suppress
 		// speculation in that state, but honor an explicit, bounded retry.
 		if (!manual && !navigator.onLine) throw error
-		if (kind === 'style') {
-			if (!transient(error.message.slice('Unable to preload CSS for '.length))) throw error
-		}
 		if (rebound.has(id)) return rebound.get(id) as Promise<T>
 		// Only import a key supplied by the call site and this build's registry.
 		// No request value, logged error or user-selected path can supply a module.
 		const registry = document.head.querySelector<HTMLMetaElement>('meta[name="astering:views"]')?.content
-		const path = registry && kind !== 'style' ? viewPath(id, registry) : undefined
-		if (path && !transient(location.origin + path)) throw error
-		const direct = path && failed.has(location.origin + path)
-		if (!direct && kind !== 'style') throw error
+		const path =
+			kind === 'style'
+				? staticPath(error.message.slice('Unable to preload CSS for '.length))
+				: viewPath(id, registry ?? '')
+		if (!path || !failed.has(path) || !evidence(path)) throw error
+		const direct = kind !== 'style'
 		const attempt = (attempts.get(id) ?? 0) + 1
 		const alternate = retrySuffix(attempt, error.message === 'Importing a module script failed.')
 		if (direct && !alternate) throw error
@@ -121,12 +179,13 @@ export function openView<T>(id: string, load: () => Promise<T>, manual = false):
 		// identities. It cannot generate a fourth URL or start a loop.
 		if (!(manual && direct) && !again()) throw error
 		const delay = worker ? Promise.resolve() : new Promise<void>((ready) => setTimeout(ready, 160))
-		const next = delay.then(() => {
+		const next = delay.then(async () => {
 			if (!manual && !navigator.onLine) throw error
+			if (direct) attempts.set(id, attempt)
+			if (!(await available(path)) || (!manual && !navigator.onLine)) throw error
 			// The fragment reuses the immutable request URL. WebKit also caches
 			// the failed preload without its fragment, so it needs a fixed query.
 			if (direct) {
-				attempts.set(id, attempt)
 				return import(/* @vite-ignore */ path + alternate) as Promise<T>
 			}
 			return load()

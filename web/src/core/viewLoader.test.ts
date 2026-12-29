@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { openView, retryKind, retrySuffix, viewPath } from './viewLoader'
+import { openView, recoveryProof, retryKind, retrySuffix, viewPath } from './viewLoader'
 
 const key = 'calendar/Calendar'
 const index = 'calendar/Calendar=Calendar-XZDa4_00.js access/Login=Login-ddY8M_zA.js'
@@ -41,6 +41,13 @@ describe('page module recovery', () => {
 			new SyntaxError('unexpected token'),
 		])
 			expect(retryKind(other)).toBeUndefined()
+	})
+	it('requires positive evidence before retrying concealed failures', () => {
+		for (const status of [502, 503, 504]) expect(recoveryProof(status, false)).toBe('transient')
+		for (const status of [undefined, 0]) expect(recoveryProof(status, false)).toBe('verify')
+		for (const status of [200, 302, 401, 403, 404, 429, 500])
+			expect(recoveryProof(status, false)).toBeUndefined()
+		for (const status of [undefined, 0, 503]) expect(recoveryProof(status, true)).toBeUndefined()
 	})
 	it('returns the original resolved view and never repeats application exceptions', async () => {
 		const value = { default: () => 0 }
