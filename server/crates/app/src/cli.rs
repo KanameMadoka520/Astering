@@ -31,6 +31,9 @@ impl Application {
                         .operator_users(email.as_deref(), after)
                         .await
                         .map_err(|e| e.message)?;
+                    if email.is_some() && after == 0 && rows.is_empty() {
+                        return Err("User not found");
+                    }
                     for user in &rows {
                         println!("{user}");
                         after = user["id"].as_i64().ok_or("Missing user ID")?
@@ -45,7 +48,7 @@ impl Application {
                 username: flags.value("username").ok_or(USAGE)?,
                 email: flags.value("email").ok_or(USAGE)?,
                 avatar: flags.value("avatar"),
-                language: flags.value("language").unwrap_or_else(|| "zh-CN".into()),
+                language: flags.value("language").unwrap_or_default(),
                 password: flags.password()?,
             },
             "update" => {

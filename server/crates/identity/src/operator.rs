@@ -86,7 +86,10 @@ impl Identity {
             let local =
                 registration::Local::prepare(&api, &username, password, &email, &language).await?;
             let mut tx = self.pool.begin().await?;
-            let (id, _, _) = local.insert(&api, &mut tx, true).await?;
+            // Creating an account locally does not prove ownership of its
+            // mailbox. Match public registration's mail policy, even when
+            // public signup is disabled.
+            let (id, _, notice) = local.insert(&api, &mut tx, false).await?;
             if let Some(name) = provider {
                 sqlx::query("UPDATE users SET avatar_provider=$2 WHERE id=$1")
                     .bind(id)
@@ -96,6 +99,9 @@ impl Identity {
             }
             tx.commit().await?;
             self.record_boundary(id, crate::audit::Boundary::Created { system: true });
+            if let Some(notice) = notice {
+                notice.send();
+            }
             return Ok(id);
         }
         let hash = if let AccountCommand::SetPassword(password) = &mut command {

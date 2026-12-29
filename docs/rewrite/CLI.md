@@ -13,8 +13,8 @@
 | `healthcheck` | 保留 | 复用 API 的 PostgreSQL 可用性探针，两秒内查询一次。依赖异常退出非零，不启动 HTTP、迁移或任何后台作业。不能据此推断反向代理、证书、文件或外部服务健康。 |
 | `doctor` | 保留，增加 `--probe-services` | 见[诊断模块](../../server/crates/app/src/cli/diagnostics.rs)。检查版本、系统架构、工作目录、配置、时区、密钥、文件目录、数据库结构与摘要、二步验证、邮件、LDAP、OpenID。检查监听方式、跨域、代理来源、限流、Redis 与文件后端配置。失败返回非零。 |
 | `testmail ADDRESS` | 保留 | 一个收件人，一次显式投递，失败返回非零。不启动其他邮件作业。 |
-| `user list [-e EMAIL]` | 保留 | 每行一个 JSON 对象，按 ID 每页 256 条。包含账号邮箱，输出须作为私人资料管理。 |
-| `user create -u NAME -e EMAIL [-a AVATAR]` | 保留，另有 `--language TAG` | 创建本地用户与默认项目，遵守容量和名称校验。无需打开公开注册。 |
+| `user list [-e EMAIL]` | 保留 | 每行一个 JSON 对象，按 ID 每页 256 条。按邮箱精确查询无匹配时返回非零退出码。包含账号邮箱，输出须作为私人资料管理。 |
+| `user create -u NAME -e EMAIL [-a AVATAR]` | 保留，另有 `--language TAG` | 创建普通本地用户与默认项目，遵守容量和名称校验。无需打开公开注册。省略语言时沿用站点默认值。已启用邮件时，事务提交后发送确认邮件，用户确认邮箱才能登录。请先用 `testmail` 核对投递。 |
 | `user update ID [-u NAME] [-e EMAIL] [-a AVATAR]` | 保留 | 修改名址会撤销登录。目录用户的身份字段由目录管理。 |
 | `user reset-password ID` | 保留 | 无 `--direct` 时要求可用的账户邮件队列。必须是可用本地账号。 |
 | `user reset-password ID --direct` | 保留 | 更改密码同时作废旧重置码和登录凭据，不删除已启用的二步验证。 |

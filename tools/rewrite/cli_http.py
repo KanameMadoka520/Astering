@@ -17,7 +17,7 @@ from threading import Thread
 from time import monotonic, sleep
 
 from mail_http import Relay
-from restore import database, verify_lab, compose, psql, out, ROOT, manifest
+from restore import database, verify_lab, compose, psql, out, ROOT, manifest, new, lab
 
 BIN = ROOT / "server/target" / os.environ.get("ASTERING_TEST_PROFILE","debug") / "astering"
 
@@ -189,7 +189,28 @@ def run(db,folder):
             assert not select.select([sock],[],[],0.2)[0]
         cli("user","delete","--now","observer","-c")
         assert query("SELECT count(*) FROM users")=="0"
+        cli("user","list","-e","guest@example.test",fail=True)
         print("PASS local operator works offline, immediate deletion via locked username")
+        # A local user is still subject to the site's email confirmation policy.
+        configured = {**config, "ASTERING_DEFAULTSETTINGS_LANGUAGE": "de-DE"}
+        account = ("user", "create", "-u", "pending", "-e", "reader-next@example.test", "--password-stdin")
+        cli(*account, "-a", "not-a-provider", extra=configured, password=secret+"\n", fail=True)
+        assert query("SELECT count(*) FROM users") == "0" and messages.empty()
+        cli(*account, extra=configured, password=secret+"\n")
+        assert query("SELECT language,status,is_admin FROM users WHERE username='pending'") == "de-DE|1|f"
+        delivered = messages.get(timeout=3)
+        assert "reader-next@example.test" in delivered["to"]
+        proof = delivered.get_body().get_content().split("#userEmailConfirm=")[1].split()[0]
+        assert messages.empty()
+        with new(db, folder, local_smtp=int(config["ASTERING_MAILER_PORT"])) as origin:
+            lab["call"](origin, "/v2/user/confirm", data={"token": proof})
+            assert query("SELECT status FROM users WHERE username='pending'") == "0"
+            lab["call"](origin, "/v2/login", data={"username":"pending","password":secret})
+        cli("user","create","-u","explicit","-e","explicit@example.test","--language","fr-FR",
+            "--password-stdin", password=secret+"\n", extra={"ASTERING_DEFAULTSETTINGS_LANGUAGE":"de-DE"})
+        assert query("SELECT language,status FROM users WHERE username='explicit'") == "fr-FR|0"
+        assert messages.empty()
+        print("PASS inherited or explicit language, rollback without mail, confirmation after commit, activation and login")
 
 
 if __name__=="__main__":

@@ -104,7 +104,7 @@ def run(db, files):
             private(base,auth,False)
         with old(db,files) as base:
             private(base,login(base,'second',replaced))
-        assert not cli('user','list','-e','sample@example.test').strip()
+        assert cli('user','list','-e','sample@example.test',fail=True).strip() == 'User not found'
         assert json.loads(cli('user','list'))['email']=='second@example.test'
         cli('user','set-admin',uid,'--admin')
         assert json.loads(cli('user','list'))['is_admin'] is True
