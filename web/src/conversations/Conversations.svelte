@@ -107,10 +107,16 @@
 	let targetActive = $derived(target.id === chat?.id ? active : target.running === true)
 	// A direct link in the compact reader needs only the requested conversation.
 	// Only the landing page renders recent titles with the directory closed.
-	let needsHistory = $derived(!id || (narrow ? inHistory : !hidden))
-	const result = createQuery(() => ({ ...api.directory(session, scope, page, q), enabled: needsHistory }))
+	let showingHistory = $derived(narrow ? inHistory : !hidden)
+	let needsHistory = $derived(!id || showingHistory)
+	const result = createQuery(() => ({
+		...api.directory(session, scope, page, q, visible && showingHistory),
+		enabled: needsHistory,
+	}))
 	let filtering = $derived(filter.trim() !== q)
-	let data = $derived(filtering || result.isError ? undefined : result.data)
+	let data = $derived(
+		filtering || result.isLoadingError || denied(result.error) ? undefined : result.data,
+	)
 	let unnamed = $derived(zh ? '未命名对话' : 'Untitled chat')
 	let chatTitle = $derived(chat?.title || unnamed)
 	let transfers = $state<ReturnType<typeof Transfers>>()
@@ -573,8 +579,9 @@
 		{manage}
 		{create}
 		{open}
-		loading={filtering || result.isFetching}
-		error={!filtering && result.isError ? result.error : undefined}
+		loading={filtering || (result.isFetching && !data)}
+		error={!filtering && !data && result.isError ? result.error : undefined}
+		refreshFailed={!!data && result.isRefetchError}
 		retry={() => result.refetch()}
 		close={hideHistory}
 		siteMenu={openMenu ? site : undefined}

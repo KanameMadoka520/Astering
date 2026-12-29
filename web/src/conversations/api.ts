@@ -27,7 +27,7 @@ const histories = ['arona', 'list'] as const
 const detail = (id: string) => ['arona', 'record', id] as const
 const account = (session: Session) => ({ client: session.client, signal: session.signal })
 
-export function directory(session: Session, scope: Scope, page: number, q: string) {
+export function directory(session: Session, scope: Scope, page: number, q: string, shown = false) {
 	return {
 		queryKey: [...histories, scope, page, q],
 		queryFn: async ({ signal }: { signal: AbortSignal }) => {
@@ -39,7 +39,14 @@ export function directory(session: Session, scope: Scope, page: number, q: strin
 			session.check()
 			return data
 		},
-		// Read badges may change in another tab without starting a local stream.
+		// Runs on another device have no local stream. While their rows are
+		// visible, check only the current page until the last run finishes.
+		refetchInterval: ({ state }: { state: { data?: PaginatedConversationSummary; error: unknown } }) => {
+			if (!shown || (state.error instanceof Failure && [401, 403, 404].includes(state.error.status)))
+				return false
+			return state.data?.items?.some((row) => row.running) ? 3000 : false
+		},
+		refetchIntervalInBackground: false,
 		refetchOnWindowFocus: 'always' as const,
 		gcTime: 30000,
 	}

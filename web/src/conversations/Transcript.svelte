@@ -43,6 +43,8 @@
 		covered: boolean
 	} = $props()
 	let turns = $derived(chat.turns ?? [])
+	let count = $derived(turns.length)
+	let ends = $derived(`${turns[0]?.id ?? ''}:${turns.at(-1)?.id ?? ''}`)
 	// Each streamed frame replaces chat. Only an actual session switch may
 	// discard the active turn that is waiting for its final reply.
 	let conversation = $derived(chat.id)
@@ -182,12 +184,22 @@
 		onChange: paint,
 	})
 	$effect.pre(() => {
-		const items = turns
+		const size = count
+		void ends
+		// Detail belongs to one chat and its history is append-only. A new
+		// key function resets virtual measurements, so refresh it only when
+		// real rows change rather than on each streamed update to the tail.
 		untrack(() => {
-			virtual.setOptions({ ...virtual.options, count: items.length, getItemKey: (i) => items[i]?.id ?? i })
+			virtual.setOptions({
+				...virtual.options,
+				count: size,
+				getItemKey: (i) => untrack(() => turns[i]?.id ?? i),
+			})
 			paint(virtual)
-			if (items.length) followLatest()
 		})
+	})
+	$effect.pre(() => {
+		if (turns.length) followLatest()
 	})
 	function measure(node: HTMLElement) {
 		// Let Svelte finish inserting the other turns and their Markdown before

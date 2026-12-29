@@ -33,6 +33,7 @@
 		siteMenu,
 		loading,
 		error,
+		refreshFailed = false,
 		retry,
 	}: {
 		current: string
@@ -50,6 +51,7 @@
 		siteMenu?: () => void
 		loading: boolean
 		error?: unknown
+		refreshFailed?: boolean
 		retry: () => void
 	} = $props()
 	let search = $state<HTMLInputElement>()
@@ -158,6 +160,12 @@
 			{zh ? '全部' : 'All'}
 		</button>
 	</div>
+	{#if refreshFailed}
+		<div class="ar-row ar-warning">
+			<span role="status">{zh ? '暂时无法刷新当前页。' : 'Could not refresh this page of conversations.'}</span>
+			<button class="action" onclick={retry}>{zh ? '重试' : 'Retry'}</button>
+		</div>
+	{/if}
 	<div class="ar-records" bind:this={list} aria-busy={loading}>
 		{#if error}
 			<Issue

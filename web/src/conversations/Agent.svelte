@@ -14,6 +14,7 @@
 	import { conflict, sourceImages, sentIds, type SourceImage } from './delegation'
 	import McpPicker from './McpPicker.svelte'
 	import Clarify from './Clarify.svelte'
+	import LimitDraft from './LimitDraft.svelte'
 	import { deletionPlan, grantPlan } from './evidence'
 	import type { Level } from './receipts'
 	import { renameReview } from './renameReview'
@@ -1004,6 +1005,7 @@
 			<span>{zh ? '已达到本会话的轮数上限。' : 'This conversation reached its turn limit.'}</span>
 			<button class="action" onclick={create}>{zh ? '新建对话' : 'New chat'}</button>
 		</div>
+		{#if draft.text}<LimitDraft {zh} text={draft.text} />{/if}
 	{:else}
 		{#if !chat.compacting && restricted}
 			<div class="ar-warning" role="status" data-profile-restricted>
