@@ -43,7 +43,7 @@
 		memory = $state(false),
 		saving = $state(false)
 	const cleanMessage = $derived(zh ? '任务描述没有未保存的更改。' : 'No unsaved description changes.')
-	let online = $state(navigator.onLine)
+	let online = $derived(session.site.online)
 	let held = $state(false)
 	let offlineDraft = $derived(active && ready && !online && !session.guest)
 	let issue = $state<'conflict' | 'failed' | 'pending' | 'review' | ''>('')
@@ -86,7 +86,7 @@
 			clearTimeout(timer)
 			// The board may process the offline event before this component.
 			// A temporary lock on this live editor isn't a recovered draft.
-			if (offlineDraft || (ready && board.props.paused && (held || !navigator.onLine))) return
+			if (offlineDraft || (ready && board.props.paused && (held || !online))) return
 			if (dirty) {
 				if (!ready) initial = body
 				if (!issue) issue = 'review'
@@ -163,8 +163,10 @@
 		)
 			void save()
 	}
+	$effect(() => session.site.listen(reachable => {
+		if (!reachable) disconnect()
+	}))
 	function disconnect() {
-		online = false
 		clearTimeout(timer)
 		if (dirty) held = true
 	}
@@ -362,7 +364,6 @@
 </script>
 
 <svelte:document onvisibilitychange={visibility} />
-<svelte:window onoffline={disconnect} ononline={() => (online = true)} />
 
 {#if remote || ready || active || rescue !== null}
 	<section

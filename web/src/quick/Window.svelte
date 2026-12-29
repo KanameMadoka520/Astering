@@ -20,7 +20,7 @@
 	const projects = createQuery(() => projectIndex(session))
 	let panel: HTMLElement
 	let zh = $derived(lang === 'zh-CN')
-	let online = $state(navigator.onLine)
+	let online = $derived(session.site.online)
 	let problem = $derived(projects.isError || !online)
 	const permitted = () => online && !!projects.data && !projects.isError && !session.signal.aborted
 	const reload = () => void projects.refetch({ cancelRefetch: false })
@@ -40,9 +40,6 @@
 		)
 	}
 	onMount(() => {
-		const sync = () => (online = navigator.onLine)
-		window.addEventListener('online', sync)
-		window.addEventListener('offline', sync)
 		let resize: ResizeObserver | undefined
 		let mounted: MutationObserver | undefined
 		let frame = 0
@@ -73,8 +70,6 @@
 			request()
 		}
 		return () => {
-			window.removeEventListener('online', sync)
-			window.removeEventListener('offline', sync)
 			resize?.disconnect()
 			mounted?.disconnect()
 			cancelAnimationFrame(frame)

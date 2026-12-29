@@ -11,6 +11,7 @@
 	import { taskDeletionKey, type TaskDeletion } from '../conversations/taskDeletion'
 	import type { Session } from '../core/session'
 	import { Failure } from '../core/session'
+	import { userShow } from '@sdk/sdk.gen'
 	import RuleForm from '../views/RuleForm.svelte'
 	import { lastView, rememberPath } from '../views/memory'
 	import { readRule, writeRule, type Rule } from '../views/rule'
@@ -84,9 +85,12 @@
 		...source.getBoard,
 		notifyOnChangeProps: ['data', 'isError', 'error'],
 	}))
-	let online = $state(navigator.onLine)
-	let needsVerification = $state(!navigator.onLine)
+	let online = $derived(session.site.online)
+	let needsVerification = $state(untrack(() => !session.site.online))
 	let verifying = $state(false)
+	let checking = $state(false)
+	let unreachable = $state(false)
+	let probe: AbortController | undefined
 	let connection = 0
 	let destroyed = false
 	let recoverable = $derived(retryableBoardRead(board.error))
@@ -138,13 +142,32 @@
 			if (online && attempt !== connection && needsVerification && !session.signal.aborted) void verify()
 		}
 	}
-	function connectivity() {
-		online = navigator.onLine
-		if (!online) {
+	function connectivity(reachable: boolean) {
+		unreachable = false
+		if (!reachable) {
 			connection++
 			needsVerification = true
 		}
 		else if (needsVerification) void verify()
+	}
+	$effect(() => session.site.listen(connectivity))
+	// No polling and no write retry. A fresh response only initiates the
+	// project, board and open-task checks in verify() before editing resumes.
+	async function checkSite() {
+		if (checking || online || verifying || destroyed) return
+		checking = true
+		unreachable = false
+		probe = new AbortController()
+		try {
+			await userShow({
+				client: session.client,
+				signal: AbortSignal.any([probe.signal, AbortSignal.timeout(6000)]),
+			})
+		} catch {
+			if (!destroyed && !session.signal.aborted && !online) unreachable = true
+		} finally {
+			checking = false
+		}
 	}
 	const detail = createQuery(() => ({
 		...taskQuery(session, waiting ? null : nav.current.task),
@@ -173,6 +196,7 @@
 	let provisional = untrack(() => waiting)
 	onDestroy(() => {
 		destroyed = true
+		probe?.abort()
 		if (provisional) session.cache.removeQueries({ queryKey: source.getBoard.queryKey, exact: true })
 	})
 	$effect(() => {
@@ -185,14 +209,22 @@
 	})
 </script>
 
-<svelte:window ononline={connectivity} onoffline={connectivity} />
 {#snippet recoveryNotice()}
 	<div class="problem recovery" role="status">
 		<span>
-			{zh
-				? '暂时无法核对看板权限。编辑已暂停，重新读取后可继续。'
-				: 'Board access could not be verified. Editing is paused. Refresh to continue.'}
+			{!online
+				? unreachable
+					? zh ? '暂时连不上本站，看板编辑已暂停。' : 'Cannot reach this site. Board editing is paused.'
+					: zh ? '设备提示离线。若仍能访问本站，可检查连接并重新核对权限。' : 'Your device reports it is offline. Check this site to verify access again.'
+				: zh
+					? '暂时无法核对看板权限。编辑已暂停，重新读取后可继续。'
+					: 'Board access could not be verified. Editing is paused. Refresh to continue.'}
 		</span>
+		{#if !online}
+			<button class="action frame" disabled={checking || verifying} onclick={checkSite}>
+				{checking ? (zh ? '正在连接…' : 'Checking…') : zh ? '检查连接' : 'Check connection'}
+			</button>
+		{/if}
 		<button class="action" disabled={!online || verifying} onclick={verify}>
 			{verifying ? (zh ? '正在重新读取…' : 'Refreshing…') : zh ? '重新读取' : 'Refresh'}
 		</button>

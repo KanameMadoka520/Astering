@@ -572,7 +572,7 @@
 			store()
 			if (existing && (!response?.status || response.status === 408 || response.status >= 500)) {
 				uncertain = { revision: existing.revision, fields: sent, state: sent.state }
-				if (navigator.onLine) await verifySave(existing.id)
+				if (session.site.online) await verifySave(existing.id)
 			}
 			if (existing && response?.status === 409 && response.code !== 20104) {
 				try {

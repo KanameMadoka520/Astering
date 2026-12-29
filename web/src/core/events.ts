@@ -1,15 +1,21 @@
 import type { Query, QueryClient, QueryFilters } from '@tanstack/svelte-query'
 import { modules } from './modules'
+import type { SiteConnection } from './siteConnection'
 
 // The socket signals changes. Only authenticated HTTP reads feed the UI.
 // Don't put event payloads, notification text or connection names in caches.
 const notifications = 'notification.created'
 const connections = 'ai.connections.changed'
 const initialEvents = [notifications, connections]
-const connectionQueries = [['arona', 'settings'], ['notes', 'models'], ['notes', 'live-connections']] as const
+const connectionQueries = [
+	['arona', 'settings'],
+	['notes', 'models'],
+	['notes', 'live-connections'],
+] as const
 const timers = ['timer.created', 'timer.updated', 'timer.deleted']
 const taskNotices = new Set(['task.comment', 'task.mentioned', 'task.assigned', 'task.deleted'])
 type Listen = {
+	site?: SiteConnection
 	user: number
 	cache: QueryClient
 	signal: AbortSignal
@@ -61,7 +67,16 @@ export function retryDelay(attempt: number, random = Math.random()) {
 	return Math.round(Math.min(120_000, 3000 * 2 ** Math.min(6, attempt)) * (0.75 + random / 2))
 }
 
-export function observeChanges({ user, cache, signal, token, online, changed, checkDirectory }: Listen) {
+export function observeChanges({
+	user,
+	cache,
+	signal,
+	token,
+	online,
+	changed,
+	checkDirectory,
+	site,
+}: Listen) {
 	if (
 		signal.aborted ||
 		!id(user) ||
@@ -71,7 +86,7 @@ export function observeChanges({ user, cache, signal, token, online, changed, ch
 		return
 	const address = new URL('/api/v2/ws', location.origin)
 	address.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
-	const visible = () => !signal.aborted && !document.hidden && navigator.onLine !== false
+	const visible = () => !signal.aborted && !document.hidden && (site?.online ?? navigator.onLine !== false)
 	const track = () => modules(cache.getQueryData(['settings', 'capabilities'])).includes('time_tracking')
 	const queries = cache.getQueryCache()
 	const reads = new Set<Query>(),
@@ -288,8 +303,11 @@ export function observeChanges({ user, cache, signal, token, online, changed, ch
 		else if (query.state.fetchStatus === 'idle') scheduleReads()
 	})
 	document.addEventListener('visibilitychange', resume, options)
-	window.addEventListener('offline', suspend, options)
-	window.addEventListener('online', resume, options)
+	if (site) site.listen((connected) => (connected ? resume() : suspend()))
+	else {
+		window.addEventListener('offline', suspend, options)
+		window.addEventListener('online', resume, options)
+	}
 	window.addEventListener('pagehide', suspend, options)
 	window.addEventListener('pageshow', resume, options)
 	signal.addEventListener(

@@ -11,7 +11,7 @@
 	type Attempt = { path: PagePath; label: string; from: URL; tries: number; arrived?: () => void }
 	let current = $state.raw<Attempt>()
 	let status = $state<'quiet' | 'slow' | 'failed'>('quiet')
-	let online = $state(navigator.onLine)
+	let online = $derived(session.site.online)
 	let phase = $state<'idle' | 'confirm' | 'preparing' | 'blocked'>('idle')
 	let wait: number | undefined
 	let limit: number | undefined
@@ -84,7 +84,6 @@
 			session === owner &&
 			!owner.signal.aborted &&
 			online &&
-			navigator.onLine &&
 			nav.clean()
 		const cancelRefresh = await transfer(valid)
 		if (!cancelRefresh || !valid() || !nav.canReload()) {
@@ -135,7 +134,6 @@
 	})
 </script>
 
-<svelte:window bind:online />
 {#if current && status !== 'quiet'}
 	<section
 		data-navigation-state={status}

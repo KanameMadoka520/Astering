@@ -31,7 +31,7 @@ export function watchNotebook(session: Session, current: () => number, signal: A
 	const lifetime = AbortSignal.any([session.signal, signal])
 	if (session.guest || lifetime.aborted) return
 	const cache = session.cache
-	const visible = () => !lifetime.aborted && !document.hidden && navigator.onLine !== false
+	const visible = () => !lifetime.aborted && !document.hidden && session.site.online
 	let pending = false,
 		reloading = false,
 		loadedAt = -Infinity
@@ -82,7 +82,9 @@ export function watchNotebook(session: Session, current: () => number, signal: A
 		if (event.data === changed) reconsider()
 	}
 	window.addEventListener('focus', reconsider, { signal: lifetime })
-	window.addEventListener('online', reconsider, { signal: lifetime })
+	session.site.listen((online) => {
+		if (online) reconsider()
+	}, lifetime)
 	window.addEventListener(
 		'pageshow',
 		(event) => {

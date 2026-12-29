@@ -12,6 +12,7 @@ import { linkLifetime, watchGuest } from '../guest/lease'
 import { shareWorkspace, workspaceChannel } from './workspaceChanges'
 import { bindDevice, type NoteCommand } from '../native/bridge'
 import { fromStore, writable } from 'svelte/store'
+import { SiteConnection } from './siteConnection'
 import { createClient } from '@sdk/client'
 import * as api from '@sdk/sdk.gen'
 import type { UserInfoBody, LoginWritable } from '@sdk/types.gen'
@@ -390,11 +391,12 @@ export class Session {
 		this.check()
 		if (this.guest || !this.user.id || this.device) return
 		const user = this.user.id
-		this.announce ??= shareWorkspace(this.key, this.signal, this.cache)
+		this.announce ??= shareWorkspace(this.key, this.signal, this.cache, this.site)
 		const start = window.setTimeout(() => {
 			void import('./events')
 				.then(({ observeChanges }) => {
 					this.subscribe = observeChanges({
+						site: this.site,
 						user,
 						cache: this.cache,
 						signal: this.signal,
@@ -438,6 +440,7 @@ export class Session {
 	private token: string
 	private readonly key: string
 	readonly signal = this.controller.signal
+	readonly site = new SiteConnection(this.signal)
 
 	private reporting?: AbortController
 	private diagnostics(enabled: boolean) {
@@ -497,12 +500,23 @@ export class Session {
 					signal.throwIfAborted()
 					const headers = new Headers(req.headers)
 					headers.set('Authorization', 'Bearer ' + this.token)
-					const read = () =>
-						fetch(req, {
-							signal,
-							headers,
-							credentials: this.guest ? 'omit' : req.credentials,
-						})
+					const read = async () => {
+						const epoch = this.site.epoch
+						try {
+							const response = await fetch(req, {
+								signal,
+								headers,
+								credentials: this.guest ? 'omit' : req.credentials,
+							})
+							if (req.method === 'GET' && !signal.aborted && original === this.token)
+								this.site.received(epoch, response)
+							return response
+						} catch (error) {
+							if (req.method === 'GET' && !signal.aborted && original === this.token)
+								this.site.failed(epoch, error)
+							throw error
+						}
+					}
 					const label =
 						!this.guest && this.user && req.method === 'GET'
 							? resource(req.url.slice(baseUrl.length + 1))
@@ -682,6 +696,7 @@ export class Session {
 				this.close()
 				this.expired()
 			},
+			this.site,
 		)
 	}
 	private renew() {

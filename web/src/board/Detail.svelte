@@ -70,7 +70,7 @@
 	const tracker = tracking()
 	// Keep the interactive heading, status and primary actions in the board
 	// chunk. Only load the editor, documents and discussion on a task visit.
-	let online = $state(navigator.onLine)
+	let online = $derived(board.props.session?.site.online ?? true)
 	let unsaved = $state(false)
 	const lifetime = new AbortController()
 	onDestroy(() => lifetime.abort())
@@ -132,7 +132,7 @@
 	// previous hash, so always allow the subsequent guarded document reload.
 	async function reload(force = false) {
 		const { session, canReload: clean, selection } = board.props
-		if (recovering || !navigator.onLine || !clean || session?.signal.aborted) return
+		if (recovering || !online || !clean || session?.signal.aborted) return
 		unsaved = !clean()
 		if (unsaved) return
 		const url = location.href
@@ -173,7 +173,7 @@
 			board.props.session !== session ||
 			board.props.selection !== selection ||
 			location.href !== url ||
-			!navigator.onLine
+			!online
 		)
 			return
 		unsaved = !clean()
@@ -307,7 +307,7 @@
 	}
 </script>
 
-<svelte:window bind:online onbeforeunload={leaving} />
+<svelte:window onbeforeunload={leaving} />
 
 <Drawer
 	title={t('details')}

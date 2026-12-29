@@ -52,14 +52,19 @@ export async function workspaceChannel(identity: string) {
 	return 'astering.workspace.' + Array.from(hash, (b) => b.toString(16).padStart(2, '0')).join('')
 }
 
-export function shareWorkspace(identity: string, signal: AbortSignal, cache: QueryClient) {
+export function shareWorkspace(
+	identity: string,
+	signal: AbortSignal,
+	cache: QueryClient,
+	site?: import('./siteConnection').SiteConnection,
+) {
 	if (signal.aborted || typeof BroadcastChannel === 'undefined' || !globalThis.crypto?.subtle) return
 	let channel: BroadcastChannel | undefined
 	let outgoing = 0,
 		incoming = 0,
 		lastFlush = 0
 	let receiveTimer: number | undefined
-	const visible = () => !document.hidden && navigator.onLine !== false && !signal.aborted
+	const visible = () => !document.hidden && (site?.online ?? navigator.onLine !== false) && !signal.aborted
 
 	// Skip unchanged, inactive data until it is needed. Stop an old in-flight
 	// response from overwriting the result of a newer change from another tab.
@@ -106,7 +111,11 @@ export function shareWorkspace(identity: string, signal: AbortSignal, cache: Que
 				schedule()
 			}
 			document.addEventListener('visibilitychange', schedule, { signal })
-			window.addEventListener('online', schedule, { signal })
+			if (site)
+				site.listen((online) => {
+					if (online) schedule()
+				})
+			else window.addEventListener('online', schedule, { signal })
 			send()
 		})
 		.catch(() => {

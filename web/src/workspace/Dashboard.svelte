@@ -162,7 +162,7 @@
 	let page = $derived(data?.page ?? current.page)
 	let pages = $derived(Math.max(1, data?.total_pages ?? 1))
 	let start = $derived((page - 1) * (data?.per_page ?? 8) + 1)
-	let online = $state(navigator.onLine)
+	let online = $derived(session.site.online)
 	let editable = $derived(!session.guest && shownProjects.some((p) => (p.max_permission ?? 0) > 0))
 	let locked = $derived(!online || request.isFetching || request.isError || request.isPlaceholderData)
 	let composing = $state(false)
@@ -421,7 +421,7 @@
 			if (!document.hidden) now = Date.now()
 		}
 		const resume = async () => {
-			if (document.hidden || !navigator.onLine || session.signal.aborted) return
+			if (document.hidden || !online || session.signal.aborted) return
 			updateToday()
 			await tick()
 			const target = scope
@@ -440,16 +440,15 @@
 		}
 		const timer = setInterval(updateToday, 30000)
 		document.addEventListener('visibilitychange', resume)
-		window.addEventListener('online', resume)
+		const stop = session.site.listen(connected => { if (connected) void resume() })
 		return () => {
 			clearInterval(timer)
 			document.removeEventListener('visibilitychange', resume)
-			window.removeEventListener('online', resume)
+			stop()
 		}
 	})
 </script>
 
-<svelte:window bind:online />
 <div class="desk" bind:this={desk}>
 	<section class={['primary-block', { folded: !visible }]} aria-label={homeTitle}>
 		<div class="date">

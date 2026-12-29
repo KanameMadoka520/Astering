@@ -144,7 +144,7 @@
 	const extension = {
 		async people(term: string, signal: AbortSignal) {
 			const project = task.project_id
-			if (!session || session.guest || disabled || !navigator.onLine || !project || project < 0) return []
+			if (!session || session.guest || disabled || !session.site.online || !project || project < 0) return []
 			const members = await possibleAssignees(session.client, project, term, true).queryFn({ signal })
 			if (disabled || task.project_id !== project || signal.aborted || session.signal.aborted) return []
 			return members

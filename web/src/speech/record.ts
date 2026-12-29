@@ -119,7 +119,7 @@ export class VoiceCapture {
 		)
 			return this.fail('unavailable')
 		window.addEventListener('offline', () => this.fail('offline'), { once: true, signal })
-		if (navigator.onLine === false) return this.fail('offline')
+		if (!this.session.site.online) return this.fail('offline')
 		document.addEventListener(
 			'visibilitychange',
 			() => {

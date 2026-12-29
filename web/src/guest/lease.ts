@@ -20,6 +20,7 @@ export function watchGuest(
 	lifetime: number,
 	refresh: () => Promise<number>,
 	expire: () => void,
+	site?: import('../core/siteConnection').SiteConnection,
 ) {
 	const advance = (duration: number) => Date.now() + duration - Math.min(5 * 60_000, duration / 4)
 	let next = advance(lifetime),
@@ -28,7 +29,7 @@ export function watchGuest(
 	let pending = false
 	function schedule() {
 		clearTimeout(timer)
-		if (pending || signal.aborted || document.hidden || !navigator.onLine) return
+		if (pending || signal.aborted || document.hidden || !(site?.online ?? navigator.onLine)) return
 		const wait = next - Date.now()
 		if (wait <= 0) void renew()
 		else timer = window.setTimeout(schedule, Math.min(wait, 2_000_000_000))
@@ -54,8 +55,11 @@ export function watchGuest(
 		schedule()
 	}
 	document.addEventListener('visibilitychange', schedule, { signal })
-	window.addEventListener('online', schedule, { signal })
-	window.addEventListener('offline', schedule, { signal })
+	if (site) site.listen(schedule)
+	else {
+		window.addEventListener('online', schedule, { signal })
+		window.addEventListener('offline', schedule, { signal })
+	}
 	signal.addEventListener('abort', () => clearTimeout(timer), { once: true })
 	schedule()
 }

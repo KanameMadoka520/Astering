@@ -217,7 +217,7 @@
 		}
 	})
 	let zh = $derived(lang === 'zh-CN')
-	let online = $state(navigator.onLine),
+	let online = $derived(session.site.online),
 		expanded = $state(readPreference('rail', ['open', 'closed'], 'closed') === 'open')
 	let masked = $state(false)
 	let notificationsOpen = $state(false)
@@ -408,15 +408,6 @@
 							: home
 								? labels.home
 								: labels.library)) + ' · Astering'
-	})
-	onMount(() => {
-		const network = () => (online = navigator.onLine)
-		window.addEventListener('online', network)
-		window.addEventListener('offline', network)
-		return () => {
-			window.removeEventListener('online', network)
-			window.removeEventListener('offline', network)
-		}
 	})
 
 	let routeGate = $state<ReturnType<typeof PageOpening>>()

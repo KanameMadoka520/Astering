@@ -139,9 +139,13 @@ export function follow(
 	}
 	async function listen() {
 		if (signal.aborted || s.signal.aborted) return
-		if (!navigator.onLine) {
+		if (!s.site.online) {
 			lost(true)
-			window.addEventListener('online', () => void listen(), { signal, once: true })
+			const ready = s.site.listen((online) => {
+				if (!online) return
+				ready()
+				void listen()
+			}, signal)
 			return
 		}
 		const start = performance.now()

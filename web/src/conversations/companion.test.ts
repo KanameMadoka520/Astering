@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
+import { SiteConnection } from '../core/siteConnection'
 import type { Session } from '../core/session'
 import type { Navigation } from '../core/navigation.svelte'
 import {
@@ -123,8 +124,8 @@ describe('session observers', () => {
 		try {
 			const a = new AbortController(),
 				b = new AbortController()
-			const first = { signal: a.signal } as Session,
-				second = { signal: b.signal } as Session
+			const first = { signal: a.signal, site: new SiteConnection(a.signal) } as Session,
+				second = { signal: b.signal, site: new SiteConnection(b.signal) } as Session
 			const firstStatus = vi.fn(),
 				secondStatus = vi.fn()
 			monitor(first, 'a', firstStatus)

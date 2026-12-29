@@ -407,7 +407,7 @@ function watchRun(session: Session, id: string, turn: string) {
 			// the saved record on the scheduled reconnect, including in the
 			// background. WebKit cancels reads before firing pagehide.
 			recheck =
-				navigator.onLine && !(error instanceof Failure && [400, 401, 403, 404, 429].includes(error.status))
+				session.site.online && !(error instanceof Failure && [400, 401, 403, 404, 429].includes(error.status))
 			throw error
 		} finally {
 			lifetime.abort()
