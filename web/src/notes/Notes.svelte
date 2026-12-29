@@ -424,7 +424,10 @@
 	</aside>
 	<div class="desk">
 		{#if !id}
-			<Cover {lang} {nav} {zone} {make} dictate={(trigger) => make(trigger, true)} {rows} {page} />
+			<!-- Below this container breakpoint only the library is visible. -->
+			{#if notebookWidth >= 861}
+				<Cover {lang} {nav} {zone} {make} dictate={(trigger) => make(trigger, true)} {rows} {page} />
+			{/if}
 		{:else if !isId(id) || (denied && !missing) || (record.isError && !record.data)}
 			<div class="stage">
 				<p role="alert">
