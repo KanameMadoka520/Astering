@@ -47,7 +47,7 @@
 | E011 `:287` | 共享预览从查看改到编辑，过期审批失败，拒绝无授予，批准继承子项目，运行中撤权拦截后续写入。见 `arona-project-grant-live4`、`arona-project-grant-live7.out`。 | 已验。 |
 | E011 `:321` | 网页快照在本地显示，批准前无网盘链接，回环与未知来源被拒；真实上传原件审批后写入。见 `arona-web-background-live{3,4}`、`arona-live-background-chromium-3`。 | 网页成功取回由 Rust 层网络替身验证，公网未请求。浏览器中真实写入用隔离上传原件。 |
 | E012 `arona-task-order:304` | 实际工具把第三页末项移到首，保留前两页、原列和滚动，只重读目标列的相关页。见 `arona-board-narrow-live{1,2}`。 | 已验。 |
-| E012 `:369` | 排序写入后标题排序、第二页保持，用户点手动顺序链接才切换，保留搜索状态及高级表达式。见 `arona-list-order-live{1,2}`。 | 两引擎已验。原参数含中英，部分语言和宽度交叉组合未同批复验。 |
+| E012 `:369` | 排序写入后标题排序、第二页保持，用户点手动顺序链接才切换，保留搜索状态及高级表达式。审批前切到同项目另一视图时，真实晚到回执不重读当前表格，返回列表仍恢复原筛选和第二页。见 `arona-list-order-live{1,2}`、`arona-list-scoped-live{4,5}`。 | 原参数含中英，列表部分语言和宽度交叉组合未同批复验。 |
 
 ## E013 至 E016
 
@@ -59,7 +59,7 @@
 | E013 `:457` | 显示先前各轮公开的说明、工具与结果，收到后续流式文字及重载后仍可读。见 `arona-timeline-chromium-3`、`arona-runtime-timeline-live{6,7}`。 | 有差异。旧用例断言供应商推理文段展开。3.0 保持隐藏思维不显示，安全的公开说明和用量分别可读。 |
 | E013 `:581` | 真实九次请求累计 1,108,119 输入、6,310 输出时开始第十次，最新已完成请求、正在接收的请求、上下文与累计各有独立状态。结束后十次请求和 1,248,119 输入仅计一次，缺报显示横线，首轮明确零输出仍为零。见 `arona-usage-scopes-live{3,4}`、`arona-usage-scopes-cache1` 和 [来源与用量](ARONA-SOURCES.md)。 | 旧夹具在第十次流尚未结束时预置了用量。实际候选在服务商用量尚未随回执返回时显示等待；旧 Vue 按钮和详情样式也已替换。 |
 | E013 `:692` | 自动压缩、两个只读并行调查及一支失败，单独展开和统计一次，重载保留。见 `arona-runtime-timeline-live{6,7}`。 | 已验真实 Rust SSE、隔离模型与用量。 |
-| E014 `arona-tool-modules:23` | 真实 .81 保存重开三个选择器，候选验证互不越权、用户关停仍生效、过期配置收窄并可重查。见 `arona-legacy-ui2`、`arona-module-{revision,drift}-formal-{chromium,webkit}`、`arona-module-revision-scope-regression2`。 | 有差异。无法验证旧临时配置时按仅对话处理，需重新选工具。模板安全版本可正常还原。 |
+| E014 `arona-tool-modules:23` | 真实 .81 保存重开三个选择器。候选按同样组合关闭项目、保留星图写入和笔记只读。真实工具能读笔记，拒绝改笔记和创建任务，审核批准后只创建一条星图内容。遇到过期模板，保留未发稿和明确关停。见 `arona-legacy-ui2`、`arona-module-{revision,drift}-formal-{chromium,webkit}`、`arona-module-revision-scope-regression2`。 | 有差异。无法验证旧临时配置时按仅对话处理，需重新选工具。模板安全版本可正常还原。 |
 | E015 `arona-unread:13` | 后台实际完成，另一个用户无法读取，只在对应回复显示后由真实接口标已读。跨标签及迟到旧回执不会吞掉两段新回复。见双版 `arona-legacy-unread1`、`arona-unread-live{3,4}`、`arona-unread-race-live{1,2}`。 | 有差异。真 .81 来源标签需要刷新才清角标，候选回到可见标签后主动核对。 |
 | E016 `arona-voice-input:398` | 中英文采集经浏览器 AudioWorklet 与语音服务，新增文字追加为未发稿。见 [语音复验](VOICE-JOURNEY.md) 的 `sentences`、`dock`。 | 有差异。录音前明确进入面板，确认来源再启动。旧桌面一步直接录音和其 HTTP 回退参数组合待复验。 |
 | E016 `:419` | 浮窗录音可结束、取消，最小化释放语音且原后台工作继续。见 `voice-stop-live1`。 | 待复验 Space、Enter、Esc 三键完整顺序；候选使用独立语音面板焦点。 |
@@ -124,7 +124,7 @@
 
 | 旧测试及入口 | 对应操作及候选证据 | 差异或待补条件 |
 |---|---|---|
-| E134 `arona-preferences:4` | 编辑时保持明确选中的同名模板，保存值在重载后生效，另一个版本冲突不能覆盖当前选择。见 `arona-profiles-chromium-1`、`arona-profile-scope3`、`arona-module-revision-formal-{chromium,webkit}`。 | 已验。账户和权限版本变化时，不能自动恢复旧的更宽范围。 |
+| E134 `arona-preferences:4` | 编辑时保持明确选中的同名模板，保存指定模型和 24 次请求预算，重载后仍读取同一模板；一次保存 503 和旧修订 409 都保留本机修改。见 `arona-profiles-chromium-1`、`arona-profile-scope3`、`arona-module-revision-formal-{chromium,webkit}`。 | 已验。账户和权限版本变化时，不能自动恢复旧的更宽范围。 |
 | E135 `arona-steering:172` | 两条实际已确认指令按顺序且各一次入模，重载、跨标签、IME 和 GMT+8 可核查。见 `arona-steer-durable-live{11,12}`。 | 已验。确认以真实服务端回执为准。 |
-| E135 `:247` | 真实双传输失败后，各按原编号在同页手动重试。第一条确认后才发送第二条，真实模型按序各收到一次，第三份未发稿保留。见 `arona-steer-retry-live{2,3}`。失败后手动取回另见 `arona-steer-stop-live{3,4}`。 | 有差异。3.0 默认只在当前文档保留未确认的指令。刷新需确认，不能把未确认的敏感指令静默存储供下次恢复。 |
+| E135 `:247` | 真实双传输失败后，各按原编号在同页手动重试。第一条确认后才发送第二条，实际请求按序各一次，第三份未发稿保留。另验第二条真实确认在退出后迟到，另一账号无权读原对话，原账号回归后明确重试同一回合只采用已确认的两条。见 `arona-steer-retry-live{2,3}`、`arona-steer-identity-live{7,8}`。失败后手动取回另见 `arona-steer-stop-live{3,4}`。 | 有差异。3.0 默认只在当前文档保留未确认的指令。刷新需确认，不能把未确认的敏感指令静默存储供下次恢复。 |
 | E135 `:357` | 真停止后未送达指令不会进入模型，下一份手写草稿保留，停止不需要清空。见 `arona-steer-stop-live{3,4}`。 | 已验。 |

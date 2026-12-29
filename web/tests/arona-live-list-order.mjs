@@ -5,6 +5,7 @@ import { api, base, browser, chats, engine, english, evidence, login, sameOrigin
 
 const expect = baseExpect.configure({ timeout: 12000 })
 const mobile = engine === 'webkit'
+const scoped = process.env.ARONA_LIST_ORDER_SCOPED === '1'
 const context = await browser.newContext({
 	baseURL: base, locale: 'en', viewport: { width: mobile ? 390 : 1440, height: 900 },
 	isMobile: mobile, hasTouch: mobile, serviceWorkers: 'block',
@@ -36,6 +37,7 @@ try {
 	const projectPath = `${api}/projects/${project.id}`
 	const list = project.views.find((view) => view.view_kind === 'list')
 	const board = project.views.find((view) => view.view_kind === 'kanban')
+	const table = project.views.find((view) => view.view_kind === 'table')
 	const listPath = `${projectPath}/views/${list.id}`
 	const lanes = (await call(`${projectPath}/views/${board.id}/buckets`)).items
 	const lane = (lanes.find((row) => row.id === board.default_bucket_id) ?? lanes[0]).id
@@ -83,6 +85,7 @@ try {
 	const params = new URLSearchParams({ sort: 'title:asc', s: 'Task', status: 'open', filter: expression, page: '2' })
 	const location = `/projects/${project.id}/${list.id}`
 	const initialURL = `${base}${location}?${params}`
+	const restored = { page: '2', q: 'Task', filter: expression, status: 'open', sort_by: 'title', order_by: 'asc' }
 	await page.goto(initialURL, { waitUntil: 'domcontentloaded' })
 	const form = page.locator('input[autocomplete=username]')
 	await form.or(tasks.first()).waitFor()
@@ -130,6 +133,23 @@ try {
 
 	phases.push('approve the actual reorder while preserving the original title and page')
 	await propose('Approve')
+	const siblingRequests = []
+	if (scoped) {
+		phases.push('show another view in the same project before the order receipt arrives')
+		await button(review, 'Close').click()
+		await button(dock, 'Minimize').click()
+		await page.getByRole('combobox', { name: 'Project view', exact: true }).selectOption(String(table.id))
+		await expect(page).toHaveURL(base + `/projects/${project.id}/${table.id}`)
+		const sibling = page.locator('[data-view="table"]')
+		await expect(sibling.getByRole('button', { name: target.title, exact: true })).toBeVisible()
+		const siblingPath = `${projectPath}/views/${table.id}/tasks`
+		page.on('request', (request) => {
+			if (request.method() === 'GET' && new URL(request.url()).pathname === siblingPath)
+				siblingRequests.push(siblingPath)
+		})
+		await button(page, 'Open Arona panel').click()
+		await button(dock, 'Review changes').click()
+	}
 	await button(review, 'Approve').click()
 	await expect(dock.getByText('The list order was saved.', { exact: true })).toBeVisible()
 	await expect(receipt).toHaveCount(1)
@@ -137,7 +157,18 @@ try {
 	assert.notEqual(updated.latest, before.latest)
 	assert.deepEqual(updated.ids, [target.id, ...before.ids.filter((id) => id !== target.id)])
 	assert.deepEqual(await boardOrder(), boardBefore)
-	await expect(page).toHaveURL(initialURL)
+	if (scoped) {
+		await expect(page).toHaveURL(base + `/projects/${project.id}/${table.id}`)
+		await expect(dock.locator('[data-receipt="order"]').getByRole('link')).toHaveAttribute(
+			'href', `${location}?sort_by=position&order_by=asc`,
+		)
+		assert.equal(siblingRequests.length, 0, 'A list-only order commit requested the unrelated table again')
+		await button(dock, 'Minimize').click()
+		await page.getByRole('combobox', { name: 'Project view', exact: true }).selectOption(String(list.id))
+		await expect(page).toHaveURL((url) => url.pathname === location)
+		await expect.poll(() => Object.fromEntries(new URL(page.url()).searchParams)).toEqual(restored)
+		await button(page, 'Open Arona panel').click()
+	} else await expect(page).toHaveURL(initialURL)
 	await expect.poll(visibleIDs).toEqual(pageTwo)
 	const link = receipt.getByRole('link', { name: /See manual order/ })
 	await expect(link).toBeVisible()
@@ -155,13 +186,14 @@ try {
 		return visible.length > 1 && visible.every((id, i) => id === manualPage[i])
 	}).toBe(true)
 	await assertManualPage()
-	assert.ok(await listing.evaluate((node) => node.isConnected))
+	if (!scoped) assert.ok(await listing.evaluate((node) => node.isConnected))
 	assert.equal(navigations, 0)
 	assert.ok(streams >= 2)
 	assert.deepEqual(issues, [])
 	await page.reload({ waitUntil: 'domcontentloaded' })
 	await assertManualPage()
-	console.log('PASS real list order refusal and approval, scoped receipt and filtered legacy deep link', engine)
+	console.log('PASS real list order refusal and approval, scoped receipt and filtered legacy deep link', engine,
+		scoped ? 'with an unrelated open view' : '')
 } catch (error) {
 	console.log('List order phases:', phases)
 	await page.screenshot({ path: join(evidence, 'list-order-failure.png') }).catch(() => {})

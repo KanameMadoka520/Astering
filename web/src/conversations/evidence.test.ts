@@ -1,5 +1,24 @@
 import { it, expect } from 'vitest'
 import { evidence, imageProposal, affectedResources, deletionPlan, taskPlan, grantPlan } from './evidence'
+
+it('refreshes only the ordered view and the audit history after a verified reorder', () => {
+	const operation = {
+		tool: 'reorder_view_tasks',
+		status: 'succeeded' as const,
+		verified: true,
+		project_ids: [3],
+		arguments: '{"project_id":3,"view_id":2,"task_ids":[7]}',
+	}
+	const affects = affectedResources({ operations: [operation] })!
+	for (const queryKey of [['views', 3, 2, { page: 2 }], ['board', 3, 2], ['history']])
+		expect(affects({ queryKey })).toBe(true)
+	for (const queryKey of [['views', 3, 4], ['board', 4, 2], ['board', -5], ['columns', 3, 2], ['task', 7]])
+		expect(affects({ queryKey })).toBe(false)
+	expect(affectedResources({ operations: [{ ...operation, verified: false }] })).toBeUndefined()
+	const historical = affectedResources({ operations: [{ ...operation, arguments: undefined }] })!
+	expect(historical({ queryKey: ['board', 3, 2] })).toBe(true)
+})
+
 const record = {
 	result_ref: 'synthetic-image',
 	tool: 'insert_chat_image',

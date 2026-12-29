@@ -108,6 +108,10 @@ Gate196 的 `arona-compact-diagnostic-live4.log`（模拟触屏 WebKit 320）与
 
 `arona-list-order-live1.log`（Chromium 1440）和 `arona-list-order-live2.log`（模拟触屏 WebKit 390）用 gate196 与 `arona-list-order-ui1-web` 退出 0。62 个可排序项中，实际拒绝保留完整版本与顺序，实际批准使第 60 个符合筛选的任务移到第一，另一个看板视图维持原顺序。用户沿回执显式切换后，保留原搜索词、待办状态和优先级表达式，第一页出现正确的手动顺序。切换复用原列表节点，冷重载后仍按相同筛选显示。浏览器只访问回环站点，读取、审批、回执和 SSE 使用 Rust 服务，模型使用隔离 TLS 替身。可用 `tools/rewrite/arona_live.py list-order` 复跑。
 
+在 gate224 扩展同项目跨视图流程。先在筛选后的列表第二页请求排序，再在审批前切换到该项目的表格。真实审批成功后，列表排序回执出现，表格维持当前页面，且没有再次请求表格任务。此时回执直接指向列表的手动顺序。显式回到列表恢复标题顺序、第二页、搜索词、状态和筛选表达式；点击回执后才切到手动顺序第一页。正常重载仍显示正确位置，独立看板的顺序保留。
+
+`${ASTERING_LAB_DIR}/arona-list-scoped-base2.log` 记录旧候选重复请求表格一次，退出 1。`arona-list-scoped-live4`（Chromium 1440）和 `arona-list-scoped-live5`（触屏 WebKit 390）通过。`arona-list-scoped-live3`（WebKit 390）复跑未切换视图的原列表流程，`arona-list-scoped-board1`（中文 WebKit 390）复跑看板两页与滚动保留，均退出 0。整站 `arona-list-scoped-ui1-{bundle,type}` 和 22 项 `arona-list-scoped-unit` 亦退出 0。浏览器使用真实 Rust 审批、SSE、任务和排序接口，模型由隔离 TLS 替身提供。同文档复跑设置 `ARONA_LIST_ORDER_SCOPED=1` 后运行 `tools/rewrite/arona_live.py list-order`。
+
 ## 审核项目背景图片
 
 Chromium 1440 和 320 像素各用正常上传入口把合成 PNG 发送到独立会话。隔离模型读取实际附件来源，真实审核显示本地 JPEG 缩略图、原尺寸与项目可见性。批准前项目背景仍为空，页面没有写入回执。桌面批准后回执链接指向对应的网盘原件和项目背景设置，项目背景接口和网盘下载取得的字节均与上传一致。窄屏拒绝后项目背景仍为空，不出现网盘写入回执。另一个账户访问私有项目背景、会话附件和已批准的网盘文件都被拒绝。见 `${ASTERING_LAB_DIR}/arona-live-background-chromium-3.log` 和同名目录内的四张截图。
@@ -119,6 +123,12 @@ Chromium 1440 和 320 像素各用正常上传入口把合成 PNG 发送到独�
 `$L/arona-steer-retry-live2.{log,exit}`（Chromium 390）与 `live3`（WebKit 320）在 `pw213` 和 gate196 上均退出 0。模拟中介分别在两条文本的首次请求进入 Rust 之前中断。第一条未得到确认时，后到的插话仍排队，新草稿可继续编辑。显式重试第一条后，才尝试第二条。再次失败后手动重试第二条。两次重试均复用原回合编号、原请求编号和原正文。真实服务端各确认一次，隔离 TLS 模型按原顺序收到两条，保留后写的未发稿。浏览器 Web Storage 中没有三份正文。
 
 对应 `.81` 的 `arona-steering.spec.ts:247`。旧版在重载后还能恢复尚未确认的正文。3.0 默认将其留在当前文档并在刷新前提示，允许留在页面内重试。独立的停止后取回和跨标签已确认记录复验见上文。首轮 `live1` 退出 1，测试误把所属回合编号当成单条服务端回执字段。修正后分别核对请求中的回合编号和实际回合中的回执。
+
+### E135 退出登录时已有确认回执迟到
+
+真实服务已接收两条插话，其中第二条返回 201，浏览器测试暂缓把该响应交给原页面。第三条只在本机队列，之后继续另写一份草稿。用户不重载页面，经网盘退出并换另一账号。旧凭据访问返回 401，另一账号不能读取原对话或提交插话。释放迟到的确认响应后，第二账号的历史、草稿和回执视图保持自己的内容。核查原回合已因原登录结束而中断。
+
+回到原账号后只显示两条已确认插话。明确重试后继续同一个回合，两条指令按顺序且各一次到达隔离模型，原本机未确认指令和两个账号的未发稿不跨登录恢复。浏览器 Web Storage 中没有这些本机内容。`${ASTERING_LAB_DIR}/arona-steer-identity-live7`（Chromium 1440）和 `arona-steer-identity-live8`（触屏 WebKit 320）均退出 0。使用 gate224、真实登录、退出、SSE、插话和重试接口，模型由私网 TLS 替身提供。复跑入口为 `tools/rewrite/arona_live.py steer-identity`。
 
 ## 后台自动化遵守保存的写入范围
 

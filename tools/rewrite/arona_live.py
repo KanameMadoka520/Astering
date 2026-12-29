@@ -71,6 +71,9 @@ CHECKPOINTS = {
     "steer-retry": [
         "ready", "original model stream held for steering", "ordered instructions each reached the model once",
     ],
+    "steer-identity": [
+        "ready", "original model stream held for steering", "ordered instructions each reached the model once",
+    ],
     "steer-recover": [
         "ready", "original model stream held for steering", "stopping the turn closed the TLS model stream",
     ],
@@ -270,6 +273,8 @@ def main(suite):
         width = os.environ["ARONA_SPEED_WIDTH"]
         assert width in ("320", "390", "1440")
         env["ARONA_SPEED_WIDTH"] = width
+    if suite == "list-order" and os.environ.get("ARONA_LIST_ORDER_SCOPED") == "1":
+        env["ARONA_LIST_ORDER_SCOPED"] = "1"
     if engine == "webkit" and (lab / "wk-browser").is_file():
         env["BROWSER_PATH"] = str(lab / "wk-browser")
     if suite in ("recorded-dictation", "dictation-boundaries") and "ASTERING_LAB_SOUND_DIR" in os.environ:

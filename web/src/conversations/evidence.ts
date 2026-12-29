@@ -81,7 +81,8 @@ export function affectedResources(run: RunResult) {
 	const projects = new Set(images.map((i) => i.project)),
 		tasks = new Set(images.map((i) => i.task)),
 		covers = new Set<number>(),
-		notices = new Set<number>()
+		notices = new Set<number>(),
+		orderedViews = new Set<string>()
 	let shared = false,
 		labels = false,
 		compass = false,
@@ -126,6 +127,15 @@ export function affectedResources(run: RunResult) {
 			continue
 		}
 		if (!boardWrites.has(op.tool) || !op.project_ids?.length || !op.project_ids.every(positive)) continue
+		// Manual positions are scoped to a view. Its audit event still appears in the activity history.
+		if (op.tool === 'reorder_view_tasks' && op.project_ids.length === 1) {
+			const [project] = op.project_ids
+			const args = snapshot(op.arguments)
+			if (args?.project_id === project && positive(args.view_id)) {
+				orderedViews.add(`${project}/${args.view_id}`)
+				continue
+			}
+		}
 		for (const project of op.project_ids) projects.add(project)
 		if (op.tool === 'set_view_buckets' || op.tool === 'delete_bucket') metadata = true
 		try {
@@ -152,7 +162,8 @@ export function affectedResources(run: RunResult) {
 		!notes &&
 		!compass &&
 		!labels &&
-		!notices.size
+		!notices.size &&
+		!orderedViews.size
 	)
 		return
 	return ({ queryKey: [key, id, entity] }: { queryKey: readonly unknown[] }) =>
@@ -160,7 +171,7 @@ export function affectedResources(run: RunResult) {
 		((key === 'backdrop' || key === 'background-editor') && covers.has(Number(id))) ||
 		((linked || images.length > 0) && key === 'drive') ||
 		(key === 'storage' && (linked || images.length > 0 || notes || compass || projects.size > 0)) ||
-		((metadata || projects.size > 0) && key === 'history') ||
+		((metadata || projects.size > 0 || orderedViews.size > 0) && key === 'history') ||
 		(key === 'announcement' && notices.has(Number(id))) ||
 		(shared && key === 'assignable' && projects.has(Number(id))) ||
 		(shared && key === 'sharing') ||
@@ -172,6 +183,7 @@ export function affectedResources(run: RunResult) {
 		(compass && key === 'compass' && id !== 'teams') ||
 		(projects.size > 0 && (key === 'upcoming' || key === 'calendar-tasks')) ||
 		(key === 'saved-filter' && typeof id === 'number' && positive(id) && projects.has(projectID(id))) ||
+		((key === 'board' || key === 'views') && positive(id) && positive(entity) && orderedViews.has(`${id}/${entity}`)) ||
 		(regional.has(String(key)) && projects.has(Number(id))) ||
 		(projects.size > 0 && (key === 'board' || key === 'views') && typeof id === 'number' && id < 0) ||
 		(taskDetails.has(String(key)) && tasks.has(Number(id)))
