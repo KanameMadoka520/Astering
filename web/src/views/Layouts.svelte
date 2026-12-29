@@ -20,7 +20,7 @@
 	import type { Lang } from '../board/types'
 	import { Failure, type Session } from '../core/session'
 	import { projectURL, type Navigation } from '../core/navigation.svelte'
-	import { initialize, kinds, persist, columns, movedPosition } from './layouts'
+	import { initialize, kinds, persist, columns, movedPosition, layoutValues } from './layouts'
 	import { labelFor } from './filters'
 	import Modal from '../drive/Modal.svelte'
 	let { nav, project, lang, session }: { nav: Navigation; project: Project; lang: Lang; session: Session } =
@@ -29,7 +29,9 @@
 	let zh = $derived(lang === 'zh-CN')
 	let pid = $derived(project.id!)
 	let views = $derived(project.views ?? [])
-	let can = $derived(project.max_permission === 2 && !project.is_archived)
+	let accessUnconfirmed = $state(false)
+	let hasWriteAccess = $derived(project.max_permission === 2 && !project.is_archived)
+	let can = $derived(hasWriteAccess && !accessUnconfirmed)
 	let preferred = $derived(Number(nav.url.searchParams.get('view')))
 	let selected = $state.raw<ProjectView>(
 		untrack(() => views.find((v) => v.id === preferred) ?? views[0] ?? {}),
@@ -40,6 +42,7 @@
 	let dirty = $derived(snapshot !== JSON.stringify(form))
 	let saving = $state(false),
 		needsReload = $state(false),
+		recoveringEdit = $state(false),
 		confirm = $state(false),
 		message = $state(''),
 		error = $state('')
@@ -76,7 +79,11 @@
 		snapshot = JSON.stringify(form)
 		error = message = ''
 		confirm = false
+		recoveringEdit = false
 	}
+	$effect(() => {
+		if (!hasWriteAccess) untrack(() => load({}))
+	})
 	function choose(view: ProjectView) {
 		if (!ready || !leave()) return
 		load(view)
@@ -136,7 +143,24 @@
 		} catch (e) {
 			if (session.signal.aborted) return
 			const status = e instanceof Failure ? e.status : undefined
+			if (!known && (status === 403 || status === 404)) {
+				accessUnconfirmed = true
+				load({})
+				needsReload = true
+				error = zh ? '无法访问此视图。' : 'This view is no longer accessible.'
+				try {
+					await refresh()
+					if (project.max_permission === 0 || project.max_permission === 1 || project.is_archived) {
+						accessUnconfirmed = false
+						needsReload = false
+					}
+				} catch {
+					// Keep the editor and cached view names hidden until access is confirmed.
+				}
+				return
+			}
 			needsReload = known || status !== 422
+			recoveringEdit = needsReload && !known && !ordering && !removing && !!selected.id && status !== 409
 			error = known
 				? zh
 					? '改动已保存，暂时无法刷新视图。重新读取后可继续。'
@@ -145,17 +169,13 @@
 					? zh
 						? '其他成员已修改视图，请重新读取。'
 						: 'View changed. Reload first.'
-					: status === 403
+					: status === 422
 						? zh
-							? '当前账户没有管理权限。'
-							: 'You no longer have permission.'
-						: status === 422
-							? zh
-								? '请检查视图名称和筛选表达式。'
-								: 'Check the name and filters.'
-							: zh
-								? '未能确认保存结果，请重新读取后再操作。'
-								: 'Could not confirm the change. Reload before retrying.'
+							? '请检查视图名称和筛选表达式。'
+							: 'Check the name and filters.'
+						: zh
+							? '未能确认保存结果，请重新读取后再操作。'
+							: 'Could not confirm the change. Reload before retrying.'
 			confirm = false
 		} finally {
 			saving = false
@@ -211,7 +231,10 @@
 		void save(false, { view: next.view, position: next.position })
 	}
 	function leaveViewList(event: DragEvent) {
-		if (!(event.relatedTarget instanceof Node && (event.currentTarget as HTMLElement).contains(event.relatedTarget)))
+		if (!(
+			event.relatedTarget instanceof Node &&
+			(event.currentTarget as HTMLElement).contains(event.relatedTarget)
+		))
 			insertion = undefined
 	}
 	function swap(i: number, j: number) {
@@ -219,11 +242,34 @@
 		form.columns.splice(j, 0, row)
 	}
 	async function reload() {
-		if (!leave()) return
+		if (saving || (!recoveringEdit && !leave())) return
 		saving = true
 		try {
 			await refresh()
-			load(views.find((v) => v.id === selected.id) ?? views[0] ?? {})
+			const fresh = views.find((v) => v.id === selected.id)
+			if (recoveringEdit && fresh) {
+				const actual = layoutValues(initialize(fresh), fresh)
+				const attempted = layoutValues(form, selected)
+				const prior = layoutValues(initialize(selected), selected)
+				if (actual === attempted) {
+					load(fresh)
+					message = zh ? '已确认视图保存成功。' : 'Confirmed that the view was saved.'
+				} else if (actual === prior && fresh.updated === selected.updated) {
+					error = ''
+					message = zh ? '已读取当前视图。可以重试保存。' : 'View reloaded. You can retry saving.'
+				} else {
+					recoveringEdit = false
+					error = zh
+						? '其他成员已修改视图。重新读取会放弃此处未保存的编辑。'
+						: 'The view changed. Reloading will discard your unsaved edits.'
+					return
+				}
+			} else if (recoveringEdit) {
+				load(views[0] ?? {})
+				message = zh ? '该视图已被移除。' : 'The view was removed.'
+			} else load(fresh ?? views[0] ?? {})
+			recoveringEdit = false
+			accessUnconfirmed = false
 			needsReload = false
 		} catch {
 			if (session.signal.aborted) return
@@ -243,10 +289,20 @@
 			<button class="action" onclick={() => nav.go(projectURL(project))}>
 				<ChevronLeft size={17} />{zh ? '返回项目' : 'Project'}
 			</button>
-			<span>{project.title}</span>
+			{#if !accessUnconfirmed}<span>{project.title}</span>{/if}
 		</header>
-		<h1>{zh ? '管理视图' : 'Manage views'} <small>{String(views.length).padStart(2, '0')}</small></h1>
-		{#if !can}
+		<h1>
+			{zh ? '管理视图' : 'Manage views'}
+			{#if !accessUnconfirmed}<small>{String(views.length).padStart(2, '0')}</small>{/if}
+		</h1>
+		{#if accessUnconfirmed}
+			<p role="alert" class="issue">
+				{error}
+				<button type="button" class="action" disabled={saving} onclick={reload}>
+					{zh ? '重新读取' : 'Reload'}
+				</button>
+			</p>
+		{:else if !can}
 			<p>
 				{zh
 					? '只有项目管理员可以编辑未归档项目的视图。'
@@ -261,7 +317,7 @@
 				}}
 				ondragleave={leaveViewList}
 			>
-				{#each views as v, i (v.id)}
+				{#each accessUnconfirmed ? [] : views as v, i (v.id)}
 					{const Icon = $derived(icons[v.view_kind ?? 'list'])}
 					{const title = $derived(labelFor(v, lang))}
 					{#if can}
@@ -280,7 +336,9 @@
 								draggable={ready && !dirty}
 								ondragstart={(event) => startDrag(event, v, i)}
 								ondragend={endDrag}
-							><GripVertical size={17} /></span>
+							>
+								<GripVertical size={17} />
+							</span>
 							<button
 								class="entry"
 								aria-pressed={selected.id === v.id}
@@ -338,7 +396,7 @@
 								{zh ? '打开视图' : 'Open view'}<ArrowUpRight size={16} />
 							</button>{/if}
 					</div>
-					<fieldset disabled={saving}>
+					<fieldset disabled={saving || needsReload}>
 						<label>
 							{zh ? '视图名称' : 'View name'}<input bind:value={form.title} required maxlength="250" />
 						</label>
@@ -455,16 +513,19 @@
 							{/if}
 						{/if}
 						<label>
-							{zh ? '视图筛选条件' : 'View filter'}<input
+							{zh ? '搜索任务文字' : 'Search task text'}<input bind:value={form.search} />
+						</label>
+						<label>
+							{zh ? '视图筛选条件' : 'View filter'}<textarea
 								bind:value={form.filter}
 								placeholder="priority >= 3"
 								maxlength="16384"
-							/>
+								rows="3"></textarea>
 						</label>
 						<p>
 							{zh
-								? '留空显示所有任务。可用 && 和 || 组合条件。排序数值小的视图排在前面。'
-								: 'Leave blank to show all tasks. Combine rules using && and ||. Lower position numbers appear first.'}
+								? '文字搜索和筛选可以一起使用。用 && 和 || 组合筛选条件。排序数值小的视图排在前面。'
+								: 'Search text and filters can be used together. Combine rules using && and ||. Lower position numbers appear first.'}
 						</p>
 						<div class="pair">
 							<label>
@@ -677,7 +738,8 @@
 		font-weight: 600;
 	}
 	input,
-	select {
+	select,
+	textarea {
 		min-width: 0;
 		width: 100%;
 		background: var(--paper);
@@ -685,6 +747,12 @@
 		padding: 8px;
 		color: inherit;
 		font-size: 1rem;
+	}
+	textarea {
+		resize: vertical;
+		overflow-wrap: anywhere;
+		font-family: var(--mono);
+		font-weight: 400;
 	}
 	.toggle {
 		align-self: end;

@@ -5,7 +5,14 @@ import type { Session } from '../core/session'
 export const kinds = ['kanban', 'list', 'table', 'gantt'] as const
 export function movedPosition(views: ProjectView[], index: number, offset: number) {
 	const target = index + offset
-	if (!offset || !Number.isInteger(target) || index < 0 || index >= views.length || target < 0 || target >= views.length)
+	if (
+		!offset ||
+		!Number.isInteger(target) ||
+		index < 0 ||
+		index >= views.length ||
+		target < 0 ||
+		target >= views.length
+	)
 		return undefined
 	const before = views[offset < 0 ? target - 1 : target]?.position
 	const after = views[offset < 0 ? target : target + 1]?.position
@@ -24,6 +31,7 @@ export function initialize(view: ProjectView, last = 0) {
 		view_kind: view.view_kind ?? 'kanban',
 		position: view.position ?? last + 100,
 		mode: view.bucket_configuration_mode === 'filter' ? ('filter' as const) : ('manual' as const),
+		search: view.filter?.s ?? '',
 		filter: view.filter?.filter ?? '',
 		include: view.filter?.filter_include_nulls ?? false,
 		defaultId: view.default_bucket_id ?? 0,
@@ -50,10 +58,30 @@ export function serialize(form: Layout, before: ProjectView): ProjectViewWritabl
 					filter: { ...c.filter, filter: c.filter.filter.trim() },
 				}))
 			: null,
-		...(before.filter || form.filter.trim() || form.include
-			? { filter: { ...before.filter, filter: form.filter.trim(), filter_include_nulls: form.include } }
+		...(before.filter || form.search.trim() || form.filter.trim() || form.include
+			? {
+					filter: {
+						...before.filter,
+						s: form.search.trim(),
+						filter: form.filter.trim(),
+						filter_include_nulls: form.include,
+					},
+				}
 			: {}),
 	}
+}
+export function layoutValues(form: Layout, view: ProjectView) {
+	const { filter, ...fields } = serialize(form, view)
+	return JSON.stringify({
+		...fields,
+		filter: {
+			s: filter?.s ?? '',
+			filter: filter?.filter ?? '',
+			filter_include_nulls: filter?.filter_include_nulls ?? false,
+			sort_by: filter?.sort_by ?? [],
+			order_by: filter?.order_by ?? [],
+		},
+	})
 }
 export async function persist(session: Session, pid: number, before: ProjectView, draft: Layout) {
 	const opts = { client: session.client, signal: session.signal }
@@ -65,6 +93,9 @@ export async function persist(session: Session, pid: number, before: ProjectView
 	const old = serialize(initialize(before), before)
 	for (const [key, value] of Object.entries(fields)) {
 		if (JSON.stringify(Reflect.get(old, key)) !== JSON.stringify(value)) {
+			// A second person can edit the filter within the same timestamp tick.
+			if (key === 'filter' && before.filter !== undefined)
+				body.push({ op: 'test', path: '/filter', value: before.filter })
 			// Older timestamps can have one-second precision. Guard an explicit
 			// role by ID as well when the service returned one.
 			if (key === 'default_bucket_id' || key === 'done_bucket_id') {
