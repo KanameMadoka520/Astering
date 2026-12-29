@@ -45,4 +45,34 @@ printf '%s\n' "$status" > "$run.exit"
 
 证据保存在 `/opt/astering/worklogs/a3/drive-preview-session-opt278-c/`，有八项结果、十张截图、构建摘要和真实退出码。目录内 `checks.exit` 与外层 `drive-preview-session-opt278-c.exit` 均为 `0`。A 轮夹具使用了附加任务前的修订号并收到 409，改为读取当前修订后再移入回收站。B 轮因逐场景重新登录触发 429，最终在各视口复用普通会话，按正常退出流程结束。
 
-这组证据覆盖旧单图请求被浏览器取消的路径。批量候选仍需实测共享请求继续为其他文件服务时，迟到的已移除文件不会重新显示。前台事件在 Chromium 测试页派发，实体手机切到前台和实体设备画面未测。
+旧单图记录对应浏览器取消单个在途请求的路径。批量候选的共享请求行为见下节。前台事件在 Chromium 测试页派发，实体手机切到前台和实体设备画面未测。
+
+## 批量候选功能验收
+
+使用同一工具增加 `--grouped`，候选通过 `x-astering-drive-previews: 4` 告知网盘支持并行订阅合并，再发送实际 `GET /api/v2/drive/previews`。以 `gate291` 调试后端与 `pw291r` 前端验证功能和状态次序，性能数据以优化构建的独立压测为准。
+
+```bash
+source /opt/astering/tools/env.sh
+export L=/opt/astering/worklogs/a3 ASTERING_LAB_DIR=/opt/astering/worklogs/a3
+export ASTERING_TEST_PROFILE=gate291
+. "$L/pw-env"
+run="$L/drive-preview-session-grouped-rerun"
+status=0
+flock "$L/heavy.lock" tools/rewrite/lab run nice -n15 python3 -Bu \
+  tools/rewrite/drive_preview_session.py "$run" --web "$L/board/bundles/pw291r" --grouped >"$run.log" 2>&1 || status=$?
+printf '%s\n' "$status" > "$run.exit"
+```
+
+- 批量换号先解码一张旧图，另外两张通过同一个在途请求读取。真实退登后登录另一账户，检查旧图消失和新图像素。项目撤权沿用真实任务附件授权路径，单独记录选择和拒绝。
+- 滚动时四个文件共享响应，滚轮使其中一项离开缩略图订阅区而保留其他项。验证在途响应仍可供留在视口的一项使用，退出订阅的行没有显示旧图。回滚距离后该项需要一次新请求并显示正确图片。
+- 离开网盘进入存储后，整组在途请求取消。浏览器后退仍在同一文档，必须发出一次新请求。新请求被暂停时两个文件仍没有图，继续交付后两张图都按文件编号显示正确颜色。
+- 仅在本轮私有文件目录中暂时移走一份已上传的合成 PNG，Rust 确实生成一个缺该项的部分响应。恢复原文件后使用页面「刷新」，只重新读取失败的文件，成功文件当前 Blob URL 保持有效。失败图片、恢复后的图片和真实请求各自留证。
+- 存储清理仍以两项一起进审查，其中一项有任务引用。网盘另一个标签页刷新后，已删除项从列表消失。记录幸存项在原组里继续接收或重新读取的次数，并核实实际像素与原件字节。
+
+`drive-preview-session-gate291-d.exit=0`。390 与 1366 px 都实际把四项组合在同一个 multipart 200 中。滚动 128 px 后首项退出订阅，第四项仍在，原批成功用于第四项。分别观察 14、12 帧，离开订阅的首项均未出现图片，回滚后该项进行一次新的读取。随后混合存储清理在两宽均只清理 105 字节，95 字节原件和任务附件均按原字节保留。
+
+混合清理后的目录刷新在两个视口都会取消原批。保留项没有复用该批响应，而是重新读取一次，且请求不再包含已删除项。最初要求刷新后原批继续的断言失败，原始证据是 `drive-preview-session-gate291-a.exit=1`。直接滚动时保留同一批订阅，原响应可继续交付。这将滚动时的部分取消和目录换入新快照时的重新订阅分开测量。
+
+`drive-preview-session-gate291-e.exit=0`，候选 390 和 1366 px 各通过六项，留下 16 张截图。退登换号分别观察 106、97 帧，旧图和旧像素均未重现。离开和返回网盘复现了整组取消及重新请求。故障批返回真实部分 200，带 `private, no-store` 且无 ETag。恢复文件后两宽都只重新读失败的单项一次，服务返回 200，原先成功项保留同一个 Blob URL。两宽撤权前的真实任务读取为 200，撤权后页面正常读取收到 403，并清理已加载和在途的图片。
+
+候选原始记录在 `/opt/astering/worklogs/a3/drive-preview-session-gate291-e/`。同目录的 `artifacts.json` 保存实际构建摘要，`results.json` 保存观测次数和响应类别。合并预检 C 曾在 390 px 的首次打开任务时等不到已授权正文，前后独立预检与 E 均通过。E 新增撤权前授权读回与失败截图，C 的退出码和日志继续保留。

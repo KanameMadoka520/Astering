@@ -1,8 +1,17 @@
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { chromium, expect } from '@playwright/test'
 
-const { site, proxy, password, output, widths, cases } = JSON.parse(readFileSync(0, 'utf8'))
+const {
+	site,
+	proxy,
+	password,
+	output,
+	widths,
+	cases,
+	grouped,
+	fixture_files: fixtureFiles,
+} = JSON.parse(readFileSync(0, 'utf8'))
 assert.match(site, /^http:\/\/127\.0\.0\.1:\d+$/)
 assert.ok(Number.isInteger(proxy) && password)
 const browser = await chromium.launch({
@@ -32,6 +41,14 @@ const activeDialog = (page) => page.locator('dialog[open]').last()
 const searchPath = (name, trash = false) =>
 	'/drive?' + new URLSearchParams({ search: name, ...(trash ? { show: 'trash' } : {}) })
 const photoPath = (file) => `/api/v2/drive/files/${file.file_id}/preview`
+const batchPath = '/api/v2/drive/previews'
+const idsFor = (url) => (url.searchParams.get('ids') ?? '').split(',').map(Number)
+function askedFor(request, file) {
+	const url = new URL(request.url())
+	return (
+		url.pathname === photoPath(file) || (url.pathname === batchPath && idsFor(url).includes(file.file_id))
+	)
+}
 const foreignTraffic = (target) => {
 	const url = new URL(target)
 	return !['blob:', 'data:'].includes(url.protocol) && url.origin !== site
@@ -108,6 +125,18 @@ async function decoded(locator) {
 	return url
 }
 
+async function photoColor(locator) {
+	await decoded(locator)
+	return locator.evaluate((image) => {
+		const canvas = document.createElement('canvas')
+		canvas.width = canvas.height = 1
+		const context = canvas.getContext('2d')
+		context.drawImage(image, 0, 0, 1, 1)
+		const [red, , blue] = context.getImageData(0, 0, 1, 1).data
+		return red > blue ? 'orange' : 'blue'
+	})
+}
+
 async function blobReleased(page, old) {
 	assert.equal(
 		await page.evaluate(async (url) => {
@@ -124,7 +153,7 @@ async function blobReleased(page, old) {
 
 // Hold the actual response after the service has authorized and rendered it.
 // The request is never replayed and the fixture never supplies replacement bytes.
-async function holdPreview(page, path, sizeQuery = false) {
+async function holdPreview(page, path, { sizeQuery = false, batchFiles = [] } = {}) {
 	const devtools = await page.context().newCDPSession(page)
 	await devtools.send('Network.enable')
 	const canceled = new Set()
@@ -133,7 +162,8 @@ async function holdPreview(page, path, sizeQuery = false) {
 		if (stopped) canceled.add(requestId)
 	})
 	devtools.on('Fetch.requestPaused', (event) => {
-		if (!held) held = event
+		const ids = idsFor(new URL(event.request.url))
+		if (!held && batchFiles.every((file) => ids.includes(file.file_id))) held = event
 		else void devtools.send('Fetch.continueResponse', { requestId: event.requestId }).catch(() => undefined)
 	})
 	await devtools.send('Fetch.enable', {
@@ -145,13 +175,29 @@ async function holdPreview(page, path, sizeQuery = false) {
 				.poll(() => held?.responseStatusCode, { message: 'real preview response reached the gate' })
 				.toBe(200)
 			assert.equal(new URL(held.request.url).pathname, path)
-			const mime = held.responseHeaders?.find((header) => header.name.toLowerCase() === 'content-type')?.value
-			assert.match(mime, /^image\/(png|jpeg)$/)
-			return { status: held.responseStatusCode, mime }
+			const header = (name) => held.responseHeaders?.find((field) => field.name.toLowerCase() === name)?.value
+			const mime = header('content-type')
+			if (path !== batchPath) {
+				assert.match(mime, /^image\/(png|jpeg)$/)
+				return { status: held.responseStatusCode, mime }
+			}
+			const url = new URL(held.request.url)
+			const ids = idsFor(url)
+			assert.ok(ids.length >= 2 && ids.length <= 4 && new Set(ids).size === ids.length)
+			assert.match(url.searchParams.get('size'), /^(sm|md|lg)$/)
+			assert.match(mime, /^multipart\/form-data; boundary=/)
+			return {
+				status: held.responseStatusCode,
+				mime: mime.split(';')[0],
+				items: ids.length,
+				size: url.searchParams.get('size'),
+				cache: header('cache-control'),
+				etag: Boolean(header('etag')),
+			}
 		},
 		async release() {
 			assert.ok(held)
-			let continuation = 'delivered'
+			let continuation = 'continued'
 			try {
 				await devtools.send('Fetch.continueResponse', { requestId: held.requestId })
 			} catch (error) {
@@ -245,16 +291,21 @@ async function switchAccount(owner, visitor, width) {
 	const prefix = `handoff-${width}`
 	const first = await owner.upload(prefix + '-decoded.png')
 	const late = await owner.upload(prefix + '-pending.png')
+	const neighbor = grouped ? await owner.upload(prefix + '-neighbor.png') : undefined
 	const current = await visitor.upload(prefix + '-other.png', orange)
 	const page = await owner.context.newPage()
-	const gate = await holdPreview(page, photoPath(late))
-	await visit(page, searchPath(prefix))
+	const gate = grouped
+		? await holdPreview(page, batchPath, { batchFiles: [late, neighbor] })
+		: await holdPreview(page, photoPath(late))
+	await visit(page, searchPath(grouped ? first.file.name : prefix))
 	const previous = card(page, first).locator('img')
 	const previousURL = await decoded(previous)
+	if (grouped) await drive(page).getByRole('searchbox').fill(prefix)
 	const before = await gate.arrived()
 	await checks(card(page, late).locator('img')).toHaveCount(0)
 	await page.evaluate(() => (window.originalDriveDocument = true))
-	const end = await monitor(page, [recordImage(first), recordImage(late)], {
+	const oldFiles = [first, late, ...(neighbor ? [neighbor] : [])]
+	const end = await monitor(page, oldFiles.map(recordImage), {
 		startOn: 'input[autocomplete=username]',
 		priorPhoto: recordImage(first),
 	})
@@ -272,9 +323,9 @@ async function switchAccount(owner, visitor, width) {
 	await link.click()
 	await checks(card(page, current)).toBeVisible()
 	const release = await gate.release()
-	await decoded(card(page, current).locator('img'))
-	await checks(card(page, first)).toHaveCount(0)
-	await checks(card(page, late)).toHaveCount(0)
+	if (grouped) assert.equal(release, 'canceled')
+	assert.equal(await photoColor(card(page, current).locator('img')), 'orange')
+	for (const file of oldFiles) await checks(card(page, file)).toHaveCount(0)
 	assert.equal(await page.evaluate(() => window.originalDriveDocument), true)
 	const seen = await end()
 	assert.ok(seen.checkedPhotos > 0, 'new Drive image was not observed')
@@ -287,7 +338,7 @@ async function moveWhilePending(owner, width) {
 	const page = await owner.context.newPage()
 	await visit(page, searchPath(file.file.name))
 	await decoded(card(page, file).locator('img'))
-	const gate = await holdPreview(page, photoPath(file), true)
+	const gate = await holdPreview(page, photoPath(file), { sizeQuery: true })
 	await card(page, file).click()
 	const before = await gate.arrived()
 	await btn(activeDialog(page), 'Move to trash').click()
@@ -340,10 +391,18 @@ async function cleanupWhilePending(owner, width) {
 		})
 	}
 	const view = await owner.context.newPage()
-	const gate = await holdPreview(view, photoPath(disposed))
+	const gate = grouped
+		? await holdPreview(view, batchPath, { batchFiles: [disposed, kept.file] })
+		: await holdPreview(view, photoPath(disposed))
 	await visit(view, searchPath(prefix, true))
 	const before = await gate.arrived()
-	await decoded(card(view, kept.file).locator('img'))
+	const survivor = card(view, kept.file).locator('img')
+	const rechecked = []
+	view.on('request', (request) => {
+		if (askedFor(request, kept.file)) rechecked.push(askedFor(request, disposed))
+	})
+	if (grouped) await checks(survivor).toHaveCount(0)
+	else await decoded(survivor)
 	const page = await owner.context.newPage()
 	await visit(page, '/user/settings/storage')
 	await page.getByLabel('Action', { exact: true }).selectOption('purge')
@@ -371,12 +430,21 @@ async function cleanupWhilePending(owner, width) {
 	const release = await gate.release()
 	const seen = await end()
 	await checks(card(view, kept.file)).toBeVisible()
-	await decoded(card(view, kept.file).locator('img'))
+	assert.equal(await photoColor(survivor), 'blue')
+	if (grouped && release === 'canceled')
+		assert.ok(rechecked.length > 0 && rechecked.every((includesDeleted) => !includesDeleted))
 	await owner.response(`/drive/files/${disposed.file_id}/download`, 'GET', undefined, [404])
 	for (const path of [kept.shared, `/drive/files/${kept.file.file_id}/download`])
 		assert.deepEqual(await (await owner.response(path, 'GET')).body(), blue)
 	await screenshot(view, width, 'cleanup-retains-linked-original')
-	return { before, release, seen, retainedBytes: blue.length, removedBytes: orange.length }
+	return {
+		before,
+		release,
+		seen,
+		retainedBytes: blue.length,
+		removedBytes: orange.length,
+		survivorRefetches: rechecked.length,
+	}
 }
 
 async function revokeWhilePending(owner, visitor, width) {
@@ -401,6 +469,8 @@ async function revokeWhilePending(owner, visitor, width) {
 		[200],
 		{ 'content-type': 'application/json-patch+json' },
 	)
+	const admitted = await visitor.response(path, 'GET')
+	assert.equal(admitted.status(), 200)
 	const memberPage = await visitor.context.newPage()
 	const gate = await holdPreview(memberPage, '/api/v2' + late.shared + '/preview')
 	await visit(memberPage, path)
@@ -434,10 +504,169 @@ async function revokeWhilePending(owner, visitor, width) {
 	const seen = await end()
 	assert.deepEqual(await (await owner.response(late.shared, 'GET')).body(), orange)
 	await screenshot(memberPage, width, 'revoked-task')
-	return { before, release, seen, observedDenied: denying.status() }
+	return { before, release, seen, admitted: admitted.status(), observedDenied: denying.status() }
 }
 
-const results = { browser: browser.version(), cases: {} }
+async function leaveAndReturn(owner, width) {
+	const prefix = `return-${width}`
+	const first = await owner.upload(prefix + '-blue.png')
+	const second = await owner.upload(prefix + '-orange.png', orange)
+	const page = await owner.context.newPage()
+	const path = searchPath(prefix)
+	const openBatch = () => holdPreview(page, batchPath, { batchFiles: [first, second] })
+	const directory = page.waitForResponse(
+		(response) => new URL(response.url()).pathname === '/api/v2/drive/files' && response.ok(),
+	)
+	const gate = await openBatch()
+	await visit(page, path)
+	const advertised = (await (await directory).allHeaders())['x-astering-drive-previews']
+	assert.equal(advertised, '4')
+	const before = await gate.arrived()
+	assert.equal(before.items, 2)
+	assert.equal(before.cache, 'private, no-cache')
+	assert.equal(before.etag, true)
+	await page.evaluate(() => (window.originalDriveDocument = true))
+	await btn(drive(page), 'Storage').click()
+	await checks(page.getByRole('heading', { name: 'Storage', exact: true })).toBeVisible()
+	await checks(drive(page)).toHaveCount(0)
+	const left = await gate.release()
+	assert.equal(left, 'canceled')
+	const reopening = await openBatch()
+	await page.evaluate(() => history.back())
+	await checks(page).toHaveURL(site + path)
+	const after = await reopening.arrived()
+	await checks(card(page, first).locator('img')).toHaveCount(0)
+	await checks(card(page, second).locator('img')).toHaveCount(0)
+	const release = await reopening.release()
+	assert.equal(release, 'continued')
+	assert.equal(await photoColor(card(page, first).locator('img')), 'blue')
+	assert.equal(await photoColor(card(page, second).locator('img')), 'orange')
+	assert.equal(await page.evaluate(() => window.originalDriveDocument), true)
+	await screenshot(page, width, 'returned-new-batch')
+	return { advertised, before, left, after, release }
+}
+
+async function scrollOneOut(owner, width) {
+	const prefix = `scroll-${width}`
+	const files = []
+	for (let i = 0; i < 16; i++) {
+		files.unshift(await owner.upload(`${prefix}-${i}.png`, i % 2 ? orange : blue))
+	}
+	const [gone, , , stays] = files
+	const page = await owner.context.newPage()
+	const gate = await holdPreview(page, batchPath, { batchFiles: files.slice(0, 4) })
+	await visit(page, searchPath(prefix))
+	const before = await gate.arrived()
+	assert.equal(before.items, 4)
+	const list = drive(page).locator('.results')
+	const first = card(page, gone)
+	const fourth = card(page, stays)
+	for (const row of [first, fourth]) await checks(row).toBeVisible()
+	await page.evaluate(
+		(selectors) => {
+			window.driveIntersections = selectors.map(() => null)
+			const samples = selectors.map((selector) => document.querySelector(selector))
+			if (samples.some((sample) => !sample)) throw new Error('test preview sample missing')
+			const observer = new IntersectionObserver(
+				(entries) => {
+					for (const value of entries)
+						window.driveIntersections[samples.indexOf(value.target)] = value.isIntersecting
+				},
+				{ rootMargin: '160px' },
+			)
+			for (const sample of samples) observer.observe(sample)
+			window.stopDriveIntersections = () => observer.disconnect()
+		},
+		[gone, stays].map((file) => `button.record[data-file="${file.file_id}"] .sample[data-kind]`),
+	)
+	const intersections = () => page.evaluate(() => window.driveIntersections)
+	await checks.poll(intersections).toEqual([true, true])
+	const target = await list.boundingBox()
+	const firstBox = await first.boundingBox()
+	assert.ok(target && firstBox)
+	await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2)
+	for (let i = 0; i < 8; i++) {
+		await page.mouse.wheel(0, Math.ceil(firstBox.height / 2))
+		await page.evaluate(
+			() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+		)
+		const [visible] = await intersections()
+		if (!visible) break
+	}
+	await checks.poll(intersections).toEqual([false, true])
+	const delta = await list.evaluate((element) => element.scrollTop)
+	assert.ok(delta > 0)
+	const end = await monitor(page, [recordImage(gone)])
+	const release = await gate.release()
+	assert.equal(release, 'continued')
+	assert.equal(await photoColor(fourth.locator('img')), 'blue')
+	await checks(first.locator('img')).toHaveCount(0)
+	const seen = await end()
+	await screenshot(page, width, 'batch-scroll-shared-request')
+	const fresh = page.waitForRequest((request) => askedFor(request, gone))
+	await page.mouse.wheel(0, -delta)
+	await checks.poll(intersections).toEqual([true, true])
+	await fresh
+	assert.equal(await photoColor(first.locator('img')), 'orange')
+	await page.evaluate(() => window.stopDriveIntersections())
+	return { before, release, delta, seen, leftItemReadAgain: true }
+}
+
+async function retryOnlyFailed(owner, width) {
+	const prefix = `retry-${width}`
+	const stable = await owner.upload(prefix + '-blue.png')
+	const missing = await owner.upload(prefix + '-orange.png', orange)
+	const page = await owner.context.newPage()
+	const gate = await holdPreview(page, batchPath, { batchFiles: [stable, missing] })
+	// Temporarily make one generated original unreadable in this run's private store.
+	// The same bytes and inode are restored before the user retries.
+	assert.ok(fixtureFiles?.endsWith('/files') && Number.isSafeInteger(missing.file_id) && missing.file_id > 0)
+	const original = `${fixtureFiles}/${missing.file_id}`
+	const removed = original + '.fixture-held'
+	assert.ok(lstatSync(original).isFile() && !existsSync(removed))
+	assert.deepEqual(readFileSync(original), orange)
+	renameSync(original, removed)
+	let before, release
+	const stableThumb = card(page, stable).locator('img')
+	const missingThumb = card(page, missing).locator('img')
+	try {
+		await visit(page, searchPath(prefix))
+		before = await gate.arrived()
+		assert.equal(before.items, 2)
+		assert.equal(before.cache, 'private, no-store')
+		assert.equal(before.etag, false)
+		release = await gate.release()
+		assert.equal(release, 'continued')
+		assert.equal(await photoColor(stableThumb), 'blue')
+		await checks(card(page, missing).locator('.lucide-image-off')).toBeVisible()
+		await checks(missingThumb).toHaveCount(0)
+		await screenshot(page, width, 'batch-one-preview-unavailable')
+	} finally {
+		assert.equal(existsSync(original), false)
+		renameSync(removed, original)
+	}
+	const stableURL = await decoded(stableThumb)
+	const requests = []
+	page.on('request', (request) => {
+		const url = new URL(request.url())
+		if (url.pathname === batchPath) requests.push(idsFor(url))
+		else if (url.pathname === photoPath(stable)) requests.push([stable.file_id])
+		else if (url.pathname === photoPath(missing)) requests.push([missing.file_id])
+	})
+	const recovered = page.waitForResponse(
+		(response) => new URL(response.url()).pathname === photoPath(missing),
+	)
+	await btn(drive(page), 'Refresh').click()
+	const status = (await recovered).status()
+	assert.equal(status, 200)
+	assert.equal(await photoColor(missingThumb), 'orange')
+	assert.equal(await stableThumb.getAttribute('src'), stableURL)
+	assert.deepEqual(requests, [[missing.file_id]])
+	await screenshot(page, width, 'batch-retry-only-one')
+	return { before, release, recoveredStatus: status, retriedItems: requests[0].length }
+}
+
+const results = { browser: browser.version(), grouped, cases: {} }
 const persist = () => writeFileSync(output + '/results.json', JSON.stringify(results, null, 2) + '\n')
 // The switch fixture signs out the primary browser session, so run it last.
 const ordered = [...cases.filter((name) => name !== 'switch'), ...cases.filter((name) => name === 'switch')]
@@ -456,8 +685,23 @@ try {
 					trash: () => moveWhilePending(owner, width),
 					cleanup: () => cleanupWhilePending(owner, width),
 					revoke: () => revokeWhilePending(owner, visitor, width),
+					return: () => leaveAndReturn(owner, width),
+					retry: () => retryOnlyFailed(owner, width),
+					scroll: () => scrollOneOut(owner, width),
 				}[name]
-				results.cases[key] = await scenario()
+				try {
+					results.cases[key] = await scenario()
+				} catch (error) {
+					const pages = contexts.flatMap((context) => context.pages())
+					const snapshots = await Promise.allSettled(
+						pages.map((page, index) => screenshot(page, width, `${name}-failure-${index + 1}`)),
+					)
+					results.cases[key] = {
+						failed: error.name,
+						screenshots: snapshots.filter((value) => value.status === 'fulfilled').length,
+					}
+					throw error
+				}
 				owner.assertQuiet()
 				visitor?.assertQuiet()
 				console.log('PASS', key, JSON.stringify(results.cases[key]))

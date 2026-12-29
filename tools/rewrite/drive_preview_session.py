@@ -35,7 +35,7 @@ def rejecting_proxy():
             thread.join(5)
 
 
-def run(binary, web, output, cases, widths):
+def run(binary, web, output, cases, widths, grouped):
     with database("18") as (ip, _), TemporaryDirectory(dir=output.parent) as temp:
         files = Path(temp) / "files"
         files.mkdir()
@@ -46,7 +46,8 @@ def run(binary, web, output, cases, widths):
                 "--password-stdin", data=os.environ["LAB_LOGIN"] + "\n")
         with backend(binary, env, web) as (site, _), rejecting_proxy() as proxy:
             settings = {"site": site, "proxy": proxy, "password": os.environ["LAB_LOGIN"],
-                        "output": str(output), "widths": widths, "cases": cases}
+                        "output": str(output), "widths": widths, "cases": cases, "grouped": grouped,
+                        "fixture_files": str(files) if grouped else None}
             subprocess.run(["node", ROOT / "web/tests/drive-preview-session.mjs"], cwd=ROOT / "web",
                            env=browser_env(), input=json.dumps(settings), text=True, timeout=210, check=True)
 
@@ -56,8 +57,12 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--web", type=Path, required=True)
     parser.add_argument("--width", type=int, action="append", choices=(390, 1366))
-    parser.add_argument("--case", action="append", choices=("switch", "trash", "cleanup", "revoke"))
+    parser.add_argument("--grouped", action="store_true", help="functional verification of a batch-capable build")
+    parser.add_argument("--case", action="append",
+                        choices=("switch", "trash", "cleanup", "revoke", "return", "retry", "scroll"))
     args = parser.parse_args()
+    if not args.grouped and any(case in ("return", "retry", "scroll") for case in args.case or []):
+        parser.error("return, retry, and scroll require --grouped")
     os.umask(0o077)
     signal.signal(signal.SIGTERM, interrupted)
     verify_lab()
@@ -71,15 +76,17 @@ def main():
     binary = candidate_binary().resolve(strict=True)
     assert binary.is_relative_to(ROOT / "server/target") and binary.is_file()
     output.mkdir()
-    artifacts = {"profile": binary.parent.name, "web": web.name}
+    artifacts = {"profile": binary.parent.name, "web": web.name,
+                 "mode": "batch-functional" if args.grouped else "single-functional"}
     for key, path in (("backend_sha256", binary), ("manifest_sha256", manifest)):
         with path.open("rb") as source:
             artifacts[key] = file_digest(source, "sha256").hexdigest()
     (output / "artifacts.json").write_text(json.dumps(artifacts, indent=2) + "\n")
     status = 1
     try:
-        run(binary, web, output, args.case or ["switch", "trash", "cleanup", "revoke"],
-            args.width or [390, 1366])
+        defaults = ["cleanup", "revoke", "switch", "return", "retry", "scroll"] if args.grouped else [
+            "switch", "trash", "cleanup", "revoke"]
+        run(binary, web, output, args.case or defaults, args.width or [390, 1366], args.grouped)
         status = 0
     finally:
         (output / "checks.exit").write_text(f"{status}\n")
