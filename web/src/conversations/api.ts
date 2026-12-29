@@ -1,6 +1,5 @@
 import { withSteering } from './steering.svelte'
 import { isConversationId } from './identifier'
-import { versioned } from './precondition'
 import { clearComposition } from './composition.svelte'
 import { markRead, status } from './companion'
 import { follow, forgetObserver, ledgerFor, type Receipts } from './observer'
@@ -297,18 +296,7 @@ export function save(blob: Blob, name: string) {
 	setTimeout(() => URL.revokeObjectURL(link.href), 1000)
 }
 
-export function settings(session: Session) {
-	return {
-		queryKey: ['arona', 'settings'],
-		queryFn: async ({ signal }: { signal: AbortSignal }) => {
-			const { data, response } = await sdk.tcyAiSettings({ client: session.client, signal })
-			session.check()
-			return versioned(data, response)
-		},
-		gcTime: 30000,
-		staleTime: 20000,
-	}
-}
+export { settings } from './model-settings'
 type Command =
 	| { send: RunInputWritable; headers?: Record<string, string> }
 	| { review: ReviewInputWritable }

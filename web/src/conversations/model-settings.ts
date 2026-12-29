@@ -18,6 +18,7 @@ export type Kind = NonNullable<Entry['kind']>
 export type Role = SharedChoiceWritable['role']
 export const roles: Role[] = ['assistant', 'cleanup', 'transcription']
 export type Revision = { data: Settings; revision: string }
+const settingsKey = ['arona', 'settings'] as const
 
 // A saved key never enters the browser, and a newly typed one stays out of the snapshot.
 export function connectionDraft(entry: Entry | McpConnectionWritable, ...options: unknown[]) {
@@ -132,12 +133,31 @@ function verified(s: Session, { data, response }: { data: Settings; response: Re
 	s.check()
 	const revision = response.headers.get('x-astering-settings-version')
 	if (!revision) throw new Failure(409)
-	s.cache.setQueryData(['arona', 'settings'], versioned(data, response))
+	s.cache.setQueryData(settingsKey, versioned(data, response))
 	return { data, revision }
 }
 
+export function settings(session: Session) {
+	return {
+		queryKey: settingsKey,
+		queryFn: async ({ signal }: { signal: AbortSignal }) => {
+			const { data, response } = await sdk.tcyAiSettings({
+				client: session.client,
+				signal: AbortSignal.any([signal, session.signal]),
+			})
+			session.check()
+			return versioned(data, response)
+		},
+		gcTime: 30000,
+		staleTime: 20000,
+	}
+}
+
 export async function fetchSettings(s: Session) {
-	return verified(s, await sdk.tcyAiSettings(account(s)))
+	const { settingsVersion: revision, ...data } = await s.cache.fetchQuery({ ...settings(s), staleTime: 0 })
+	s.check()
+	if (!revision) throw new Failure(409)
+	return { data, revision }
 }
 
 export async function save(s: Session, { revision }: Revision, body: SettingsWritable) {

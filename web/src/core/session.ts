@@ -325,6 +325,7 @@ export class Session {
 	private device?: ReturnType<typeof bindDevice>
 	private readonly linked = fromStore(writable(false))
 	private readonly changes = fromStore(writable(0))
+	private readonly directoryChecks = fromStore(writable(0))
 	private readonly inboxRequests = fromStore(writable(0))
 	private subscribe?: () => void
 	private announce?: ReturnType<typeof shareWorkspace>
@@ -363,6 +364,9 @@ export class Session {
 	get connectionChanges() {
 		return this.changes.current
 	}
+	get connectionCatalogueChecks() {
+		return this.directoryChecks.current
+	}
 	get deviceSid() {
 		return this.device?.sid
 	}
@@ -393,6 +397,9 @@ export class Session {
 						},
 						changed: () => {
 							this.changes.current++
+						},
+						checkDirectory: () => {
+							this.directoryChecks.current++
 						},
 					})
 				})

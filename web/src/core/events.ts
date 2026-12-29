@@ -5,6 +5,7 @@ import { modules } from './modules'
 // Don't put event payloads, notification text or connection names in caches.
 const notifications = 'notification.created'
 const connections = 'ai.connections.changed'
+const connectionQueries = [['arona', 'settings'], ['notes', 'models'], ['notes', 'live-connections']] as const
 const timers = ['timer.created', 'timer.updated', 'timer.deleted']
 const taskNotices = new Set(['task.comment', 'task.mentioned', 'task.assigned', 'task.deleted'])
 type Listen = {
@@ -14,6 +15,7 @@ type Listen = {
 	token: () => string
 	online: (value: boolean) => void
 	changed: () => void
+	checkDirectory: () => void
 }
 type Packet =
 	| { kind: 'ready' | 'rejected' }
@@ -52,7 +54,7 @@ export function retryDelay(attempt: number, random = Math.random()) {
 	return Math.round(Math.min(120_000, 3000 * 2 ** Math.min(6, attempt)) * (0.75 + random / 2))
 }
 
-export function observeChanges({ user, cache, signal, token, online, changed }: Listen) {
+export function observeChanges({ user, cache, signal, token, online, changed, checkDirectory }: Listen) {
 	if (
 		signal.aborted ||
 		!id(user) ||
@@ -75,13 +77,13 @@ export function observeChanges({ user, cache, signal, token, online, changed }: 
 		dirty = false,
 		denied = false,
 		gap = false,
-		linked = false,
-		connectionsChanged = false
+		linked = false
+	let connectionUpdate: 'check' | 'changed' | undefined
 	let attempts = 0,
 		lastFlush = 0,
 		nextProbe = 0
 	function scheduleReads() {
-		if (debounce !== undefined || !visible() || (!reads.size && !connectionsChanged)) return
+		if (debounce !== undefined || !visible() || (!reads.size && !connectionUpdate)) return
 		debounce = window.setTimeout(
 			() => {
 				debounce = undefined
@@ -92,10 +94,10 @@ export function observeChanges({ user, cache, signal, token, online, changed }: 
 					reads.delete(query)
 					void cache.invalidateQueries({ queryKey: query.queryKey, exact: true }, { cancelRefetch: false })
 				}
-				if (connectionsChanged) {
-					connectionsChanged = false
-					changed()
-				}
+				const update = connectionUpdate
+				connectionUpdate = undefined
+				if (update === 'check') checkDirectory()
+				if (update === 'changed') changed()
 			},
 			Math.max(100, Math.min(1500, 1500 + lastFlush - Date.now())),
 		)
@@ -108,14 +110,9 @@ export function observeChanges({ user, cache, signal, token, online, changed }: 
 		}
 		scheduleReads()
 	}
-	function refreshConnections() {
-		connectionsChanged = true
-		for (const queryKey of [
-			['arona', 'settings'],
-			['notes', 'models'],
-			['notes', 'live-connections'],
-		])
-			refresh({ queryKey })
+	function refreshConnections(reason: 'check' | 'changed') {
+		if (connectionUpdate !== 'changed') connectionUpdate = reason
+		for (const queryKey of connectionQueries) refresh({ queryKey })
 	}
 	function schedule(delay: number) {
 		if (reconnect !== undefined || !visible() || socket || denied) return
@@ -197,8 +194,17 @@ export function observeChanges({ user, cache, signal, token, online, changed }: 
 				// affected queries must reconcile; no writes are replayed.
 				if (gap || cache.getQueriesData({ queryKey: ['notifications'] }).some(([, data]) => !!data))
 					refresh({ queryKey: ['notifications'] })
+				// A first connection can miss a grant made after a directory read.
+				// Checking the directory doesn't imply a change to an active recorder.
+				if (gap) refreshConnections('changed')
+				else if (
+					connectionQueries.some((queryKey) => {
+						const state = cache.getQueryState(queryKey)
+						return state?.data !== undefined || state?.fetchStatus === 'fetching'
+					})
+				)
+					refreshConnections('check')
 				if (gap) {
-					refreshConnections()
 					if (track()) refresh({ queryKey: ['time-entries'] })
 					for (const kind of ['projects', 'task', 'comments']) refresh({ queryKey: [kind], type: 'active' })
 				}
@@ -221,7 +227,7 @@ export function observeChanges({ user, cache, signal, token, online, changed }: 
 				refresh({ queryKey: ['task', value.task], exact: true, type: 'active' })
 				if (value.comments) refresh({ queryKey: ['comments', value.task], type: 'active' })
 			}
-		} else if (value.kind === 'connections') refreshConnections()
+		} else if (value.kind === 'connections') refreshConnections('changed')
 		else if (value.kind === 'timers' && tracking) refresh({ queryKey: ['time-entries'] })
 	}
 	function open() {
@@ -251,7 +257,7 @@ export function observeChanges({ user, cache, signal, token, online, changed }: 
 		clearTimeout(debounce)
 		debounce = undefined
 		reads.clear()
-		connectionsChanged = false
+		connectionUpdate = undefined
 	}
 	function resume() {
 		if (!visible()) return suspend()
@@ -283,7 +289,7 @@ export function observeChanges({ user, cache, signal, token, online, changed }: 
 			clearTimeout(debounce)
 			seen.clear()
 			reads.clear()
-			connectionsChanged = false
+			connectionUpdate = undefined
 		},
 		{ once: true },
 	)

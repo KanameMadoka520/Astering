@@ -60,16 +60,18 @@ function fixture(tracking = false) {
 	const labels = () => invalid
 	let generation = 0
 	const online = vi.fn(),
-		changed = vi.fn()
+		changed = vi.fn(),
+		checkDirectory = vi.fn()
 	const rotate = observeChanges({
 		user: 42,
 		cache,
 		signal: stop.signal,
 		online,
 		changed,
+		checkDirectory,
 		token: () => 'v' + ++generation,
 	})
-	return { stop, online, changed, rotate, labels, document, window, nav, cache }
+	return { stop, online, changed, checkDirectory, rotate, labels, document, window, nav, cache }
 }
 
 function watch(
@@ -313,6 +315,62 @@ it('离线、后台和退出不保活，恢复时按账户补拉', () => {
 	f.window.dispatchEvent(new Event('online'))
 	vi.advanceTimersByTime(300000)
 	expect(Device.sockets).toHaveLength(2)
+})
+
+it('首次订阅复核此前已取得的模型目录，未使用模型的页面无需读取', async () => {
+	const f = fixture()
+	const models = watch(f, ['arona', 'settings'])
+	first().notify(ok)
+	await vi.advanceTimersByTimeAsync(200)
+	expect(models.queryFn).toHaveBeenCalledOnce()
+	expect(f.checkDirectory).toHaveBeenCalledOnce()
+	expect(f.changed).not.toHaveBeenCalled()
+	f.stop.abort()
+	models.release()
+
+	const clean = fixture()
+	first().notify(ok)
+	await vi.advanceTimersByTimeAsync(200)
+	expect(clean.changed).not.toHaveBeenCalled()
+	expect(clean.checkDirectory).not.toHaveBeenCalled()
+	expect(clean.labels()).toEqual([])
+	clean.stop.abort()
+})
+
+it('首连补读与真实授权事件重叠时只通知实际变更', async () => {
+	const f = fixture()
+	const models = watch(f, ['arona', 'settings'])
+	const ws = first()
+	ws.notify(ok)
+	ws.notify(changed)
+	await vi.advanceTimersByTimeAsync(200)
+	expect(models.queryFn).toHaveBeenCalledOnce()
+	expect(f.checkDirectory).not.toHaveBeenCalled()
+	expect(f.changed).toHaveBeenCalledOnce()
+	f.stop.abort()
+	models.release()
+})
+
+it('首次订阅等待已有的模型目录读取结束，退出后不补读', async () => {
+	for (const leave of [false, true]) {
+		const f = fixture()
+		const key = ['arona', 'settings']
+		let release = (_value: string) => {}
+		const firstRead = new Promise<string>((resolve) => (release = resolve))
+		const read = vi.fn(async () => 'current settings').mockImplementationOnce(() => firstRead)
+		const observer = new QueryObserver(f.cache, { queryKey: key, queryFn: read })
+		const unsubscribe = observer.subscribe(() => {})
+		first().notify(ok)
+		await vi.advanceTimersByTimeAsync(200)
+		expect(read).toHaveBeenCalledOnce()
+		if (leave) f.stop.abort()
+		release('settings read before the first subscription')
+		await vi.advanceTimersByTimeAsync(1700)
+		expect(read).toHaveBeenCalledTimes(leave ? 1 : 2)
+		if (!leave) expect(f.cache.getQueryData(key)).toBe('current settings')
+		unsubscribe()
+		f.stop.abort()
+	}
 })
 
 it('鉴权失败停止重连，只有新令牌触发重试', () => {

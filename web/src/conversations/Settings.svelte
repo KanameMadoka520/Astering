@@ -51,7 +51,10 @@
 	let zh = $derived(lang === 'zh-CN')
 	let snapshot = $state.raw<Revision>()
 	let incoming = $state.raw<NonNullable<Revision['data']['shared_connections']>>()
-	let applied = untrack(() => session.connectionChanges)
+	function directoryRevision(s: Session) {
+		return s.connectionCatalogueChecks + s.connectionChanges
+	}
+	let applied = untrack(() => directoryRevision(session))
 	let tab = $derived(nav.url.searchParams.get('tab'))
 	let mcp = $derived(tab === 'mcp')
 	let kind = $derived<Kind>(tab === 'transcription' ? 'transcription' : 'chat')
@@ -170,7 +173,7 @@
 		busy = false
 		snapshot = undefined
 		incoming = undefined
-		applied = untrack(() => s.connectionChanges)
+		applied = untrack(() => directoryRevision(s))
 		untrack(closePage)
 		untrack(() => {
 			if (!s.signal.aborted) reload()
@@ -178,7 +181,7 @@
 	})
 	$effect(() => {
 		const owner = session
-		const revision = owner.connectionChanges
+		const revision = directoryRevision(owner)
 		if (revision === applied || busy || testing || removing || sharing || mcp) return
 		if (editor) {
 			// Update the incoming list while retaining the write revision and the open draft.
