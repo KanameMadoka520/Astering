@@ -112,9 +112,13 @@ await flow('guest password, write boundary and revocation', async (context) => {
 		Date.now = () => now() + (globalThis.leaseAdvance || 0)
 	})
 	const guestWrites = []
+	const info = await call(mobile.client, '/info')
+	const taskEndpoint = api + projectPath + '/tasks'
+	const boardEndpoint =
+		info.task_creation_receipts && info.creation_receipt_paths ? taskEndpoint + '/with-receipt' : taskEndpoint
 	mobilePage.on('response', (reply) => {
 		const path = new URL(reply.url()).pathname
-		if (reply.request().method() === 'POST' && path === api + projectPath + '/tasks')
+		if (reply.request().method() === 'POST' && [taskEndpoint, boardEndpoint].includes(path))
 			guestWrites.push(reply.status())
 	})
 	const accountCookies = await mobile.client.cookies()
@@ -177,10 +181,12 @@ await flow('guest password, write boundary and revocation', async (context) => {
 		return field
 	}
 	const submitTask = async (field, status = 201, lane = false) => {
-		const saved = response(mobilePage, 'POST', api + projectPath + '/tasks')
+		const saved = response(mobilePage, 'POST', lane ? boardEndpoint : taskEndpoint)
 		if (lane) await mobilePage.locator('.composer').getByRole('button', { name: 'Add', exact: true }).click()
 		else await field.press('Enter')
 		const reply = await saved
+		if (lane && boardEndpoint !== taskEndpoint)
+			assert.ok(await reply.request().headerValue('idempotency-key'))
 		assert.equal(reply.status(), status)
 		return reply.json()
 	}
@@ -298,6 +304,28 @@ await flow('guest password, write boundary and revocation', async (context) => {
 	await expect(readPage.getByRole('heading', { name: 'Reopen the original link' })).toBeVisible()
 	assert.ok(!readPage.url().includes(publicLink.hash))
 
+	// A saved .81 link can address a non-default list. Keep the requested
+	// task only when the project in the link matches the share's project.
+	for (const prefix of ['projects', 'lists']) {
+		await readPage.goto(
+			`/${prefix}/${project.id}/${list.id}?task=${existing.id}#share-auth-token=${publicLink.hash}`,
+		)
+		await expect(detail).toContainText(originalTask)
+		await expect(button(detail, 'Delete task')).toHaveCount(0)
+		await expect(readPage).toHaveURL(base + projectPath + '/' + list.id + '?task=' + existing.id)
+		await button(detail, 'Close').first().click()
+		await expect(readPage.getByRole('combobox', { name: 'Project view' })).toHaveValue(String(list.id))
+		await expect(button(readPage, 'New task')).toHaveCount(0)
+	}
+	await reader.screenshot('guest-list-alias-390')
+	await readPage.goto(`/lists/${other.id}/${list.id}?task=${existing.id}#share-auth-token=${publicLink.hash}`)
+	await expect(readPage).toHaveURL(base + projectPath + '/' + board.id)
+	await expect(readPage.getByRole('combobox', { name: 'Project view' })).toHaveValue(String(board.id))
+	await expect(detail).toHaveCount(0)
+	console.log(
+		'PASS matching legacy and current shared list links select the requested task, mismatch drops view and task',
+	)
+
 	await button(linkRow(ownerPage, protectedName), 'Revoke').click()
 	const revoke = ownerPage.getByRole('dialog', { name: 'Revoke link' })
 	await expect(revoke).toContainText('including for current visitors')
@@ -311,8 +339,18 @@ await flow('guest password, write boundary and revocation', async (context) => {
 		headers: currentGuestHeaders,
 		status: 400,
 	})
+	const restored = mobilePage.waitForResponse((response) => {
+		const target = new URL(response.url())
+		return target.pathname === api + '/tasks' && target.searchParams.get('per_page') === '8'
+	})
 	await button(mobilePage, 'Leave').click()
-	await expect(mobilePage.locator('.identity')).toBeVisible()
+	await expect(mobilePage.locator('button.action.identity')).toBeVisible()
+	const agenda = await restored
+	assert.equal(agenda.status(), 200)
+	const ownAgenda = await agenda.json()
+	assert.ok(ownAgenda.items.some((entry) => entry.id === hiddenTask.id))
+	assert.ok(ownAgenda.items.every((entry) => entry.project_id !== project.id))
+	await expect(mobilePage.getByText(hiddenTask.title, { exact: true }).first()).toBeVisible()
 	await mobilePage.goto(`/projects/${other.id}`)
 	await expect(mobilePage.getByText('Other account private work', { exact: true }).first()).toBeVisible()
 	await reader.page.goto(legacy)

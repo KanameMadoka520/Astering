@@ -1,3 +1,5 @@
+import { canonical } from '../core/projectEntry'
+
 /** The public link hash is a bearer credential. Strip it before creating the
  * navigation object. A reload retains only a guest marker, never a user login. */
 export function invitation(url: URL, guest = false) {
@@ -9,7 +11,7 @@ export function invitation(url: URL, guest = false) {
 	const raw = fragment ?? legacy?.[1] ?? ''
 	const share =
 		/^[a-zA-Z0-9_-]{1,40}$/.test(raw) && (!legacy || fragment === undefined || raw === legacy[1]) ? raw : ''
-	const page = /^\/projects\/(\d+)(?:\/(\d+))?\/?$/.exec(url.pathname)
+	const page = /^\/projects\/(\d+)(?:\/(\d+))?\/?$/.exec(canonical(url).pathname)
 	const task = /^\/tasks\/(\d+)\/?$/.exec(url.pathname)
 	const positive = (raw?: string | null) => {
 		const n = Number(raw)

@@ -12,6 +12,14 @@ describe('guest navigation', () => {
 		})
 		expect(route('/tasks/8#share-auth-token=Abc')?.task).toBe(8)
 	})
+	it('keeps the project, view and task on shared .81 list aliases before navigation starts', () => {
+		for (const tail of ['/8/5?task=4', '/8/5/?view=7&task=4', '/8?view=5&task=4']) {
+			const target = route('/lists' + tail + '#share-auth-token=A')
+			expect(target).toEqual({ share: 'A', project: 8, view: 5, task: 4 })
+			expect(target).toEqual(route('/projects' + tail + '#share-auth-token=A'))
+		}
+		expect(route('/lists/8/5?task=4')).toBeUndefined()
+	})
 	it('never falls back to the signed-in user for broken or ambiguous invitations', () => {
 		for (const url of [
 			'/share/x/auth#share-auth-token=y',
