@@ -58,6 +58,7 @@ pub(crate) struct Task {
     pub(crate) reminder: Option<i64>,
     pub(crate) reminder_at: Option<DateTime<Utc>>,
     pub(crate) reminders: Vec<Reminder>,
+    pub(crate) routine: Option<Box<crate::tasks::routine::archive::Routine>>,
     pub(crate) repeat_after: i64,
     pub(crate) repeat_mode: i64,
     pub(crate) all_day: bool,

@@ -6,6 +6,7 @@ use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use period::{Settings, Window};
 use serde::Deserialize;
 use sqlx::FromRow;
+pub(crate) mod archive;
 mod history;
 mod period;
 mod write;

@@ -196,6 +196,15 @@ pub(super) async fn create(
         SELECT id,bucket,$4::bigint FROM staged WHERE $4::bigint IS NOT NULL")
         .bind(&ids).bind(buckets).bind(project).bind(lanes.map(|lane|lane.board)).bind(user).bind(favorites).bind(last_index)
         .execute(&mut *db).await?;
+    // Period-end reminders need the restored schedule to be present before
+    // computing the next trigger. Historical windows remain at their dates.
+    crate::tasks::routine::archive::save(
+        db,
+        ids.iter()
+            .zip(tasks)
+            .filter_map(|(&id, task)| task.routine.as_deref().map(|routine| (id, routine))),
+    )
+    .await?;
     for (&id, task) in ids.iter().zip(tasks) {
         if !task.all_day
             && task.all_day_start.is_empty()

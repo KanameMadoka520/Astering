@@ -59,6 +59,7 @@ pub(super) fn prepare(mut projects: Vec<Project>, limit: usize) -> Result<Vec<Pr
                 + t.comments.len()
                 + t.labels.len()
                 + t.reminders.len()
+                + t.routine.as_ref().map_or(0, |row| row.count())
                 + t.relations.len()
                 + usize::from(t.reminder_at.is_some())
                 + usize::from(t.reminder.is_some())
@@ -70,7 +71,9 @@ pub(super) fn prepare(mut projects: Vec<Project>, limit: usize) -> Result<Vec<Pr
             if t.reminders.len() > 1024
                 || !valid_title(&t.title, 65536)
                 || !t.position.is_finite()
-                || !(0..=5).contains(&t.priority)
+                // .81 stores signed numeric priorities outside the UI presets.
+                || (t.routine.as_ref().is_some_and(|r| r.enabled())
+                    && (t.done || t.repeat_after != 0 || t.repeat_mode != 0))
                 || !(0.0..=1.0).contains(&t.percent_done)
                 || t.bucket.is_some_and(|idx| idx >= p.buckets.len())
                 || t.reminder

@@ -187,8 +187,13 @@ impl Backup<'_> {
                 }
             }
 
+            let routine = crate::tasks::routine::archive::Routine::read(t).map_err(|_| INVALID)?;
+            if let Some(record) = &routine {
+                self.charge(record.count())?;
+            }
             let mut task = Task {
                 id: tid,
+                routine,
                 index: id(t, "index").ok().filter(|n| *n <= 9_007_199_254_740_991),
                 title: string(t, "title"),
                 description: string(t, "description"),

@@ -2,7 +2,8 @@
 //! provider credential columns are serialized. User IDs only come from the SID.
 use super::{archive::Archive, *};
 use crate::{access::Access, projects, tasks};
-use std::collections::BTreeSet;
+use chrono::NaiveDate;
+use std::collections::{BTreeSet, VecDeque};
 
 const PROJECT:&str="SELECT jsonb_build_object(
     'id',p.id,'title',p.title,'identifier',coalesce(p.identifier,''),'description',coalesce(p.description,''),
@@ -24,6 +25,99 @@ const GROUPS:&str="SELECT jsonb_build_object('task_id',t.id,'bucket_id',b.bucket
 const POSITIONS:&str="SELECT jsonb_build_object('task_id',t.id,'project_view_id',b.project_view_id,'position',b.position)
     FROM task_positions b JOIN tasks t ON t.id=b.task_id JOIN project_views v ON v.id=b.project_view_id
     WHERE t.project_id=$1 AND t.deleted_at IS NULL AND v.project_id=$1 ORDER BY t.id,v.id";
+const ROUTINE_CHECKINS: &str = r#"SELECT task_id,$3::text,local_date,jsonb_build_object(
+    'local_date',to_char(local_date,'YYYY-MM-DD'),'timezone',timezone,
+    'completed_at',to_char(completed_at,'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))
+    FROM task_routine_checkins WHERE task_id=ANY($1) AND (task_id,local_date)>($2,$4)
+    ORDER BY task_id,local_date LIMIT $5"#;
+const ROUTINE_PROGRESS: &str = r#"SELECT task_id,schedule_key,local_date,jsonb_build_object(
+    'schedule_key',schedule_key,'local_date',to_char(local_date,'YYYY-MM-DD'),
+    'period',period,'timezone',timezone,
+    'period_start_at',to_char(period_start_at,'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+    'period_end_at',to_char(period_end_at,'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+    'amount',amount,'target',target,'unit',unit,
+    'completed_at',to_char(completed_at,'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+    'created',to_char(created,'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+    'updated',to_char(updated,'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))
+    FROM task_routine_progress WHERE task_id=ANY($1) AND (task_id,schedule_key,local_date)>($2,$3,$4)
+    ORDER BY task_id,schedule_key,local_date LIMIT $5"#;
+const ROUTINE_PAGE: i64 = 128;
+type RoutineRow = (i64, String, NaiveDate, Value);
+
+// Both streams follow existing unique indexes and share the authorized task page.
+// Keep at most one page of each kind even when one task has years of history.
+struct RoutineRows {
+    sql: &'static str,
+    task: i64,
+    schedule: String,
+    date: NaiveDate,
+    pending: VecDeque<RoutineRow>,
+    exhausted: bool,
+}
+
+impl RoutineRows {
+    fn new(sql: &'static str) -> Self {
+        Self {
+            sql,
+            task: 0,
+            schedule: String::new(),
+            date: NaiveDate::default(),
+            pending: VecDeque::new(),
+            exhausted: false,
+        }
+    }
+
+    async fn write_task(
+        &mut self,
+        archive: &Archive,
+        db: &mut PgConnection,
+        ids: &[i64],
+        task: i64,
+    ) -> Result<()> {
+        let mut comma = false;
+        loop {
+            if self.pending.is_empty() && !self.exhausted {
+                let page = sqlx::query_as::<_, RoutineRow>(self.sql)
+                    .bind(ids)
+                    .bind(self.task)
+                    .bind(&self.schedule)
+                    .bind(self.date)
+                    .bind(ROUTINE_PAGE)
+                    .fetch_all(&mut *db)
+                    .await?;
+                self.exhausted = page.len() < ROUTINE_PAGE as usize;
+                if let Some((id, schedule, date, _)) = page.last() {
+                    self.task = *id;
+                    self.schedule.clone_from(schedule);
+                    self.date = *date;
+                }
+                self.pending = page.into();
+            }
+            if self.pending.front().is_none_or(|row| row.0 != task) {
+                return Ok(());
+            }
+            let (_, _, _, row) = self.pending.pop_front().ok_or(STORAGE)?;
+            if comma {
+                archive.bytes(b",").await?;
+            }
+            archive.json(row).await?;
+            comma = true;
+        }
+    }
+}
+
+// The caller appends a streamed field before closing the JSON object.
+async fn object_prefix(archive: &Archive, mut object: Value) -> Result<()> {
+    archive.bytes(b"{").await?;
+    for (key, value) in object.as_object_mut().ok_or(STORAGE)?.iter_mut() {
+        archive.json(Value::String(key.clone())).await?;
+        archive.bytes(b":").await?;
+        archive.json(value.take()).await?;
+        archive.bytes(b",").await?;
+    }
+    Ok(())
+}
+
 async fn records(
     archive: &Archive,
     db: &mut PgConnection,
@@ -66,13 +160,7 @@ pub(super) async fn projects(
             files.insert(id);
         }
         project["views"] = projects::fetch_views(db, &[p]).await?.into();
-        archive.bytes(b"{").await?;
-        for (k, v) in project.as_object_mut().ok_or(STORAGE)?.iter_mut() {
-            archive.json(Value::String(k.clone())).await?;
-            archive.bytes(b":").await?;
-            archive.json(v.take()).await?;
-            archive.bytes(b",").await?;
-        }
+        object_prefix(archive, project).await?;
         archive.bytes(br#""task_buckets":["#).await?;
         records(archive, db, GROUPS, p).await?;
         archive.bytes(br#"],"positions":["#).await?;
@@ -96,6 +184,12 @@ pub(super) async fn projects(
                 .bind(&ids).fetch_all(&mut *db).await?{
                 rows.get_mut(&tid).ok_or(STORAGE)?["comments"]=notes;
             }
+            let routines: Vec<_> = rows
+                .iter()
+                .filter_map(|(&id, row)| row["routine"].is_object().then_some(id))
+                .collect();
+            let mut checkins = RoutineRows::new(ROUTINE_CHECKINS);
+            let mut progress = RoutineRows::new(ROUTINE_PROGRESS);
             for (id, row) in rows {
                 for file in row["attachments"].as_array().into_iter().flatten() {
                     files.insert(file["file"]["id"].as_i64().ok_or(STORAGE)?);
@@ -103,7 +197,18 @@ pub(super) async fn projects(
                 if cursor > 0 {
                     archive.bytes(b",").await?
                 }
-                archive.json(row).await?;
+                if row["routine"].is_object() {
+                    object_prefix(archive, row).await?;
+                    archive
+                        .bytes(br#""aster_routine_history":{"checkins":["#)
+                        .await?;
+                    checkins.write_task(archive, db, &routines, id).await?;
+                    archive.bytes(br#"],"progress":["#).await?;
+                    progress.write_task(archive, db, &routines, id).await?;
+                    archive.bytes(b"]}}").await?;
+                } else {
+                    archive.json(row).await?;
+                }
                 cursor = id;
             }
         }
