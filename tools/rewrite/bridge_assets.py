@@ -22,6 +22,17 @@ WORKER='fe50f46aed316720529eeb43106658207633a7407ebad6d8632ed71bf24ee207'
 PATTERN=re.compile(r'assets/[a-zA-Z0-9._-]+-[a-zA-Z0-9_-]{8}\.(js|css|svg|webp|png|woff2|avif|wasm|jpg|glb)')
 EMOJIS=re.compile(r'assets/emojis-[a-zA-Z0-9_-]{8}\.json')
 EMOJI_SOURCE='frontend/public/emojis.json'
+DICTIONARY_SOURCE = 'frontend/src/i18n/lang'
+# Only the external catalogues shipped by web/src/i18n/messages.svelte.ts.
+# English and simplified Chinese are embedded. Do not copy generic JSON.
+LANGUAGES = frozenset(
+    'ar-SA bg-BG cs-CZ da-DK de-DE de-swiss el-GR es-ES fa-IR fi-FI fr-FR he-IL '
+    'hr-HR hu-HU it-IT ja-JP ko-KR lt-LT nl-NL no-NO pl-PL pt-BR pt-PT ru-RU '
+    'sl-SI sv-SE tr-TR uk-UA vi-VN zh-TW'.split()
+)
+DICTIONARY = re.compile(
+    r'assets/(' + '|'.join(sorted(LANGUAGES)) + r')-[a-zA-Z0-9_-]{8}\.json'
+)
 LEGACY={'js':{'text/javascript','application/javascript'},'css':{'text/css'}}
 AUXILIARY={'images/brand/avatar.webp','fonts/NotoSansSC.ttf'}
 MEDIA={'woff2':{'font/woff2'},'webp':{'image/webp'},'png':{'image/png'}}
@@ -53,8 +64,33 @@ def fetch(session,base,path,formats):
 def allowed_path(name, source):
     return (
         name in AUXILIARY or PATTERN.fullmatch(name)
-        or (source == '3' and (EMOJIS.fullmatch(name) or PDF_FONT.fullmatch('site/' + name)))
+        or (source == '3' and (
+            EMOJIS.fullmatch(name) or DICTIONARY.fullmatch(name) or PDF_FONT.fullmatch('site/' + name)
+        ))
     )
+
+
+def check_dictionary(name, data, manifest=None):
+    match = DICTIONARY.fullmatch(name)
+    if not match:
+        return
+    src = f'{DICTIONARY_SOURCE}/{match[1]}.json'
+    if manifest is not None:
+        entry = manifest.get('../' + src)
+        assert entry and entry.get('src') == '../' + src and entry.get('file') == name, name
+    path = ROOT / src
+    assert path.resolve(strict=True) == path and path.is_file(), name
+    assert 0 < path.stat().st_size <= MAX_FILE and path.read_bytes() == data, name
+
+
+def check_dictionary_inventory(manifest, files):
+    expected = {f'../{DICTIONARY_SOURCE}/{code}.json' for code in LANGUAGES}
+    sources = {key for key in manifest if key.startswith('../' + DICTIONARY_SOURCE + '/')}
+    shipped = {name for name in files if DICTIONARY.fullmatch(name)}
+    if not sources and not shipped:
+        return  # Older candidate builds predate external language packs.
+    assert sources == expected and len(shipped) == len(expected), 'Incomplete language inventory'
+    assert {manifest[key]['file'] for key in sources} == shipped, 'Language files differ from Vite'
 
 
 def candidate_assets(web):
@@ -127,7 +163,8 @@ def build(root,web,base):
     assert web.is_absolute() and web.is_dir()
     manifest=web/'.vite/manifest.json'
     assert manifest.resolve(strict=True)==manifest and manifest.is_file() and manifest.stat().st_size<=MAX_FILE
-    entry=json.loads(manifest.read_text()).get('../'+EMOJI_SOURCE)
+    inventory=json.loads(manifest.read_text())
+    entry=inventory.get('../'+EMOJI_SOURCE)
     emoji=None
     if entry is not None:
         emoji=entry['file']
@@ -137,8 +174,10 @@ def build(root,web,base):
         data=path.read_bytes()
         if EMOJIS.fullmatch(target):
             assert target==emoji and data==(ROOT/EMOJI_SOURCE).read_bytes()
+        check_dictionary(target, data, inventory)
         save(target,data,'3')
     assert emoji is None or emoji in records
+    check_dictionary_inventory(inventory, records)
     assert any(value[0]=='3' for value in records.values())
     with (root/'files.csv').open('x') as out:
         writer=csv.writer(out,lineterminator='\n')
@@ -164,6 +203,7 @@ def verify(root):
             verify_pdf_font('site/' + name, row['sha256'])
             if EMOJIS.fullmatch(name):
                 assert data==(ROOT/EMOJI_SOURCE).read_bytes()
+            check_dictionary(name, data)
             listed.add(name)
     assert not (root/'assets').is_symlink()
     assert AUXILIARY.issubset(listed)

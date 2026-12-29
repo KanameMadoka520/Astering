@@ -18,6 +18,7 @@ from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 
 from browser_env import browser_env
+from bridge_assets import DICTIONARY, LANGUAGES, check_dictionary
 from database_http import certificate
 from distribution.lab_bundle import select_bundle
 from install_from_archive import OPERATOR, ORIGIN, ROOT, Rehearsal, terminate
@@ -163,13 +164,30 @@ class ProxyTrial(Rehearsal):
                 assert code == 304 and not empty and "immutable" in fields.get("cache-control", ""), (
                     code, len(empty), fields.get("cache-control"),
                 )
-        for missing in ("/assets/missing-Ab123456.js", asset + ".br", "/api/v2/invalid-install-probe"):
+        dictionaries = {}
+        for name, metadata in record["files"].items():
+            path = name.removeprefix("site/")
+            match = DICTIONARY.fullmatch(path)
+            if not match:
+                continue
+            code, fields, body = self.curl("/" + path, headers=[("Accept-Encoding", "identity")])
+            assert code == 200 and fields["content-type"].split(";")[0] == "application/json", path
+            assert "set-cookie" not in fields and fields["cache-control"] == "no-cache", path
+            assert sha256(body).hexdigest() == metadata["sha256"], path
+            check_dictionary(path, body)
+            assert match[1] not in dictionaries, path
+            dictionaries[match[1]] = len(body)
+        if dictionaries:
+            assert set(dictionaries) == LANGUAGES
+            print("PASS external language packs over HTTPS", len(dictionaries), flush=True)
+        for missing in ("/assets/missing-Ab123456.js", "/assets/fr-FR-missing0.json",
+                        asset + ".br", "/api/v2/invalid-install-probe"):
             code, fields, body = self.curl(missing)
             assert code == 404 and "text/html" not in fields.get("content-type", "") and body != index
             assert fields.get("cache-control", "no-store") == "no-store"
         (self.evidence / "static.json").write_text(json.dumps(dict(asset_bytes=variants, conditional_status=304,
             untrusted_tls_rejected=True, web_index_matches_archive=True, deep_link_returns_index=True,
-            missing_paths_status=404, release=self.bundle.revision,
+            missing_paths_status=404, release=self.bundle.revision, language_bytes=dictionaries,
             archive_sha256=self.bundle.digest), indent=2) + "\n")
         print("TLS CA validation, packaged index, history fallback and exact identity/gzip/Brotli plus 304 passed", flush=True)
 

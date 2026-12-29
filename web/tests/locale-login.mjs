@@ -36,6 +36,13 @@ function watch(page) {
 	return requests
 }
 const select = (page) => page.locator('.language-choice select')
+const frenchTransfers = (page) =>
+	page.evaluate(() =>
+		performance
+			.getEntriesByType('resource')
+			.filter(({ name }) => new URL(name).pathname.startsWith('/assets/fr-FR-'))
+			.map(({ transferSize, encodedBodySize }) => [transferSize, encodedBodySize]),
+	)
 async function verify(page, code, snapshot = false) {
 	const html = page.locator('html')
 	const direction = ['ar-SA', 'he-IL', 'fa-IR'].includes(code) ? 'rtl' : 'ltr'
@@ -82,11 +89,16 @@ try {
 		assert.equal(requests.at(-1), tag)
 	}
 	assert.equal(requests.length, 30)
+	const cold = await frenchTransfers(page)
+	await page.evaluate(() => performance.clearResourceTimings())
 	await select(page).selectOption('fr-FR')
 	await verify(page, 'fr-FR')
+	const repeated = await frenchTransfers(page)
 	assert.ok(requests.slice(30).every((code) => code === 'fr-FR'))
 	await page.reload()
 	await verify(page, 'fr-FR')
+	const reloaded = await frenchTransfers(page)
+	console.log('French resource timing [transferred, encoded]', JSON.stringify({ cold, repeated, reloaded }))
 	assert.ok(requests.slice(30).every((code) => code === 'fr-FR'))
 	console.log('PASS 32 languages, RTL, old login labels, 320px, cold/warm requests and reload')
 	await page.close()

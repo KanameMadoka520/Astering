@@ -12,7 +12,7 @@ import requests
 
 from restore import ROOT, database, verify_lab, out, psql, dump, restore, new, old
 from browser_env import browser_env
-from bridge_assets import EMOJIS, build, old_endpoint, verify
+from bridge_assets import DICTIONARY, EMOJIS, build, old_endpoint, verify
 
 HOME='http://127.0.0.1:13456'
 
@@ -82,9 +82,11 @@ def serve(folder,upstream,port=13456):
                 assert response.status_code==200 and response.headers['Content-Type'].split(';')[0]==mime
                 assert response.content==(folder/path).read_bytes()
             assert s.get(HOME+'/assets/missing.js',timeout=6).status_code==404
-            for file in sorted((folder/'assets').glob('emojis-*.json')):
+            catalogues = 0
+            for file in sorted((folder/'assets').glob('*.json')):
                 path='assets/'+file.name
-                assert EMOJIS.fullmatch(path),path
+                assert EMOJIS.fullmatch(path) or DICTIONARY.fullmatch(path),path
+                catalogues += int(bool(DICTIONARY.fullmatch(path)))
                 data=file.read_bytes()
                 for accept,encoding in [('identity',None),('gzip, br','gzip')]:
                     response=s.get(HOME+'/'+path,timeout=10,headers={'Accept-Encoding':accept})
@@ -92,8 +94,10 @@ def serve(folder,upstream,port=13456):
                     assert response.headers.get('Content-Encoding')==encoding and response.content==data,path
                     assert response.headers.get('X-Content-Type-Options')=='nosniff',path
                     assert 'Accept-Encoding' in response.headers.get('Vary',''),path
-                print('PASS immutable emoji JSON MIME, identity/gzip and exact bytes',flush=True)
+                    assert 'immutable' in response.headers.get('Cache-Control', ''),path
+            print('PASS public JSON MIME, identity/gzip and exact bytes; language packs', catalogues, flush=True)
             assert s.get(HOME+'/assets/emojis-missing0.json',timeout=6).status_code==404
+            assert s.get(HOME+'/assets/ar-SA-missing0.json',timeout=6).status_code==404
         yield
     finally:
         proc.terminate()

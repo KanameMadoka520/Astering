@@ -67,3 +67,11 @@ flock "$L/heavy.lock" flock "$L/port13456.lock" tools/rewrite/lab run \
   "$L/board/bundles/pw275" "$run" --scenario "$scenario" > "$run.log" 2>&1 || status=$?
 printf '%s\n' "$status" > "$run.exit"
 ```
+
+## 切换期间的词表
+
+`pw340aqa` 首轮切换三组都在资源并集阶段因 `ar-SA-D2E0nzYK.json` 停止。原工具按设计只批准过表情数据。现在额外接受列表中的 30 种语言，核对 Vite 源文件、输出路径的八位指纹、完整集合与每份源文件的逐字节内容。旧候选不含词表时仍可通过。有一项词表就要求整组齐全。通用 JSON、缺失映射、伪造内容和错误指纹长度仍拒绝。HTML、Worker、凭据和 API 响应不能进入并集。
+
+`asset-bridge-340` 四例通过。用同一候选包的页面重跑，`cutover-draft-340qb`、`cutover-history-340qb` 和 `automation-run-cutover-340qb` 退出 0。三次都包含旧版 446 份和新版去重后 299 份静态资源，共 55,390,036 字节。真实 Nginx 为全部词表和表情返回 JSON MIME、nosniff、Vary、缓存策略，identity 及 gzip 还原后逐字节相同，缺失返回 404。三组分别覆盖草稿、窗口与完整历史切换、跨版本重试自动化。已打开的页签仍可能在回退后请求未用过的词表，保持资源并集直到这些页签退出。
+
+直接访问候选时，公开词表通过同源、无凭据的 HTTP 缓存请求。私有 JSON 不进入 Service Worker，也不因扩展名被延长缓存。`lang-login-340qb-*` 读取法语词表的 Resource Timing。Chromium 与 Firefox 首次报告传输 17,720 字节，再选和刷新为 0。WebKit 的无持久化上下文在三个阶段均传输约 17.8 KB。`dic-340-baseline` 与 `dic-340-fingerprint` 各用同一 Nginx 计数，对比原缓存头和只为法语带指纹资源设置一年 immutable 的临时试验。两组在包含重试和切换的整段脚本各出现五次 200，未观察到后者减少请求。没有扩大常规部署缓存范围，不据此推断真机 Safari。

@@ -4,7 +4,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, main
 
-from bridge_assets import allowed_path, candidate_assets, verify_pdf_font
+from bridge_assets import (
+    DICTIONARY_SOURCE, LANGUAGES, ROOT, allowed_path, candidate_assets, check_dictionary,
+    check_dictionary_inventory, verify_pdf_font,
+)
 
 
 class ReleaseAssets(TestCase):
@@ -50,6 +53,34 @@ class ReleaseAssets(TestCase):
         self.assertFalse(allowed_path('assets/OtherFont-Dz1u1FRy.ttf', '3'))
         with self.assertRaisesRegex(ValueError, 'Unexpected PDF font checksum'):
             verify_pdf_font('site/' + name, 'a' * 64)
+
+    def test_exact_published_language_catalogues(self):
+        manifest, files = {}, set()
+        for code in LANGUAGES:
+            path = f'assets/{code}-AA_123-x.json'
+            src = f'{DICTIONARY_SOURCE}/{code}.json'
+            self.assertTrue(allowed_path(path, '3'))
+            self.assertFalse(allowed_path(path, '81'))
+            files.add(path)
+            manifest['../' + src] = {'src': '../' + src, 'file': path}
+            data = (ROOT / src).read_bytes()
+            check_dictionary(path, data, manifest)
+            with self.assertRaises(AssertionError):
+                check_dictionary(path, data + b' ', manifest)
+            with self.assertRaises(AssertionError):
+                check_dictionary(path, data, {})
+        check_dictionary_inventory(manifest, files)
+        check_dictionary_inventory({}, set())
+        with self.assertRaises(AssertionError):
+            check_dictionary_inventory(manifest, set())
+        with self.assertRaises(AssertionError):
+            check_dictionary_inventory({}, files)
+        for path in ('ar-SA.json', 'en-ABCD1234.json', 'fr-FR-AbCd123.json',
+                     'ar-SA-x-AbCd1234.json', 'Other-BL4zgEdx.json', 'private.json'):
+            self.assertFalse(allowed_path('assets/' + path, '3'))
+        self.file('private-AbCd1234.json')
+        with self.assertRaises(AssertionError):
+            candidate_assets(self.web)
 
 
 if __name__ == '__main__':
