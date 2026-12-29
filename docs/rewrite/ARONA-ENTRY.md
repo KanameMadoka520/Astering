@@ -31,3 +31,25 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/arona_entry.py arona-entry-compa
 - `arona-workspace-sync-273f` 和 `arona-workspace-sync-273fw` 的 Chromium 1440 及 WebKit 390 上，故障注入登录和审核面板，正文就绪前不显示批准按钮。恢复后不重复写入。操作实际修改了任务，日历只重读受影响的项目。
 - `arona-aloud274f-early` 和 `arona-aloud274f` 比较 320 宽下悬浮窗在第二条回复结束前和结束后打开。隐藏或最小化打断自动播报的资格。同一轮重新打开仍能手动朗读。模拟本机语音输出，使用真实服务端 SSE 与受控 TLS 端点。用户停在最新时跟随末条消息，主动回第一轮后再次收起和打开仍在第一轮，点击最新可返回，播报次数保持 3。原先第二轮在重开后可能被错误地自动播出，朗读按钮变为停止。
 - `arona-unread274e`、`arona-unread-race274e` 及 `arona-read274e` 通过长对话未读、读回执竞态、压缩失败提示、回读及键盘场景。根目录的 `tools/rewrite/arona_live.py aloud` 设 `ARONA_REOPEN_STREAM=1` 可复跑提前打开的分支，使用与其他阿罗娜隔离测试相同的服务、构建目录和独立证据名。
+
+## 最近会话的交互延迟与单次读取
+
+登录并确认身份后，只有当前目标是阿罗娜首页时才提前取目录。路由和身份仍一致、页面可见、最近三条存在回复时才尝试提前载入排版代码。进入具体会话时只预热代码，正文由挂载后的唯一读取方请求。编辑模型设置、审核及对话框的共用查询不再强制引入整套设置逻辑。省流模式与 2G 保留按需加载。
+
+- 对照为 `pw275`（43268384d）和 `pw275m`（同一冻结源码，仅替换此项改动）。K 方案在真实的低往返延迟下先把正文取回，未订阅的正文查询按隐私规则马上清除，组件挂载后重复读取。Chromium 和 WebKit 各观测 2 次。M 方案取消正文提前请求，仍然按原规则即时清除。没有延长私人内容的缓存时间。
+- `arona-entry-275m-slow` 采用 Chromium、768 kbit/s 下行、384 kbit/s 上行、180 ms 延迟，390 加 4 倍 CPU 限制。按旧、新、新、旧顺序测试，每格两次平均值，单位 ms。样本量只能用于排查趋势。首页入口表示从打开页面到编辑器可用。全程包含进入首页、输入本地草稿、点击最近记录、可见富文本与可用复制键。直达从全新浏览器上下文打开指定会话。
+
+|宽度|首页入口|点击最近到可读|全程|直达|
+|---|---:|---:|---:|---:|
+|390|4787 → 4528|1003 → 532|6228 → 5463|5355 → 5330|
+|1366|4232 → 4302|1004 → 492|5563 → 4904|5170 → 4798|
+
+移动首页的脚本编码字节从 229,992 增至 264,222，打开富文本后总量基本相同。纯文本也有代价，`arona-entry-275m-plain` 中 390 直达 4946 → 5018，1366 直达 4560 → 4790，点击最近分别 729 → 485、550 → 310。散列包静态依赖预算与浏览器各时刻到达的动态脚本需分开核对。
+
+整合 `gate278/pw278` 复验 `arona-entry-278a-{empty,rich,save,retry,webkit,retry-w,ff}` 七组退出 0。Chromium 与 WebKit 空账户在 390、1366 打开后均为 1 次目录、0 次正文、0 个排版模块，仍能输入。Chromium、Firefox 的富文本、Chromium 省流和 Chromium/WebKit 排版故障后恢复都校验单次选定正文读取；首页不得读取正文。测试始终拒绝外部资源请求，不绕过实际内容净化。
+
+```sh
+tools/rewrite/lab run python3 -Bu tools/rewrite/arona_entry.py arona-entry-empty-3 pw278 --empty
+tools/rewrite/lab run python3 -Bu tools/rewrite/arona_entry.py arona-entry-warm-3 pw275m --before pw275 --lazy-before --slow --rich
+```
+复测尚未支持最近目录预热的历史包时，加 `--no-warm-recent` 检查空闲时没有提前请求排版代码。

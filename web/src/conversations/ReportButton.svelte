@@ -2,7 +2,7 @@
 	import { Activity, Clipboard, Download, X } from '@lucide/svelte'
 	import { save } from './api'
 	import { report, type Snapshot } from './report'
-	import { modal } from './model-settings'
+	import { modal } from '../shell/modal'
 	let { snapshot, zh }: { snapshot: Snapshot; zh: boolean } = $props()
 	let text = $state('')
 	let copied = $state<boolean>()

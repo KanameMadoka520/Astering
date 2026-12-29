@@ -152,6 +152,25 @@
 		remoteChange = 0
 		session = next
 		opening = undefined
+		if (!entry && nav.current.name === 'ai' && !next.guest && next.user.id) {
+			// The landing page always uses this directory. Leave private message
+			// bodies to the page itself: unobserved detail queries expire immediately.
+			const target = nav.url.href
+			const id = nav.url.searchParams.get('chat')
+			const valid = () => session === next && !next.signal.aborted && nav.url.href === target
+			const prepare = async () => {
+				if (!id) {
+					const api = await import('./conversations/api')
+					if (!valid()) return
+					const list = await next.cache.fetchQuery(api.directory(next, 'active', 1, ''))
+					if (!list.items?.slice(0, 3).some((item) => item.latest_reply_id)) return
+				}
+				if (!valid() || document.hidden) return
+				const renderer = await import('./conversations/Message.svelte')
+				if (valid()) renderer.anticipateFormatting()
+			}
+			void prepare().catch(() => {}) // The normal route owns error presentation and retry.
+		}
 		if (!entry && nav.current.name === 'project' && !next.guest && next.user.id) {
 			// The token, profile and account-generation checks above all finished.
 			// Start the same catalog query that Shell will observe while it mounts.

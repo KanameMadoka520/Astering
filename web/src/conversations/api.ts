@@ -296,7 +296,7 @@ export function save(blob: Blob, name: string) {
 	setTimeout(() => URL.revokeObjectURL(link.href), 1000)
 }
 
-export { settings } from './model-settings'
+export { settings } from './modelQuery'
 type Command =
 	| { send: RunInputWritable; headers?: Record<string, string> }
 	| { review: ReviewInputWritable }

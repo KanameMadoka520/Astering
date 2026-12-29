@@ -1,3 +1,4 @@
+import { settings, settingsKey } from './modelQuery'
 import { versioned } from './precondition'
 import * as sdk from '@sdk/sdk.gen'
 import type {
@@ -18,7 +19,6 @@ export type Kind = NonNullable<Entry['kind']>
 export type Role = SharedChoiceWritable['role']
 export const roles: Role[] = ['assistant', 'cleanup', 'transcription']
 export type Revision = { data: Settings; revision: string }
-const settingsKey = ['arona', 'settings'] as const
 
 // A saved key never enters the browser, and a newly typed one stays out of the snapshot.
 export function connectionDraft(entry: Entry | McpConnectionWritable, ...options: unknown[]) {
@@ -137,22 +137,6 @@ function verified(s: Session, { data, response }: { data: Settings; response: Re
 	return { data, revision }
 }
 
-export function settings(session: Session) {
-	return {
-		queryKey: settingsKey,
-		queryFn: async ({ signal }: { signal: AbortSignal }) => {
-			const { data, response } = await sdk.tcyAiSettings({
-				client: session.client,
-				signal: AbortSignal.any([signal, session.signal]),
-			})
-			session.check()
-			return versioned(data, response)
-		},
-		gcTime: 30000,
-		staleTime: 20000,
-	}
-}
-
 export async function fetchSettings(s: Session) {
 	const { settingsVersion: revision, ...data } = await s.cache.fetchQuery({ ...settings(s), staleTime: 0 })
 	s.check()
@@ -230,16 +214,8 @@ export async function revoke(s: Session, id: string) {
 	s.check()
 }
 
-export function modal(dialog: HTMLDialogElement) {
-	dialog.showModal()
-	return () => dialog.close()
-}
-
-export function closeModal({ currentTarget }: Event, done: () => void) {
-	// Native focus restoration requires that the dialog still be connected.
-	if (currentTarget instanceof HTMLElement) currentTarget.closest('dialog')?.close()
-	done()
-}
+export { settings } from './modelQuery'
+export { modal, closeModal } from '../shell/modal'
 
 export function diagnose(e: unknown, zh: boolean) {
 	if (e instanceof Failure) {

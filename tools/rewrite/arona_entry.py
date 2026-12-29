@@ -22,6 +22,9 @@ def main():
     parser.add_argument("evidence")
     parser.add_argument("current")
     parser.add_argument("--before")
+    parser.add_argument("--lazy-before", action="store_true")
+    parser.add_argument("--warm-recent", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument("--empty", action="store_true")
     parser.add_argument("--slow", action="store_true")
     parser.add_argument("--save-data", action="store_true")
     parser.add_argument("--rich", action="store_true")
@@ -33,6 +36,7 @@ def main():
     assert re.fullmatch(r"arona-entry-[a-z0-9-]+", args.evidence)
     assert args.engine == "chromium" or not args.slow
     assert not (args.retry and args.before)
+    assert not (args.empty and (rich or args.before))
     os.umask(0o077)
     lab = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True)
     evidence = lab / args.evidence
@@ -63,7 +67,9 @@ def main():
                     if rich
                     else ""
                 )
-                conversation = reading_record(files, owner, 10 + index, "The synthetic survey is complete." + suffix)
+                conversation = None if args.empty else reading_record(
+                    files, owner, 10 + index, "The synthetic survey is complete." + suffix
+                )
                 payload = dict(
                     base=base,
                     login=dict(username=user["username"], password=user["password"]),
@@ -71,7 +77,8 @@ def main():
                     index=index,
                     folder=str(evidence),
                     conversation=conversation,
-                    lazy=name == args.current,
+                    lazy=name == args.current or args.lazy_before,
+                    recent=name == args.current and args.warm_recent,
                     slow=args.slow,
                     engine=args.engine,
                     retry=args.retry,
