@@ -67,3 +67,11 @@ For omitted revisions and missing request IDs, .81 returned 409 and 400 respecti
 模型只测本地缺失连接，授权共享路径另见已有模拟提供方测试。未接入真实模型、外部推送或第三方服务。强停覆盖上述两个窗口，未覆盖任意写入点、存储断电、密集跨用户长稳和所有时区规则。
 
 This run used an absent model connection. Existing mock-provider tests cover shared authorization. No live model, push service or third party was used. The two interruption windows leave other persistence points, storage power loss, sustained multiuser load and exhaustive time-zone coverage open.
+
+## 手动执行时固定计划修订
+
+跨页重复点击时，页面复用第一次的请求号和计划版本。只有持有当前账号、当前计划回执的调用才能收到原结果。没有匹配回执时，在认领运行记录的同一写锁内检查 `plan_revision`。改版返回 409，用户需先核对最新计划。自动调度和只发 `request_id` 的 .81 客户端保持原路径。页面的未确认标记仅在当前文档及当前登录内存中有效，重新载入后应先核对历史。
+
+初版 `gate300 + pw300v` 手动流程通过，但 `auto-300a` 中已有的混合指令保护测试失败。修订后继续拒收更新和删除专用的 `expected_revision`。显式空值、零、负数、小数和字符串也不能跳过前置条件。`auto-304a` 会话库 61 项通过，13 项需外部夹具。`gate304-test` 运行组内 307 项通过，33 项跳过，另有 fmt、clippy 和迁移助手构建。`pw304v` 的 Worker、Svelte 和打包通过。
+
+[同页与跨页重试](ASSISTIVE-REVIEW.md)覆盖 1366 和 390。每组都重启隔离实例重放请求，三条计划对应的最终运行数为 1、0、1。另测错误编辑字段、空值、零和字符串在已有回执或未创建回执时均返回 422。执行夹具不配置模型和外部通知，原先的手动请求兼容性由独立对照覆盖。

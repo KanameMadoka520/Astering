@@ -75,7 +75,7 @@ pub(super) async fn launch(
     api: Api,
     owner: Owner,
     id: Uuid,
-    input: Option<(Principal, String)>,
+    input: Option<(Principal, Request)>,
 ) -> Result<Receipt> {
     api.directory.own_scheduler().await?;
     let jobs = &api.directory.0.jobs;
@@ -84,7 +84,7 @@ pub(super) async fn launch(
     // Duplicate request IDs still return the original receipt when all slots
     // are busy. The marker survives trimming of the 50 visible summaries.
     if let Some((actor, request)) = &input {
-        let lookup = request.clone();
+        let lookup = request.request_id.clone();
         if let Some(prior) = store::access(
             &api,
             owner,
@@ -101,7 +101,7 @@ pub(super) async fn launch(
             // receipt without a local ticket is orphaned. Manual-only hosts
             // have no clock tick to reconcile it. Re-read under the book lock
             // in case completion raced the first lookup. Never replay work.
-            let request = request.clone();
+            let request = request.request_id.clone();
             return store::access(
                 &api,
                 owner,
@@ -125,9 +125,16 @@ pub(super) async fn launch(
     let (principal, request) = input.unzip();
     let (plan, receipt) = store::access(&api, owner, principal, store::Mode::Claim, move |book| {
         let entry = book.entry(id)?;
+        // Existing receipts were resolved first, even for an older revision.
+        // A lost request with no receipt must not launch an edited plan.
+        if let Some(expected) = request.as_ref().and_then(|r| r.plan_revision)
+            && expected != entry.plan.revision
+        {
+            return Err(Fault::Changed);
+        }
         let now = Utc::now();
         entry.reconcile(now);
-        let receipt = entry.claim(request.as_deref(), now)?;
+        let receipt = entry.claim(request.as_ref().map(|r| r.request_id.as_str()), now)?;
         Ok((entry.plan.clone(), receipt))
     })
     .await?;

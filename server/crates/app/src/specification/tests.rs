@@ -4,6 +4,9 @@ use super::{CANONICAL, REDOC, SCALAR, SWAGGER, Value, dialect30, json, localize,
 fn sdk_catalog() {
     let source: Value = serde_json::from_str(CANONICAL).unwrap();
     let catalog = native::catalog(CANONICAL).unwrap();
+    let run = &catalog["components"]["schemas"]["Automation-runRequest"];
+    assert_eq!(run["properties"]["plan_revision"]["minimum"], 1);
+    assert!(run["required"].is_null());
     let mut count = 0;
     for (path, methods) in source["paths"].as_object().unwrap() {
         for (verb, op) in methods.as_object().unwrap() {

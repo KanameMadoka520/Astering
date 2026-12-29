@@ -242,7 +242,7 @@ async fn run(
         api.clone(),
         owner,
         id,
-        Some((principal, input.request_id)),
+        Some((principal, input)),
     ));
     match task.await.unwrap_or(Err(Fault::Storage)) {
         Ok(row) => api.created("AutomationRun", row),
@@ -266,6 +266,22 @@ pub(crate) fn check_archive(raw: &[u8]) -> crate::Result<(usize, usize)> {
 mod shape_tests {
     use super::*;
     use astering_partial::object::Object;
+
+    #[test]
+    fn a_manual_run_can_pin_the_plan_seen_before_a_retry() {
+        let decode = |revision: Value| {
+            serde_json::from_value::<Request>(json!({
+                "request_id": "retry-key",
+                "plan_revision": revision,
+            }))
+        };
+        let old = serde_json::from_value::<Request>(json!({"request_id":"retry-key"})).unwrap();
+        assert_eq!(old.plan_revision, None);
+        assert_eq!(decode(json!(7)).unwrap().plan_revision, Some(7));
+        for invalid in [Value::Null, json!(0), json!(-1), json!(1.5), json!("1")] {
+            assert!(decode(invalid).is_err());
+        }
+    }
 
     #[test]
     fn automation_commands_and_nested_records_require_names() {

@@ -36,6 +36,14 @@ pub(super) fn catalog(source: &str) -> Result<Value, StatusCode> {
         auth["APITokenAuth"]["description"] =
             json!("A scoped Astering API token created at /api/v2/tokens.");
         time::describe(&mut doc)?;
+        let run = &mut doc["components"]["schemas"]["Automation-runRequest"]["properties"];
+        if !run["request_id"].is_object() {
+            return Err(ERROR);
+        }
+        run["plan_revision"] = json!({
+            "type":"integer", "format":"int64", "minimum":1,
+            "description":"Use the revision shown when Run was first pressed. Keep the same request_id and plan_revision across retries. A prior receipt still wins. A new run against a changed plan returns 409 without starting."
+        });
         for path in ["/notes", "/compass/spaces/{space}/entries"] {
             let operation = &mut doc["paths"][path]["post"];
             if !operation["operationId"].is_string() {

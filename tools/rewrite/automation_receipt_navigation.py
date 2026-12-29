@@ -17,6 +17,84 @@ from restore import ROOT, candidate_binary, database, verify_lab
 from traffic_http import candidate, sql
 
 
+def observer(api, person):
+    return call(api, "/login", data={key: person[key] for key in ("username", "password")})["token"]
+
+
+def make_plan(api, token, title):
+    plan = call(api, "/ai/automations", 201, token=token, data=dict(
+        title=title, prompt="No actions are configured.", kind="agent",
+        enabled=False, timezone="UTC", schedule=dict(kind="daily", time="09:00"),
+        max_runtime_seconds=60, notify_on_success=False, notify_on_failure=False,
+        options=dict(mode="read", approval="review", allow_delete=False, project_id=0,
+                     connection_id="", max_rounds=6, max_operations=8, timeout_seconds=45,
+                     token_budget=0, mcp_server_ids=[], write_project_ids=[],
+                     tool_modules=dict(project_tasks="off", notes="off", compass="off")),
+    ))
+    assert plan["enabled"] is False and plan["next_run"] is None
+    path = "/ai/automations/" + plan["id"]
+    assert call(api, path + "/runs", token=token)["total"] == 0
+    return path
+
+
+def verify_rows(rows):
+    for row in rows:
+        assert row["trigger"] == "manual" and row["status"] == "failed"
+        assert row["error_code"] == "MODEL_NOT_CONFIGURED" and not row["conversation_id"]
+        assert row["notification_status"] == "none"
+
+
+def verify_no_effects(db, api, owner, other, other_path, result):
+    assert call(api, "/ai/conversations", token=owner)["total"] == 0
+    assert call(api, other_path + "/runs", token=other)["total"] == 0
+    assert call(api, "/ai/conversations", token=other)["total"] == 0
+    notices = sql(db, "SELECT count(*) FROM notifications WHERE name = 'ai.automation'")
+    assert re.search(r"^\s*0\s*$", notices, re.MULTILINE)
+    result.update(scheduled_runs=0, notifications=0, conversations=0)
+
+
+def verify_navigation(api, owner, other, path, result):
+    replay = call(api, path + "/run", 201, token=owner, data=dict(request_id=result["first_request"]))
+    assert replay["id"] == result["run_ids"][-1]
+    history = call(api, path + "/runs", token=owner)
+    assert history["total"] == 4
+    assert [row["id"] for row in history["items"]] == result["run_ids"]
+    verify_rows(history["items"])
+    plan = call(api, path, token=owner)
+    assert plan["enabled"] is False and plan["next_run"] is None
+    call(api, path + "/runs", 404, token=other)
+    result.update(persisted_runs=history["total"], durable_same_request=True)
+    print("Fresh Rust process: original request ID returns the same receipt, four manual rows for A, none for B, zero notifications", flush=True)
+
+
+def verify_revision(api, owner, other, paths, result):
+    for name, path in paths.items():
+        source = result["cases"][name]
+        plan = call(api, path, token=owner)
+        assert plan["enabled"] is False and plan["next_run"] is None
+        assert plan["revision"] == source["final_revision"]
+        body = source["request"]
+        # The edit/delete revision and invalid explicit values cannot trigger
+        # a run. Even a matching receipt must not hide an invalid command.
+        for patch in ({"expected_revision": plan["revision"]}, {"plan_revision": None},
+                      {"plan_revision": 0}, {"plan_revision": "1"}):
+            call(api, path + "/run", 422, token=owner, data={"request_id": body["request_id"], **patch})
+        call(api, path + "/run", 404, token=other, data=body)
+        if name == "changed":
+            call(api, path + "/run", 409, token=owner, data=body)
+        else:
+            replay = call(api, path + "/run", 201, token=owner, data=body)
+            assert replay["id"] == source["receipt_id"]
+            assert replay["automation_revision"] == body["plan_revision"]
+        history = call(api, path + "/runs", token=owner)
+        assert history["total"] == (0 if name == "changed" else 1)
+        assert [row["id"] for row in history["items"]] == ([source["receipt_id"]] if source["receipt_id"] else [])
+        verify_rows(history["items"])
+        call(api, path + "/runs", 404, token=other)
+    result["persisted_runs"] = dict(unchanged=1, changed=0, committed=1, other=0)
+    print("Fresh Rust process: unchanged 1, revised before submission 0, committed before revision 1; unrelated account denied", flush=True)
+
+
 def journey(lab, web, evidence, expectation, width):
     settings = dict(WEB_ROOT=str(web), SERVICE_ENABLEREGISTRATION="true", MAILER_ENABLED="false",
                     WEBHOOKS_ENABLED="false", JOBS_AUTH_MAINTENANCE="0", JOBS_AUTOMATIONS="0",
@@ -29,86 +107,68 @@ def journey(lab, web, evidence, expectation, width):
         owner = dict(signup(), language="en")
         other = dict(signup(), language="en")
 
-        def observer(api, person):
-            return call(api, "/login", data={key: person[key] for key in ("username", "password")})["token"]
-
-        def make_plan(api, person, title):
-            call(api, "/register", 201, data=person)
-            token = observer(api, person)
-            plan = call(api, "/ai/automations", 201, token=token, data=dict(
-                title=title, prompt="No actions are configured.", kind="agent",
-                enabled=False, timezone="UTC", schedule=dict(kind="daily", time="09:00"),
-                max_runtime_seconds=60, notify_on_success=False, notify_on_failure=False,
-                options=dict(mode="read", approval="review", allow_delete=False, project_id=0,
-                             connection_id="", max_rounds=6, max_operations=8, timeout_seconds=45,
-                             token_budget=0, mcp_server_ids=[], write_project_ids=[],
-                             tool_modules=dict(project_tasks="off", notes="off", compass="off")),
-            ))
-            assert plan["enabled"] is False and plan["next_run"] is None
-            path = "/ai/automations/" + plan["id"]
-            assert call(api, path + "/runs", token=token)["total"] == 0
-            return path
-
         with candidate(db, files, **settings, **same_origin()) as base:
             api = base + "/api"
-            path = make_plan(api, owner, "North receipt verification fixture")
-            other_path = make_plan(api, other, "South receipt verification fixture")
+            for person in (owner, other):
+                call(api, "/register", 201, data=person)
+            token = observer(api, owner)
+            other_token = observer(api, other)
+            other_path = make_plan(api, other_token, "South receipt verification fixture")
             env = browser_env(lab, "chromium")
-            env.update(AUTOMATION_RECEIPT_PLAN=path.split("/")[-1],
-                       AUTOMATION_RECEIPT_OTHER_PLAN=other_path.split("/")[-1],
+            env.update(AUTOMATION_RECEIPT_OTHER_PLAN=other_path.split("/")[-1],
                        AUTOMATION_RECEIPT_EXPECT=expectation, AUTOMATION_RECEIPT_WIDTH=str(width))
-            code = browser_test(base, "tests/automation-receipt-navigation.mjs", cwd=ROOT / "web",
+            if expectation == "revision":
+                paths = {name: make_plan(api, token, title) for name, title in (
+                    ("unchanged", "Unchanged draft plan"), ("changed", "Editable draft plan"),
+                    ("committed", "Committed receipt plan"),
+                )}
+                env["AUTOMATION_RECEIPT_PLANS"] = json.dumps(paths)
+                script = "tests/automation-receipt-revision.mjs"
+            else:
+                path = make_plan(api, token, "North receipt verification fixture")
+                env["AUTOMATION_RECEIPT_PLAN"] = path.split("/")[-1]
+                script = "tests/automation-receipt-navigation.mjs"
+            code = browser_test(base, script, cwd=ROOT / "web",
                                 env=env, isolated=True, timeout=100, payload=json.dumps(dict(
                                     base=base, users=[owner, other], evidence=str(evidence), engine="chromium",
                                 )))
             if code:
                 raise SystemExit(code)
 
-        # A fresh process must validate the persisted ledger, with the original
-        # run IDs and durable mapping for the discarded first response.
+        # A fresh process reads only the durable receipt and request ledger.
         result = json.loads((evidence / "browser.json").read_text())
         with candidate(db, files, **settings, **same_origin()) as base:
             api = base + "/api"
             token = observer(api, owner)
             other_token = observer(api, other)
-            replay = call(api, path + "/run", 201, token=token,
-                          data=dict(request_id=result["first_request"]))
-            assert replay["id"] == result["run_ids"][-1]
-            history = call(api, path + "/runs", token=token)
-            assert history["total"] == 4
-            assert [row["id"] for row in history["items"]] == result["run_ids"]
-            for row in history["items"]:
-                assert row["trigger"] == "manual" and row["status"] == "failed"
-                assert row["error_code"] == "MODEL_NOT_CONFIGURED" and not row["conversation_id"]
-                assert row["notification_status"] == "none"
-            plan = call(api, path, token=token)
-            assert plan["enabled"] is False and plan["next_run"] is None
-            assert call(api, "/ai/conversations", token=token)["total"] == 0
-            call(api, path + "/runs", 404, token=other_token)
-            assert call(api, other_path + "/runs", token=other_token)["total"] == 0
-            assert call(api, "/ai/conversations", token=other_token)["total"] == 0
-            notices = sql(db, "SELECT count(*) FROM notifications WHERE name = 'ai.automation'")
-            assert re.search(r"^\s*0\s*$", notices, re.MULTILINE)
-            result.update(persisted_runs=history["total"], durable_same_request=True,
-                          scheduled_runs=0, notifications=0, conversations=0)
-            print("Fresh Rust process: original request ID returns the same receipt, four manual rows for A, none for B, zero notifications", flush=True)
+            if expectation == "revision":
+                verify_revision(api, token, other_token, paths, result)
+            else:
+                verify_navigation(api, token, other_token, path, result)
+            verify_no_effects(db, api, token, other_token, other_path, result)
     (evidence / "result.json").write_text(json.dumps(result, indent=2) + "\n")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("name")
-    parser.add_argument("--expect", choices=("baseline", "fixed"), required=True)
+    parser.add_argument("--expect", choices=("baseline", "fixed", "revision"), required=True)
     parser.add_argument("--width", type=int, choices=(390, 1366), default=1366)
-    parser.add_argument("--web", type=Path, help="frozen build under the isolated lab, default pw294z-web")
+    parser.add_argument("--web", type=Path, help="frozen build under the isolated lab")
     args = parser.parse_args()
     os.umask(0o077)
     verify_lab()
     lab = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True)
     assert re.fullmatch(r"automation-receipt-nav-[a-zA-Z0-9-]+", args.name)
     binary = candidate_binary().resolve(strict=True)
-    assert binary.parent.name == "opt291"
-    web = (args.web or lab / "pw294z-web").resolve(strict=True)
+    if args.expect == "revision":
+        assert binary.parent.name == "gate304" and (lab / "gate304-build.exit").read_text().strip() == "0"
+        assert (lab / "pw304v-bundle.exit").read_text().strip() == "0"
+        default_web = lab / "board/bundles/pw304v"
+    else:
+        assert binary.parent.name == "opt291"
+        default_web = lab / "pw294z-web"
+    web = (args.web or default_web).resolve(strict=True)
     manifest = web / ".vite/manifest.json"
     assert web != lab and web.is_relative_to(lab) and manifest.is_file()
     evidence = lab / args.name

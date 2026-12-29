@@ -72,8 +72,23 @@ pub(super) struct Revision {
 #[serde(deny_unknown_fields)]
 pub(super) struct Request {
     pub request_id: String,
+    #[serde(default, deserialize_with = "run_revision")]
+    pub plan_revision: Option<i64>,
     #[serde(rename = "$schema", default)]
     _schema: Option<serde::de::IgnoredAny>,
+}
+
+// Keep expected_revision exclusive to edits and deletion. The .81 run body
+// has no revision. An explicit null or an invalid value must
+// never silently disable the precondition for a new caller.
+fn run_revision<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> std::result::Result<Option<i64>, D::Error> {
+    let revision = i64::deserialize(input)?;
+    if revision < 1 {
+        return Err(serde::de::Error::custom("expected a positive revision"));
+    }
+    Ok(Some(revision))
 }
 
 pub(super) fn parse_body(mut value: Value, update: bool) -> Result<(Spec, Option<i64>)> {

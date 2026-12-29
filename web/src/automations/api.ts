@@ -81,8 +81,11 @@ export async function erase(s: Session, row: Automation) {
 	})
 	s.check()
 }
-export async function run(s: Session, row: Automation, request_id: string) {
-	const { data } = await sdk.automationRun({ ...account(s), path: { id: row.id! }, body: { request_id } })
+export async function run(s: Session, row: Automation, request_id: string, plan_revision?: number) {
+	// Keep the request_id-only .81 SDK interface usable. The candidate API
+	// also checks the original plan version when there is no prior receipt.
+	const body = { request_id, plan_revision }
+	const { data } = await sdk.automationRun({ ...account(s), path: { id: row.id! }, body })
 	s.check()
 	return data
 }

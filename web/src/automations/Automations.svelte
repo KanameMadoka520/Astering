@@ -147,7 +147,7 @@
 						? '已暂停后续执行。正在执行的任务会继续。'
 						: 'Future runs paused. Active runs continue.'
 			} else if (attempt) {
-				const run = await api.run(owner, a, attempt.request)
+				const run = await api.run(owner, a, attempt.request, attempt.revision)
 				settleRun(owner, target, attempt)
 				if (owner !== session || target !== id) return
 				rpage = 1
@@ -156,13 +156,12 @@
 			}
 		} catch (e) {
 			if (owner !== session || owner.signal.aborted || target !== id) return
-			if (attempt && e instanceof Failure && [400, 404, 422].includes(e.status))
-				settleRun(owner, target, attempt)
 			if (
 				attempt &&
 				e instanceof Failure &&
-				e.status === 409 &&
-				e.detail === 'automation_run_receipt_expired'
+				([400, 404, 422].includes(e.status) ||
+					(e.status === 409 &&
+						(e.detail === 'automation_run_receipt_expired' || e.detail === 'automation_changed')))
 			) {
 				settleRun(owner, target, attempt)
 			}
