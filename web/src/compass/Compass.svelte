@@ -16,6 +16,7 @@
 	import Modal from '../drive/Modal.svelte'
 	import { library, newURL, entryURL, route, can, denied, type Context } from './model'
 	import { readLastCompassSpace, rememberCompassSpace, identity } from './storage'
+	import { previous } from './positions'
 	import { spaces, spaceQuery, entryQuery, saveBook, revoke, recheckAccess } from './api'
 	import Library from './Library.svelte'
 	import Poster from './Poster.svelte'
@@ -58,6 +59,10 @@
 				: library(space.id)
 			: '/compass',
 	)
+	function returnToLibrary() {
+		if (!item || !ready || obscure || item.space_id !== selected) return
+		nav.go(previous(session, selected)?.url ?? library(selected, { state: item.state }))
+	}
 	let candidates = $derived(
 		listing.filter(
 			(s) =>
@@ -128,7 +133,11 @@
 <section class="cs" data-theme={(!obscure && space?.theme) || 'aurora'} aria-label={zh ? '星图' : 'Compass'}>
 	{#if !home}
 		<header class="cs-head">
-			{#if !open}
+			{#if current.screen === 'reader' && item && ready && !obscure}
+				<button class="action library-return" onclick={returnToLibrary}>
+					<ArrowLeft size={17} />{zh ? '书库' : 'Library'}
+				</button>
+			{:else if !open}
 				<button class="icon-key" aria-label={zh ? '返回' : 'Back'} onclick={() => nav.go(back)}>
 					<ArrowLeft size={18} />
 				</button>
@@ -323,6 +332,9 @@
 		padding: 4px 5px;
 		min-height: 36px;
 		font-weight: 720;
+	}
+	.library-return {
+		flex: none;
 	}
 	.cs-browse:hover,
 	.space:hover {

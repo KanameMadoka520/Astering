@@ -12,7 +12,6 @@
 		Download,
 		Printer,
 		Trash2,
-		ChevronLeft,
 		List,
 		RotateCcw,
 		AArrowUp,
@@ -42,7 +41,6 @@
 		COMPASS_READING_SIZES,
 	} from './storage'
 	import { compassDraftKey, loadCompassDraft } from './drafts'
-	import { previous } from './positions'
 	import { resolveCompassTheme } from './constants'
 	import { prepareCompassHtml, estimateCompassReadingMinutes } from './readerHtml'
 	import { dateTime } from '../notes/model'
@@ -173,10 +171,6 @@
 		await tick()
 		if (!life.signal.aborted && !session.signal.aborted) trigger?.focus({ preventScroll: true })
 	}
-	function back() {
-		const url = previous(session, row.space_id)?.url
-		nav.go(url ?? library(row.space_id, { state: row.state }))
-	}
 	function navigate(event: MouseEvent, href: string) {
 		if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.button !== 0) return
 		event.preventDefault()
@@ -283,9 +277,6 @@
 	</div>
 {:else}
 	<div class="commands line">
-		<button class="action" aria-label={zh ? '书库' : 'Library'} onclick={back}>
-			<ChevronLeft size={17} /><span>{zh ? '书库' : 'Library'}</span>
-		</button>
 		<div class="grow"></div>
 		{#if hasContents}<button
 				class="icon-key contents-button"

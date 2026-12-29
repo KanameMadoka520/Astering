@@ -117,7 +117,8 @@ async function open(
 		if (target.origin !== url && !['data:', 'blob:'].includes(target.protocol)) errors.push('external')
 	})
 	await p.addInitScript(
-		({ id, tone, mode, block, weak, en }) => {
+		({ id, tone, mode, block, weak, en, natural }) => {
+			if (natural) return
 			if (mode) localStorage.setItem('astering.ui.terrain.' + id + '.quality', mode)
 			if (en)
 				for (const lang of ['auto', 'en', 'zh-CN'])
@@ -194,7 +195,7 @@ async function open(
 				}
 			}
 		},
-		{ id: person.me.id, tone, mode, block, weak, en },
+		{ id: person.me.id, tone, mode, block, weak, en, natural: SUITE === 'touch-video' },
 	)
 	await p.goto(url + person.path, { waitUntil: 'domcontentloaded' })
 	await p.locator('.poster .launch').waitFor()
@@ -799,6 +800,136 @@ async function trace(person) {
 	)
 	await p.context().close()
 }
+async function touchVideo(person) {
+	assert.equal(ENGINE, 'chromium')
+	const width = Number(process.env.COMPASS_WIDTH)
+	assert.ok([320, 390].includes(width))
+	const p = await open(person, width, width === 320 ? 640 : 844, { record: true })
+	const atlas = p.locator('.instrument')
+	const trigger = p.locator('.poster .launch')
+	const canvas = atlas.locator('canvas.ready')
+	const clip = p.video()
+	const log = []
+	const navigations = []
+	const writes = []
+	p.on('framenavigated', (frame) => {
+		if (frame === p.mainFrame()) navigations.push(new URL(frame.url()).pathname)
+	})
+	p.on('request', (req) => {
+		if (req.isNavigationRequest() || !['HEAD', 'GET', 'OPTIONS'].includes(req.method()))
+			writes.push(req.method())
+	})
+	const doc = await p.evaluateHandle(() => document)
+	async function mark(tag) {
+		await p.waitForTimeout(720)
+		await shot(p, String(log.length + 1).padStart(2, '0') + '-' + tag)
+		const state = await p.evaluate(() => ({
+			width: document.documentElement.clientWidth,
+			total: document.documentElement.scrollWidth,
+			offset: scrollY,
+			canvas: document.querySelectorAll('.instrument canvas.ready').length,
+			step: document.querySelector('[data-lens-entry]')?.getAttribute('data-lens-entry') ?? null,
+			touches: window.asteringStarTouches ?? 0,
+		}))
+		assert.ok(state.total <= state.width + 1)
+		log.push({ tag, ...state })
+		console.log(tag, state.touches)
+	}
+	await p.evaluate(() => {
+		window.asteringStarTouches = 0
+		document.addEventListener(
+			'pointerdown',
+			(event) => {
+				if (event.isTrusted && event.pointerType === 'touch') window.asteringStarTouches++
+			},
+			{ capture: true },
+		)
+	})
+	try {
+		await mark('library')
+		await trigger.tap()
+		await atlas.waitFor()
+		await canvas.or(btn(atlas, '打开三维星图仪')).first().waitFor()
+		if (!(await canvas.count())) await btn(atlas, '打开三维星图仪').tap()
+		await canvas.waitFor()
+		await mark('instrument')
+		await atlas.locator('.selectors button').nth(2).tap()
+		await verifyPreview(p, person, 'action')
+		await mark('selected')
+		await btn(atlas, '拆解').tap()
+		await expect(btn(atlas, '合拢')).toHaveAttribute('aria-pressed', 'true')
+		await mark('expanded')
+		const area = await canvas.boundingBox()
+		assert.ok(area && area.width > 126)
+		const cdp = await p.context().newCDPSession(p)
+		const move = async (type, fraction) =>
+			cdp.send('Input.dispatchTouchEvent', {
+				type,
+				touchPoints:
+					type === 'touchEnd'
+						? []
+						: [
+								{
+									x: area.x + area.width * fraction,
+									y: area.y + area.height * 0.49,
+									id: 1,
+								},
+							],
+			})
+		const original = await canvas.screenshot()
+		await move('touchStart', 0.28)
+		for (let i = 1; i <= 14; i++) {
+			await move('touchMove', 0.28 + i * 0.03)
+			await p.waitForTimeout(25)
+		}
+		await move('touchEnd', 0)
+		await cdp.detach()
+		await mark('turned')
+		assert.ok(!(await canvas.screenshot()).equals(original), 'touch drag changes the projected scene')
+		await btn(atlas, '下一篇预览').tap()
+		const selected = await verifyPreview(p, person, 'action', 1)
+		await mark('next')
+		const beforeRead = p.url()
+		await btn(atlas, '阅读全文').tap()
+		const article = p.locator('[data-print-entry]')
+		await expect(article).toContainText(selected.title)
+		await expect(article).toContainText('沿着桥墩的刻度从低处向上读数')
+		const header = p.locator('.cs-head')
+		await expect(btn(header, '书库')).toBeVisible()
+		await expect(btn(header, '返回')).toHaveCount(0)
+		await mark('reading')
+		await p.waitForTimeout(1300)
+		await btn(p, '书库').tap()
+		await verifyPreview(p, person, 'action', 1)
+		assert.equal(p.url(), beforeRead)
+		await expect(btn(atlas, '合拢')).toHaveAttribute('aria-pressed', 'true')
+		await mark('returned')
+		await btn(atlas, '复位').tap()
+		await mark('reset')
+		await btn(atlas, '切换到平面').tap()
+		await atlas.locator('.still').waitFor()
+		await expect(canvas).toHaveCount(0)
+		await mark('static')
+		await atlas.locator('.still button').nth(3).tap()
+		await verifyPreview(p, person, 'memory')
+		await mark('memory')
+		await btn(atlas, '打开三维星图仪').tap()
+		await canvas.waitFor()
+		await mark('restored')
+		assert.ok(log.at(-1).touches >= 11)
+		assert.equal(await doc.evaluate((d) => d === document), true)
+		assert.deepEqual(writes, [])
+		assert.deepEqual(errors, [])
+		writeFileSync(join(out, 'steps.json'), JSON.stringify({ log, navigations, writes }, null, 2))
+	} catch (error) {
+		await p.screenshot({ path: join(out, 'stop.png') }).catch(() => {})
+		throw error
+	} finally {
+		await p.context().close()
+	}
+	await clip.saveAs(join(out, 'compass.webm'))
+	await clip.delete()
+}
 async function video(person) {
 	assert.equal(ENGINE, 'chromium')
 	const p = await open(person, 1440, 900, { record: true })
@@ -975,6 +1106,7 @@ try {
 	else if (SUITE === 'permissions') await permissions(person)
 	else if (SUITE === 'trace') await trace(person)
 	else if (SUITE === 'video') await video(person)
+	else if (SUITE === 'touch-video') await touchVideo(person)
 	else if (SUITE === 'stress') await stress(person)
 	else if (SUITE === 'mobile') await mobile(person)
 	else throw new Error('Unknown suite')

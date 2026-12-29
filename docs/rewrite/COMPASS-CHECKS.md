@@ -144,3 +144,11 @@ done
 `orbit123` 将相同的 WebGL 上下文选项移到 [schedule.ts](../../web/src/terrain/schedule.ts)，附带[工作台同类复测](DASHBOARD-CHECKS.md#webkit-节能模式的首帧与静止画面)。同一变体的 `visual`、`actions` 在 Chromium、WebKit、Firefox 三引擎都退出 0。WebKit、Firefox 还通过了 `fallback`，Chromium 通过了 `lifecycle`。Firefox 在此机器使用平面仪。Chromium 与 WebKit 的 `mobile` 均在 390、320 宽触摸仿真与桌面节能档通过，手机选择后的重绘计数均只增加一次。临时库使用 gate106 合成数据。
 
 TypeScript 6.0.3 对推断出的图形参数对象选中了宽泛的画布重载。明确声明返回浏览器标准的 `WebGLContextAttributes`，并检查复用时可能为空的上下文属性。没有断言、跳过类型检查或额外绘制。`orbit123/typecheck-dom.log` 为 0 个错误、0 个警告，`orbit123/test.log` 记录 105 个文件、1,166 项单元测试通过。
+
+## 手机从星图仪读文章再回书库
+
+`pw305f` 的阅读组件（两份源文件摘要与 `96bb981b3` 相同）在 390 和 320 的初次走查（`compass-touch-307a` 与 `307b`）里同屏有“返回”和“书库”。前者绕开原书库已记住的 URL，造成同一个箭头在不同位置有两种结果。合并为最上面带文字的“书库 / Library”。仅在已确认当前空间、条目可用且没有遮挡时使用对应账号和空间先前的书库地址。没有来路则按当前条目所属状态打开书库；加载、缺页与撤权仍有普通返回路径。
+
+1. 运行 `ASTERING_TEST_PROFILE=opt297 tools/rewrite/lab run python3 -Bu tools/rewrite/compass_touch.py pw307star compass-touch-review390 --width 390`，换独立证据名复测 `--width 320`。启动前按上文载入私有路径和 Playwright，应用与 Chromium 仅通过隔离回环相连。
+2. `compass-touch-307c`（390×844，19.80 秒）、`compass-touch-307d`（320×640，19.36 秒）的进程和内层 `checks.exit` 均为 0。两份 Vite manifest 的 SHA-256 均为 `40d1dec1c6e215ae337894b9e743196cd6136725eb2d088b8d1bbd59cee4ad7a`。操作阶段各有 11 个浏览器可信触摸起点、12 张截图，14 步拖动前后画布有变化。使用合成私有手册，点击行动纲领 → 拆解 → 转动 → 第二篇 → 阅读 → 书库，断言书库 URL 完全一致、仍是第二篇、拆解按钮仍按下。然后复位、换平面索引、选择记忆、重开三维。切换过程保留原 Document，无导航请求、业务写入或页面错误。录像是 Chromium 触屏模拟与软件 WebGL。字幕按截图和片长标注，不能作为帧耗时依据。
+3. `opt304 + pw309touch` 的 `compass-flow-309b-*` 中，Chromium 阅读、阅读链接、历史撤权和书库恢复，WebKit 阅读重试，Firefox 阅读中撤权分别完成。WebKit 在另一个历史布局切换用例报告 ResizeObserver 循环，原 `history-navigation-webkit` 失败保留，独立修复和复跑，不计为本组通过。
