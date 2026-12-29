@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { openView, recoveryProof, retryKind, retrySuffix, viewPath } from './viewLoader'
+import { openView, recoveryProof, retryKind, retrySuffix, unlinkedRetry, viewPath } from './viewLoader'
 
 const key = 'calendar/Calendar'
 const index = 'calendar/Calendar=Calendar-XZDa4_00.js access/Login=Login-ddY8M_zA.js'
@@ -48,6 +48,24 @@ describe('page module recovery', () => {
 		for (const status of [200, 302, 401, 403, 404, 429, 500])
 			expect(recoveryProof(status, false)).toBeUndefined()
 		for (const status of [undefined, 0, 503]) expect(recoveryProof(status, true)).toBeUndefined()
+	})
+	it('requires user intent, the exact leaf and a transient script failure without a preload link', () => {
+		const url = 'https://test.invalid/assets/Calendar-XZDa4_00.js'
+		const message = 'Failed to fetch dynamically imported module: ' + url
+		const failure = new TypeError(message)
+		const timing = { initiatorType: 'script', responseStatus: 503, redirectStart: 0 }
+		for (const responseStatus of [502, 503, 504])
+			expect(unlinkedRetry(true, failure, url, { ...timing, responseStatus })).toBe(true)
+		for (const responseStatus of [0, 200, 302, 401, 403, 404, 429, 500])
+			expect(unlinkedRetry(true, failure, url, { ...timing, responseStatus })).toBe(false)
+		expect(unlinkedRetry(false, failure, url, timing)).toBe(false)
+		expect(unlinkedRetry(true, failure, url)).toBe(false)
+		expect(unlinkedRetry(true, new Error(message), url, timing)).toBe(false)
+		expect(unlinkedRetry(true, failure, url, { ...timing, redirectStart: 1 })).toBe(false)
+		for (const initiatorType of ['link', 'fetch', 'other'])
+			expect(unlinkedRetry(true, failure, url, { ...timing, initiatorType })).toBe(false)
+		for (const suffix of ['?reload', '#resume1', '/path', ' '])
+			expect(unlinkedRetry(true, new TypeError(message + suffix), url, timing)).toBe(false)
 	})
 	it('returns the original resolved view and never repeats application exceptions', async () => {
 		const value = { default: () => 0 }

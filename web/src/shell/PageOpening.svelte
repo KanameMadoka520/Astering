@@ -73,7 +73,9 @@
 			nav.go(path)
 			if (nav.url !== from) ticket.arrived?.()
 		}
-		const module = pages[path]()
+		// Respect an explicit retry even when the browser's network hint
+		// remains offline on a reachable private deployment.
+		const module = pages[path](ticket.tries > 1)
 		// Avoid combining the phone menu's modal focus restoration and page
 		// construction into one uninterrupted task on slower touch devices.
 		if (arrived && !(module instanceof Promise)) window.setTimeout(enter, 0)

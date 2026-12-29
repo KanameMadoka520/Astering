@@ -12,6 +12,12 @@ const blocked = new Set<string>()
 const rejectedByWorker = new Set<string>()
 let watching = false
 let policyOverflow = false
+type ScriptTiming = Pick<
+	PerformanceResourceTiming,
+	'initiatorType' | 'responseStatus' | 'redirectStart' | 'startTime'
+>
+const scriptTimings = new Map<string, ScriptTiming>()
+let timingObserver: PerformanceObserver | undefined
 
 export function viewPath(id: string, registry: string) {
 	if (!/^[\w/-]+$/.test(id)) return
@@ -39,12 +45,53 @@ export function recoveryProof(status: number | undefined, redirected: boolean) {
 	if (!status) return 'verify'
 }
 
-function evidence(path: string) {
-	if (policyOverflow || blocked.has(path)) return
+// A busy tab can fill the browser's resource timing buffer before a route is
+// opened. Retain only the most recent signal for public, hashed scripts and
+// styles. Never grow the browser buffer, clear other metrics, or keep entries.
+function observeTimings(entries: PerformanceEntry[]) {
+	for (const entry of entries as PerformanceResourceTiming[]) {
+		const { initiatorType, startTime, responseStatus, redirectStart } = entry
+		if (initiatorType !== 'script' && initiatorType !== 'link') continue
+		if (!entry.name.startsWith(location.origin + '/assets/')) continue
+		const path = staticPath(entry.name)
+		if (!path || (scriptTimings.get(path)?.startTime ?? -1) > startTime) continue
+		scriptTimings.delete(path)
+		if (scriptTimings.size >= 96) scriptTimings.delete(scriptTimings.keys().next().value!)
+		scriptTimings.set(path, { initiatorType, startTime, responseStatus, redirectStart })
+	}
+}
+
+function moduleTiming(path: string) {
+	if (timingObserver) observeTimings(timingObserver.takeRecords())
+	const observed = scriptTimings.get(path)
 	const url = location.origin + path
 	const entries = performance.getEntriesByName(url, 'resource') as PerformanceResourceTiming[]
-	const timing = entries.filter((entry) => ['link', 'script'].includes(entry.initiatorType)).at(-1)
+	const native = entries.filter((entry) => ['link', 'script'].includes(entry.initiatorType)).at(-1)
+	return !native || (observed && observed.startTime >= native.startTime) ? observed : native
+}
+
+function evidence(path: string) {
+	if (policyOverflow || blocked.has(path)) return
+	const timing = moduleTiming(path)
 	return recoveryProof(timing?.responseStatus, !!timing?.redirectStart)
+}
+
+// Vite emits a plain import without a modulepreload link for small leaves.
+// Chromium retains their failures too. A user retry needs the exact build
+// entry in both the import error and a failed native script timing record.
+export function unlinkedRetry(
+	manual: boolean,
+	error: Error,
+	expected: string,
+	timing?: Pick<PerformanceResourceTiming, 'initiatorType' | 'responseStatus' | 'redirectStart'>,
+) {
+	return (
+		manual &&
+		error.name === 'TypeError' &&
+		error.message === 'Failed to fetch dynamically imported module: ' + expected &&
+		timing?.initiatorType === 'script' &&
+		recoveryProof(timing.responseStatus, !!timing.redirectStart) === 'transient'
+	)
 }
 
 // Some engines hide the status and redirect chain behind a module-map error.
@@ -109,6 +156,13 @@ export function retrySuffix(attempt: number, webkit: boolean) {
 function watch() {
 	if (watching) return
 	watching = true
+	if (
+		typeof PerformanceObserver !== 'undefined' &&
+		PerformanceObserver.supportedEntryTypes?.includes('resource')
+	) {
+		timingObserver = new PerformanceObserver((batch) => observeTimings(batch.getEntries()))
+		timingObserver.observe({ type: 'resource' })
+	}
 	// WebKit reports a generic TypeError without the URL. Record only the
 	// same-origin module preload itself, not other elements or response text.
 	window.addEventListener(
@@ -188,7 +242,9 @@ export function openView<T>(id: string, load: () => Promise<T>, manual = false):
 			kind === 'style'
 				? staticPath(error.message.slice('Unable to preload CSS for '.length))
 				: viewPath(id, registry ?? '')
-		if (!path || !failed.has(path) || !evidence(path)) throw error
+		if (!path || !evidence(path)) throw error
+		if (!failed.has(path) && !unlinkedRetry(manual, error, location.origin + path, moduleTiming(path)))
+			throw error
 		const direct = kind !== 'style'
 		const attempt = (attempts.get(id) ?? 0) + 1
 		const alternate = retrySuffix(attempt, error.message === 'Importing a module script failed.')
