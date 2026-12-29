@@ -48,6 +48,12 @@
 	import { draftLease, identity, localCompassKey, readCompassStorage } from './storage'
 	import { compassImageIds } from './images'
 	import { size } from '../drive/model'
+	import {
+		creationKey,
+		creationTimeRemaining,
+		startCreationWindow,
+		type CreationWindow,
+	} from '../core/creation'
 	import { entryQuery, publishEntry, saveEntry, teamAuthor } from './api'
 	import { prepareCompassHtml } from './readerHtml'
 	import { sanitizeCompass } from './sanitizeCompass'
@@ -101,12 +107,10 @@
 	let checkingAccess = $state(false)
 	let checkingSave = $state(false)
 	let uncertain: { revision: number; fields: CompassDraftFields; state: Entry['state'] } | undefined
-	type CreationAttempt = {
+	type CreationAttempt = CreationWindow & {
 		key: string
 		fields: CompassDraftFields
 		body: CompassEntryBodyWritable
-		started: number
-		elapsed: number
 	}
 	let creation = $state.raw<CreationAttempt>()
 	let creationStatus = $state(recovered?.creation)
@@ -178,26 +182,15 @@
 			!tag.trim() &&
 			!changedCompassDraftFields(creation.fields, form).length,
 	)
-	function remaining(attempt: CreationAttempt) {
-		return 600_000 - Math.max(Date.now() - attempt.started, performance.now() - attempt.elapsed)
-	}
 	$effect(() => {
 		const attempt = creation
 		if (!attempt || creationStatus !== 'unconfirmed') return
-		const time = remaining(attempt)
+		const time = creationTimeRemaining(attempt)
 		creationExpired = time <= 0
 		if (time <= 0) return
 		const timer = setTimeout(() => (creationExpired = true), time)
 		return () => clearTimeout(timer)
 	})
-	function creationKey() {
-		if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
-		const bytes = crypto.getRandomValues(new Uint8Array(16))
-		bytes[6] = (bytes[6]! & 15) | 64
-		bytes[8] = (bytes[8]! & 63) | 128
-		const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
-		return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-')
-	}
 	function overrun(count: number, limit: number) {
 		const excess = count - limit
 		if (excess <= 0) return ''
@@ -509,7 +502,7 @@
 		if (!target) {
 			if (previousStatus && !separate) {
 				if (!previousCreation || !retryCreation) return
-				if (remaining(previousCreation) <= 0) {
+				if (creationTimeRemaining(previousCreation) <= 0) {
 					creationExpired = true
 					return
 				}
@@ -519,8 +512,7 @@
 					key: creationKey(),
 					fields: { ...form, tags: [...form.tags] },
 					body: sent,
-					started: Date.now(),
-					elapsed: performance.now(),
+					...startCreationWindow(),
 				}
 			}
 			creation = submitted
@@ -554,11 +546,11 @@
 			form = writing(next)
 		} catch (e) {
 			if (life.signal.aborted || session.signal.aborted) return
-			const response = e as { status?: number; code?: number } | undefined
+			const response = e as { status?: number; code?: number; detail?: string } | undefined
 			error = problem(e, zh)
 			if (submitted) {
 				const status = response?.status
-				if (status === 409) {
+				if (status === 409 && response?.detail === 'compass_creation_conflict') {
 					creationStatus = 'conflict'
 					creation = undefined
 				} else if (
@@ -571,7 +563,11 @@
 					creation = previousCreation
 					creationStatus = previousStatus
 				}
-				if (creationStatus === 'conflict' || (creationStatus && creation === submitted)) error = ''
+				if (
+					response?.code !== 20104 &&
+					(creationStatus === 'conflict' || (creationStatus && creation === submitted))
+				)
+					error = ''
 			}
 			store()
 			if (existing && (!response?.status || response.status === 408 || response.status >= 500)) {

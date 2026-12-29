@@ -105,6 +105,8 @@ flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run \
 
 `compass-create-receipt-observe-c.log/.exit` 对照 E022.01 的新建回执边界。原候选 gate224 与 .81 都真实提交 201，浏览器随后收到 HTML 503。在同一 320 英文触屏编辑台重试后，又返回另一个 ID 的 201。读取和书库均确认两条标题、正文相同的独立条目。`compass-create-safe-final-b.log/.exit` 用 gate245、`compass-create-safe` 并在候选临时库执行该版本 `migrate up`。第一次真实创建后仍返回模拟 503，第二次显式重试遇到模拟 429，第三次携带同一请求键和完全相同的请求体，返回原 ID 的 201。书库仍为一条、修订为 1。更改草稿后 Ctrl+S 不重发。第二个账号携同键写私人空间遭拒。另一端真实改动条目后，原键返回 409，并保留服务端更新。客户端最多在首次调用后的 10 分钟内允许同键和相同内容重试。超时后点击零写入。重载可恢复文字和未核实状态，键未写入本机存储。用户明知上次可能已保存，再确认另建才提交一个新键。候选和旧版的浏览器用例均退出 0，截图见 `compass-flow-create-safe-final-b/{legacy,candidate}/`。旧版一次只读导航遇到 `ERR_NETWORK_CHANGED` 后重试成功。
 
+`creation-common-d-media.log/.exit` 用 gate245 和已迁移的独立库补验实际图片权限错误。320 触屏在网盘选择图片，另一个请求把原件放入回收站。首次保存收到真实 409/20104，界面显示图片不可用并保留正文。删除图后新请求返回 201，独立读取确认保存的文章没有图片。另一次先由代理在写入前返回 HTML 503，显式重试收到真实 409/20104，同时保留图片提示和未核实的创建请求。恢复网盘原件后，第三次显式提交相同内容和请求键并返回 201，只有一条文章，含一张图片。全部通过，截图见 `compass-flow-creation-common-d-media/candidate/320-{first-save-refused-unavailable-img,unavailable-image-retains-unverified-creation}.png`。共用的十分钟窗口和 UUID 降级有独立单测，星图和笔记的原失回执流程分别见 `creation-common-b-create-receipt.log` 和 `creation-common-b-note.log`，候选均通过。
+
 ```sh
 export ASTERING_TEST_PROFILE=gate245
 flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 tools/rewrite/lab run \

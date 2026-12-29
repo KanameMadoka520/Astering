@@ -2,6 +2,99 @@ import assert from 'node:assert/strict'
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
+export async function createMediaReceipt(owner, { expect, button, shot, visit }) {
+	const { page } = owner
+	const text = 'Record the lower marking as the tide turns.'
+	const body = page.locator('.ProseMirror[contenteditable="true"]').last()
+	const save = button(page, 'Save')
+	const retry = button(page, 'Retry previous save')
+	const unavailable = page.getByRole('alert').filter({ hasText: 'Image unavailable.' })
+	const pending = page.getByRole('alert').filter({ hasText: 'The previous save could not be confirmed.' })
+	for (const ambiguous of [false, true]) {
+		const name = ambiguous ? 'tide-sample-ambiguous.png' : 'tide-sample-refused.png'
+		const id = await owner.upload(undefined, name)
+		const { files } = await owner.call('/drive/files?search=' + name)
+		const original = files.find((file) => file.file_id === id)
+		assert.ok(original)
+		const space = await owner.call('/compass/spaces', { title: 'Field imaging notes' }, 'POST', 201)
+		const spacePath = '/compass/spaces/' + space.id
+		const endpoint = '/api/v2' + spacePath + '/entries'
+		const title = ambiguous ? 'Check the image after reconnecting' : 'Replace the unavailable image'
+		const writes = []
+		await page.route('**' + endpoint, (route) => {
+			const request = route.request()
+			if (request.method() !== 'POST') return route.continue()
+			writes.push({ key: request.headers()['idempotency-key'], body: request.postDataJSON() })
+			if (ambiguous && writes.length === 1)
+				return route.fulfill({ status: 503, contentType: 'text/html', body: 'Lab gateway offline' })
+			return route.continue()
+		})
+		const send = async (control, expected) => {
+			const [response] = await Promise.all([
+				page.waitForResponse(
+					(reply) => reply.request().method() === 'POST' && new URL(reply.url()).pathname === endpoint,
+				),
+				control.tap(),
+			])
+			assert.equal(response.status(), expected)
+			return response
+		}
+		const entries = async () => (await owner.call(spacePath + '/entries')).items
+		await visit(page, spacePath + '/write')
+		await page.getByRole('textbox', { name: 'Entry title', exact: true }).fill(title)
+		await body.fill(text)
+		await button(page, 'Choose from Drive').tap()
+		const picker = page.getByRole('dialog', { name: 'Choose from Drive', exact: true })
+		await button(picker, name).tap()
+		await button(picker, 'Use selection').tap()
+		await expect(picker).toHaveCount(0)
+		const picture = body.locator('.cs-photo')
+		await expect(picture).toHaveCount(1)
+		await expect(picture.locator('img[src^="blob:"]')).toBeVisible()
+		if (ambiguous) {
+			await send(save, 503)
+			await expect(pending).toBeVisible()
+		}
+		const trashed = await owner.call(
+			'/drive/files/' + id,
+			{ action: 'trash', revision: original.revision },
+			'PATCH',
+		)
+		const refusal = await send(ambiguous ? retry : save, 409)
+		assert.equal((await refusal.json()).code, 20104)
+		await expect(unavailable).toBeVisible()
+		await expect(body).toContainText(text)
+		await expect(picture).toHaveCount(1)
+		assert.deepEqual(await entries(), [])
+		if (ambiguous) {
+			await expect(pending).toBeVisible()
+			await expect(retry).toBeEnabled()
+			assert.deepEqual(writes[1], writes[0])
+			await shot(page, '320-unavailable-image-retains-unverified-creation')
+			await owner.call('/drive/files/' + id, { action: 'restore', revision: trashed.revision }, 'PATCH')
+		} else {
+			await expect(save).toBeEnabled()
+			await expect(pending).toHaveCount(0)
+			await shot(page, '320-first-save-refused-unavailable-img')
+			await picture.tap()
+			await button(page, 'Remove').tap()
+			await expect(picture).toHaveCount(0)
+		}
+		const created = (await (await send(ambiguous ? retry : save, 201)).json()).id
+		await expect(page).toHaveURL(new RegExp(`/compass/entries/${created}/edit$`))
+		const [entry] = await entries()
+		assert.equal(entry.id, created)
+		assert.equal((await owner.call('/compass/entries/' + created)).image_count, ambiguous ? 1 : 0)
+		assert.match(writes[0].key, uuid)
+		assert.match(writes.at(-1).key, uuid)
+		if (ambiguous) assert.deepEqual(writes, Array(3).fill(writes[0]))
+		else assert.notEqual(writes[0].key, writes[1].key)
+	}
+	assert.deepEqual(owner.errors, [])
+	console.log('true image refusals preserve the exact business error and keep any unresolved creation key')
+	await owner.context.close()
+}
+
 export async function createReceipt(owner, { legacy, expect, button, shot, visit, actor }) {
 	const { page } = owner
 	const observe = legacy || process.env.COMPASS_OBSERVE_DUPLICATES === '1'

@@ -18,6 +18,12 @@
 	import { noteDeletionKey, type NoteDeletion } from '../conversations/noteDeletion'
 	import { Failure } from '../core/session'
 	import Modal from '../drive/Modal.svelte'
+	import {
+		creationKey,
+		creationTimeRemaining,
+		startCreationWindow,
+		type CreationWindow,
+	} from '../core/creation'
 	import { size } from '../drive/model'
 	import { zoneFor, localDate } from '../history/dates'
 	import { add, changed, library, noteQuery } from './api'
@@ -42,16 +48,12 @@
 	let title = $state(''),
 		voice = $state(false),
 		focused = $state(false)
-	const retryWindow = 10 * 60_000
-	let attempt = $state.raw<{ id: string; user: number; title: string; clock: number; elapsed: number }>()
+	let attempt = $state.raw<CreationWindow & { id: string; user: number; title: string }>()
 	let retryExpired = $state(false)
 	let differentTitle = $derived(creationError === 'unknown' && attempt && title.trim() !== attempt.title)
-	function remaining(request: NonNullable<typeof attempt>) {
-		return retryWindow - Math.max(Math.abs(Date.now() - request.clock), performance.now() - request.elapsed)
-	}
 	$effect(() => {
 		if (!creating || !attempt || creationError !== 'unknown') return
-		const timer = setTimeout(() => (retryExpired = true), Math.max(0, remaining(attempt)))
+		const timer = setTimeout(() => (retryExpired = true), Math.max(0, creationTimeRemaining(attempt)))
 		return () => clearTimeout(timer)
 	})
 	$effect(() => {
@@ -165,29 +167,19 @@
 		page = 1
 		searching = false
 	}
-	function newKey() {
-		if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
-		const bytes = crypto.getRandomValues(new Uint8Array(16))
-		bytes[6] = (bytes[6]! & 15) | 64
-		bytes[8] = (bytes[8]! & 63) | 128
-		const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
-		return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-')
-	}
 	async function create(another = false) {
 		const name = title.trim()
 		const owner = session
 		const user = owner.user.id
 		if (!isId(user) || adding || !name || [...name].length > 250 || creationError === 'conflict') return
-		if (attempt && (attempt.user !== user || remaining(attempt) <= 0)) {
+		if (attempt && (attempt.user !== user || creationTimeRemaining(attempt) <= 0)) {
 			retryExpired = true
 			return
 		}
 		if (differentTitle && !another) return
 		const unresolved = creationError === 'unknown' ? attempt : undefined
 		const submitted =
-			attempt && !another
-				? attempt
-				: { id: newKey(), user, title: name, clock: Date.now(), elapsed: performance.now() }
+			attempt && !another ? attempt : { id: creationKey(), user, title: name, ...startCreationWindow() }
 		attempt = submitted
 		const origin = nav.url.href
 		adding = true
@@ -209,7 +201,7 @@
 				attempt = unresolved
 				creationError = unresolved ? 'unknown' : 'rejected'
 			}
-			if (attempt && remaining(attempt) <= 0) retryExpired = true
+			if (attempt && creationTimeRemaining(attempt) <= 0) retryExpired = true
 		} finally {
 			adding = false
 		}

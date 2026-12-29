@@ -108,12 +108,15 @@ if __name__ == "__main__":
                                           "history-pages", "library-restore", "library-paths", "library-paths-access",
                                           "active-writer-access", "active-reader-access", "locked-space-scope",
                                           "writer-tags", "reader-links", "reader-delete-race",
-                                          "core-chain", "visual-root", "library-tails", "create-receipt"))
+                                          "core-chain", "visual-root", "library-tails", "create-receipt",
+                                          "create-media-receipt"))
     parser.add_argument("--version", choices=("both", "legacy", "candidate"), default="both")
     parser.add_argument("--observe-duplicates", action="store_true")
     args = parser.parse_args()
     if args.suite == "identity" and args.version != "candidate":
         parser.error("The identity suite requires --version candidate")
+    if args.suite == "create-media-receipt" and args.version != "candidate":
+        parser.error("The create-media-receipt suite requires --version candidate")
     if args.suite in {"writer-tags", "reader-links", "visual-root"} and args.engine != "chromium":
         parser.error(f"The {args.suite} suite requires Chromium's browser controls")
     verify_lab()
