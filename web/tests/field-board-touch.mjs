@@ -23,10 +23,13 @@ const {
 	scenario,
 } = JSON.parse(await readFile('/dev/stdin', 'utf8'))
 assert.match(base, /^http:\/\/127\.0\.0\.1:[1-9]\d+$/)
-assert.ok(['baseline', 'fixed', 'delayed', 'desktop', 'desktop-observe'].includes(scenario))
+assert.ok(
+	['baseline', 'fixed', 'delayed', 'desktop', 'desktop-observe', 'desktop-reconcile'].includes(scenario),
+)
 const delayed = scenario === 'delayed'
 const observeDesktop = scenario === 'desktop-observe'
-const desktop = scenario === 'desktop' || observeDesktop
+const reconcileDesktop = scenario === 'desktop-reconcile'
+const desktop = scenario === 'desktop' || observeDesktop || reconcileDesktop
 const directOpen = scenario === 'fixed' || desktop
 assert.ok(
 	desktop
@@ -40,6 +43,7 @@ const projectPath = `/projects/${project.id}`
 const screen = base + projectPath + '/' + view.id
 const boardPath = `${projectPath}/views/${view.id}/buckets`
 const mutationPath = api + boardPath + '/' + destination.id + '/tasks'
+const boardTasksPath = api + boardPath + '/tasks'
 const expect = playwrightExpect.configure({ timeout: 14_000 })
 const browser = await chromium.launch({
 	executablePath: process.env.BROWSER_PATH,
@@ -52,6 +56,7 @@ const choose = (locator) => (desktop ? locator.click() : locator.tap())
 const timecode = (milliseconds) => new Date(milliseconds).toISOString().slice(11, 23)
 const phases = []
 const problems = []
+const desktopErrors = []
 const desktopTrace = []
 function trace(phase, data) {
 	if (desktop) desktopTrace.push({ phase, milliseconds: Math.round(performance.now() - started), ...data })
@@ -75,6 +80,54 @@ async function mouseDrag(page, handle, anchor, marker) {
 	await page.mouse.down()
 	await page.mouse.move(to.x + to.width / 2, to.y + to.height / 4, { steps: 14 })
 	await expect(marker).toBeVisible()
+}
+
+const observeMouse = (page) =>
+	page.evaluateHandle(() => {
+		const events = []
+		for (const type of ['pointerdown', 'pointerup']) {
+			window.addEventListener(
+				type,
+				(event) => {
+					if (event.pointerType === 'mouse') events.push([type, event.isTrusted])
+				},
+				{ passive: true },
+			)
+		}
+		const blurs = []
+		window.addEventListener(
+			'blur',
+			({ target }) => {
+				const element = target instanceof Element ? target : null
+				blurs.push({
+					time: performance.timeOrigin + performance.now(),
+					windowTarget: target === window,
+					node: element?.tagName ?? null,
+					move: element?.getAttribute('data-move') ?? null,
+					open: element?.getAttribute('data-open') ?? null,
+					task: element?.closest('[data-card]')?.getAttribute('data-card') ?? null,
+					lane: element?.closest('[data-lane]')?.getAttribute('data-lane') ?? null,
+				})
+			},
+			{ capture: true, passive: true },
+		)
+		return { events, blurs }
+	})
+
+const observeStatus = (status) =>
+	status.evaluateHandle((node) => {
+		const messages = [node.textContent]
+		const observer = new MutationObserver(() => messages.push(node.textContent))
+		observer.observe(node, { childList: true, characterData: true, subtree: true })
+		return { messages, observer }
+	})
+async function readStatus(observation) {
+	const seen = await observation.evaluate(({ messages, observer }) => {
+		observer.disconnect()
+		return messages
+	})
+	await observation.dispose()
+	return seen
 }
 
 try {
@@ -101,7 +154,19 @@ try {
 	})
 	started = performance.now()
 	page = await ctx.newPage()
-	page.on('pageerror', (error) => problems.push(error.name))
+	page.on('pageerror', (error) => {
+		problems.push(error.name)
+		if (desktop) {
+			const message = error.message
+				.replaceAll(user.password, '[redacted]')
+				.replaceAll(user.username, '[test account]')
+				.replaceAll(headers.Authorization.slice(7), '[redacted]')
+				.replaceAll(base, '[lab origin]')
+				.slice(0, 256)
+			const assets = error.stack?.match(/\/assets\/[\w.-]+\.js:\d+:\d+/g)?.slice(0, 10)
+			desktopErrors.push({ stage, name: error.name, message, assets })
+		}
+	})
 	page.on('request', (incoming) => {
 		const url = new URL(incoming.url())
 		if (url.origin !== base && !['data:', 'blob:'].includes(url.protocol)) problems.push('external request')
@@ -272,47 +337,97 @@ try {
 
 	const handle = lane(source.id).locator(`[data-move="${task.id}"]`)
 	const marker = page.locator('.ba-drop')
+	const destinationAnchor = lane(destination.id).locator(`[data-card="${anchor.id}"]`)
+	const status = root.locator('.ba-status').getByRole('status', { includeHidden: true })
 	let holdMs, desktopProof, desktopMouseTrace
-	if (desktop) {
-		stage = '首次鼠标跨栏移动时中断请求'
-		const destinationAnchor = lane(destination.id).locator(`[data-card="${anchor.id}"]`)
-		const mouseEvents = await page.evaluateHandle(() => {
-			const events = []
-			for (const type of ['pointerdown', 'pointerup']) {
-				window.addEventListener(
-					type,
-					(event) => {
-						if (event.pointerType === 'mouse') events.push([type, event.isTrusted])
-					},
-					{ passive: true },
-				)
-			}
-			const blurs = []
-			window.addEventListener(
-				'blur',
-				({ target }) => {
-					const element = target instanceof Element ? target : null
-					blurs.push({
-						time: performance.timeOrigin + performance.now(),
-						windowTarget: target === window,
-						node: element?.tagName ?? null,
-						move: element?.getAttribute('data-move') ?? null,
-						open: element?.getAttribute('data-open') ?? null,
-						task: element?.closest('[data-card]')?.getAttribute('data-card') ?? null,
-						lane: element?.closest('[data-lane]')?.getAttribute('data-lane') ?? null,
-					})
-				},
-				{ capture: true, passive: true },
+	if (reconcileDesktop) {
+		stage = '在真实写入后中断移动回执'
+		const mouseEvents = await observeMouse(page)
+		const observedStatus = await observeStatus(status)
+		let committed = false
+		let abortStarted = false
+		let boardRead, boardReadStatus
+		page.on('request', (request) => {
+			if (
+				!abortStarted ||
+				boardRead ||
+				request.method() !== 'GET' ||
+				new URL(request.url()).pathname !== boardTasksPath
 			)
-			return { events, blurs }
+				return
+			boardRead = request
+			trace('automatic-board-read')
 		})
-		const status = root.locator('.ba-status').getByRole('status', { includeHidden: true })
-		const firstAttemptStatus = await status.evaluateHandle((node) => {
-			const messages = [node.textContent]
-			const observer = new MutationObserver(() => messages.push(node.textContent))
-			observer.observe(node, { childList: true, characterData: true, subtree: true })
-			return { messages, observer }
+		page.on('response', (response) => {
+			if (response.request() !== boardRead) return
+			boardReadStatus = response.status()
+			trace('automatic-board-read-receipt', { status: boardReadStatus })
 		})
+		await page.route(
+			base + mutationPath,
+			async (route) => {
+				if (route.request().method() !== 'PUT') return route.fallback()
+				try {
+					const body = route.request().postDataJSON()
+					assert.equal(body.task_id, task.id)
+					assert.equal(body.from_bucket_id, source.id)
+					assert.equal(body.before_task_id, anchor.id)
+					const response = await route.fetch({ maxRedirects: 0, timeout: 12_000 })
+					upstreamStatus = response.status()
+					assert.equal(upstreamStatus, 200)
+					await assertPlacement(true)
+					committed = true
+					trace('committed-before-abort', { status: upstreamStatus })
+				} catch {
+					forwardingFailed = true
+				} finally {
+					abortStarted = true
+					await route.abort('internetdisconnected')
+				}
+			},
+			{ times: 1 },
+		)
+		await traceGeometry('before-first-drag')
+		await mouseDrag(page, handle, destinationAnchor, marker)
+		await snap('05-drag-marker', `用鼠标把卡片拖到「${destination.title}」的插入线。`, 1300)
+		await traceGeometry('before-first-release')
+		await page.mouse.up()
+		await expect(marker).toHaveCount(0)
+		await expect.poll(() => failedWrites).toEqual(['net::ERR_INTERNET_DISCONNECTED'])
+		assert.ok(committed && !forwardingFailed)
+		assert.deepEqual(receipts, [])
+		assert.deepEqual(requests, [['PUT', mutationPath]])
+		await traceGeometry('after-committed-response-abort')
+
+		stage = '等待浏览器主动读回已保存的看板位置'
+		try {
+			await expect.poll(() => boardReadStatus, { timeout: 8_000 }).toBe(200)
+		} finally {
+			await traceGeometry('after-automatic-read-window')
+		}
+		const readbackNotice = root.getByText('服务器显示任务已在目标位置。', { exact: true })
+		await expect(readbackNotice).toBeVisible()
+		const readbackText = await readbackNotice.textContent()
+		await snap('05a-readback', '移动已经写入，回执中断。看板主动核对并显示服务端的位置。', 3400)
+		assert.ok(!(await readStatus(observedStatus)).includes('已移动'))
+		assert.deepEqual(await mouseEvents.evaluate(({ events }) => events), [
+			['pointerdown', true],
+			['pointerup', true],
+		])
+		desktopMouseTrace = mouseEvents
+		desktopProof = {
+			browserError: failedWrites[0],
+			committedBeforeAbort: true,
+			upstreamStatus,
+			boardReadStatus,
+			readbackNotice: readbackText,
+			falseSuccessNotice: false,
+		}
+	} else if (desktop) {
+		stage = '首次鼠标跨栏移动时中断请求'
+		const mouseEvents = await observeMouse(page)
+		const firstAttemptStatus = await observeStatus(status)
+
 		let unchangedBeforeAbort = false
 		await page.route(
 			base + mutationPath,
@@ -349,11 +464,7 @@ try {
 		await expect(notice).toHaveText(expectedNotice)
 		await expect(notice).toBeInViewport()
 		await snap('05a-first-request-failed', '首次保存时连接中断。页面提示先核对，卡片仍在原栏目。', 3400)
-		const firstAttemptMessages = await firstAttemptStatus.evaluate(({ messages, observer }) => {
-			observer.disconnect()
-			return messages
-		})
-		await firstAttemptStatus.dispose()
+		const firstAttemptMessages = await readStatus(firstAttemptStatus)
 		assert.ok(!firstAttemptMessages.includes('已移动'))
 		await page.unroute(base + mutationPath)
 
@@ -496,10 +607,11 @@ try {
 	}
 
 	stage = '校对真实移动回执和落卡后的活动栏'
-	await expect.poll(() => receipts).toEqual([200])
-	if (desktop) await expect(root.locator('.ba-status').getByRole('status')).toHaveText('已移动')
+	const deliveredReceipts = reconcileDesktop ? [] : [200]
+	await expect.poll(() => receipts).toEqual(deliveredReceipts)
+	if (desktop && !reconcileDesktop) await expect(status).toHaveText('已移动')
 	await assertPlacement(true)
-	await traceGeometry('after-retry-confirmed')
+	await traceGeometry(reconcileDesktop ? 'after-reconciliation' : 'after-retry-confirmed')
 	if (desktopMouseTrace) {
 		const blurs = await desktopMouseTrace.evaluate(({ blurs }) => blurs)
 		for (const { time, ...data } of blurs) {
@@ -514,6 +626,10 @@ try {
 	if (!desktop) await pause(500)
 	if (directOpen) await expect.poll(async () => fullyVisible(await cardGeometry())).toBe(true)
 	const release = await cardGeometry()
+	if (reconcileDesktop) {
+		assert.equal(release.focusedOpen, String(task.id))
+		assert.equal(release.focusedLane, String(destination.id))
+	}
 	if (!directOpen) await station(destination.id).tap()
 	if (!observeDesktop) await expect(station(destination.id)).toHaveAttribute('aria-current', 'true')
 	await expect(card(destination.id)).toBeInViewport()
@@ -521,9 +637,11 @@ try {
 	await expect(card(source.id)).toHaveCount(0)
 	await snap(
 		'06-dropped',
-		directOpen
-			? `移动已保存，「${destination.title}」中整张卡片可见。`
-			: `点顶部栏目导航，在「${destination.title}」看到卡片。`,
+		reconcileDesktop
+			? `读回后，「${destination.title}」的整张卡片可见，焦点落在原任务标题。`
+			: directOpen
+				? `移动已保存，「${destination.title}」中整张卡片可见。`
+				: `点顶部栏目导航，在「${destination.title}」看到卡片。`,
 		2350,
 	)
 
@@ -552,7 +670,15 @@ try {
 	await assertPlacement(true)
 	await snap('08-return-to-board', '关闭详情，返回看板后卡片仍在目标栏目。', 2500)
 
-	if (desktop) {
+	if (reconcileDesktop) {
+		stage = '重新载入看板并核对读回后的目标位置'
+		await page.reload({ waitUntil: 'domcontentloaded' })
+		await expect(root).toBeVisible()
+		await expect(card(destination.id)).toBeInViewport()
+		await expect(card(source.id)).toHaveCount(0)
+		await assertPlacement(true)
+		await snap('09-reload-persisted', '刷新看板后仍读回同一任务和目标栏，只有一次保存。', 3200)
+	} else if (desktop) {
 		stage = '返回工作台并核对最终移动结果'
 		await choose(page.getByRole('link', { name: '工作台', exact: true }))
 		await expect(page).toHaveURL(base + '/')
@@ -574,14 +700,14 @@ try {
 	}
 	assert.deepEqual(
 		requests,
-		desktop
+		desktop && !reconcileDesktop
 			? [
 					['PUT', mutationPath],
 					['PUT', mutationPath],
 				]
 			: [['PUT', mutationPath]],
 	)
-	assert.deepEqual(receipts, [200])
+	assert.deepEqual(receipts, deliveredReceipts)
 	assert.deepEqual(problems, [])
 	assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
 
@@ -597,9 +723,8 @@ try {
 					holdMs: Math.round(holdMs),
 				}),
 		writeAttempts: requests.length,
-		serverReceipts: receipts,
+		...(reconcileDesktop ? { browserReceipts: receipts } : { serverReceipts: receipts, status: receipts[0] }),
 		mutation: requests[0][0],
-		status: receipts[0],
 		originalTask: task.id,
 		source: source.id,
 		destination: destination.id,
@@ -607,7 +732,7 @@ try {
 		openedWithoutSelectingTarget: directOpen,
 		delayedProof,
 		detailClosedAndMovedCardVisible: true,
-		...(desktop ? { returnedToWorkspace: true } : { sameTaskAndOrderAfterReload: true }),
+		...(desktop && !reconcileDesktop ? { returnedToWorkspace: true } : { sameTaskAndOrderAfterReload: true }),
 		phases,
 	}
 } catch (error) {
@@ -655,9 +780,11 @@ try {
 			await writeFile(join(evidence, 'result.json'), JSON.stringify(outcome, null, 2) + '\n')
 			console.log(
 				width,
-				desktop
-					? 'workbench → failed mouse drag → retry → detail → workbench verified'
-					: 'workbench → real touch movement → detail → board → reload verified',
+				reconcileDesktop
+					? 'mouse movement → committed reply lost → automatic board read → detail → reload verified'
+					: desktop
+						? 'workbench → failed mouse drag → retry → detail → workbench verified'
+						: 'workbench → real touch movement → detail → board → reload verified',
 			)
 		}
 	} finally {
@@ -665,6 +792,9 @@ try {
 			desktopTrace.sort((first, second) => first.milliseconds - second.milliseconds)
 			await writeFile(join(evidence, 'desktop-timeline.json'), JSON.stringify(desktopTrace, null, 2) + '\n')
 			console.log('Desktop drag timeline', JSON.stringify(desktopTrace))
+		}
+		if (desktopErrors.length) {
+			await writeFile(join(evidence, 'browser-errors.json'), JSON.stringify(desktopErrors, null, 2) + '\n')
 		}
 		await browser.close()
 	}

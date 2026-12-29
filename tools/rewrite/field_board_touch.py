@@ -21,7 +21,7 @@ from traffic_http import candidate
 
 BASELINE_BUNDLE = "pw305f"
 HEIGHTS = {390: 844, 320: 640, 1366: 850}
-DESKTOP = {"desktop", "desktop-observe"}
+DESKTOP = ("desktop", "desktop-observe", "desktop-reconcile")
 TITLE = "海岸站巡检"
 SOURCE = "准备巡检"
 DESTINATION = "待复核"
@@ -82,7 +82,7 @@ def main():
     parser.add_argument("--profile", help="expected optimized profile, matching ASTERING_TEST_PROFILE")
     parser.add_argument("--app-sha256", help="optional expected SHA-256 of the frozen Rust binary")
     parser.add_argument("--manifest-sha256", help="optional expected SHA-256 of the frozen Vite manifest")
-    parser.add_argument("--scenario", choices=("baseline", "fixed", "delayed", "desktop", "desktop-observe"),
+    parser.add_argument("--scenario", choices=("baseline", "fixed", "delayed", *DESKTOP),
                         default="baseline", help="select a mobile or desktop drag rehearsal")
     parser.add_argument("--width", type=int, action="append", choices=HEIGHTS)
     parser.add_argument("--smoke", action="store_true", help="exercise the selected path without recording or video pauses")
