@@ -294,7 +294,6 @@ async function projectLifecycle(width) {
 		await shot('project-renamed-in-title-and-rail')
 		await p.goto(base + '/')
 		const recent = p.locator(legacy ? '.recent-projects' : '.catalog.compact')
-		if (!legacy) await press(button(recent, 'Recent'))
 		await expect(recent.getByRole('link').filter({ hasText: renamed })).toBeVisible()
 		await expect(recent.getByRole('link').filter({ hasText: editedDirectly })).toHaveCount(0)
 

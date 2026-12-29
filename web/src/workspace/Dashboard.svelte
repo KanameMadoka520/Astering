@@ -1392,7 +1392,7 @@
 			clip-path: inset(50%);
 		}
 	}
-	@container desk (max-width: 385px) or (max-width: 54rem) {
+	@container desk (max-width: 70rem) {
 		.primary {
 			gap: 8px;
 		}

@@ -210,3 +210,23 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/calendar_flow.py workspace-drive
 `dual-workspace-agenda-final2` 新核对原第 102、143、174、196 和 227 行，真实 Chromium 双版均退出 0。按上海的截止日期分组，已完成任务不在待办内。当前筛选可在刷新后恢复。完成逾期任务的单次 PATCH 和在「今天」新增无日期任务的单次 POST 均由独立真实读取验证。选择显示全部后，回执链接保持并获焦。标签深链不继承旧逾期选择，空的今日范围仍可打开近期。用 55 条待办实际分页，旧版为 50+5，候选为每页 8 项；键盘翻页时焦点仍在原按钮。两版各两次业务写。`final1` 的旧版分组节点没有分隔标题和数量的空格，调整测试期待后再完整复验。实图 `dual-workspace-agenda-final2/{legacy,candidate}/1440-en-workspace-{capture-receipt,last-page}.png`。
 
 工作台的浏览器断言已覆盖 12 个原定义。新建首个项目对应 `calendar-flow-workspace-empty-h`。旧断言只核查空工作区能看到导入入口，实际导入走迁移专项。新版采用地形、显式录入预览、不同分页和导航样式。
+
+## 项目名称和首页最近查看
+
+`dual-workspace-title-base1` 在 1024 的旧候选保留「打开项目」和站号，却只为常用 16 字符名称余 42 像素，完整文字实际需要 145 像素。候选在中等宽度收起辅助文字的视觉占位，保留名称、图标和可读的操作提示。`dual-workspace-title-live1` 与 `dual-workspace-title-webkit1` 在 1024、1440、320 中文和 390 英文通过。两引擎 1024 都提供所需的 145 像素，1440 仍显示辅助文字。用桌面键盘与手机触点打开真正的项目，检查 320 和 390 的入口至少 44 像素，无整页横溢、文档重载或项目写入。各宽前后图见 `dual-workspace-title-{base1,live1,webkit1}/candidate/`。
+
+进入项目后，首页默认显示实际浏览过且当前仍有权限的项目。没有已授权的历史、关闭「最近查看」偏好或浏览器无法读取访问记录时，可用项目索引。手动选择的索引或最近查看只记在当前站点的账户内，回退及刷新时保留。候选访问历史继续最多六条，关闭偏好后不会记录之后的项目。旧版在关闭展示时仍记录访问，因此重新开启就能显示期间到访的项目。
+
+`dual-workspace-recent-base1` 在旧候选真实进入共享项目并通过导航回首页，面板仍是项目索引，测试退出 1。gate245 的 `dual-workspace-recent-live1` 双版 Chromium、`dual-workspace-recent-webkit1` 候选 WebKit 通过 1440 直接可见、键盘打开、原位返回及真实撤权。候选可手动选索引，刷新保持，切回最近后只显示唯一已访问的项目。陌生账号的私人项目始终未出现。拥有者真正撤销成员读权后，独立 GET 被拒，两版重新加载均没有旧共享项目。`dual-workspace-recent390-live1` 在 Chromium 390 使用实际触屏操作同一路径。浏览器未提交项目或任务写入。截图在各证据目录下，包括 `1440-en-recent-first-home.png` 与 `390-en-recent-after-authority-revoked.png`。撤权的开页复核另见前节，不用本组刷新替代。
+
+同一构建的 `workspace-compact-preferred1` 复验六个最近项目、访问顺序、账户隔离、明确关闭与开启、保存的默认视图、显式视图和不可用时回落。`dual-workspace-controls-compact1` 复验首页键盘顺序，`project-entry-compact1` 复验 1440 与 390 项目入口的同文档重开、读取失败、授权新建草稿和地址。三组均退出 0，`workspace-compact-build1` 的类型检查为零错误和零警告。
+
+`workspace-compact-parity4` 复验 1366 的分组、分页、快捷录入与键盘导航，以及 320／390 的只读项目授权、真实撤权和抽屉焦点。首轮手机断言跨过 UTC 日期边界，测试创建者采用纽约时区，读者采用 UTC，看到的是相邻日期的不同任务。最终复验明确用同一账户时区构造待办场景，退出 0。
+
+```sh
+export ASTERING_TEST_PROFILE=gate245
+tools/rewrite/lab run flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 python3 -Bu \
+  tools/rewrite/browser_apps.py workspace-recent workspace-compact1 dual-workspace-recent-repro chromium --isolated
+tools/rewrite/lab run flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 python3 -Bu \
+  tools/rewrite/browser_apps.py workspace-title workspace-compact1 dual-workspace-title-repro chromium --version candidate
+```

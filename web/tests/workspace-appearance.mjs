@@ -1,5 +1,129 @@
 import assert from 'node:assert/strict'
 
+export async function workspaceProjectTitle({ page, api, base, expect, shot, finish, width, zh }) {
+	const title = zh ? '月面实验任务' : 'Lunar test track'
+	const project = await api('/projects', { title })
+	const path = '/projects/' + project.id
+	const task = await api(path + '/tasks', { title: 'Calibration sequence' })
+	const href = '/?station=' + project.id
+	const opener = page.locator('.desk .date a.primary[title]')
+	const writes = []
+	page.on('request', (request) => {
+		if (request.method() !== 'GET' && /\/api\/v2\/(tasks|projects)(\/|$)/.test(new URL(request.url()).pathname))
+			writes.push(request.url())
+	})
+	await page.goto(base + href)
+	await expect(opener).toBeVisible()
+	await expect(opener).toContainText(title)
+	await opener.scrollIntoViewIfNeeded()
+	const size = await opener.locator(':scope > span').evaluate((node) => [node.clientWidth, node.scrollWidth])
+	console.log(width, zh ? 'zh' : 'en', 'project-title space/required', ...size)
+	await shot('project-title-before-opening')
+	assert.ok(size[1] <= size[0] + 1, 'project title should fit')
+	const captionWidth = await opener.locator(':scope > small').evaluate((node) => node.offsetWidth)
+	assert.equal(captionWidth > 1, width === 1440)
+	assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true)
+	await page.evaluate(() => (window.workspaceTitleSameDocument = true))
+	if (width < 840) {
+		assert.ok((await opener.boundingBox()).height >= 44)
+		await opener.tap()
+	} else {
+		await opener.focus()
+		await page.keyboard.press('Enter')
+	}
+	await expect(page).toHaveURL(new RegExp(path + '/[1-9]\\d*$'))
+	await expect(page.getByText(task.title, { exact: true }).first()).toBeVisible()
+	await page.goBack()
+	await expect(page).toHaveURL(base + href)
+	await expect(opener).toContainText(title)
+	assert.equal(await page.evaluate(() => window.workspaceTitleSameDocument), true)
+	assert.deepEqual(writes, [])
+	await finish('project title fits and actual project opens by keyboard or touch')
+}
+
+export async function workspaceRecent({ owner, member, base, expect, legacy, touch }) {
+	const { page, context, headers, shot, finish } = member
+	const activate = (locator) => touch ? locator.tap() : locator.click()
+	const shared = await owner.api('/projects', { title: 'Shared night sky index' })
+	const own = await member.api('/projects', { title: 'My personal sky index' })
+	const privateTitle = 'The alder tree owner keeps private'
+	await owner.api('/projects', { title: privateTitle })
+	const sharedPath = '/projects/' + shared.id
+	await owner.api(sharedPath + '/users', { username: member.username, permission: 0 })
+	const past = await owner.api(sharedPath + '/tasks', { title: 'Compare markings in the sky index' })
+	const openPage = async (id, taskTitle) => {
+		const path = '/projects/' + id
+		const project = await member.api(path)
+		const list = project.views.find(({ view_kind }) => view_kind === 'list')
+		await page.goto(base + path + '/' + list.id)
+		await expect(page.getByText(taskTitle, { exact: true }).first()).toBeVisible()
+	}
+	const recent = page.locator(legacy ? '.recent-projects' : '.indexes .compact')
+	const row = (title) => recent.getByRole('link', { name: new RegExp(title) })
+	const main = page.locator(legacy ? '.workspace-tasks' : '.agenda')
+	const privateRow = page.getByText(privateTitle, { exact: true })
+	const writes = []
+	page.on('request', (request) => {
+		if (request.method() !== 'GET' && /\/api\/v2\/(tasks|projects)(\/|$)/.test(new URL(request.url()).pathname))
+			writes.push(request.url())
+	})
+	await page.goto(base + '/')
+	await expect(main).toBeVisible()
+	await expect(privateRow).toHaveCount(0)
+	if (!legacy) await expect(recent.getByRole('heading', { name: 'Project index', exact: true })).toBeVisible()
+	await openPage(shared.id, past.title)
+	await page.evaluate(() => (window.workspaceRecentSameDocument = true))
+	if (touch)
+		await activate(page.locator(legacy ? 'button.menu-show-button:visible' : 'button[data-open-navigation]:visible').first())
+	const nav = page.locator(legacy ? 'nav.menu.top-menu' : touch ? '#mobile-menu[open]' : '#rail')
+	await activate(nav.locator('a[href="/"]').first())
+	await expect(page).toHaveURL(base + '/')
+	await expect(main).toBeVisible()
+	await shot('recent-first-home')
+	if (!legacy) {
+		await expect(recent.getByRole('heading', { name: 'Recent', exact: true })).toBeVisible()
+		await expect(row(own.title)).toHaveCount(0)
+	}
+	await expect(row(shared.title)).toBeVisible()
+	assert.equal(await page.evaluate(() => window.workspaceRecentSameDocument), true)
+	if (touch) await activate(row(shared.title))
+	else {
+		await row(shared.title).focus()
+		await page.keyboard.press('Enter')
+	}
+	await expect(page).toHaveURL(new RegExp(sharedPath + '(?:/[1-9]\\d*)?$'))
+	await page.goBack()
+	await expect(row(shared.title)).toBeVisible()
+	if (!legacy) {
+		if (!touch) await expect(row(shared.title)).toBeFocused()
+		const index = recent.getByRole('button', { name: 'Index', exact: true })
+		await activate(index)
+		await expect(row(own.title)).toBeVisible()
+		await page.reload()
+		await expect(recent.getByRole('heading', { name: 'Project index', exact: true })).toBeVisible()
+		await expect(row(own.title)).toBeVisible()
+		await activate(recent.getByRole('button', { name: 'Recent', exact: true }))
+		await expect(row(shared.title)).toBeVisible()
+		await expect(row(own.title)).toHaveCount(0)
+		await shot('recent-restored-from-index')
+	}
+	const revoke = await owner.context.request.delete(base + '/api/v2' + sharedPath + '/users/' + member.username, {
+		headers: owner.headers,
+	})
+	assert.equal(revoke.status(), 204)
+	const denied = await context.request.get(base + '/api/v2' + sharedPath, { headers })
+	assert.ok([403, 404].includes(denied.status()), 'the member really lost project access')
+	await page.reload()
+	await expect(main).toBeVisible()
+	await expect(row(shared.title)).toHaveCount(0)
+	await expect(privateRow).toHaveCount(0)
+	if (!legacy) await expect(row(own.title)).toBeVisible()
+	assert.deepEqual(writes, [])
+	await shot('recent-after-authority-revoked')
+	await finish('default recent project with real read access, explicit browsing mode, and revoke')
+	await owner.context.close()
+}
+
 export async function workspaceControls({ page, api, base, expect, legacy, shot, finish }) {
 	const title = 'Garden archive'
 	const project = await api('/projects', { title })
@@ -49,7 +173,6 @@ export async function workspaceControls({ page, api, base, expect, legacy, shot,
 
 	const historyLink = page.locator('a[href="/projects/history"]:visible').first()
 	const recent = page.locator(legacy ? '.recent-projects' : '.indexes .compact')
-	if (!legacy) await recent.getByRole('button', { name: 'Recent', exact: true }).click()
 	const recentProject = recent.getByRole('link', { name: /Garden archive/ })
 	await expect(recentProject.first()).toBeVisible()
 	await expect(page.locator('a[href="/ai"]:visible').first()).toBeVisible()

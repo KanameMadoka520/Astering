@@ -35,6 +35,9 @@ FLOWS = {
     "dayBoard390": "appearance-pages.mjs",
     "workspace-controls": "appearance-pages.mjs",
     "workspace-agenda": "appearance-pages.mjs",
+    "workspace-recent": "appearance-pages.mjs",
+    "workspace-recent390": "appearance-pages.mjs",
+    "workspace-title": "appearance-pages.mjs",
     "spoken": "appearance-pages.mjs",
     "spoken-opening": "appearance-pages.mjs",
     "spoken-draft": "appearance-pages.mjs",
@@ -128,7 +131,7 @@ def main():
     if args.isolated and (
         args.engine != "chromium"
         or args.flow not in (
-            "start-reload", "dayBoard", "draft-reload", "shell", "spoken", "spoken-draft", "spoken-notes", "spoken-preferences",
+            "start-reload", "dayBoard", "draft-reload", "shell", "workspace-recent", "spoken", "spoken-draft", "spoken-notes", "spoken-preferences",
             "spoken-recordings", "spoken-opening",
         )
     ):

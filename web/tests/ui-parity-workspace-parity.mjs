@@ -186,7 +186,6 @@ async function desktop(owner, project) {
 	await expect(p.getByText(project.title, { exact: true }).first()).toBeVisible()
 	await p.goto(base + '/')
 	const recent = p.locator('.indexes .compact')
-	await button(recent, 'Recent').click()
 	await expect(recent.getByRole('heading', { name: 'Recent' })).toBeVisible()
 	await expect(recent.locator('a.record[href^="' + source + '/"]')).toContainText(project.title)
 	await expect(p.locator('a[href="/ai"]:visible').first()).toBeVisible()
@@ -202,6 +201,7 @@ async function mobile(owner, project) {
 		const { p, ctx } = viewer
 		trackNavigation(p, width)
 		const zh = width === 320
+		if (zh) await request(viewer, '/user/settings/general', { timezone: zone }, 'PATCH')
 		await p.emulateMedia({ colorScheme: zh ? 'light' : 'dark', reducedMotion: 'reduce' })
 		await p.goto(base + '/')
 		const create = p.locator('main').getByRole('link', { name: zh ? /新建项目/ : /New project/ }).first()

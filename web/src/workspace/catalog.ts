@@ -87,7 +87,7 @@ type Place = {
 	status: ProjectStatus
 	pinned: boolean
 	compact: boolean
-	recent: boolean
+	recent?: boolean
 	virtualPage?: number
 }
 const visits = new WeakMap<Lifetime, Map<string, Place>>()

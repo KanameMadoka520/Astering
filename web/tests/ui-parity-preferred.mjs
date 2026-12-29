@@ -83,7 +83,6 @@ async function verifyRecent(writer, reader, projects) {
 		await expect(select(p)).toBeVisible()
 	}
 	await p.goto(base + '/')
-	await recentButton.click()
 	await expect(recent.locator('a.record')).toHaveCount(6)
 	for (const [index, project] of projects.slice(1).reverse().entries())
 		await expect(recent.locator('a.record').nth(index)).toContainText(project.title)
@@ -98,15 +97,10 @@ async function verifyRecent(writer, reader, projects) {
 	await p.goto(base + '/projects/' + projects[0].id)
 	await expect(select(p)).toBeVisible()
 	await p.goto(base + '/')
-	await recentButton.click()
 	await expect(recent.locator('a.record')).toHaveCount(1)
 	await expect(recent.locator('a.record')).toContainText(projects[0].title)
 
 	await reader.p.goto(base + '/')
-	const otherIndex = reader.p
-		.locator('section.compact')
-		.filter({ has: reader.p.getByRole('heading', { name: 'Project index', exact: true }) })
-	await button(otherIndex, 'Recent').click()
 	const otherRecent = reader.p
 		.locator('section.compact')
 		.filter({ has: reader.p.getByRole('heading', { name: 'Recent', exact: true }) })

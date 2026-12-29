@@ -15,7 +15,8 @@
 
 	import { Plus, ArrowUpRight, Search, Star, ChevronRight } from '@lucide/svelte'
 	import { hasImage } from '../backdrops/model'
-	import { recentProjects } from '../settings/preferred'
+	import { localKey, recentProjects } from '../settings/preferred'
+	import { readPreference, writePreference } from '../shell/prefs'
 	import { projectURL, type Navigation } from '../core/navigation.svelte'
 	import type { Lang, Project } from '../board/types'
 	import { createQuery } from '@tanstack/svelte-query'
@@ -74,10 +75,22 @@
 	let page = $state(0),
 		frame = 0
 	let latest = $derived(compact && !session.guest ? recentProjects(session.user, projects) : [])
-	let recent = $state(restore?.recent ?? false)
+	const recentKey = untrack(() => (compact && !session.guest ? localKey(session.user, 'recent') : undefined))
+	let recentChoice = $state(
+		untrack(() => {
+			if (restore?.recent !== undefined || !recentKey) return restore?.recent
+			const choice = readPreference(recentKey + '.mode', ['recent', 'index', 'auto'], 'auto')
+			return choice === 'auto' ? undefined : choice === 'recent'
+		}),
+	)
+	let recent = $derived(recentChoice !== false && latest.length > 0)
+	function toggleRecent() {
+		recentChoice = !recent
+		if (recentKey && !session.signal.aborted) writePreference(recentKey + '.mode', recentChoice ? 'recent' : 'index')
+	}
 	let rows = $derived(
 		compact
-			? recent && latest.length
+			? recent
 				? latest
 				: [...projects]
 						.sort(
@@ -185,7 +198,16 @@
 	function link(e: MouseEvent, url: string, id?: number) {
 		if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return
 		e.preventDefault()
-		if (id) saveCatalog(session, { id, text, status, pinned, compact, recent, virtualPage: virtualPosition })
+		if (id)
+			saveCatalog(session, {
+				id,
+				text,
+				status,
+				pinned,
+				compact,
+				recent: recentChoice,
+				virtualPage: virtualPosition,
+			})
 		nav.go(url)
 	}
 	function selectStatus(next: ProjectStatus) {
@@ -207,9 +229,9 @@
 	</svg>
 	{#if compact}
 		<header>
-			<h2>{recent && latest.length ? (zh ? '最近查看' : 'Recent') : zh ? '项目索引' : 'Project index'}</h2>
+			<h2>{recent ? (zh ? '最近查看' : 'Recent') : zh ? '项目索引' : 'Project index'}</h2>
 			{#if latest.length}
-				<button class="action" onclick={() => (recent = !recent)}>
+				<button class="action" onclick={toggleRecent}>
 					{recent ? (zh ? '项目索引' : 'Index') : zh ? '最近查看' : 'Recent'}
 				</button>
 			{/if}

@@ -1001,6 +1001,19 @@ try {
 		const { workspaceAgenda } = await import('./workspace-appearance.mjs')
 		const actor = await signedIn(1440, 900, false)
 		await workspaceAgenda({ ...actor, base, expect, legacy })
+	} else if (mode === 'workspace-recent' || mode === 'workspace-recent390') {
+		const { workspaceRecent } = await import('./workspace-appearance.mjs')
+		const owner = await signedIn(1440, 900, true)
+		const touch = mode === 'workspace-recent390'
+		const member = await signedIn(touch ? 390 : 1440, touch ? 844 : 900, false)
+		await workspaceRecent({ owner, member, base, expect, legacy, touch })
+	} else if (mode === 'workspace-title') {
+		const { workspaceProjectTitle } = await import('./workspace-appearance.mjs')
+		for (const width of [1024, 1440, 320, 390]) {
+			const zh = width === 320
+			const actor = await signedIn(width, width === 320 ? 568 : 900, zh)
+			await workspaceProjectTitle({ ...actor, base, expect, width, zh })
+		}
 	} else if (mode === 'spoken-notes' || mode === 'spoken-recordings') {
 		const { spokenNotes } = await import('./voice-notes.mjs')
 		for (const width of [1440, 390]) {
