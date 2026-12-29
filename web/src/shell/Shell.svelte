@@ -64,6 +64,7 @@
 	import type { Session } from '../core/session'
 	import { projectIndex, taskQuery } from '../core/projects'
 	import { defaultView, rememberProject } from '../settings/preferred'
+	import { projectViewPreference, rememberProjectView } from '../views/memory'
 	import AccountAvatar from '../settings/AccountAvatar.svelte'
 	import { projectURL, type Navigation } from '../core/navigation.svelte'
 	import { readPreference, writePreference, type Theme } from './prefs'
@@ -151,8 +152,29 @@
 	let view = $derived(
 		route.view
 			? project?.views?.find((v) => v.id === route.view)
-			: defaultView(project, session.user.settings),
+			: ((route.name === 'project' ? projectViewPreference(session, project) : undefined) ??
+					defaultView(project, session.user.settings)),
 	)
+	$effect(() => {
+		if (
+			route.name !== 'project' ||
+			!project?.id ||
+			project.id < 1 ||
+			!view?.id ||
+			masked ||
+			session.guest ||
+			session.signal.aborted ||
+			projects.isPending ||
+			projects.isError
+		)
+			return
+		if (route.view === null) {
+			const { search, hash } = nav.url
+			nav.go('/projects/' + project.id + '/' + view.id + search + hash, true)
+		} else if (route.task === null) {
+			rememberProjectView(session, project, view.id)
+		}
+	})
 	// Use a single keyed observer from the first confirmed page through
 	// the full catalog. Discard its hint on success or error, so a later
 	// permission change can never revive the original project snapshot.
@@ -322,7 +344,8 @@
 		!!taskProject && taskProject > 0 && !taskDestination && !session.guest && checkedCatalog !== nav.url,
 	)
 	$effect(() => {
-		if (!taskProject || !projects.data || direct.isFetching || projects.isError || session.signal.aborted) return
+		if (!taskProject || !projects.data || direct.isFetching || projects.isError || session.signal.aborted)
+			return
 		if (taskDestination) {
 			const target = /^#comment-[1-9]\d*$/.test(nav.url.hash) ? nav.url.hash : ''
 			nav.go(projectURL(taskDestination, session.user.settings) + '?task=' + route.task + target, true)
@@ -493,7 +516,11 @@
 			opener = control instanceof HTMLElement && control !== document.body ? control : undefined
 		}
 		const nestedSearch =
-			which === 'search' && route.name === 'ai' && menu?.open && source instanceof HTMLElement && menu.contains(source)
+			which === 'search' &&
+			route.name === 'ai' &&
+			menu?.open &&
+			source instanceof HTMLElement &&
+			menu.contains(source)
 		if (!nestedSearch) menu?.close()
 		account?.close()
 		if (which === 'guide') hideWelcome()

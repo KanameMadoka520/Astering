@@ -1,4 +1,4 @@
-"""Exercise project creation and receipt recovery with disposable databases."""
+"""Exercise project entry, lifecycle and the directory in disposable databases."""
 
 import argparse
 from hashlib import sha256
@@ -17,7 +17,12 @@ def main():
     parser.add_argument('output', type=Path)
     parser.add_argument('web', type=Path)
     parser.add_argument('--version', choices=('legacy', 'candidate', 'both'), default='both')
-    parser.add_argument('--observe', action='store_true')
+    scenario = parser.add_mutually_exclusive_group()
+    scenario.add_argument('--observe', action='store_true')
+    scenario.add_argument('--lifecycle', action='store_true')
+    scenario.add_argument('--view-return', action='store_true')
+    scenario.add_argument('--archive', action='store_true')
+    scenario.add_argument('--catalogue', action='store_true')
     args = parser.parse_args()
     verify_lab()
     os.umask(0o077)
@@ -37,6 +42,10 @@ def main():
             env = browser_env(lab, 'chromium')
             env.update(LAB_ORIGIN=origin, LAB_DATABASE=db, APP_EVIDENCE=str(evidence),
                        APP_VERSION=version, PROJECT_ENTRY_OBSERVE=str(int(args.observe)),
+                       PROJECT_ENTRY_LIFECYCLE=str(int(args.lifecycle)),
+                       PROJECT_ENTRY_VIEW_RETURN=str(int(args.view_return)),
+                       PROJECT_ENTRY_ARCHIVE=str(int(args.archive)),
+                       PROJECT_ENTRY_CATALOGUE=str(int(args.catalogue)),
                        SYNTHETIC_LAB_LOGIN=os.environ['LAB_LOGIN'])
             result = subprocess.run(['node', 'tests/' + script.name], cwd=ROOT / 'web', env=env, timeout=160)
         codes.append(result.returncode)

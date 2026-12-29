@@ -81,6 +81,28 @@ W065 的 `project-views-order-before1` 使用实际 .81 与 gate169，1440 Chrom
 
 候选构建 `project-entry-build2` 的 Vite、Worker、6 项相关单测和 Svelte 零错误零警告均通过。手机截图为 `project-entry-after2/candidate/project-{awaiting-check,checked}-390.png`。复跑脚本接收独立证据目录和构建目录，传入 `--observe` 可在早期候选复现原行为。[浏览器脚本](../../web/tests/project-entry-recovery.mjs) · [隔离启动器](../../tools/rewrite/project_entries.py)
 
+## E090 · 项目视图与设置返回
+
+`project-view-return-baseline` 中，Chromium 1440 和 390 像素的 .81 回到上次明确选中的表格。早期候选仍停在 `/projects/:id`，显示账号默认视图。`project-view-return-after2` 双版均退出 0。重新打开裸地址后回原表格，候选数据请求也只指向该视图。候选保留 `?task=` 和片段，Back 一次即回上一条历史项，不必再次经过裸地址。桌面同文档真实换号，新账号先从自己的默认视图进入，在有效共享下仍可明确打开表格。真实撤权后再次打开裸地址不会跳转或显示原任务。390 实际删除已记忆的视图，限制该存储项写入后仍可进入当前默认视图和读到原任务。
+
+浏览器按当前站点及登录账号记住最多 32 个项目的视图编号。只有当前授权项目返回的视图可作为回落目标，已指定的视图优先。搜索、筛选、标题、任务及片段不进入这项持久偏好。存储不可用时在当前登录会话保留可用选择。[视图记忆](../../web/src/views/memory.ts)
+
+`project-lifecycle-c2` 复现候选直接打开删除页后，取消跳到 `/projects/undefined`。删除及复制表单的取消按钮传入点击事件，外层把它误作新项目。修复后 `project-lifecycle-c8` 双版均退出 0。1440 和 390 像素直接打开编辑取消、拒绝及确认放弃草稿、直接保存及经项目菜单改名，真实读回一致。原名称从项目标题、侧栏和最近项目消失。另开已登录标签直达删除确认，点击取消返回有效项目且项目仍可读。候选复制确认框可关闭，最后两版明确删除均只写一次，兄弟项目仍在。截图包括 `project-renamed-in-title-and-rail-{1440,390}.png` 和 `project-direct-delete-return-{1440,390}.png`。
+
+`project-archive-c8` 双版 1440／390 均退出 0。从项目菜单进入归档，取消零写入，确认后仅一次成功写入，保存的任务仍可阅读且不再能新增。两版各自截图 `project-archive-confirmation-{1440,390}.png` 和 `project-archived-task-read-only-{1440,390}.png`。旧版在首轮对话前出现一次站内资源加载重试，点击后继续，归档写请求次数不变。
+
+`project-view-return-settings-before1` 的 .81 通过。在已有裸地址回落逻辑的候选，从表格进项目信息再进编辑，点取消仍错误地回账号默认看板。修复后 `project-view-return-settings-final2` 双版退出 0。在 1440 和 390 明确打开看板、表格，再各自从裸入口回到原视图；经设置取消也回到原表格。任务深链、另一账号、已删除视图和存储受限断言一并复跑。`project-view-return-build2` 的构建、22 项视图及路由单测通过，Svelte 报告零错误零警告。Vitest 读取旧版生成代码时仍报告独立源副本缺少旧 Vue tsconfig。[设置返回](../../web/src/workspace/ProjectEntry.svelte) · [浏览器操作](../../web/tests/project-entry-recovery.mjs)
+
+| [旧 E090 用例](../../frontend/tests/e2e/project/project.spec.ts) | 双版证据 |
+| --- | --- |
+| 第 18 行新建，第 32 行记住上次视图 | `project-entry-after2`、`project-view-return-settings-final2` |
+| 第 49 行各入口同步改名，第 81 行删除，第 101、112、132 行直开编辑保存、取消和留稿，第 145 行直开删除取消 | `project-lifecycle-c9`，桌面和触屏均持续核对原项目与兄弟项目。候选保存后以实际数据回读替代旧通知文案断言。 |
+| 第 160 行归档，第 175 行背景上传与移除 | `project-archive-c9`、`project-views-background-final5`。背景是案例中的本机 PNG。 |
+| 第 235 行读取全部十个项目 | `project-catalogue-c11` 两版均退出 0。1440／390 各检查十个实际项目及末项滚动定位。截图为 `project-directory-complete-{1440,390}.png`。C9 和 C10 各有一版因驱动按错链接结构失败，C11 使用两版各自的标题定位。 |
+| 第 246、287、365、375 行归档开关、状态与搜索、320 单列、欢迎空状态、完成归档重叠 | `project-views-catalogue-final2`，另验真实只读及撤权。 |
+
+项目专项在 gate217 可用 [隔离启动器](../../tools/rewrite/project_entries.py) 传入新证据目录、构建目录及 `--view-return`、`--lifecycle`、`--archive` 或 `--catalogue` 分别复跑。使用 Chromium 1440 和 390 模拟触屏。
+
 ## 侧栏个人筛选与收藏
 
 `project-views-filter-rail-base1` 的 .81 通过侧栏收藏、刷新与取消。旧版在收藏分组及原位置同时显示该条目。早期候选的授权项目集合已返回本人筛选，从项目目录打开侧栏仍无此入口，保留 `candidate/filters-rail-missing-1440.png`。最终 `project-views-filter-rail-final3` 双版退出 0。候选保留一个可操作条目，收藏置于该分组前方。

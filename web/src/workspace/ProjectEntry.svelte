@@ -40,7 +40,10 @@
 		queueMicrotask(() => {
 			if (session.signal.aborted || nav.url.href !== here) return
 			const target = created ?? project
-			nav.go(target ? projectURL(target, session.user.settings) : '/projects', true)
+			nav.go(
+				!target ? '/projects' : target.id === project?.id ? path : projectURL(target, session.user.settings),
+				true,
+			)
 		})
 	}
 	function date(raw: string | undefined) {
@@ -70,7 +73,7 @@
 				<ArrowLeft size={17} />{zh ? '项目列表' : 'Projects'}
 			</a>
 			{#if project}
-				<a href={projectURL(project, session.user.settings)} class="action solid" onclick={link}>
+				<a href={path} class="action solid" onclick={link}>
 					{zh ? '打开项目' : 'Open project'}
 					<ArrowUpRight size={16} />
 				</a>
@@ -149,11 +152,11 @@
 		/>
 	{:else if project && action === 'duplicate'}
 		{#await openView('workspace/CopyProject', () => import('./CopyProject.svelte')) then copy}
-			<copy.default {session} {lang} {nav} {project} {close} />
+			<copy.default {session} {lang} {nav} {project} close={() => close()} />
 		{:catch error}<Issue {lang} {error} />{/await}
 	{:else if project?.id && action === 'delete'}
 		{#await openView('shell/RemoveProject', () => import('../shell/RemoveProject.svelte')) then remove}
-			<remove.default {session} {lang} {nav} id={project.id} {close} />
+			<remove.default {session} {lang} {nav} id={project.id} close={() => close()} />
 		{:catch error}<Issue {lang} {error} />{/await}
 	{/if}
 {/if}
