@@ -24,7 +24,7 @@ def main():
                                            'assignee-persistence', 'legacy-checklist', 'leave-deleted-draft',
                                            'reminders', 'task-label-receipts', 'task-priority-progress',
                                            'task-link-geometry', 'list-actions', 'list-favorite-access',
-                                           'task-view-cache'))
+                                           'task-view-cache', 'description-close', 'description-close-guards'))
     options.add_argument('output', type=Path)
     options.add_argument('web', type=Path)
     options.add_argument('--version', choices=('both', 'legacy', 'candidate'), default='both')
@@ -59,6 +59,9 @@ def main():
     if args.suite == 'task-view-cache':
         helper = script.with_name('task-follow-view-cache.mjs')
         print('Task view steps', sha256(helper.read_bytes()).hexdigest(), flush=True)
+    if args.suite in ('description-close', 'description-close-guards'):
+        helper = script.with_name('task-follow-description-close.mjs')
+        print('Task description close steps', sha256(helper.read_bytes()).hexdigest(), flush=True)
     output.mkdir(mode=0o700, exist_ok=False)
     versions = ('legacy', 'candidate') if args.version == 'both' else (args.version,)
     widths = (1440, 390) if args.suite == 'description-transitions' else (None,)

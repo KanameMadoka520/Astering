@@ -1980,6 +1980,14 @@ try {
 			const { taskViewCache } = await import('./task-follow-view-cache.mjs')
 			await taskViewCache({ actor, project, openPage, taskPath, legacy, version, base, expect })
 		},
+		'description-close': async () => {
+			const { descriptionClose } = await import('./task-follow-description-close.mjs')
+			await descriptionClose({ actor, project, openPage, taskPath, legacy, version, base, expect })
+		},
+		'description-close-guards': async () => {
+			const { descriptionCloseGuards } = await import('./task-follow-description-close.mjs')
+			await descriptionCloseGuards({ actor, project, openPage, taskPath, legacy, version, base, expect })
+		},
 		reminders: async () => {
 			const { taskReminders } = await import('./task-follow-reminders.mjs')
 			await taskReminders({ actor, project, openPage, taskPath, taskChange, legacy, version, base, expect })

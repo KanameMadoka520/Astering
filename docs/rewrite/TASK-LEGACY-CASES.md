@@ -13,7 +13,7 @@
 | 286 | 不存在的任务显示缺页 | `task-home-delete-safety3` 候选真实 404 后使用不透露存在性的任务不可用提示。[任务不可读与删除回执](TASK-FOLLOW.md) |
 | 291、306、322、338 | 详情字段、Done 标记、详情完成、项目任务编号 | `task-view-cache-base2` 双版 Chromium、`task-view-cache-webkit1` 候选 1440／390 从任务直达地址读真实编号、项目名、正文和创建时间，实际完成及重新打开各一次，完成状态和历史即时显示，独立读回。 |
 | 354 | 编辑描述并保存 | `task-description-final3` 双版 1440／390，候选 WebKit 复验，服务端真实回读。[正文连续保存](TASK-FOLLOW.md) |
-| 378 | 离开详情时保存描述 | 候选在适用时停笔自动保存；未确认、离线或权限未知时保留稿件并要求用户决定。显式走[原关联任务](TASK-FOLLOW.md#e132-编辑任务正文后打开关联任务)时，保存已确认的正文再切换。原「离开即保存」设计有差异。 |
+| 378 | 离开详情时保存描述 | `task-description-close-final1` 双版 Chromium、`task-description-close-webkit1` 候选在 1440／390 编辑后立即明确关闭，核实单次真实写入及重开后的完整正文。候选 `task-description-close-guards2` 另验 390 输入法组合、写前 503、重复触屏点按、显式重试及离线保稿。遮挡层、Escape 和浏览器返回仍按原草稿保护处理。 |
 | 396、407、418 | 空描述、非空纯文本和 HTML 正文 | [任务编辑器](TASK-EDITOR.md)与[格式实测](MEDIA-FLOWS.md)确认只读和编辑两态。候选空描述需要明确开始编辑，HTML 按权限使用只读渲染；旧测的空描述自动编辑是交互差异。 |
 | 429 | 详情移动任务到另一项目 | `board-cross-project-final1` 双版 1440／390 从看板详情真正搜索和移动项目，一次写入，源卡消失，目标出现同一编号且收藏保留。[看板跨项目移动](BOARD-FLOWS.md) |
 | 457、475 | 直接删除回项目，工作台打开后删除回工作台 | `task-home-delete-final4` 双版 1440／390，候选 WebKit 同两宽通过；候选 `task-home-delete-safety3` 与 `task-home-delete-safety-webkit1` 验直达、无站点来源的前一历史条、关联任务、失败及迟到或丢失回执。[工作台删除](TASK-FOLLOW.md#e131--删除工作台打开的任务) |
@@ -41,3 +41,5 @@
 标签、优先级与链接本轮仅新增复验脚本。三个套件由 `tools/rewrite/task_follow.py` 的 `task-label-receipts`、`task-priority-progress`、`task-link-geometry` 运行，以上同名证据目录含每个版本实图，退出码见同名前缀的 `.exit`。以 WebKit 复验前的 `task-link-geometry-webkit1` 为例，窄屏第二次测量立即读滚动值的断言失败；改为等待真实滚动状态后，双版 Chromium 与候选 WebKit 复验为 0。真实只读拒绝在优先级和进度组覆盖。
 
 列表与详情分别用 `task_follow.py` 的 `list-actions`、`list-favorite-access --version candidate` 和 `task-view-cache`。行操作借用同一任务更新与错误提示。候选 `task-list-favorite-access2` 在 320／390 核查收藏与排序各 44 像素且不重叠，等待受控失败期间第二次实际点按不增加请求。冻结构建 `task-list-actions-build1` 的 Vite、Svelte 零错误零警告和 44 项 Vitest 通过。
+
+`task_follow.py` 的 `description-close` 用旧版任务导航和候选的详情「关闭」检验第 378 行。`task-description-close-base1` 的 .81 两种宽度通过，旧候选弹出离开确认且当时零写入。候选修复复用[打开关联任务时的正文保存](TASK-FOLLOW.md#e132-编辑任务正文后打开关联任务)，核对当前会话和窗口，再处理关闭。`description-close-guards --version candidate` 中，输入法组合时关闭不提交。一次延迟 503 后正文留在编辑器，触屏重复点按不多写，只有主动重试才保存。离线取消离开后继续保留草稿，重连未补发。初次 `guards1` 在异步编辑器加载完成前断网，改为等编辑器可见再切断网络。`task-description-close-related1` 与 `task-description-close-view-cache1` 复查保存正文后打开关联任务及原列表／表格／看板状态，均通过。冻结构建 `task-description-close-build1` 的 Vite、Svelte 零错误零警告和 49 项 Vitest 通过。

@@ -241,7 +241,7 @@
 		memory = !session.guest && !local?.write(value !== base || saving ? value : null)
 		plan()
 	}
-	export async function prepareRelatedNavigation() {
+	export async function prepareNavigation() {
 		if (saving || composing) return false
 		// A paused or unconfirmed draft still uses the normal leave guard.
 		if (!dirty || !canEdit || !online || held || issue || pending || confirm || session.guest) return true

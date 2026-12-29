@@ -50,6 +50,7 @@
 	import { completed, dueTime, safeColor } from './cards'
 	import { trail, type Card } from './hierarchy'
 	import type { BoardModel } from './model.svelte'
+	import type DetailFields from './DetailFields.svelte'
 	import Drawer from './Drawer.svelte'
 	import DetailColumn from './DetailColumn.svelte'
 	import TitleEdit from './TitleEdit.svelte'
@@ -78,6 +79,30 @@
 		session?.navigation.begin(session.signal)
 	}
 	let recovering = $state(false)
+	let detailFields = $state<ReturnType<typeof DetailFields>>()
+	let closing = $state(false)
+	async function dismissButton() {
+		if (closing) return
+		const fields = detailFields
+		if (!fields) return board.closeDetail()
+		const { session, selection } = board.props
+		const address = location.href
+		closing = true
+		try {
+			if (
+				await fields.prepareDescriptionNavigation() &&
+				!lifetime.signal.aborted &&
+				!session?.signal.aborted &&
+				board.props.session === session &&
+				board.props.selection === selection &&
+				detailFields === fields &&
+				location.href === address
+			)
+				board.closeDetail()
+		} finally {
+			closing = false
+		}
+	}
 	let fieldAttempt = $state(0)
 	let issue = $state<ChunkIssue>()
 	let zh = $derived(board.props.lang === 'zh-CN')
@@ -256,6 +281,8 @@
 	title={t('details')}
 	closeLabel={t('close')}
 	dismiss={() => board.closeDetail()}
+	{dismissButton}
+	{closing}
 	detail
 	endJump={task && !board.mask
 		? {
@@ -531,6 +558,7 @@
 					<p role="status">{t('loading')}</p>
 				{:then panel}
 					<panel.default
+						bind:this={detailFields}
 						{board}
 						{current}
 						{select}

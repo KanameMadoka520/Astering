@@ -6,6 +6,8 @@
 		title,
 		closeLabel,
 		dismiss,
+		dismissButton,
+		closing = false,
 		children,
 		detail = false,
 		endJump,
@@ -13,6 +15,8 @@
 		title: string
 		closeLabel: string
 		dismiss: () => void
+		dismissButton?: () => void
+		closing?: boolean
 		children: Snippet
 		detail?: boolean
 		endJump?: { label: string; destination: string }
@@ -88,7 +92,15 @@
 					<ArrowDownToLine size={17} />
 				</button>
 			{/if}
-			<button class="ba-control" aria-label={closeLabel} onclick={dismiss}><X size={20} /></button>
+			<button
+				class="ba-control"
+				aria-label={closeLabel}
+				aria-busy={closing || undefined}
+				aria-disabled={closing || undefined}
+				onclick={() => {
+					if (!closing) (dismissButton ?? dismiss)()
+				}}
+			><X size={20} /></button>
 		</header>
 		<div class="content" bind:this={content}>
 			{#if shown || !detail}{@render children()}{/if}

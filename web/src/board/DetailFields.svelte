@@ -28,6 +28,9 @@
 	} = $props()
 	const features = instance()
 	let description = $state<ReturnType<typeof Description>>()
+	export async function prepareDescriptionNavigation() {
+		return description?.prepareNavigation() ?? true
+	}
 	let t = $derived(board.t)
 	// A compact preview can arrive before the full, authorized task.
 	// Avoid building an empty set of controls that will be replaced as
@@ -71,7 +74,7 @@
 		<h4>{t('body')}</h4>
 		<Document html={current.description} />
 	{/if}
-	<Links {board} task={current} {select} prepareNavigation={description?.prepareRelatedNavigation} />
+	<Links {board} task={current} {select} prepareNavigation={prepareDescriptionNavigation} />
 	{#if board.props.session}
 		{#if features?.data?.task_attachments_enabled !== false}<Files
 				session={board.props.session}
