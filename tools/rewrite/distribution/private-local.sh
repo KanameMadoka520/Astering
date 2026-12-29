@@ -35,7 +35,8 @@ else
   [[ $state == /* && -d $state && -O $state && ! -L $state ]] || fail 'Select your own absolute STATE directory.'
   [[ -f $state/instance && -s $state/service-secret && -d $state/files ]] || fail 'Missing private state.'
   mapfile -d '' -t conf < "$state/instance"
-  [[ ${#conf[@]} == 5 && ${conf[0]} == "$digest" ]] || fail 'Wrong release or incomplete state.'
+  [[ ${#conf[@]} == 5 ]] || fail 'Incomplete private state.'
+  [[ ${conf[0]} == "$digest" ]] || fail 'Wrong release. Reopen this STATE with its original kit. Do not initialize the existing database.'
   port=${conf[1]} db=${conf[2]} role=${conf[3]} password_file=${conf[4]}
 fi
 [[ "$port" =~ ^[1-9][0-9]{0,4}$ && $port -le 65535 ]] || fail 'Invalid local PostgreSQL port.'
@@ -66,6 +67,7 @@ tar -xOzf "$archive" RECORD.json | cmp - runtime/RECORD.json
 python3 -IB - <<'PY'
 import hashlib
 import json
+import socket
 from pathlib import Path
 
 root = Path("runtime")
@@ -82,6 +84,16 @@ for name, details in expected.items():
     with path.open("rb") as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != details["sha256"]:
             raise SystemExit("Installed file differs from package")
+
+# Fail before touching PostgreSQL if another local service owns this port.
+# This is a preflight only. The actual listener must still succeed at startup.
+with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        listener.bind(("127.0.0.1", 13458))
+        listener.listen(1)
+    except OSError as error:
+        raise SystemExit(f"Cannot use local web port 13458 ({error.strerror}). No database changes were made.")
 PY
 app=(
   env -i PATH=/usr/bin:/bin LANG=C.UTF-8 HOME="$state"

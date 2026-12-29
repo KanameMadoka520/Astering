@@ -14,6 +14,8 @@ Match the archive's commit and digest to the [package records](DISTRIBUTION.md),
 
 ## Quick trial from the private ZIP
 
+**Start with a new, empty database.** Reopen an existing `STATE` with its original kit. To keep the data while changing builds, back up first and use a separate copy for the [upgrade rehearsal](PRIVATE-INSTALL.md). Never run `init` against an existing installation. The example uses PostgreSQL port `5432`. Leave local web port `13458` free.
+
 Run the following commands in the extracted kit as an ordinary Linux x86-64 user. Prepare Python 3.11+, Bash, GNU tar, coreutils, cmp, flock, OpenSSL and an empty local PostgreSQL database owned by a dedicated role. See the [SQL example](PRIVATE-INSTALL.md). Keep this test role's password in a protected file. Replace the port, database, role and password path with your local values.
 
 ```bash
@@ -21,9 +23,9 @@ bash start-local.sh verify
 bash start-local.sh init 5432 astering_lab astering_lab "$HOME/.astering-lab-db-password"
 ```
 
-Set separate passwords for `lab-operator` and `lab-peer`. Registration, email, webhooks and background deliveries start disabled. Open <http://127.0.0.1:13458/> on this machine and follow section 3. Press Ctrl+C to stop. Use the absolute `STATE` path printed during setup to reopen the trial, for example `bash start-local.sh open "/home/me/astering-lab.ABC12345"`. Keep that directory private. Retain the database, password file and extracted kit.
+Set separate passwords for `lab-operator` and `lab-peer`. The quick launcher disables registration, email, webhooks, automations, reminders and Bark delivery. It clears inherited environment variables. You can save a reminder here. For actual delivery use the manual launch in section 2 with the settings from section 4. After the server starts listening, open <http://127.0.0.1:13458/> on this machine and follow section 3. Press Ctrl+C to stop. Use the absolute `STATE` path printed during setup to reopen the trial, for example `bash start-local.sh open "/home/me/astering-lab.ABC12345"`. Keep that directory private. Retain the database, password file and extracted kit.
 
-The launcher verifies both the archive and installed files. It refuses to open an already running instance or initialize a nonempty database. It keeps the state directory once migration begins. If account creation was interrupted after migration, `open` prompts for pending accounts. See section 6 for diagnostics. Sections 1 and 2 provide the manual alternative. Initialize each database only once.
+The launcher verifies both the archive and installed files. It rejects an instance locked by another process, a busy web port or a nonempty database during initialization. The preflight does not reserve the port. If a port conflict occurs after migration, keep the state directory, free the port and use the original kit to run `open`. It keeps the state directory once migration begins. If account creation was interrupted after migration, `open` prompts for pending accounts. See section 6 for diagnostics. Sections 1 and 2 provide the manual alternative. Initialize each database only once.
 
 ## 1. Verify the archive
 
@@ -107,10 +109,10 @@ curl --noproxy '*' -fsS http://127.0.0.1:13458/web-version.json
 
 ## 3. Complete your first workflow
 
-1. Sign in with the temporary account. Under **Account and display → General**, select the language, time zone and default view, then save. Start by using the same time zone when checking the dashboard, calendar and reminders.
+1. Sign in with the temporary account. Under **Account and display → Account settings → General**, select the language, time zone and default view, then save. Start by using the same time zone when checking the dashboard, calendar and reminders.
 2. Select **New project** from the dashboard. Open its list or board, add a synthetic task and open the task details. Add a description and due time. For an explicit notification, set a reminder time as well. Move the task on the board, read its dates back in the calendar agenda, then reload to verify the changes persisted.
 3. Attach a synthetic text file and verify its original content from the task or Drive. Start with a text-only note and save it. Recording, Arona, remote images and connected services can wait for separate controlled tests.
-4. Use a separate browser profile to sign in as the second test account, `lab-peer`, created above. Confirm it cannot read the first account's private project and attachment. Give it only the necessary project role for reading, writing or administration, then verify access and revocation. Sign out of the test accounts when finished. Use **Account and display → Sessions** to review and revoke sessions. For local accounts where the site has enabled it, use **Two-factor** to configure two-factor authentication.
+4. Use a separate browser profile to sign in as the second test account, `lab-peer`, created above. Confirm it cannot read the first account's private project and attachment. Give it only the necessary project role for reading, writing or administration, then verify access and revocation. Sign out of the test accounts when finished. Use **Account and display → Account settings → Sessions** to review and revoke sessions. For local accounts where the site has enabled it, use **Two-factor** to configure two-factor authentication.
 
 ## 4. Set site roles, configuration and reminders
 
@@ -123,15 +125,19 @@ curl --noproxy '*' -fsS http://127.0.0.1:13458/web-version.json
 
 Generate a separate service secret for an independent install. For a legacy rehearsal, preserve the original service secret, database, file tree including hidden encrypted settings, runtime identity and file permissions together. The candidate supports explicit configuration files and registered environment variables. Supported `_FILE` variables read values from files. See the [configuration inventory](CONFIG.csv) for the accepted keys. The local example uses individual database settings. If you use `DATABASE_URL`, it controls the connection target and the SSL settings must agree with it. Keep passwords, secrets and actual external addresses in controlled configuration.
 
-Personal preferences are under **Account and display → General → Tasks and reminders**. **Email task reminders** and **Daily overdue summary** are saved per account. Set a summary time after enabling the daily summary. Use **Notifications** to check in-app results.
+On narrow screens, expand **More settings** in **Account settings** for **Notifications**, **Mobile push** and any account or mail administration pages your role can use.
+
+Personal preferences are under **Account and display → Account settings → General → Tasks and reminders**. **Email task reminders** and **Daily overdue summary** are saved per account. Set a summary time after enabling the daily summary. Use **Notifications** to check in-app results.
 
 - `ASTERING_JOBS_REMINDERS=1` runs explicit and recurring task reminders on the server. You can leave the job off for a first text-only session. When testing it, use a synthetic task with an explicit reminder time.
 - `ASTERING_JOBS_NOTIFICATION_MAIL=1` runs the notification mail consumer and requires site SMTP. The separate `ASTERING_JOBS_MAIL=1` controls account mail such as verification, password recovery, account deletion and security notices. Saved `.tcymc-smtp.enc` settings take precedence over SMTP environment settings. Back up the file and service secret together. Use only an approved local mail sink in an isolated test.
-- Find Bark under **Account and display → Mobile push**. Each account can save one destination. `ASTERING_JOBS_BARK=1` enables server delivery. Saving settings, provider acceptance and actual receipt on a phone are separate results. Keep outbound delivery disabled for the initial install.
+- Find Bark under **Account and display → Account settings → Mobile push**. Each account can save one destination. `ASTERING_JOBS_BARK=1` enables server delivery. Saving settings, provider acceptance and actual receipt on a phone are separate results. Keep outbound delivery disabled for the initial install.
 
 See [site settings](../../server/crates/app/src/system/README.md) and [reminder and mail job settings](../../server/crates/app/src/notifications/mail/README.md).
 
 ## 5. Rehearse upgrade, rollback and re-upgrade on an isolated copy
+
+Run these commands at the root of a source checkout matching the archive commit. The private trial kit omits parts of the source required for this rehearsal.
 
 The full legacy rehearsal uses pinned local .81, PostgreSQL and speech images. Set `SYNTHETIC_VOICE` to the approved fixture directory. This dedicated probe needs permission to set UID 1000 on temporary directories, as described in the [container rehearsal](HANDOVER.md). It generates its own accounts and files inside a randomly named test project.
 
