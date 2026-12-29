@@ -72,3 +72,38 @@ ASTERING_TEST_PROFILE=gate304 flock "$L/interactive.lock" tools/rewrite/lab run 
 - `automation-receipt-nav-revision352a-{chromium,firefox,webkit}-320` 在 `pw351arelease` 通过。检查窄屏消息和编号不溢出，键盘可用 Tab 及 Shift+Tab 往返，回车可展开回执，触屏能进入、重试和离开。换到另一账号无法读取原计划或历史。
 - `automation-receipt-nav-revision352b-{webkit-320,firefox-390,chromium-1366}-weak` 在 `pw352c` 通过。冻结的 Rust 后端均为 `opt351`。每次独立建库、重启后按账号复核。每组 `.exit` 与 `checks.exit` 都为 0。构建摘要、截图和实际状态码分别见同名目录下的 `build.json`、PNG 和 `result.json`。
 - 上述 `--expect revision` 支持 `--engine chromium|firefox|webkit` 和 `--width 320|390|1366`。加 `--weak` 时，浏览器独立网络空间到该次实验的回环服务只有一条链路，上下行各自共享 96,000 字节/秒，单向加 90 毫秒。记录的是 TCP 数据字节，不包括 IP 包头。该管道仅用于功能验证。链路复核命令为 `cd tools/rewrite && python3 -Bu -m unittest -v test_browser_bandwidth`，`bandwidth-352b` 通过 6 项。
+
+## 2026 年 12 月 30 日 · 归档网页的六条操作路径
+
+本次用 `349febc290dc` 的网页和 `opt351` 服务程序。每次创建合成数据库、两名用户、同一个标题的私人笔记、一段会话以及一份暂停的计划。退出后重新启动 Rust 进程，按原 ID、请求标识及文字出现次数重新核对。步骤见 `tools/rewrite/assistive_journey.py` 和 `web/tests/assistive-journey.mjs`。各次使用独立回环网络，双向分别限速 96,000 字节/秒，每方向配置 90 毫秒延迟。每组取 3 次 HTTP HEAD 的耗时中位数，下载固定的 388,148 字节样本校准吞吐。测试限制只施加到这一轮的浏览器。
+
+| 记录名后缀 | 耗时中位数，毫秒 | 故障及检查 |
+| --- | ---: | --- |
+| webkit-320-renderer | 194 | 正文渲染组件不可用，先读原文再恢复排版 |
+| chromium-390-preview | 193 | 笔记预览无法打开，重试可回到同一份编辑内容 |
+| firefox-1366-format | 194 | Markdown 依赖报错，原文仍可阅读 |
+| chromium-320-dependency | 195 | 对话消息组件取回失败，重试后继续读当前会话 |
+| webkit-390-entry | 194 | 整个阿罗娜入口加载失败，主动重试进入，未擅自标记某段会话为已读 |
+| firefox-390-empty-image | 197 | 消息只有不含替代文字的外链图片，显示原文入口，不请求外站图片 |
+
+六组 `assistive-journey-352u-*` 均在资源计时缓冲已满时运行，完成后各有一次重启复核。每组在收到两次真实 201 后分别丢弃笔记和计划回执。在手机宽度下，未确认说明与操作按钮都应在可视区域。尝试退出分段表单时取消，保留输入和原编号。重试后数据库只有一个分段，正文只追加一次，计划只记录一次执行。计划缺少模型连接，执行历史应如实显示该次失败。检查记录的唯一性与执行成功是两回事。另一账号无法读取原分段或执行历史。没有真实通知或外部模型请求。
+
+语音控制面板使用点击、焦点和键盘文字输入，先进入日历，再按完整标题回到原笔记。采集焦点、输入事件和长度，不记录真实录音。`352q` 在旧测试构建上有一次 WebKit 直接填入内容后输入框为空，缺少当时的输入事件，原因未确认。随后的 `352s` 和 `352u` 检查了输入事件和最后的实际值。原生录音、音质以及在线识别延迟不在这些试验范围内。
+
+`automation-receipt-nav-revision352u-*` 在三种浏览器的 320 像素宽度下逐一验证上一节的三种结果。服务重启后按计划读取执行记录数，三组均为 1、0、1。`automation-run-cutover-352t` 另测新版、旧版和重回新版时的执行历史。没有以真实用户的计划做试验。
+
+复跑时使用已准备好的隔离实验库、与运行包一致的站点和私有构建清单。以下示例只运行第一行。另五行需一并替换记录名、引擎、宽度和故障名。为每次复跑选择未使用的输出名。
+
+```bash
+export ASTERING_TEST_PROFILE=opt351
+export ASTERING_LAB_DIR=/opt/astering/worklogs/a3
+. "$ASTERING_LAB_DIR/pw-env"
+export GIO_EXTRA_MODULES="$ASTERING_LAB_DIR/pw-gio/unpack/usr/lib/x86_64-linux-gnu/gio/modules"
+umask 077
+run=assistive-journey-recheck-01-webkit-320-renderer
+flock "$ASTERING_LAB_DIR/interactive.lock" tools/rewrite/lab run nice -n15 \
+  python3 -Bu tools/rewrite/assistive_journey.py "$run" --engine webkit --width 320 \
+  --fault renderer --bundle pw352arelease --weak --full-timing
+```
+
+页面层的检查结果见 `journey.json` 和 `browser.exit`。只有独立进程回读也通过、`checks.exit` 为 0 时才计入验收。最初三组并发命令收到终止信号，`release352-mixed`、`release352-history` 和 `release352-finalui` 都只留下部分记录。新结果分别使用 `release352-journeys`、`release352-readers` 和 `release352-verifiedui`。

@@ -74,3 +74,14 @@ done
 ```
 
 `native-draft` 可加 `--language zh-CN` 验证中文提示。私有验收记录为 `proof/wv-{baseline-webview,candidate-webview,candidate-chrome}.{log,exit}` 和对应 `wv-local-*`、`wv-additional-*` 文件。`local-recovery` 与 `additional-recovery` 都走真实业务写入。设备和厂商 WebView 未进入测试。
+
+## 2026 年 12 月 30 日 · 单个入口缺失及整组页面资源断线
+
+`assistive-journey-352c-chromium-320-weak-dependency` 在上一归档上复现过对话依赖加载失败。对话页静态引用消息组件，单独补回该文件后，浏览器仍可保留失败的模块关系。新版本在真正需要阅读时并行加载正文与消息组件，笔记预览复用同一入口。预载失败后会移除失败的加载记录，允许再次加载。重试排版不请求新的模型回复。排版不可用时可看纯文本原文，外链图片不会因此加载。没有可读正文时不会仅因占位区域出现就产生已读回执。
+
+- `352g` 记录了无预载标签的小型入口报错。`352k-full` 将浏览器资源时间记录填满，复现了重试没有重新请求对应脚本。新版本在浏览器支持时借助 PerformanceObserver 保留最近 96 个同源哈希脚本或样式的必要字段。不会修改全站资源缓冲上限，不保存查询参数、接口地址、内容或完整的浏览器条目。无预载标签时，必须由用户明确重试，且 Chromium 导入错误需与构建清单中唯一入口逐字相符，原生脚本记录中还需有 502、503 或 504，且无重定向。缺少这些证据不会通过这条分支导入。
+- `view-restored-352t-*` 逐一核对 111 处调用及 85 个已构建组件。三个浏览器各通过 13 个页面与对话框用例。`arona-views-352t-{chromium,firefox}-worker` 对入口和依赖分别模拟先返回 503 后恢复 200。两个浏览器都在原文档进入对话，业务写入 0。
+- 原 `352t` 手动组仍要求系统提示离线时禁用重试。自 `a754542a4` 起，局域网站点可能在该提示下实际可达，只有资源恢复期间暂时禁用按钮。保留这两条旧失败。修订后的 `manual352w` 让三种浏览器在真实断网时主动重试，确认原页和输入没有丢失。网络恢复后再次主动尝试，并要求真实输入框出现。原页进入成功的是 WebKit 和 Firefox。Chromium 在整组资源丢失时仍需点击原界面的新标签入口，验证新页到达 `/ai`、出现输入框、没有 opener 或 referrer，原页仍在工作台。
+- 直接访问页面、从站内切换、账户设置失败带有未发草稿分别测试。直达请求的失败页在恢复联网后保持原状，只有手动刷新才加载第二个文档。账户设置另开后，原标签回到对话，逐字核对原输入。三个引擎各自完成 `manual352x` 的登出用例，原会话已注销时只进入登录页，阿罗娜入口请求和业务写入都为 0。Android 单窗口行为仍须按 [Android 验收](ANDROID.md) 在设备上核对。
+
+复跑使用本机隔离程序 `tools/rewrite/view_recovery.py` 和 `tools/rewrite/arona_view_recovery.py`。指定 `ASTERING_TEST_PROFILE=opt351` 和指向 `pw352arelease` 的绝对路径 `A3_WEB`。后者额外指定 `ARONA_VIEW_EXPECT=recover`，以 `ARONA_VIEW_CASE` 分别选择 `manual`、`session` 和 `worker`。网页准备和浏览器环境同前文，记录文件须使用新名称。
