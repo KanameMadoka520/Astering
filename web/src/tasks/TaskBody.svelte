@@ -2,12 +2,13 @@
 	import type { Session } from '../core/session'
 	import type { Card } from '../board/hierarchy'
 	import type { Lang } from '../board/types'
-	import { mountBody } from './media'
+	import { bodyReader, mountBody, usesTaskMarkup, type PreparedBody } from './media'
 	let {
 		html,
 		task,
 		lang,
 		session,
+		prepared,
 		change,
 		original,
 	}: {
@@ -15,6 +16,7 @@
 		task: Card
 		lang: Lang
 		session: Session
+		prepared?: PreparedBody
 		change?: (index: number, checked: boolean) => void
 		original?: (id: number) => void
 	} = $props()
@@ -22,12 +24,21 @@
 	// same pictures, focus and selection when the rendered content is unchanged.
 	const check = (index: number, value: boolean) => change?.(index, value)
 	const reveal = (id: number) => original?.(id)
-	let onCheck = $derived(/data-type/i.test(html) && change ? check : undefined)
 	let onOriginal = $derived(/data-comment-id/i.test(html) && original ? reveal : undefined)
 	let id = $derived(task.id)
-	let attachments = $derived(/<img\b/i.test(html) ? task.attachments : undefined)
+	const prepare = bodyReader()
+	let body = $derived(usesTaskMarkup(html) ? (prepared ?? prepare(html, task)) : undefined)
 	function content(node: HTMLElement) {
-		return mountBody(node, html, session, { id, attachments }, lang, onCheck, onOriginal)
+		const mounted = mountBody(node, html, session, id, lang, body, check, onOriginal)
+		// Editing becomes available after permission checks. Update only the
+		// controls, not the pictures and the user's current text selection.
+		if (mounted?.boxes.length) {
+			$effect(() => {
+				const disabled = !change
+				for (const box of mounted.boxes) box.disabled = disabled
+			})
+		}
+		return mounted?.release
 	}
 </script>
 

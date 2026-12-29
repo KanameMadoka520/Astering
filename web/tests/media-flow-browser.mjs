@@ -6,7 +6,9 @@ import { join } from 'node:path'
 const { base, password, folder, case: selected } = JSON.parse(readFileSync(0, 'utf8'))
 assert.match(base, /^https:\/\/127\.0\.0\.1:[1-9]\d+$/)
 const engine = process.env.ENGINE ?? 'chromium'
-const browser = await { chromium, firefox, webkit }[engine].launch({ executablePath: process.env.BROWSER_PATH })
+const browser = await { chromium, firefox, webkit }[engine].launch({
+	executablePath: process.env.BROWSER_PATH,
+})
 const expect = baseExpect.configure({ timeout: 12500 })
 const api = base + '/api/v2'
 const button = (root, name) => root.getByRole('button', { name, exact: true })
@@ -28,7 +30,10 @@ async function actor(width, user = 'mapper') {
 		forbidden.push('external request')
 		return route.abort()
 	})
-	await ctx.routeWebSocket((url) => url.host !== new URL(base).host, (ws) => ws.close())
+	await ctx.routeWebSocket(
+		(url) => url.host !== new URL(base).host,
+		(ws) => ws.close(),
+	)
 	const p = await ctx.newPage()
 	p.setDefaultTimeout(12500)
 	p.on('pageerror', (error) => forbidden.push(error.name))
@@ -51,7 +56,9 @@ async function actor(width, user = 'mapper') {
 }
 
 async function project(actor, name) {
-	const row = await (await actor.request('/projects', { method: 'POST', data: { title: name }, status: 201 })).json()
+	const row = await (
+		await actor.request('/projects', { method: 'POST', data: { title: name }, status: 201 })
+	).json()
 	const path = '/projects/' + row.id
 	const detail = await (await actor.request(path)).json()
 	const board = detail.views.find((view) => view.view_kind === 'kanban')
@@ -59,17 +66,20 @@ async function project(actor, name) {
 }
 
 async function image(p, type, color = '#185dc3') {
-	const raw = await p.evaluate(({ type, color }) => {
-		const canvas = document.createElement('canvas')
-		canvas.width = 64
-		canvas.height = 32
-		const context = canvas.getContext('2d')
-		context.fillStyle = color
-		context.fillRect(0, 0, canvas.width, canvas.height)
-		context.fillStyle = '#ffee21'
-		context.fillRect(12, 6, 32, 18)
-		return canvas.toDataURL(type).split(',')[1]
-	}, { type, color })
+	const raw = await p.evaluate(
+		({ type, color }) => {
+			const canvas = document.createElement('canvas')
+			canvas.width = 64
+			canvas.height = 32
+			const context = canvas.getContext('2d')
+			context.fillStyle = color
+			context.fillRect(0, 0, canvas.width, canvas.height)
+			context.fillStyle = '#ffee21'
+			context.fillRect(12, 6, 32, 18)
+			return canvas.toDataURL(type).split(',')[1]
+		},
+		{ type, color },
+	)
 	return { name: 'test.' + type.split('/')[1], mimeType: type, buffer: Buffer.from(raw, 'base64') }
 }
 
@@ -117,13 +127,15 @@ async function local(width) {
 	const color = button(palette, '#0577c6')
 	await color.click()
 	await expect(color).toHaveAttribute('aria-pressed', 'true')
-	assert(await palette.evaluate((node) => {
-		const bounds = node.getBoundingClientRect()
-		return [...node.querySelectorAll('button')].every((item) => {
-			const swatch = item.getBoundingClientRect()
-			return swatch.left >= bounds.left && swatch.right <= Math.min(bounds.right, innerWidth)
-		})
-	}))
+	assert(
+		await palette.evaluate((node) => {
+			const bounds = node.getBoundingClientRect()
+			return [...node.querySelectorAll('button')].every((item) => {
+				const swatch = item.getBoundingClientRect()
+				return swatch.left >= bounds.left && swatch.right <= Math.min(bounds.right, innerWidth)
+			})
+		}),
+	)
 	await p.screenshot({ path: join(folder, width + '-color-palette.png') })
 	await p.goto(settings)
 	const png = await image(p, 'image/png')
@@ -142,7 +154,7 @@ async function local(width) {
 	for (const convert of [true, false]) {
 		const file = convert
 			? { ...png, name: 'converted.png' }
-			: { ...await image(p, 'image/webp', '#123249'), name: 'original.webp' }
+			: { ...(await image(p, 'image/webp', '#123249')), name: 'original.webp' }
 		const pick = p.waitForEvent('filechooser')
 		await button(detail, 'Upload').click()
 		await (await pick).setFiles(file)
@@ -152,7 +164,9 @@ async function local(width) {
 		await expect(button(detail, 'Clear cover ' + name)).toBeVisible()
 		const stored = await (await request('/tasks/' + id)).json()
 		assert.ok(stored.cover_image_attachment_id)
-		const raw = await assertWebP(await request('/tasks/' + id + '/attachments/' + stored.cover_image_attachment_id))
+		const raw = await assertWebP(
+			await request('/tasks/' + id + '/attachments/' + stored.cover_image_attachment_id),
+		)
 		if (!convert) assert.deepEqual(raw, file.buffer)
 		await p.reload()
 		await expect(button(detail, 'Clear cover ' + name)).toBeVisible()
@@ -169,16 +183,25 @@ async function local(width) {
 	await expect.poll(() => onBoard.evaluate((img) => img.naturalWidth)).toBeGreaterThan(0)
 	await p.screenshot({ path: join(folder, width + '-board-cover.png') })
 	await ctx.close()
-	console.log('PASS', width, 'empty task creation and reload, background original/WebP, original/converted task cover bytes and preview')
+	console.log(
+		'PASS',
+		width,
+		'empty task creation and reload, background original/WebP, original/converted task cover bytes and preview',
+	)
 }
 
 async function editor(width) {
 	const owner = await actor(width)
 	const { p, ctx, request } = owner
 	const { path, url } = await project(owner, 'Description survey ' + width)
-	const created = await request(path + '/tasks', { method: 'POST', status: 201, data: {
-		title: 'Image notes', description: '<p>link me</p>',
-	} })
+	const created = await request(path + '/tasks', {
+		method: 'POST',
+		status: 201,
+		data: {
+			title: 'Image notes',
+			description: '<p>link me</p>',
+		},
+	})
 	const { id } = await created.json()
 	const task = '/tasks/' + id
 	await p.goto(url)
@@ -189,8 +212,13 @@ async function editor(width) {
 	await button(detail, 'Edit description').click()
 	const edit = detail.getByRole('textbox', { name: 'Task description' })
 	const tools = detail.getByRole('toolbar', { name: 'Formatting' })
-	const visibleStop = () => tools.evaluate((node) => Array.from(node.querySelectorAll('button:enabled'))
-		.filter((item) => item.tabIndex === 0 && item.getClientRects().length).length)
+	const visibleStop = () =>
+		tools.evaluate(
+			(node) =>
+				Array.from(node.querySelectorAll('button:enabled')).filter(
+					(item) => item.tabIndex === 0 && item.getClientRects().length,
+				).length,
+		)
 	const bold = button(tools, 'Bold')
 	await bold.focus()
 	await p.keyboard.press('ArrowLeft')
@@ -236,7 +264,10 @@ async function editor(width) {
 	await link.click()
 	await input.fill('https://example.invalid/survey')
 	await input.press('Enter')
-	await expect(edit.getByRole('link', { name: 'link me' })).toHaveAttribute('href', 'https://example.invalid/survey')
+	await expect(edit.getByRole('link', { name: 'link me' })).toHaveAttribute(
+		'href',
+		'https://example.invalid/survey',
+	)
 	await edit.press('Control+End')
 	const imageInput = detail.getByLabel('Description image file')
 	for (const [i, useAlt] of [true, false].entries()) {
@@ -247,7 +278,10 @@ async function editor(width) {
 		await expect(alt).toBeFocused()
 		await alt.fill(useAlt ? 'North ridge 北坡' : 'Discarded alt')
 		await alt.press(useAlt ? 'Enter' : 'Escape')
-		await expect(edit.locator('.task-image img').nth(i)).toHaveAttribute('alt', useAlt ? 'North ridge 北坡' : '')
+		await expect(edit.locator('.task-image img').nth(i)).toHaveAttribute(
+			'alt',
+			useAlt ? 'North ridge 北坡' : '',
+		)
 		await edit.press('Control+End')
 	}
 	await button(detail, 'Save description').click()
@@ -256,9 +290,16 @@ async function editor(width) {
 	const stored = await (await request(task)).json()
 	assert.equal(stored.attachments.length, 2)
 	assert.match(stored.description, /North ridge 北坡/)
-	await assertWebP(await request(task + '/attachments/' + stored.attachments.find((item) => item.file.name.endsWith('.webp')).id))
+	await assertWebP(
+		await request(
+			task + '/attachments/' + stored.attachments.find((item) => item.file.name.endsWith('.webp')).id,
+		),
+	)
 	await p.reload()
-	await expect(detail.getByRole('link', { name: 'link me' })).toHaveAttribute('href', 'https://example.invalid/survey')
+	await expect(detail.getByRole('link', { name: 'link me' })).toHaveAttribute(
+		'href',
+		'https://example.invalid/survey',
+	)
 	await expect(detail.getByRole('img', { name: 'North ridge 北坡' })).toBeVisible()
 	await p.screenshot({ path: join(folder, width + '-editor-saved.png') })
 	await button(detail, 'Edit description').click()
@@ -283,10 +324,11 @@ async function editor(width) {
 			send.call(this, body)
 		}
 	}, attachmentRequest)
-	await imageInput.setInputFiles({ ...await image(p, 'image/png'), name: 'lost-receipt.png' })
+	await imageInput.setInputFiles({ ...(await image(p, 'image/png')), name: 'lost-receipt.png' })
 	const upload = attachmentDialog(p)
-	const accepted = p.waitForResponse((response) =>
-		response.url() === attachmentRequest && response.request().method() === 'POST')
+	const accepted = p.waitForResponse(
+		(response) => response.url() === attachmentRequest && response.request().method() === 'POST',
+	)
 	await button(upload, 'Start upload').click()
 	assert.ok((await accepted).ok())
 	await expect(upload.getByRole('status')).toContainText('Confirmed uploads 0 / 1')
@@ -302,23 +344,80 @@ async function editor(width) {
 	assert.equal(after.attachments.filter((item) => item.file.name === 'lost-receipt.png').length, 1)
 	await button(detail, 'Done').click()
 
-	const legacyBody = '<p>Legacy media <img src="https://example.invalid/original.png" alt="Legacy diagram"></p>'
-	const legacyTask = await (await request(path + '/tasks', { method: 'POST', status: 201, data: {
-		title: 'Legacy image notes', description: legacyBody,
-	} })).json()
-	await p.goto(base + '/tasks/' + legacyTask.id)
-	await expect(detail.getByText('Missing or external image · Legacy diagram', { exact: true })).toBeVisible()
-	await expect(button(detail, 'Edit description')).toHaveCount(0)
+	const marker = 'Synthetic long legacy description'
+	const legacyBody =
+		`<p>${marker} <img src="https://example.invalid/original.png" alt="Legacy diagram"></p>` +
+		'<p>Calibration log for the northern survey station and the next observation window.</p>'.repeat(192)
+	await p.addInitScript((marker) => {
+		const prototype = HTMLTemplateElement.prototype
+		const { get, set } =
+			Object.getOwnPropertyDescriptor(prototype, 'innerHTML') ??
+			Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML')
+		window.longBodyPreparations = 0
+		Object.defineProperty(prototype, 'innerHTML', {
+			configurable: true,
+			get,
+			set(value) {
+				if (typeof value === 'string' && value.includes(marker) && value.includes('<img'))
+					window.longBodyPreparations++
+				set.call(this, value)
+			},
+		})
+	}, marker)
+	const legacyTask = await (
+		await request(path + '/tasks', {
+			method: 'POST',
+			status: 201,
+			data: {
+				title: 'Legacy image notes',
+				description: legacyBody,
+			},
+		})
+	).json()
+	await p.goto(url + '?task=' + legacyTask.id)
+	async function checkLegacy(expectedPreparations) {
+		await expect(
+			detail.getByText('Missing or external image · Legacy diagram', { exact: true }),
+		).toBeVisible()
+		await expect(
+			detail.getByText('This description is read-only to preserve embedded media and special formatting.'),
+		).toBeVisible()
+		await expect(button(detail, 'Edit description')).toHaveCount(0)
+		assert.equal(await p.evaluate(() => window.longBodyPreparations), expectedPreparations)
+	}
+	await checkLegacy(1)
+	await button(detail, 'Close').click()
+	await expect(detail).toHaveCount(0)
+	await p.locator('[data-open="' + legacyTask.id + '"]').click()
+	await checkLegacy(2)
 	assert.equal((await (await request('/tasks/' + legacyTask.id)).json()).description, legacyBody)
 
-	await request(path + '/users', { method: 'POST', status: 201, data: { username: 'visitor', permission: 0 } })
+	await request(path + '/users', {
+		method: 'POST',
+		status: 201,
+		data: { username: 'visitor', permission: 0 },
+	})
 	const reader = await actor(width, 'visitor')
 	await reader.p.goto(base + task)
 	await expect(reader.p.getByRole('img', { name: 'North ridge 北坡' })).toBeVisible()
 	await expect(button(reader.p, 'Upload and insert image')).toHaveCount(0)
+	await request(path + '/users/visitor', { method: 'DELETE', status: 204 })
+	const [denied] = await Promise.all([
+		reader.p.waitForResponse((response) => {
+			const { origin, pathname } = new URL(response.url())
+			return origin === base && pathname === '/api/v2' + task && response.request().method() === 'GET'
+		}),
+		reader.p.goto(base + task),
+	])
+	assert.ok([403, 404].includes(denied.status()))
+	await expect(reader.p.locator('.task-body')).toHaveCount(0)
 	await reader.ctx.close()
 	await ctx.close()
-	console.log('PASS', width, 'actual Kanban dialog keyboard toolbar and link, image upload with confirm/cancel alt text, stored bytes, lost receipt, legacy source, reader')
+	console.log(
+		'PASS',
+		width,
+		'actual Kanban dialog keyboard toolbar and link, image upload with confirm/cancel alt text, stored bytes, lost receipt, legacy source, reader',
+	)
 }
 
 async function pause() {
@@ -326,9 +425,16 @@ async function pause() {
 	const { p, ctx, request } = owner
 	const { path, url, board } = await project(owner, 'Description recovery survey')
 	const previous = '<p>Saved description</p>'
-	const { id } = await (await request(path + '/tasks', { method: 'POST', status: 201, data: {
-		title: 'Review network status', description: previous,
-	} })).json()
+	const { id } = await (
+		await request(path + '/tasks', {
+			method: 'POST',
+			status: 201,
+			data: {
+				title: 'Review network status',
+				description: previous,
+			},
+		})
+	).json()
 	const task = '/tasks/' + id
 	const taskURL = api + task
 	const data = new RegExp(path + '/views/' + board.id + '/buckets/tasks(?:\\?|$)')
@@ -352,27 +458,38 @@ async function pause() {
 		return route.fulfill({ status: 503, json: {} })
 	})
 	await ctx.setOffline(true)
-	await expect(recovery).toBeVisible()
-	await expect(button(recovery, 'Refresh')).toBeDisabled()
+	await expect(p.locator('.mast .offline')).toBeVisible()
+	await expect(recovery).toHaveCount(0)
+	await expect(edit).toBeFocused()
+	await expect(edit).toHaveAttribute('contenteditable', 'true')
+	await expect(detail.locator('.tools').first()).toHaveJSProperty('inert', true)
+	await expect(detail.locator('.task-reading > .links')).toHaveJSProperty('inert', true)
+	await edit.press('End')
+	await p.keyboard.insertText(' and offline')
+	const draft = 'Draft while permissions are unknown and offline'
+	await expect(edit).toHaveText(draft)
+	await expect(button(detail, 'Save description')).toBeDisabled()
 	await p.waitForTimeout(5200)
 	console.log('Offline description write attempts', writes.length)
 	assert.equal(writes.length, 0)
-	await expect(p.locator('[aria-label="Task description"]')).toHaveAttribute('contenteditable', 'false')
 	await ctx.setOffline(false)
 	await expect.poll(() => failedReads).toBeGreaterThan(0)
 	await expect(recovery).toBeVisible()
+	await expect(p.locator('[aria-label="Task description"]')).toHaveAttribute('contenteditable', 'false')
 	assert.equal(await read(), previous)
 	assert.equal(writes.length, 0)
 	unavailable = false
 	await button(recovery, 'Refresh').click()
 	await expect(recovery).toHaveCount(0)
-	await expect(edit).toHaveText('Draft while permissions are unknown')
-	await expect(detail.getByRole('alert')).toHaveText('Review this local draft against the saved description.')
+	await expect(edit).toHaveText(draft)
+	await expect(detail.locator('.description')).toContainText('Back online. Save or continue editing.')
+	await expect(detail.locator('.tools').first()).toHaveJSProperty('inert', false)
+	await expect(detail.locator('.task-reading > .links')).toHaveJSProperty('inert', false)
 	await p.waitForTimeout(5200)
 	assert.equal(writes.length, 0)
 	await p.screenshot({ path: join(folder, 'draft-awaiting-review.png') })
 	await button(detail, 'Save description').click()
-	await expect.poll(read).toBe('<p>Draft while permissions are unknown</p>')
+	await expect.poll(read).toBe('<p>' + draft + '</p>')
 	assert.equal(writes.length, 1)
 	await expect(button(detail, 'Save description')).toHaveCount(0)
 
@@ -389,14 +506,18 @@ async function pause() {
 	await expect(detail.getByRole('alert')).toHaveText(/Save unconfirmed|The description changed/)
 	assert.equal(await read(), '<p>Committed without a browser receipt</p>')
 	await ctx.setOffline(true)
-	await expect(recovery).toBeVisible()
+	await expect(p.locator('.mast .offline')).toBeVisible()
 	await ctx.setOffline(false)
 	await expect(recovery).toHaveCount(0)
 	await p.waitForTimeout(5200)
 	assert.equal(writes.length, 2)
 	assert.equal(lost, 1)
 
-	await request(path + '/users', { method: 'POST', status: 201, data: { username: 'visitor', permission: 1 } })
+	await request(path + '/users', {
+		method: 'POST',
+		status: 201,
+		data: { username: 'visitor', permission: 1 },
+	})
 	const collaborator = await actor(390, 'visitor')
 	const collaboratorDetail = collaborator.p.getByRole('dialog', { name: 'Task details' })
 	const collaboratorEdit = collaboratorDetail.getByRole('textbox', { name: 'Task description' })
@@ -410,11 +531,15 @@ async function pause() {
 	await button(collaboratorDetail, 'Edit description').click()
 	await collaboratorEdit.fill('Draft before access changed')
 	await collaborator.ctx.setOffline(true)
-	await expect(collaboratorRecovery).toBeVisible()
+	await expect(collaborator.p.locator('.mast .offline')).toBeVisible()
+	await expect(collaboratorRecovery).toHaveCount(0)
+	await expect(collaboratorEdit).toBeFocused()
 	await request(path + '/users/visitor', { method: 'PUT', data: { username: 'visitor', permission: 0 } })
 	await collaborator.ctx.setOffline(false)
 	await expect(collaboratorRecovery).toHaveCount(0)
-	await expect(collaboratorDetail.getByRole('textbox', { name: 'Unsent draft' })).toHaveValue('Draft before access changed')
+	await expect(collaboratorDetail.getByRole('textbox', { name: 'Unsent draft' })).toHaveValue(
+		'Draft before access changed',
+	)
 	await expect(collaboratorEdit).toHaveCount(0)
 	await expect(button(collaboratorDetail, 'Save description')).toHaveCount(0)
 	await collaborator.p.waitForTimeout(5200)
@@ -423,7 +548,9 @@ async function pause() {
 	await collaborator.p.screenshot({ path: join(folder, 'draft-read-only-390.png') })
 	await collaborator.ctx.close()
 	await ctx.close()
-	console.log('PASS desktop actual board offline then 503 blocks autosave, verified access preserves draft, explicit save, response loss without replay after reconnect')
+	console.log(
+		'PASS desktop actual board offline then 503 blocks autosave, verified access preserves draft, explicit save, response loss without replay after reconnect',
+	)
 	console.log('PASS mobile verified read-only downgrade preserves a copyable local draft with no writes')
 }
 
@@ -466,15 +593,27 @@ async function catalogue(width) {
 	assert.equal(saved.background_information.author, 'astro')
 	await expect(p.getByRole('img', { name: 'Project background' })).toBeVisible()
 	const reader = await actor(width, 'visitor')
-	await request(path + '/users', { method: 'POST', status: 201, data: { username: 'visitor', permission: 0 } })
+	await request(path + '/users', {
+		method: 'POST',
+		status: 201,
+		data: { username: 'visitor', permission: 0 },
+	})
 	await reader.p.goto(settings)
 	await expect(reader.p.getByText('This project is read-only.')).toBeVisible()
 	await expect(reader.p.getByRole('searchbox', { name: 'Search Unsplash' })).toHaveCount(0)
-	const denial = await reader.request(path + '/backgrounds/unsplash', { method: 'PUT', status: 403, data: { id: 'PX_1' } })
+	const denial = await reader.request(path + '/backgrounds/unsplash', {
+		method: 'PUT',
+		status: 403,
+		data: { id: 'PX_1' },
+	})
 	assert.equal(denial.headers()['x-astering-background-etag'], undefined)
 	await reader.ctx.close()
 	await ctx.close()
-	console.log('PASS', width, 'HTTPS catalogue search confirmation, paging, thumbnail, preview, scoped application, attribution and read-only rejection')
+	console.log(
+		'PASS',
+		width,
+		'HTTPS catalogue search confirmation, paging, thumbnail, preview, scoped application, attribution and read-only rejection',
+	)
 }
 
 try {

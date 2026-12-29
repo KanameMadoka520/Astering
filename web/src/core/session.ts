@@ -75,7 +75,9 @@ const transport = () => {
 			res.status,
 			body?.code,
 			typeof body?.detail === 'string' ? body.detail : undefined,
-			res.status === 429 ? retryAt(res.headers) : undefined,
+			res.status === 429 || (res.status === 503 && res.headers.has('retry-after'))
+				? retryAt(res.headers)
+				: undefined,
 			patchConflict(res.status, body),
 		)
 	})
@@ -613,7 +615,8 @@ export class Session {
 		},
 		cancel: AbortSignal,
 	): Promise<WebSocket> {
-		const { action, connection_id, connection_version, follow_default, site_engine, navigation, turns } = start
+		const { action, connection_id, connection_version, follow_default, site_engine, navigation, turns } =
+			start
 		if (
 			(action === 'control' && (!site_engine || connection_id)) ||
 			(action !== 'control' && (site_engine || !connection_id))

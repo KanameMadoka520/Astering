@@ -1,8 +1,8 @@
-import { normalizeLists, drawBoxes } from './checklist'
+import { normalizeLists, drawBoxes, stages } from './checklist'
 import { taskAttachmentsPreview } from '@sdk/sdk.gen'
 import type { TaskAttachment } from '@sdk/types.gen'
 import { fragment, taskMarkup } from '../editor/clean'
-import type { Session } from '../core/session'
+import { Failure, type Session } from '../core/session'
 import type { Card } from '../board/hierarchy'
 import type { Lang } from '../board/types'
 
@@ -25,8 +25,54 @@ export function localImage(source: string, task: number, origin: string) {
 }
 
 type BodySource = Pick<Card, 'id' | 'attachments'>
+export type PreparedBody = Readonly<{
+	render: () => DocumentFragment
+	protectedBody: boolean
+	images: ReadonlyMap<number, TaskAttachment | undefined>
+	summary?: ReturnType<typeof stages>
+}>
 
+// Keep only the metadata of referenced images for the lifetime of one
+// reader. A board card and its detail GET have different object identities.
+// Refreshes and unrelated uploads shouldn't discard a decoded picture.
+function sameMedia(previous: PreparedBody, task: BodySource) {
+	if (!previous.images.size) return true
+	const files = new Map(task.attachments?.map((f) => [f.id, f]))
+	for (const [id, before] of previous.images) {
+		const after = files.get(id)
+		if (
+			before?.id !== after?.id ||
+			before?.file?.id !== after?.file?.id ||
+			before?.file?.name !== after?.file?.name ||
+			before?.file?.mime !== after?.file?.mime
+		)
+			return false
+	}
+	return true
+}
+
+export function bodyReader(options?: { summarize: boolean }) {
+	let previous: { input: string; id: number; body: PreparedBody } | undefined
+	return (input: string, task: BodySource) => {
+		if (previous && previous.input === input && previous.id === task.id && sameMedia(previous.body, task))
+			return previous.body
+		const { markup, ...metadata } = prepareTemplate(input, task, options?.summarize)
+		// Only release DOMPurify's clean fragment to a reader. Don't create
+		// and then reparse a second copy of the same sanitized HTML string.
+		const body = { ...metadata, render: () => fragment(markup, true) }
+		previous = { input, id: task.id, body }
+		return body
+	}
+}
+
+// The editor consumes an HTML string, while readers consume a fragment.
+// Both paths sanitize at the boundary, with the same attachment allowlist.
 export function prepareBody(html: string, task: BodySource) {
+	const { markup, protectedBody } = prepareTemplate(html, task)
+	return { html: taskMarkup(markup), protectedBody }
+}
+
+function prepareTemplate(html: string, task: BodySource, summarize = false) {
 	// Work in inert template content. No original src, srcset or arbitrary
 	// attribute is ever inserted into the live document or the editor.
 	const template = document.createElement('template')
@@ -37,7 +83,10 @@ export function prepareBody(html: string, task: BodySource) {
 		!!source.querySelector(
 			'video,audio,iframe,figure,input,label,svg,details,summary,object,picture,[data-id]:not(mention-user),[style]',
 		)
-	const files = new Map(task.attachments?.map((f) => [f.id, f]))
+	const summary = summarize && html.includes('taskItem') ? stages(source) : undefined
+	const images = new Map<number, TaskAttachment | undefined>()
+	const pictures = source.querySelectorAll('img')
+	const files = pictures.length ? new Map(task.attachments?.map((f) => [f.id, f])) : undefined
 	for (const node of source.querySelectorAll('[data-attachment]')) node.removeAttribute('data-attachment')
 	for (const node of source.querySelectorAll('[data-member]')) node.removeAttribute('data-member')
 	for (const ref of source.querySelectorAll<HTMLElement>('mention-user')) {
@@ -54,10 +103,18 @@ export function prepareBody(html: string, task: BodySource) {
 		}
 		ref.replaceWith(span)
 	}
-	for (const img of source.querySelectorAll('img')) {
+	for (const img of pictures) {
 		const path = img.getAttribute('data-src') || img.getAttribute('src') || ''
 		const id = localImage(path, task.id, location.origin)
-		const file = id ? files.get(id) : undefined
+		const file = id ? files?.get(id) : undefined
+		if (id) {
+			// A missing reference must also be rechecked if it becomes available.
+			const metadata = file?.file
+			images.set(
+				id,
+				file && { id, file: metadata && { id: metadata.id, name: metadata.name, mime: metadata.mime } },
+			)
+		}
 		const span = document.createElement('span')
 		if (!id || !file) {
 			protectedBody = true
@@ -72,7 +129,7 @@ export function prepareBody(html: string, task: BodySource) {
 		}
 		img.replaceWith(span)
 	}
-	return { html: taskMarkup(template.innerHTML), protectedBody }
+	return { markup: template.innerHTML, protectedBody, images, summary }
 }
 
 type Media = { file: TaskAttachment; alt?: string | null; title?: string }
@@ -86,7 +143,8 @@ export function attachPhoto(node: HTMLElement, session: Session, task: number, s
 	let url = '',
 		alive = true,
 		loading = false
-	async function load() {
+	let retry: number | undefined
+	async function load(secondAttempt = false) {
 		if (!alive || loading || session.signal.aborted) return
 		loading = true
 		try {
@@ -120,8 +178,27 @@ export function attachPhoto(node: HTMLElement, session: Session, task: number, s
 				if (alive) node.textContent = (zh ? '图片不可用 · ' : 'Preview unavailable · ') + label
 			}
 			node.replaceChildren(img)
-		} catch {
-			if (alive) node.textContent = (zh ? '图片不可用 · ' : 'Preview unavailable · ') + label
+		} catch (error) {
+			if (!alive || session.signal.aborted) return
+			// A later detail GET may keep this very same element. A temporary
+			// preview failure must be able to recover without reopening the task.
+			const transient =
+				error instanceof Failure
+					? [408, 500, 502, 503, 504].includes(error.status)
+					: error instanceof TypeError
+			const delay = error instanceof Failure && error.retryAt ? error.retryAt - Date.now() : 0
+			if (!secondAttempt && transient && delay <= 5000) {
+				node.textContent = (zh ? '正在重试图片 · ' : 'Retrying image · ') + label
+				retry = window.setTimeout(
+					() => {
+						loading = false
+						void load(true)
+					},
+					Math.max(500, delay),
+				)
+				return
+			}
+			node.textContent = (zh ? '图片不可用 · ' : 'Preview unavailable · ') + label
 		}
 	}
 	let watch: IntersectionObserver | undefined
@@ -140,27 +217,31 @@ export function attachPhoto(node: HTMLElement, session: Session, task: number, s
 	}
 	return () => {
 		alive = false
+		window.clearTimeout(retry)
 		watch?.disconnect()
 		if (url) URL.revokeObjectURL(url)
 	}
 }
 
+export const usesTaskMarkup = (html: string) =>
+	/<img\b|data-checked|data-type|mention-user|data-comment-id/i.test(html)
+
 export function mountBody(
 	element: HTMLElement,
 	html: string,
 	session: Session,
-	task: BodySource,
+	taskId: number,
 	lang: Lang,
+	body: PreparedBody | undefined,
 	change?: (index: number, value: boolean) => void,
 	original?: (id: number) => void,
 ) {
-	if (!/<img\b|data-checked|data-type|mention-user|data-comment-id/i.test(html)) {
+	if (!body) {
 		element.replaceChildren(fragment(html))
 		return
 	}
-	const body = prepareBody(html, task)
-	const root = fragment(body.html, true)
-	drawBoxes(root, lang === 'zh-CN', body.protectedBody ? undefined : change)
+	const root = body.render()
+	const boxes = drawBoxes(root, lang === 'zh-CN', body.protectedBody ? undefined : change)
 	if (original)
 		for (const block of root.querySelectorAll<HTMLElement>('blockquote[data-comment-id]')) {
 			const value = block.dataset.commentId ?? ''
@@ -173,13 +254,12 @@ export function mountBody(
 			btn.onclick = () => original(id)
 			block.prepend(btn)
 		}
-	const files = new Map(task.attachments?.map((f) => [f.id, f]))
 	const cleanups: Array<() => void> = []
 	for (const node of root.querySelectorAll<HTMLElement>('span[data-attachment]')) {
-		const file = files.get(Number(node.dataset.attachment))
+		const file = body.images.get(Number(node.dataset.attachment))
 		if (file)
 			cleanups.push(
-				attachPhoto(node, session, task.id, { file, alt: node.dataset.alt, title: node.title }, lang),
+				attachPhoto(node, session, taskId, { file, alt: node.dataset.alt, title: node.title }, lang),
 			)
 		else
 			node.textContent =
@@ -187,7 +267,10 @@ export function mountBody(
 				(node.textContent ? ' · ' + node.textContent : '')
 	}
 	element.replaceChildren(root)
-	return () => {
-		for (const cleanup of cleanups) cleanup()
+	return {
+		boxes,
+		release() {
+			for (const cleanup of cleanups) cleanup()
+		},
 	}
 }

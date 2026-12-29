@@ -73,15 +73,14 @@ export type Stage = {
 	head: string
 	items: { text: string; html?: string; index: number; level: number; checked: boolean }[]
 }
-export function stages(html: string) {
-	if (!html.includes('taskItem')) return { groups: [], done: 0, total: 0 }
+// Read the inert, already normalized checklist before replacing its images
+// and mentions. Keep sublists out of their parent's summary.
+export function stages(root: DocumentFragment) {
 	const groups: Stage[] = []
 	const headings: string[] = []
 	let current: Stage | undefined,
 		total = 0,
 		done = 0
-	const root = parse(html).content
-	normalizeLists(root)
 	for (const node of root.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6,' + items)) {
 		if (node.tagName.startsWith('H')) {
 			const level = Number(node.tagName[1])
@@ -139,12 +138,14 @@ export function drawBoxes(
 	change?: (index: number, value: boolean) => void,
 ) {
 	let index = 0
+	const controls: HTMLInputElement[] = []
 	for (const node of root.querySelectorAll<HTMLElement>(items)) {
 		const box = document.createElement('input')
 		const row = index++
 		box.type = 'checkbox'
 		box.checked = node.dataset.checked === 'true'
-		box.disabled = !change
+		box.disabled = true
+		if (change) controls.push(box)
 		box.setAttribute(
 			'aria-label',
 			(zh ? '清单项 ' : 'Checklist item ') +
@@ -159,4 +160,5 @@ export function drawBoxes(
 		}
 		node.prepend(box)
 	}
+	return controls
 }

@@ -7,8 +7,8 @@
 	import { Pencil, Check, Save, ListChecks, FileText, ChevronDown, ChevronRight } from '@lucide/svelte'
 	import TaskBody from './TaskBody.svelte'
 	import { taskDraft } from './drafts'
-	import { stages, toggleItem } from './checklist'
-	import { prepareBody } from './media'
+	import { toggleItem } from './checklist'
+	import { bodyReader, usesTaskMarkup } from './media'
 	import { editPosition } from './editPosition'
 	import { instance } from '../core/instance'
 	import type { Session } from '../core/session'
@@ -26,14 +26,18 @@
 	let remote = $derived(task.description ?? '')
 	let ready = $derived(board.props.detail?.id === task.id && writable && !board.mask)
 	let canEdit = $derived(ready && !board.props.paused)
-	let protectedText = $derived(
+	const prepare = bodyReader({ summarize: true })
+	// The editor guard and the full-text reader share the same inert preparation.
+	let prepared = $derived(
 		remote &&
 			/<img|<input|<label|<video|<audio|<iframe|<figure|<object|<svg|<details|<summary|<picture|<mention-user|data-checked|data-type|data-id|\bstyle\s*=/i.test(
 				remote,
 			)
-			? prepareBody(remote, task).protectedBody
-			: false,
+			? prepare(remote, task)
+			: undefined,
 	)
+	let protectedText = $derived(prepared?.protectedBody ?? false)
+	let readerBody = $derived(usesTaskMarkup(remote) ? prepared : undefined)
 	let active = $state(false),
 		base = $state(''),
 		body = $state(''),
@@ -164,9 +168,11 @@
 		)
 			void save()
 	}
-	$effect(() => session.site.listen(reachable => {
-		if (!reachable) disconnect()
-	}))
+	$effect(() =>
+		session.site.listen((reachable) => {
+			if (!reachable) disconnect()
+		}),
+	)
 	function disconnect() {
 		clearTimeout(timer)
 		if (dirty) held = true
@@ -336,7 +342,7 @@
 			box?.querySelectorAll<HTMLInputElement>('li[data-type=taskItem]>input')[index]
 		if (alive && row && document.activeElement?.matches('body,dialog')) row.focus({ preventScroll: true })
 	}
-	let summary = $derived(stages(remote))
+	let summary = $derived(prepared?.summary ?? { groups: [], done: 0, total: 0 })
 	let asStages = $state<boolean>()
 	let grouped = $derived(asStages ?? summary.total >= 12)
 	let unfolded = $state.raw<number[]>([])
@@ -418,7 +424,7 @@
 						revert()
 				}}
 			/>
-			<TaskBody {lang} {session} {task} html={remote} />
+			<TaskBody {lang} {session} {task} html={remote} prepared={readerBody} />
 		{:else if active && !(saving && closeToggle)}
 			{#if issue === 'conflict' || issue === 'review' || issue === 'failed' || !ready}
 				<div class="compare">
@@ -440,7 +446,7 @@
 										: 'Save unconfirmed. Autosave paused. Check before retrying.'}
 					</p>
 					<strong>{zh ? '服务器版本' : 'Saved version'}</strong>
-					<TaskBody {lang} {session} {task} html={remote} />
+					<TaskBody {lang} {session} {task} html={remote} prepared={readerBody} />
 					<strong>{zh ? '你的草稿' : 'Your draft'}</strong>
 				</div>
 			{:else if issue === 'pending'}<p role="status">
@@ -481,9 +487,7 @@
 					{saving
 						? localize('misc.saving', zh ? '正在保存…' : 'Saving…')
 						: saved
-							? localize('misc.saved', zh
-								? '已保存'
-								: 'Saved')
+							? localize('misc.saved', zh ? '已保存' : 'Saved')
 							: cleanShortcut
 								? cleanMessage
 								: confirm
@@ -598,7 +602,14 @@
 					{/if}
 				{/each}
 			{:else if remote}
-				<TaskBody {task} html={remote} {lang} {session} change={canCheck ? toggle : undefined} />
+				<TaskBody
+					{task}
+					html={remote}
+					prepared={readerBody}
+					{lang}
+					{session}
+					change={canCheck ? toggle : undefined}
+				/>
 			{/if}
 		{/if}
 	</section>
