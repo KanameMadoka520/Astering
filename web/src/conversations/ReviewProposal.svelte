@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Operation } from '@sdk/types.gen'
+	import type { Session } from '../core/session'
 	import type { Level } from './receipts'
 	import type { BoardProposal } from './boardProposal'
 	import type { renameReview } from './renameReview'
@@ -11,6 +12,7 @@
 	import VersionReview from './VersionReview.svelte'
 
 	let {
+		session,
 		operation,
 		zh,
 		lock,
@@ -24,6 +26,7 @@
 		recheck,
 		edited = $bindable(),
 	}: {
+		session: Session
 		operation: Operation
 		zh: boolean
 		lock: boolean
@@ -52,7 +55,9 @@
 </script>
 
 {#if !operation.external && (operation.tool === 'save_project_version' || operation.tool === 'restore_project_version')}
-	<VersionReview {operation} {zh} dirty={edited !== operation.arguments} />
+	{#key operation.id}
+		<VersionReview {session} {operation} {zh} dirty={edited !== operation.arguments} />
+	{/key}
 {/if}
 {#if deletion && edited !== operation.arguments}
 	<p role="status">

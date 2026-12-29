@@ -1,4 +1,7 @@
 <script lang="ts">
+	import type { Project } from '@sdk/types.gen'
+	import type { Session } from '../core/session'
+	import type { Lang } from '../board/types'
 	import { createQuery } from '@tanstack/svelte-query'
 	import {
 		ArrowLeft,
@@ -14,10 +17,9 @@
 	import { zoneFor } from '../history/dates'
 	import {
 		eligible,
-		address,
 		validEntity,
 		kinds,
-		type Context,
+		type Scope,
 		type Intent,
 		type Route,
 		type Kind,
@@ -29,17 +31,18 @@
 	import Pager from '../sharing/Pager.svelte'
 	import Impact from './Impact.svelte'
 	import Entity from './Entity.svelte'
-	let {
-		nav,
-		session,
-		lang,
-		project,
-		route,
-		open,
-	}: Context & { route: Route; open: (action: Intent) => void } = $props()
+	import '../drive/controls.css'
+	let { session, lang, path, route, change, archive }: {
+		session: Session
+		lang: Lang
+		path: Scope
+		route: Pick<Route, 'content' | 'sheet' | 'kind'>
+		change: (content: boolean, sheet: number, kind: Kind) => void
+		archive?: { project: Project; back: () => void; open: (action: Intent) => void }
+	} = $props()
+	let project = $derived(archive?.project)
 	let zh = $derived(lang === 'zh-CN'),
 		zone = $derived(zoneFor(session.user.settings?.timezone))
-	let path = $derived({ project: project.id!, version: route.version })
 	let active = $state(''),
 		initial = $state('')
 	let content = $derived(route.content)
@@ -53,7 +56,7 @@
 	let detail = $derived(record.isFetchedAfterMount ? record.data : undefined),
 		plan = $derived(preview.isSuccess && preview.isFetchedAfterMount ? preview.data : undefined)
 	let stale = $derived(!!plan && !!initial && initial !== plan.plan_hash)
-	let allowed = $derived(!stale && !preview.isFetching && !!detail && eligible(project, detail, plan))
+	let allowed = $derived(!stale && !preview.isFetching && !!detail && !!project && eligible(project, detail, plan))
 	let source = $derived(content ? entities : preview)
 	let pages = $derived((content ? entities.data?.total_pages : plan?.changes.total_pages) || 1)
 	let rows = $derived(
@@ -74,7 +77,7 @@
 	})
 	function jump(content: boolean, sheet = 1, kind: Kind = '') {
 		active = ''
-		nav.go(address(path.project, { ...route, content, sheet, kind }), true)
+		change(content, sheet, kind)
 	}
 	async function refresh() {
 		active = ''
@@ -87,10 +90,12 @@
 	}
 </script>
 
-<section class="version-detail panel">
-	<button class="action mobile-return" onclick={() => nav.go(address(path.project, { page: route.page }))}>
-		<ArrowLeft size={16} />{zh ? '全部保存点' : 'All snapshots'}
-	</button>
+<section class={['version-detail', 'panel', { 'embedded-detail': !archive, 'drive-ui': !archive }]}>
+	{#if archive}
+		<button class="action mobile-return" onclick={archive.back}>
+			<ArrowLeft size={16} />{zh ? '全部保存点' : 'All snapshots'}
+		</button>
+	{/if}
 	{#if record.isError}<Issue {lang} error={record.error} retry={() => record.refetch()} />
 	{:else if !detail}<p role="status">{zh ? '正在读取保存点…' : 'Loading snapshot…'}</p>
 	{:else}
@@ -138,8 +143,8 @@
 			>
 				<RefreshCw size={17} />
 			</button>
-			{#if project.max_permission === 2}
-				<button class="action critical" onclick={() => open({ mode: 'delete', snapshot: detail! })}>
+			{#if archive?.project.max_permission === 2}
+				<button class="action critical" onclick={() => archive?.open({ mode: 'delete', snapshot: detail! })}>
 					<Trash2 size={16} />{zh ? '删除保存点' : 'Delete snapshot'}
 				</button>
 			{/if}
@@ -160,7 +165,7 @@
 						? '预览期间项目已变化。请点击重新读取版本后核对新的影响。'
 						: 'The project changed during preview. Reload to review the current impact.'}
 				</p>
-			{:else if project.is_archived}
+			{:else if project?.is_archived}
 				{#if !plan.conflicts?.some((conflict) => conflict.code === 'project_version_archived')}
 					<p class="notice">{zh ? '恢复前需要先取消归档。' : 'Unarchive this project before restoring.'}</p>
 				{/if}
@@ -169,16 +174,16 @@
 						? '当前内容与此保存点一致，无需恢复。'
 						: 'Current content matches this snapshot. No restore is needed.'}
 				</p>
-			{:else if project.max_permission !== 2}<p class="hint">
+			{:else if project && project.max_permission !== 2}<p class="hint">
 					{zh ? '只有项目管理员可以恢复内容。' : 'Only project admins can restore content.'}
 				</p>{/if}
 			<div class="apply">
 				<strong>{plan.changes.total} {zh ? '项变化' : 'changes'}</strong>
-				{#if project.max_permission === 2}
+				{#if archive?.project.max_permission === 2}
 					<button
 						class="action solid"
 						disabled={!allowed}
-						onclick={() => open({ mode: 'restore', snapshot: detail!, plan: plan! })}
+						onclick={() => archive?.open({ mode: 'restore', snapshot: detail!, plan: plan! })}
 					>
 						<Undo2 size={16} />{zh ? '恢复到此版本' : 'Restore this version'}
 					</button>
@@ -235,6 +240,10 @@
 <style>
 	.version-detail {
 		padding: 18px;
+	}
+	.embedded-detail {
+		padding: 0;
+		min-width: 0;
 	}
 	.mobile-return {
 		display: none;

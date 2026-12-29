@@ -161,7 +161,18 @@
 				</div>
 				{#if route.version}
 					{#key route.version + '-' + epoch}
-						<Detail {lang} {session} {nav} {project} {route} open={(action) => (intent = action)} />
+						<Detail
+							{lang}
+							{session}
+							path={{ project: id, version: route.version }}
+							{route}
+							change={(content, sheet, kind) => nav.go(address(id, { ...route, content, sheet, kind }), true)}
+							archive={{
+								project,
+								back: () => nav.go(address(id, { page: route.page })),
+								open: (action) => (intent = action),
+							}}
+						/>
 					{/key}
 				{:else}
 					<div class="intro panel">

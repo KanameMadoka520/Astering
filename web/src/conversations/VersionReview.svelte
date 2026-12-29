@@ -1,9 +1,15 @@
 <script lang="ts">
 	import { Eye, ArchiveRestore } from '@lucide/svelte'
 	import type { Operation } from '@sdk/types.gen'
+	import type { Session } from '../core/session'
+	import { openView } from '../core/viewLoader'
+	import Deferred from '../shell/Deferred.svelte'
+	import { showSeparateTabLink } from '../shell/separateTab'
 	import { proposal } from '../versions/receipts'
-	let { operation, zh, dirty }: { operation: Operation; zh: boolean; dirty: boolean } = $props()
+	let { session, operation, zh, dirty }: { session: Session; operation: Operation; zh: boolean; dirty: boolean } = $props()
 	let item = $derived(proposal(operation))
+	const separateTab = showSeparateTabLink()
+	let expanded = $state(false)
 </script>
 
 <section class="version-proposal">
@@ -47,13 +53,34 @@
 					{zh ? '影响范围不完整，请先查看恢复预览。' : 'Impact summary incomplete. Check the preview first.'}
 				</p>
 			{/if}
-			<a
-				target="_blank"
-				rel="noopener noreferrer"
-				href={'/projects/' + item.project + '/versions?version=' + item.version}
-			>
-				<Eye size={16} />{zh ? '在新标签页核对差异' : 'Review full preview in a new tab'}
-			</a>
+			{#if separateTab}
+				<a
+					target="_blank"
+					rel="noopener noreferrer"
+					href={'/projects/' + item.project + '/versions?version=' + item.version}
+				>
+					<Eye size={16} />{zh ? '在新标签页核对差异' : 'Review full preview in a new tab'}
+				</a>
+			{:else}
+				<button class="action preview" aria-expanded={expanded} onclick={() => (expanded = !expanded)}>
+					<Eye size={16} />{zh ? '核对完整差异' : 'Review full preview'}
+				</button>
+				{#if expanded}
+					<Deferred
+						title={zh ? '完整差异' : 'Full preview'}
+						lang={zh ? 'zh-CN' : 'en'}
+						load={(manual) => openView('versions/InlineDiff', () => import('../versions/InlineDiff.svelte'), manual)}
+					>
+						{#snippet children(module)}
+							<module.default
+								{session}
+								lang={zh ? 'zh-CN' : 'en'}
+								path={{ project: item!.project, version: item!.version! }}
+							/>
+						{/snippet}
+					</Deferred>
+				{/if}
+			{/if}
 		{:else}
 			<p>
 				{zh
@@ -84,6 +111,7 @@
 		margin-block: 5px;
 	}
 	strong,
+	.preview,
 	a {
 		display: inline-flex;
 		align-items: center;

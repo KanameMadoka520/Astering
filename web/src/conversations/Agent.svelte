@@ -1428,6 +1428,7 @@
 		>
 			{#snippet children(module)}
 				<module.default
+					{session}
 					{operation}
 					{zh}
 					{lock}
