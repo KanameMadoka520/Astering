@@ -7,6 +7,31 @@ import assert from 'node:assert/strict'
 const root = process.argv[2] ?? 'dist'
 const manifest = JSON.parse(readFileSync(join(root, '.vite/manifest.json')))
 const board = manifest['src/board/Board.svelte'] ? 'src/board/Board.svelte' : 'src/workspace/Project.svelte'
+// These routes are usable without an on-demand editor, a printable export,
+// microphone capture, the 3D atlas or a file preview. Count the application
+// shell with every entry and the shared imports exactly once.
+const routes = [
+	'shell/Login',
+	'workspace/Dashboard',
+	'workspace/Library',
+	'workspace/ProjectEntry',
+	'calendar/Upcoming',
+	'compass/Compass',
+	'drive/Drive',
+	'filters/Filters',
+	'history/History',
+	'settings/Settings',
+	'conversations/Settings',
+	'automations/Automations',
+	'labels/Labels',
+	'sharing/Teams',
+	'management/Management',
+	'notifications/Inbox',
+	'showcase/Public',
+	'speech/Panel',
+	'storage/Storage',
+	'versions/Versions',
+]
 const sources = [
 	'index.html',
 	board,
@@ -14,6 +39,7 @@ const sources = [
 	'src/calendar/Calendar.svelte',
 	'src/notes/Notes.svelte',
 	'src/conversations/Conversations.svelte',
+	...routes.map((path) => `src/${path}.svelte`),
 ]
 for (const route of sources) {
 	assert.ok(manifest[route], 'Missing production entry ' + route)
@@ -37,6 +63,5 @@ for (const route of sources) {
 		seen.size,
 		'chunks',
 	)
-	if (route === 'index.html' || route === board)
-		assert.ok(bytes <= 250 * 1024, 'Initial bundle exceeded 250 KiB')
+	assert.ok(bytes <= 250 * 1024, `Initial bundle for ${route} exceeded 250 KiB`)
 }
