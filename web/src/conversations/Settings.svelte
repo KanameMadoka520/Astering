@@ -50,6 +50,8 @@
 	let { session, lang, nav }: { session: Session; nav: Navigation; lang: 'zh-CN' | 'en' } = $props()
 	let zh = $derived(lang === 'zh-CN')
 	let snapshot = $state.raw<Revision>()
+	let incoming = $state.raw<NonNullable<Revision['data']['shared_connections']>>()
+	let applied = untrack(() => session.connectionChanges)
 	let tab = $derived(nav.url.searchParams.get('tab'))
 	let mcp = $derived(tab === 'mcp')
 	let kind = $derived<Kind>(tab === 'transcription' ? 'transcription' : 'chat')
@@ -82,7 +84,24 @@
 	let testing = $state.raw<Connection>()
 	let removing = $state.raw<Connection>()
 	let sharing = $state.raw<{ entry: Connection; control: ShareControl; startWithGrants: boolean }>()
-	let info = $derived(snapshot?.data)
+	let info = $derived(snapshot && (incoming ? { ...snapshot.data, shared_connections: incoming } : snapshot.data))
+	let unavailableShare = $derived.by(() => {
+		const current = info
+		return (
+			current &&
+			roles.some((role) => {
+				const id = current[role]
+				return id?.startsWith('shared-') && !chosen(current, role, id)
+			})
+		)
+	})
+	let shareNotice = $derived(
+		unavailableShare
+			? zh
+				? '共享的默认连接已不可用。可在默认连接中重新选择。'
+				: 'A shared default is no longer available. Choose another in Defaults.'
+			: '',
+	)
 	let shareControls = $derived(info?.share_controls)
 	let managing = $derived(tab === 'sharing' && !!shareControls)
 	let connections = $derived((info?.connections ?? []).filter((c) => c.kind === kind))
@@ -131,6 +150,7 @@
 			if (snapshot && snapshot.revision !== next.revision && voice)
 				void owner.cache.invalidateQueries({ queryKey: liveSpeechKey })
 			snapshot = next
+			incoming = undefined
 			reset()
 			status = notice
 		} catch (e) {
@@ -149,16 +169,32 @@
 		const s = session
 		busy = false
 		snapshot = undefined
+		incoming = undefined
+		applied = untrack(() => s.connectionChanges)
 		untrack(closePage)
 		untrack(() => {
 			if (!s.signal.aborted) reload()
 		})
 	})
-	// Incoming grants cannot discard an unsaved connection or close a review.
-	let applied = untrack(() => session.connectionChanges)
 	$effect(() => {
-		const revision = session.connectionChanges
-		if (revision === applied || busy || editor || testing || removing || sharing || mcp) return
+		const owner = session
+		const revision = owner.connectionChanges
+		if (revision === applied || busy || testing || removing || sharing || mcp) return
+		if (editor) {
+			// Update the incoming list while retaining the write revision and the open draft.
+			let active = true
+			void fetchSettings(owner).then(
+				({ data }) => {
+					if (active && !owner.signal.aborted) incoming = data.shared_connections ?? []
+				},
+				() => {
+					// Keep the full refresh pending until the editor closes.
+				},
+			)
+			return () => {
+				active = false
+			}
+		}
 		applied = revision
 		untrack(reload)
 	})
@@ -230,6 +266,7 @@
 			const next = await fetchSettings(owner)
 			if (owner !== session || owner.signal.aborted || current !== editor) return
 			snapshot = next
+			incoming = undefined
 			if (unchanged(current, next)) {
 				// A GET reveals only whether a key exists. Two otherwise identical
 				// snapshots can represent different keys and different grants.
@@ -315,6 +352,7 @@
 					{error}<button class="action" onclick={reload}>{zh ? '刷新' : 'Refresh'}</button>
 				</p>{/if}
 			{#if status}<p class="ar-saved" role="status"><Check size={16} /> {status}</p>{/if}
+			{#if shareNotice && !editor}<p class="ar-warning" role="status">{shareNotice}</p>{/if}
 			{#if busy && !snapshot}<p role="status">{zh ? '正在读取模型连接…' : 'Loading connections…'}</p>{/if}
 			{#if managing && shareControls}
 				<OutgoingShares
@@ -556,6 +594,7 @@
 			{...editor}
 			{busy}
 			{error}
+			{shareNotice}
 			saveBlocked={!!conflict}
 			onrefresh={conflict === 'refresh' ? refreshDraft : undefined}
 			onclose={reset}

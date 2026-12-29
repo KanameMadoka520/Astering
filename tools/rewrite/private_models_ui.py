@@ -241,6 +241,43 @@ def outgoing_shares(web, out, engine, width):
                     person.close()
 
 
+def legacy_outgoing(out, engine, width):
+    from urllib.parse import urlsplit
+
+    from arona_legacy import assert_private_containers
+    from compass_flow import loopback
+    from restore import old
+
+    language = "zh-CN" if width == 320 else "en"
+    with database("b") as db, TemporaryDirectory() as work:
+        root = Path(work)
+        pg, files = root / "seed", root / "files"
+        files.mkdir()
+        restore(db, pg, dump("reference", pg))
+        pg.unlink()
+        sql(db, f"UPDATE users SET language='{language}' WHERE username IN ('reader','mapper')")
+        owner = int(sql(db, "SELECT id FROM users WHERE username='mapper'"))
+        password = os.environ["LAB_LOGIN"]
+        users = [dict(username=username, password=password) for username in ("mapper", "reader")]
+        with old(db, files, operator=owner) as service:
+            assert_private_containers(files)
+            with loopback(urlsplit(service.removesuffix("/api"))) as base:
+                call, person = clients(base + "/api", ("mapper",))
+                try:
+                    connection = dict(id="text", name="Spectrum", model="lab-text", kind="chat",
+                                      protocol="openai-chat", base_url=BASE, api_key=secrets.token_hex(32))
+                    call(SETTINGS, {"connections": [connection], "assistant": "text"})
+                    env = browser_env(Path(os.environ["ASTERING_LAB_DIR"]), engine)
+                    env["ARONA_LEGACY_SHARE_WIDTH"] = str(width)
+                    sp.run(
+                        ["node", "tests/private-models-outgoing-legacy.mjs"], cwd=ROOT / "web",
+                        env=env, input=json.dumps(dict(base=base, users=users, evidence=str(out), engine=engine)),
+                        text=True, check=True, timeout=100,
+                    )
+                finally:
+                    person.close()
+
+
 def model_editing(web, out, engine, width, suite):
     # Reuse the restricted provider transport and extend just the catalog shape.
     program = MOCK.read_text()
@@ -346,7 +383,7 @@ def main():
     parser.add_argument("out", type=Path)
     parser.add_argument("engine", choices=("chromium", "webkit", "firefox"))
     parser.add_argument("width", type=int, choices=(320, 390, 1366))
-    parser.add_argument("--suite", choices=("grants", "live-grant", "editing", "reproduce", "outgoing"),
+    parser.add_argument("--suite", choices=("grants", "live-grant", "editing", "reproduce", "outgoing", "outgoing-legacy"),
                         default="grants")
     args = parser.parse_args()
     os.umask(0o077)
@@ -356,6 +393,8 @@ def main():
     verify_lab()
     if args.suite in ("grants", "live-grant"):
         run(args.web, args.out, args.engine, args.width, live_grant=args.suite == "live-grant")
+    elif args.suite == "outgoing-legacy":
+        legacy_outgoing(args.out, args.engine, args.width)
     else:
         assert args.web.is_dir() and (args.web / "index.html").is_file()
         assert not any(entry.is_symlink() for entry in args.web.rglob("*"))

@@ -28,6 +28,7 @@
 		reviewedRevision,
 		busy,
 		error,
+		shareNotice,
 		saveBlocked,
 		onrefresh,
 		onclose,
@@ -44,6 +45,7 @@
 		reviewedRevision?: string
 		busy: boolean
 		error: string
+		shareNotice: string
 		saveBlocked: boolean
 		onrefresh?: () => void
 		onclose: () => void
@@ -609,6 +611,7 @@
 				</span>
 			</label>
 		{/if}
+		{#if shareNotice}<p class="ar-warning ar-key-replacement" role="status">{shareNotice}</p>{/if}
 		{#if error}<p class="issue" role="alert">{error}</p>{/if}
 		{#if keeping}<p class="ar-warning ar-key-replacement" role="status">
 				{zh

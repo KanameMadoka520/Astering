@@ -191,6 +191,7 @@ try {
 	await reader.page.getByRole('button', { name: text('添加连接', 'Add connection') }).click()
 	const draft = dialog(reader.page).locator('input[name=name]')
 	await draft.fill('Private unfinished draft')
+	await expect(draft).toBeFocused()
 	await tab.click()
 	await expect(page).toHaveURL(/tab=sharing/)
 	await expect(outgoing.locator('[data-share-row]')).toHaveCount(2)
@@ -227,12 +228,43 @@ try {
 	await expect(manager).toHaveCount(0)
 	await expect(outgoing.locator('[data-grant-total]')).toContainText('2')
 	await expect(draft).toHaveValue('Private unfinished draft')
+	await expect(reader.page.locator('.ar-shared')).toHaveCount(0)
+	const expired = text('共享的默认连接已不可用', 'A shared default is no longer available')
+	await expect(dialog(reader.page).getByRole('status')).toContainText(expired)
+	await expect(draft).toBeFocused()
+	await fits(reader.page)
+	await reader.page.screenshot({ path: `${output}/revoked-draft-${width}.png`, animations: 'disabled' })
 	const readerAfter = await readRecipient(reader)
 	assert.deepEqual(
 		readerAfter.shared_connections.map(({ name }) => name),
 		['Ridge Voice'],
 	)
 	assert.ok(!readerAfter.shared_connections[0].expires_at)
+	const revokedId = readerAfter.assistant
+	assert.match(revokedId, /^shared-/)
+	const denied = await reader.context.request.post(base + '/api/v2/ai/settings/shared-choice', {
+		headers: { Authorization: reader.bearer },
+		data: { role: 'assistant', expected_id: revokedId, connection_id: revokedId },
+		maxRedirects: 0,
+	})
+	assert.equal(denied.status(), 400)
+	await draft.press('End')
+	await reader.page.keyboard.insertText(' saved')
+	const form = dialog(reader.page)
+	await form.locator('input[name=endpoint]').fill('https://draft.example.invalid/v1')
+	await form.locator('input[name=model]').fill('personal-model')
+	const savedDraft = settings(reader.page, 'POST')
+	await form.locator('[data-connection-save]').click()
+	const verifiedDraft = await savedDraft
+	assert.equal(verifiedDraft.status(), 200)
+	const settingsAfter = await verifiedDraft.json()
+	assert.deepEqual(settingsAfter.connections.map(({ name }) => name), ['Private unfinished draft saved'])
+	assert.deepEqual(settingsAfter.shared_connections.map(({ name }) => name), ['Ridge Voice'])
+	await expect(form).toHaveCount(0)
+	await expect(reader.page.locator('[data-default-role=assistant] option:checked')).toContainText(
+		text('已不可用，请重新选择', 'Unavailable · choose again'),
+	)
+	await expect(reader.page.getByRole('status').filter({ hasText: expired })).toBeVisible()
 	const editorAfter = await readRecipient(editor)
 	assert.deepEqual(
 		editorAfter.shared_connections.map(({ name }) => name),
