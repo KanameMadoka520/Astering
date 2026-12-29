@@ -1,5 +1,11 @@
 # Astering 3.0 交接
 
+**2026 年 12 月 30 日 03:48 访客附件修订**　当前自用运行包对应 `53bba65173fb`，详见[试用和核验说明](CANDIDATE-349.zh-CN.md)。修正了可编辑分享上传成功后误称已存入个人网盘的提示。主站仍为 .81。长稳已取消，E037 和 E146 仍等 Android 真机，先保留原头像用于自用。
+
+- `guest-attachment-348b-chromium` 复现不当提示，随后在 `guest-attachment-349release-*` 及 `guest-attachment-349final-*` 使用归档网页复验。后者额外等待移除弹窗完全显示，并检查对话框没有横向溢出。普通账号复验为 `member-detach-349a-*`。
+- `postgres348opt`、`transfer348opt` 的测试程序摘要与新包一致，来自受控上一包。新包完整重建前端、署名、压缩和归档。核对 `pw349a-web`、`dist349a`、`stage-349a`、`install-first349a`、`reverse-proxy349b`、`package349host1`、`trial349` 和 `guide-check349`。下载量见 `foot-349qa-*`。验收页在三种浏览器和三种窗口宽度均通过，见 `review349-test`。
+- 下次如有真机，按 [Android 验收](ANDROID.md)走独立站点。需切换时遵循[交接](HANDOVER.md)及[回退](ROLLBACK.md)。已完成的流程不需要为累计测试时长重复运行。
+
 **2026 年 12 月 30 日 03:29 自用修订包**　请先读[本次更新、验收及剩余限制](CANDIDATE-348.zh-CN.md)。运行包冻结于 `3d3c0f13d389`，线上 .81 未切换。先前各包的结果只适用于标注的版本。Android E037、E146 等待真机。用户已撤销长稳要求，不能将其重新列为等待项。
 
 **2026 年 12 月 30 日 00:12 自用候选**　先读[本次交付和待验项](CANDIDATE-3.zh-CN.md)及[本机启动指南](OPERATOR-GUIDE.zh-CN.md)。冻结的运行包为 `c9d337c587d8451a66706d2a8579c55172917edc`，主站仍为 .81。下文按时间记录，早期状态由末尾新记录更新。

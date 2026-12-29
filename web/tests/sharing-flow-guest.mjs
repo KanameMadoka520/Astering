@@ -68,6 +68,8 @@ async function guestAttachment(mobile, owner, taskId) {
 	await button(detail, 'Detach ' + file.name).click()
 	const confirm = page.getByRole('dialog', { name: 'Detach from task', exact: true })
 	await expect(confirm).toContainText('Download first to keep a copy.')
+	await expect(confirm).toHaveCSS('opacity', '1')
+	assert.ok(await confirm.evaluate((dialog) => dialog.scrollWidth <= dialog.clientWidth + 1))
 	await mobile.screenshot('guest-detach-320')
 	await button(confirm, 'Cancel').click()
 	await expect(detail.locator('.files')).toContainText(file.name)
