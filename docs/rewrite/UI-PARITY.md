@@ -616,10 +616,13 @@ E018 的 `compass-flow-core-chain-a` 双版 320 实际新建、遭遇另端写�
 - W040、E131 的 `task-pdf-c3` 双版均在 1440／390 从任务附件打开真实 PDF，读取原字节并绘制 PDF 页面。候选可安全重试错误格式，在查看器不可用时可明确下载，关闭后还焦及释放临时地址。[任务附件](MEDIA-FLOWS.md)
 - E133 的原三项在 Chromium 双版走真实看板弹窗 1440／390 的限速上传和 1440 直达任务 500 后主动重试，均复读精确字节与重载结果。320／390 另经真实看板重开和只读拒绝，候选在上传弹窗关闭后还焦。[上传行为](MEDIA-FLOWS.md)
 - W040、E131 的 `task-scroll-details-c4` 双版通过 1280 长正文和真实长讨论的尾部跳转、短任务及 375 模拟触屏浏览；候选支持 Shift+Tab、Enter 到尾部并给焦点到达提示。涉及原任务主套件的其他步骤维持逐项范围。[详情尾部跳转](TASK-FOLLOW.md)
-- W041、W043、E023 的 `compass-flow-library-tails-contrast-d` 在 390 对照两版，候选所选标签文字与计数亮色 17.78∶1、暗色 13.27∶1。E060 的 `notebook-parity-recording-prefs-d.log` 四项验证实际转录与服务端偏好，W005、E061 的 `notebook-parity-article-viewport-g` 补 320×640 及 1120 正文、焦点和录音控件。实体软键盘和语音设备未测。[星图逐项对照](COMPASS-LEGACY-CASES.md) · [笔记逐项对照](NOTEBOOK-LEGACY-CASES.md)
+- W040、E131 的 `task-assignees-integrity-final1` 在双版 390 真添加一位负责人、移除另一位、再保存优先级，独立读回。双版 `task-legacy-checklist-final1` 在 1440／390 的两次明确勾选中确认旧清单编号补齐并保持，打开详情零写。`task-leave-deleted-final3` 在双版 1440 实测另一个用户删除任务后无确认返回，两版已发的背景写入各被服务拒绝，候选读到 404 后零写，原看板相邻任务保持。[负责人、清单与任务读权限](TASK-FOLLOW.md#e131--负责人旧清单编号与已不可读任务)
+- W041、W043、E023 的 `compass-flow-library-tails-contrast-d` 在 390 对照两版，候选所选标签文字与计数亮色 17.78∶1、暗色 13.27∶1。[星图逐项对照](COMPASS-LEGACY-CASES.md)
+- W005 与 E060–E062 逐项核对原 5 个录音、5 个正文及 3 个整理组合。双版 `notebook-cases-recording-prefs-f` 在 1440／320 真保存录音偏好，真实 AudioWorklet 发出 16／24 kHz 合成 PCM，合成协议响应在停止前后各触发一段真实原文保存，录制期间零正文读写。双版 `notebook-cases-handoff-390-a` 验证 390 中文触屏下载、时间、来源和未发草稿。陌生账号的 `notebook-cases-private-link-a` 只发送详情请求便被拒。双版 `notebook-cases-jobs-b` 与共享模型组覆盖实际 HTTPS 流、用户明确采用、修订、清理及权限。`notebook-cases-apply-408-c` 源站 201 后向浏览器返回 HTML 408，候选主动核对已落盘结果且无自动重发。供应商为隔离替身，真设备常亮、后台与外部识别未测。[笔记逐项对照](NOTES-CASES.md)
 - W020、E153、E164、E166、E167 的 gate220 和 gate224 候选复验包括 320 中文、360 英文和 390 英文的独立场景。真实连接授权集中查看及按人撤销，目录支持键盘并忽略旧地址迟到响应。OpenAI 实时模型选择只走站点保存与回读。独立联网端点、MCP 切换地址及逐项工具授权均使用隔离 TLS。[连接设置逐项对照](AI-CONNECTION-CASES.md)
 - W020、E164、E166 在 gate224 补 `model-drafts-live5/6`、`model-compaction-live1/2` 和 `model-search-live7/8`。实际保存 422 后保留草稿，明确暂存清除密钥和含凭据地址，切换账号后隔离。两个连接分别保存和恢复压缩阈值及容量。搜索供应商没有提供检索证明时显示原因。WebKit 390 `model-mcp-revocation-live2` 实测工具流中撤权、409 留稿、重选仍拒绝旧工具；Chromium 320 `model-mcp-conversation-live2` 实测刷新保留模板，临时连接权限需重新勾选。模型服务为隔离 TLS。[连接实测与差异](AI-CONNECTION-FLOWS.md)
 - E054 至 E057 的 `v-flow-222mix`、`v-flow-222dev` 和 `v-flow-222recB` 以浏览器音源和实际站点识别验证连续中英文、切页中止、模糊候选、设备释放、键盘和触屏进入笔记。语料准确率、实体设备和实际 Android WebView 不计入这一轮。[语音操作复验](VOICE.md)
+- W003、E011 和 E013 的 gate224 真实执行补证覆盖 Chromium 1440 与模拟触屏 WebKit 320。`arona-column-budget-live1/2` 用两次真实模型请求用尽预算，保留已经移动的三个任务，暂停时显示两类额度，明确继续同一回合不重复操作。`arona-usage-scopes-live3/4` 实测九次已结算与第十次在途请求，明确零输出、未报告或不完整的计量，累计只结算一次。对话使用隔离 TLS 模型，旧版在途用量由夹具预置。[原阿罗娜用例逐项对照](ARONA-CASES.md)
 
 ## 迁移来源与回调
 
