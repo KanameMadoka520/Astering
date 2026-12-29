@@ -180,15 +180,15 @@
 		>
 			<fieldset disabled={busy}>
 				<label class="field">
-					{zh ? '标题' : 'Title'}<input
+					{zh ? '标题' : 'Title'}
+					<!-- svelte-ignore a11y_autofocus (The user explicitly opened this dialog.) -->
+					<input
 						type="text"
 						maxlength="250"
 						required
+						autofocus
 						bind:value={form.title}
 						placeholder={zh ? '要安排什么？' : 'What are you planning?'}
-						{@attach (element: HTMLInputElement) => {
-							element.focus()
-						}}
 					/>
 				</label>
 				<div class="pair">

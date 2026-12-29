@@ -15,6 +15,7 @@ import { calendarDense } from './calendar-flow-dense.mjs'
 import { calendarToolbar } from './calendar-flow-toolbar.mjs'
 import { shortEvents } from './calendar-flow-short.mjs'
 import { createReminder, openReminder } from './calendar-flow-reminder.mjs'
+import { quarterHour } from './calendar-flow-quarter.mjs'
 
 const {
 	LAB_ORIGIN: origin,
@@ -622,6 +623,19 @@ try {
 			legacy,
 			step: (name) => (stage = name),
 		})
+	} else if (suite === 'quarter-hour') {
+		results[suite] = await quarterHour({
+			actor,
+			go,
+			shot,
+			newProject,
+			cell,
+			assertTimes,
+			create,
+			expect,
+			legacy,
+			step: (name) => (stage = name),
+		})
 	} else if (suite === 'short-events') {
 		results[suite] = await shortEvents({
 			actor,
@@ -633,9 +647,8 @@ try {
 			legacy,
 			step: (name) => (stage = name),
 		})
-	} else if (suite === 'mixed-week' || suite === 'month-keys') {
-		const check = suite === 'mixed-week' ? calendarWeek : calendarMonth
-		results[suite] = await check({
+	} else if (suite === 'mixed-week' || suite === 'month-keys' || suite === 'month-keys-widths') {
+		const options = {
 			actor,
 			go,
 			shot,
@@ -644,7 +657,18 @@ try {
 			expect,
 			legacy,
 			step: (name) => (stage = name),
-		})
+		}
+		if (suite === 'month-keys-widths') {
+			results[suite] = []
+			for (const [user, width, language] of [
+				['mapper', 1440, 'en'],
+				['editor', 390, 'zh-CN'],
+				['reader', 320, 'en'],
+			])
+				results[suite].push({ width, language, ...(await calendarMonth(options, { user, width, language })) })
+		} else {
+			results[suite] = await (suite === 'mixed-week' ? calendarWeek : calendarMonth)(options)
+		}
 	} else if (suite === 'workspace') {
 		stage = 'workspace mobile theme and navigation'
 		results.workspace = await workspace({ actor, go, shot, newProject, make, expect, legacy })

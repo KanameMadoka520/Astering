@@ -47,9 +47,12 @@ export async function calendarWeek({ actor, go, shot, newProject, expect, legacy
 	return { fallHours: 25, regularHours: 24, writes: 0 }
 }
 
-export async function calendarMonth({ actor, go, shot, newProject, make, expect, legacy, step }) {
-	step('phone month selection does not reload, and PageDown moves focus and the real data to the next month')
-	const phone = await actor('calendar-keyboard-account', 390, 'zh-CN')
+export async function calendarMonth(
+	{ actor, go, shot, newProject, make, expect, legacy, step },
+	{ user = 'calendar-keyboard-account', width = 390, language = 'zh-CN' } = {},
+) {
+	step(width + ' month selection does not reload, and PageDown moves focus and real data to the next month')
+	const phone = await actor(user, width, language)
 	const project = await newProject(phone, '月份键盘实验')
 	const anchor = '2026-11-03'
 	const rows = [
@@ -60,38 +63,50 @@ export async function calendarMonth({ actor, go, shot, newProject, make, expect,
 	]
 	for (const [title, date] of rows) await make(phone, project.id, { title, due_date: date + 'T01:00:00Z' })
 	const { page } = phone
+	await page.setViewportSize({ width, height: 900 })
 	const monthCell = (date) =>
 		page.locator(legacy ? '[data-calendar-date="' + date + '"]' : '[data-day="' + date + '"]')
 	const cells = page.locator(legacy ? '.calendar-month-cell' : '.calendar-content.month [data-day]')
 	const selected = page.locator(legacy ? '#calendar-selected-day' : '.calendar-content.month aside')
+	const dateInput = legacy
+		? page.locator('.calendar-date-input')
+		: page.getByLabel(language === 'zh-CN' ? '跳转日期' : 'Go to date', { exact: true })
 	const ranges = []
 	page.on('request', (request) => {
 		if (calendar(request.url())) ranges.push(new URL(request.url()).searchParams)
 	})
-	await go(phone, '/calendar?' + new URLSearchParams({ view: 'month', date: anchor, project: project.id }))
-	await expect(cells).toHaveCount(42)
+	await go(
+		phone,
+		'/calendar?' + new URLSearchParams({ view: 'month', date: anchor, project: project.id }),
+		() => expect(cells).toHaveCount(42),
+	)
 	await expect(
 		page.locator(legacy ? '.calendar-month-view' : '.calendar-content.month .chart'),
 	).toContainText(rows[0][0])
 	const beforeSelection = ranges.length
-	await monthCell(rows[1][1]).tap()
+	const target = monthCell(rows[1][1])
+	await (width < 600 ? target.tap() : target.click())
 	await expect(page).toHaveURL(/selected=2026-11-20/)
 	assert.equal(new URL(page.url()).searchParams.get('date'), anchor)
+	await expect(dateInput).toHaveValue(rows[1][1])
 	await expect(selected).toContainText(rows[1][0])
 	await expect(selected).not.toContainText(rows[0][0])
 	assert.equal(ranges.length, beforeSelection)
 	await page.reload()
+	await expect(dateInput).toHaveValue(rows[1][1])
 	await expect(selected).toContainText(rows[1][0])
+	assert.equal(new URL(page.url()).searchParams.get('date'), anchor)
 	await monthCell(rows[1][1]).focus()
 	await page.keyboard.press('PageDown')
+	await expect(dateInput).toHaveValue(rows[2][1])
 	await expect(selected).toContainText(rows[2][0])
 	await expect(selected).not.toContainText(rows[1][0])
 	assert.equal(ranges.at(-1)?.get('from'), '2026-11-30')
 	assert.equal(ranges.at(-1)?.get('to'), '2027-01-11')
 	assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1))
-	await shot(page, '390-month-keyboard-next-selection')
+	await shot(page, width + '-month-keyboard-next-selection')
 	await expect(monthCell(rows[2][1])).toBeFocused()
-	if (!legacy) {
+	if (!legacy && width === 390) {
 		step('a delayed month response respects a user who has moved focus')
 		let release
 		const loading = new Promise((resolve) => (release = resolve))

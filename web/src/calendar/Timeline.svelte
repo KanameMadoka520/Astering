@@ -102,11 +102,13 @@
 		return { minute, clock: calendarTimeLabel(new Date(now), zone, lang) }
 	})
 	let drag = $state.raw<{ day: CalendarDay; top: number; end: number; id: number }>()
+	let tap: { button: EventTarget; day: CalendarDay; from: number; to: number } | undefined
 	let selectedRange = $derived(drag ? selectionRange(drag.top, drag.end, duration(drag.day)) : undefined)
 	let cursor = $state({ date: '', hour: 8 })
 	let keyboardDay = $derived(days.some((d) => d.date === cursor.date) ? cursor.date : display.selected)
 	function cancel() {
 		drag = undefined
+		tap = undefined
 		selecting = false
 	}
 	function escape(e: KeyboardEvent) {
@@ -133,6 +135,7 @@
 	}
 	function begin(e: PointerEvent, day: CalendarDay) {
 		if (e.button !== 0 || !e.isPrimary) return
+		tap = undefined
 		const top = position(e, day)
 		;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
 		drag = { day, top, end: top, id: e.pointerId }
@@ -146,10 +149,31 @@
 		if (!drag || drag.id !== e.pointerId) return
 		const { day, top } = drag
 		const end = position(e, day)
+		const touchRange = selecting || top !== end
 		drag = undefined
 		selecting = false
 		const range = selectionRange(top, end, duration(day))
-		request(day, range.from, range.to)
+		if (e.pointerType !== 'touch') {
+			request(day, range.from, range.to)
+			return
+		}
+		const button = e.currentTarget as HTMLButtonElement
+		if (!touchRange) {
+			// A touch tap's click must land on the slot before the dialog is shown.
+			tap = { button, day, ...range }
+			return
+		}
+		// Dragging may finish without a click. Open after the gesture's event dispatch.
+		const version = generation
+		requestAnimationFrame(() => {
+			if (button.isConnected && generation === version) request(day, range.from, range.to)
+		})
+	}
+	function activate(e: MouseEvent, day: CalendarDay, minute: number) {
+		const selected = tap
+		tap = undefined
+		if (!e.detail) request(day, minute, minute + 30)
+		else if (selected?.button === e.currentTarget) request(selected.day, selected.from, selected.to)
 	}
 	function keys(e: KeyboardEvent, d: number, h: number) {
 		if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return
@@ -400,9 +424,7 @@
 							onpointerup={finish}
 							onpointercancel={() => (drag = undefined)}
 							onlostpointercapture={() => (drag = undefined)}
-							onclick={(e) => {
-								if (!e.detail) request(day, minute, minute + 30)
-							}}
+							onclick={(e) => activate(e, day, minute)}
 						>
 							{#if localScales && minute % step === 0}<small>{spoken}</small>{/if}
 						</button>
@@ -721,6 +743,7 @@
 		text-align: left;
 		border-top: 1px solid var(--dim);
 		touch-action: pan-x pan-y;
+		-webkit-tap-highlight-color: transparent;
 		user-select: none;
 		outline-offset: -2px;
 	}
