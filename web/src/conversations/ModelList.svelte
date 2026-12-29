@@ -118,7 +118,12 @@
 		const signal = request.signal
 		loading = true
 		try {
-			const { data } = await tcyAiModels({ client: owner.client, body, signal })
+			const { data } = await tcyAiModels({
+				client: owner.client,
+				body,
+				signal,
+				headers: { 'Accept-Language': zh ? 'zh-CN' : 'en' },
+			})
 			owner.check()
 			if (!signal.aborted && owner === session) {
 				result = data

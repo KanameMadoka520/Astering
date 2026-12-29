@@ -100,13 +100,14 @@ def main():
                 id="catalog-speech", name="Workshop speech", kind="transcription",
                 protocol="openai-transcription", model="given-speech", speech={"language": "en"},
             ),
+            dict(id="catalog-gemini", name="Workshop Gemini", kind="chat", protocol="gemini", model="given-gemini"),
         ]
         with private_peer(work, DOMAIN, catalog_peer(), {"token": key.encode()}) as (addr, events, mode):
             ca = (work / "ca.crt").read_text()
             rules = [
                 dict(user_id=child["uid"], connection_id=c["id"], protocol=c["protocol"],
                      base_url=BASE, address=addr, ca_pem=ca)
-                for c in connections
+                for c in connections if c["protocol"] != "gemini"
             ]
             with candidate(db, files, **common, **same_origin(), MODEL_PRIVATE_UPSTREAMS=json.dumps(rules)) as base:
                 api = base + "/api"
@@ -130,11 +131,13 @@ def main():
                     "speech catalog", "speech catalog", "speech catalog",
                 ]
                 saved = call(api, "/ai/settings", token=token)
-                assert saved["assistant"] == "catalog-text" and saved["transcription"] == "catalog-speech"
-                assert [c["model"] for c in saved["connections"]] == ["manual-text", "manual-speech"]
+                assert saved["assistant"] == "catalog-gemini" and saved["transcription"] == "catalog-speech"
+                assert {c["id"]: c["model"] for c in saved["connections"]} == {
+                    "catalog-text": "manual-text", "catalog-speech": "manual-speech", "catalog-gemini": "manual-gemini",
+                }
                 assert all(c["has_key"] for c in saved["connections"]) and key not in str(saved)
-                assert saved["connections"][1]["speech"]["language"] == "en"
-                print("PASS separate defaults, two refusal codes, language cursor and speech catalog", flush=True)
+                assert next(c for c in saved["connections"] if c["id"] == "catalog-speech")["speech"]["language"] == "en"
+                print("PASS real separate defaults, two refusal codes, language cursor and speech catalog", flush=True)
 
 
 if __name__ == "__main__":

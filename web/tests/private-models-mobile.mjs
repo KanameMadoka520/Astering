@@ -262,14 +262,76 @@ try {
 	await password.clear()
 	await btn(dialog, 'Close').tap()
 	await expect(dialog).toHaveCount(0)
+	await edit('catalog-gemini').tap()
+	await expect(protocol).toHaveValue('gemini')
+	// Like .81, exercise this provider's browser flow with a same-origin fixture.
+	// The operator's private TLS allowlist does not include Gemini.
+	let geminiCatalogs = 0
+	await page.route(`${base}${api}/ai/models`, async (route) => {
+		const req = route.request()
+		if (req.method() !== 'POST' || req.postDataJSON().protocol !== 'gemini') return route.continue()
+		assert.equal(await req.headerValue('accept-language'), 'en')
+		geminiCatalogs++
+		await route.fulfill({ json: {
+			models: ['upstream-model', 'another-model'],
+			endpoint: 'https://models.example.invalid:8443/v1/models',
+			truncated: false,
+		} })
+	})
+	await fetch.tap()
+	await expect(listed).toHaveCount(2)
+	await dialog.locator('[data-listed-model=upstream-model]').tap()
+	await expect(model).toHaveValue('upstream-model')
+	await model.fill('manual-gemini')
+	await save()
+	await role('assistant').selectOption('catalog-gemini')
+	await expect(role('assistant')).toHaveValue('catalog-gemini')
+	await page.reload()
+	await edit('catalog-gemini').tap()
+	await expect(protocol).toHaveValue('gemini')
+	await expect(model).toHaveValue('manual-gemini')
+	await expect(password).toHaveValue('')
+	await btn(dialog, 'Close').tap()
+	await expect(dialog).toHaveCount(0)
+	assert.equal(geminiCatalogs, 1)
 	const configured = await context.request.get(settings, { headers })
 	assert.equal(configured.status(), 200)
 	const info = await configured.json()
-	assert.equal(info.assistant, 'catalog-text')
+	assert.equal(info.assistant, 'catalog-gemini')
 	assert.equal(info.transcription, 'catalog-speech')
+
+	await page.goto('/ai')
+	const composer = page.getByRole('textbox', { name: 'Message Arona', exact: true })
+	await expect(composer).toBeVisible()
+	await expect(btn(page, 'Choose profile and model')).toContainText('Workshop Gemini')
+	await fits()
+
+	await page.goto('/user/settings/showcase')
+	await expect(page.getByRole('heading', { name: 'Public page', exact: true })).toBeVisible()
+	const slug = `mobile-public-${width}`
+	const title = 'Mobile public schedule'
+	await page.getByLabel('Page address', { exact: true }).fill(slug)
+	await page.getByLabel('Page title', { exact: true }).fill(title)
+	const previewing = request(`${api}/showcase/preview`)
+	await btn(page, 'Preview').tap()
+	assert.equal((await previewing).status(), 200)
+	await expect(page.locator('.visitor').getByRole('heading', { name: title, exact: true })).toBeVisible()
+	await fits()
+	const publishing = request(`${api}/showcase/publish`)
+	await btn(page, 'Publish').tap()
+	await btn(dialog, 'Publish schedule').tap()
+	assert.equal((await publishing).status(), 200)
+	const visit = page.getByRole('link', { name: 'Visit', exact: true })
+	await expect(visit).toHaveAttribute('href', `${base}/p/${slug}`)
+	await page.goto(`/p/${slug}`)
+	await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible()
+	await page.getByRole('button', { name: /^Availability/ }).tap()
+	await expect(page.getByRole('heading', { name: 'Available hours', exact: true })).toBeVisible()
+	await fits()
+	await page.screenshot({ path: join(evidence, `model-to-public-${width}.png`), animations: 'disabled' })
 	assert.deepEqual(issues, [])
 	console.log(
-		'PASS real mobile catalog refusal and pagination, keyboard and touch focus, separate defaults persist',
+		'PASS mobile catalog refusals and pagination, model defaults, Arona composer, preview and publication',
 		engine,
 		width,
 	)
