@@ -1175,7 +1175,9 @@
 		</button>
 	</header>
 	<div class="v-body">
-		{#if loading}<small>{zh ? '正在读取可用连接…' : 'Loading connections…'}</small>
+		{#if loading}<small class={{ 'v-connection-check': !ondictate }}>
+				{zh ? '正在读取可用连接…' : 'Loading connections…'}
+			</small>
 		{:else if refreshing}<small role="status">
 				{zh ? '正在核对可用连接…' : 'Checking available connections…'}
 			</small>

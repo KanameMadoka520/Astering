@@ -1,3 +1,9 @@
+<script module lang="ts">
+	type PanelModule = typeof import('./Panel.svelte')
+	// Reuse only the public module. Each opening still requests this session's capabilities.
+	let panelCode: PanelModule | undefined
+</script>
+
 <script lang="ts">
 	import { openView } from '../core/viewLoader'
 	import { navigationCapabilities } from '@sdk/sdk.gen'
@@ -25,7 +31,7 @@
 		disabled?: boolean
 		shortcut?: boolean
 	} = $props()
-	let panel = $state.raw<Promise<typeof import('./Panel.svelte')>>()
+	let panel = $state.raw<PanelModule | Promise<PanelModule>>()
 	let check = $state.raw<Promise<NavigationCapabilities | undefined>>()
 	let launch: AbortController | undefined
 	let condition = $state<'loading' | 'failed' | 'idle'>('idle')
@@ -42,7 +48,6 @@
 		if (!ondictate && nav) trail.visit(nav.url, session.signal)
 	})
 	function load() {
-		condition = 'loading'
 		// During the code download request only account capability flags.
 		// Resolve failures here, including when the panel never mounts.
 		launch?.abort()
@@ -54,10 +59,17 @@
 			({ data }) => data,
 			() => undefined,
 		)
+		if (panelCode) {
+			condition = 'idle'
+			panel = panelCode
+			return
+		}
+		condition = 'loading'
 		const request = openView('speech/Panel', () => import('./Panel.svelte'))
 		panel = request
 		void request.then(
-			() => {
+			(module) => {
+				if (!import.meta.env.DEV) panelCode = module
 				if (request === panel) condition = 'idle'
 			},
 			() => {

@@ -89,6 +89,9 @@
 	gap: 10px;
 	overflow-wrap: anywhere;
 }
+.voice-unit .v-connection-check {
+	order: 1;
+}
 .voice-unit .v-body:empty {
 	display: none;
 }
