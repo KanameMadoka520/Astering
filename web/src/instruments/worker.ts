@@ -1,3 +1,56 @@
+// Only the already active copy of this exact bundle may reclaim a navigation.
+// The worker validates the build hash before claiming clients.
+function reclaim(sw: ServiceWorkerContainer, registration?: ServiceWorkerRegistration) {
+	const active = registration?.active
+	if (
+		!registration ||
+		sw.controller ||
+		active?.state !== 'activated' ||
+		active.scriptURL !== new URL('/sw.js', location.origin).href ||
+		registration.waiting ||
+		registration.installing
+	)
+		return false
+	const entry = /\/assets\/index-([a-zA-Z0-9_-]{8})\.js$/.exec(import.meta.url)
+	if (!entry) return false
+	active.postMessage('astering:resume:' + entry[1])
+	return true
+}
+
+// Firefox can begin restoring a page before attaching its active worker.
+// Check local registration only. No installation, network probe, or extra
+// delay on first use, controlled pages or browsers without worker storage.
+export async function resumeWorker(signal?: AbortSignal) {
+	if (!import.meta.env.PROD || !window.isSecureContext || !('serviceWorker' in navigator)) return
+	try {
+		const sw = navigator.serviceWorker
+		if (sw.controller || signal?.aborted) return sw.controller
+		return await new Promise<ServiceWorker | null>((resolve) => {
+			let done = false
+			let active: ServiceWorker | null = null
+			const timer = setTimeout(finish, 340)
+			function finish() {
+				done = true
+				clearTimeout(timer)
+				signal?.removeEventListener('abort', finish)
+				sw.removeEventListener('controllerchange', finish)
+				resolve(sw.controller ?? active)
+			}
+			signal?.addEventListener('abort', finish, { once: true })
+			sw.addEventListener('controllerchange', finish, { once: true })
+			sw.getRegistration('/')
+				.then((reg) => {
+					if (done) return
+					if (reg?.active?.state === 'activated') active = reg.active
+					if (!reclaim(sw, reg)) finish()
+				})
+				.catch(finish)
+		})
+	} catch {
+		// Storage disabled. Use the normal direct request.
+	}
+}
+
 // A page opted into the new bundle by loading its HTML. Don't reload other
 // tabs, evict private query data or force a waiting worker to activate.
 export function installWorker() {
@@ -22,18 +75,7 @@ export function installWorker() {
 			}
 			registration.addEventListener('updatefound', watch)
 			watch()
-			// An installed worker can have a matching scope without controlling this
-			// navigation. Only an already active copy of this bundle can reclaim it.
-			const active = registration.active
-			if (
-				!sw.controller &&
-				active?.state === 'activated' &&
-				!registration.waiting &&
-				!registration.installing
-			) {
-				const entry = /\/assets\/index-([a-zA-Z0-9_-]{8})\.js$/.exec(import.meta.url)
-				if (entry) active.postMessage('astering:resume:' + entry[1])
-			}
+			reclaim(sw, registration)
 		} catch {
 			// HTTP caching still works if browser storage is unavailable.
 		}
@@ -65,19 +107,50 @@ export async function waitingWorker() {
 // Only query the browser's real registration, never an object supplied by a
 // DOM event. A waiting worker is allowed to activate solely by explicit click.
 export function workerVersion(worker: ServiceWorker, signal: AbortSignal) {
-	return new Promise<string | undefined>((resolve) => {
-		if (signal.aborted || typeof MessageChannel === 'undefined') return resolve(undefined)
+	return inspectWorker(worker, signal, false)
+}
+
+// Other tabs, including old clients, can already be queued for the login
+// lock when an unloading document disappears. Only cookie writers need this
+// second check. A worker from an older build answers with the version alone.
+export async function beforeAccountChange(signal: AbortSignal) {
+	if (!import.meta.env.PROD || !window.isSecureContext || !('serviceWorker' in navigator)) return
+	const worker = await resumeWorker(signal)
+	if (worker?.scriptURL === new URL('/sw.js', location.origin).href) await inspectWorker(worker, signal, true)
+}
+
+function inspectWorker(worker: ServiceWorker, signal: AbortSignal, waitForRotation: boolean) {
+	return new Promise<string | undefined>((resolve, reject) => {
+		if (signal.aborted) return resolve(undefined)
+		if (typeof MessageChannel === 'undefined') {
+			if (waitForRotation) return reject(new DOMException('Session check unavailable', 'NetworkError'))
+			return resolve(undefined)
+		}
 		const channel = new MessageChannel()
 		const stop = () => finish()
-		const timer = setTimeout(stop, 1200)
-		function finish(version?: string) {
+		let pending = false
+		let timer = setTimeout(stop, waitForRotation ? 3000 : 1200)
+		function finish(version?: string, confirmed = false) {
 			clearTimeout(timer)
 			signal.removeEventListener('abort', stop)
 			channel.port1.close()
-			resolve(version)
+			if (waitForRotation && signal.aborted) reject(signal.reason)
+			else if (waitForRotation && (!confirmed || pending))
+				reject(new DOMException('Session update interrupted', 'NetworkError'))
+			else resolve(version)
 		}
-		channel.port1.onmessage = ({ data }) =>
-			finish(typeof data?.version === 'string' ? data.version : undefined)
+		channel.port1.onmessage = ({ data }) => {
+			if (waitForRotation && data?.rotating === true && !pending) {
+				pending = true
+				clearTimeout(timer)
+				timer = setTimeout(stop, 16000)
+				return
+			}
+			const version = typeof data?.version === 'string' ? data.version : undefined
+			const settled = pending && data?.rotating === false
+			if (settled) pending = false
+			finish(version, settled || !!version)
+		}
 		channel.port1.onmessageerror = stop
 		signal.addEventListener('abort', stop, { once: true })
 		try {

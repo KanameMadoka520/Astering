@@ -255,8 +255,47 @@ async function serve(event: FetchEvent, formats: string[]) {
 	}
 	return response
 }
+// An unloading page can lose its response after the server has committed
+// rotation. Finish the headers even if the client disappears. The next
+// document waits for those headers and makes its *own* authenticated
+// request. No response, account data or credential is shared or cached.
+const rotationURL = new URL('api/v2/user/token/refresh', scope).href
+let rotation: Promise<void> | undefined
+function renew(event: FetchEvent) {
+	const request = event.request
+	const pending = rotation
+	const response = (async () => {
+		if (pending) await pending
+		request.signal.throwIfAborted()
+		return fetch(request, { cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(15000) })
+	})()
+	const finished = () => {
+		if (rotation === complete) rotation = undefined
+	}
+	const complete = (rotation = response.then(finished, finished))
+	event.waitUntil(complete)
+	// A tab can disappear while holding the browser lock shared with .81.
+	// Queue a successor, but never wait for the lock to start or respond to
+	// the fetch: the caller normally holds it until it receives our response.
+	if (worker.navigator.locks) {
+		event.waitUntil(worker.navigator.locks.request('vikunja-token-refresh', () => complete).catch(() => {}))
+	}
+	event.respondWith(response)
+}
+
 worker.addEventListener('fetch', (event) => {
 	const r = event.request
+	if (
+		r.method === 'POST' &&
+		r.url === rotationURL &&
+		r.credentials === 'same-origin' &&
+		r.headers.get('x-astering-session') === 'renew' &&
+		!r.headers.has('authorization') &&
+		!r.body
+	) {
+		renew(event)
+		return
+	}
 	if (
 		r.method !== 'GET' ||
 		r.mode === 'navigate' ||
@@ -299,7 +338,19 @@ worker.addEventListener('message', (event) => {
 	)
 		event.waitUntil(worker.clients.claim())
 	if (preparation && event.data === preparation) prepare(event)
-	if (event.data === 'getVersion') event.ports[0]?.postMessage({ version: build.version })
+	if (event.data === 'getVersion' && event.ports[0]) {
+		const port = event.ports[0]
+		if (rotation) {
+			port.postMessage({ version: build.version, rotating: true })
+			event.waitUntil(
+				(async () => {
+					// Another queued renewal may have become current in the meantime.
+					while (rotation) await rotation
+					port.postMessage({ rotating: false })
+				})(),
+			)
+		} else port.postMessage({ version: build.version })
+	}
 	if (event.data === 'skipWaiting') event.waitUntil(worker.skipWaiting())
 })
 worker.addEventListener('notificationclick', (event) => {

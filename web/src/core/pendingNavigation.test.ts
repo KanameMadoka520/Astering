@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { QueryClient } from '@tanstack/svelte-query'
 import { PendingNavigation } from './pendingNavigation'
 
 function attempt() {
@@ -23,6 +24,30 @@ describe('new reads during document navigation', () => {
 	afterEach(() => {
 		vi.useRealTimers()
 		vi.unstubAllGlobals()
+	})
+	it('watches only while queries are active and releases all listeners at logout', async () => {
+		const win = new EventTarget()
+		vi.stubGlobal('window', win)
+		const life = new AbortController()
+		const client = new QueryClient()
+		const navigation = new PendingNavigation()
+		navigation.watch(client, life.signal)
+		const leave = () => win.dispatchEvent(new Event('beforeunload'))
+		leave()
+		expect(navigation.wait).toBeUndefined()
+		await client.fetchQuery({ queryKey: ['first'], queryFn: async () => true })
+		leave()
+		expect(navigation.wait).toBeUndefined()
+		const pending = client.fetchQuery({ queryKey: ['photo'], queryFn: async () => true })
+		const other = client.fetchQuery({ queryKey: ['tasks'], queryFn: async () => true })
+		leave()
+		const decision = navigation.wait
+		expect(decision).toBeDefined()
+		await Promise.all([pending, other])
+		life.abort()
+		await expect(decision).resolves.toBe(false)
+		expect(client.getQueryCache().hasListeners()).toBe(false)
+		client.clear()
 	})
 	it('blocks late starts in a discarded document, including a second leave', async () => {
 		const { navigation, life, decision, page } = attempt()

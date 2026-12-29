@@ -12,6 +12,7 @@
 	import { firstBoard, type CatalogBoard } from './core/projectPages'
 	import { projectIndex } from './core/projects'
 	import { Navigation } from './core/navigation.svelte'
+	import { PendingNavigation } from './core/pendingNavigation'
 	import { clearBoardPreferences } from './board/preferences'
 	import type { Lang } from './board/types'
 	import Login from './shell/Login.svelte'
@@ -103,6 +104,10 @@
 		const current = new AbortController()
 		authenticating = current
 		const guard = req.kind === 'resume' ? channel?.resume() : undefined
+		const openingPage = new PendingNavigation()
+		const leaving = () => openingPage.begin(current.signal)
+		const capture = { capture: true }
+		window.addEventListener('beforeunload', leaving, capture)
 		const next = await signIn(
 			req,
 			(proof, reason) => {
@@ -122,7 +127,12 @@
 				}
 				throw error
 			})
-			.finally(() => {
+			.finally(async () => {
+				window.removeEventListener('beforeunload', leaving, capture)
+				// A tab can receive a new profile during teardown, before the
+				// shell's query observers exist. Release the login lock before
+				// waiting for a cancelled leave or restoration from history.
+				if (openingPage.wait && !(await openingPage.wait) && generation === cycle) generation++
 				guard?.finish()
 				if (authenticating === current) authenticating = undefined
 			})

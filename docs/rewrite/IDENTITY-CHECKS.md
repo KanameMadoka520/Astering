@@ -176,3 +176,21 @@ flock "$L/interactive.lock" nice -n15 tools/rewrite/lab run python3 -Bu \
   tools/rewrite/account_flow_devices.py account-flow-switch-c account-flow-devices-race-review 390 \
     --version candidate --race --channel storage
 ```
+
+## 2026-12-29　快速返回、第二标签页和旧浏览器
+
+[HTTPS 延时代理](../../tools/rewrite/resume_browser.py)只在一次可控的登录续期已经由真实服务提交后扣住响应。服务、临时库、证书与空白浏览器配置独立。脚本没有读取服务器的会话机密来伪造登录。例行检查只打印状态码、计数和断言结果。
+
+- gate224 的 `resume-226base2` 在进入关于页面后直接返回原来的模型设置页，续期响应丢失。服务器的第一次续期成功，下一次收到 401。`resume-227first` 与 `resume-227ackff` 单加 keepalive 仍未解决。`resume-229switch2` 另证实，关闭一个仍在续期的标签页后，另一个窗口换号成功，重载却回到原账号。
+- pw237 的 `resume-237c`、`resume-237f` 和 `resume-237m` 通过。分别是 Chromium 延时 950 毫秒、Firefox 和 WebKit 延时 420 毫秒，均为 320 × 740 模拟触屏。浏览器按返回后再硬刷新，只发生一次实际登录，私有接口没有进入 Cache Storage。第二次故意关闭仍在续期的页面，扣留响应 1.5 秒，同时发起记住和切换。两次写入均发生在响应放行之后。刷新保留访客的独立账号，打开原有私有看板得不到卡片。数据库在测试结束时有两个会话。后两项关闭了文档的 Web Locks 接口，服务工作线程仍可使用其自身接口。另在离开时释放真实头像提供者响应，旧页没有继续发起下一次图片读取。
+- `secure235b` 与 `profile235r-2` 曾在第二标签页出现 WebKit 文档退出期间的网络错误。`secure236b` 将该时序固定下来，令新用户资料在离开时返回，证实即将退出的页面又发起了站点配置请求。修复后 `secure237a` 在 WebKit 390 宽验证该请求为零，`secure237b` 在 Chromium 320 宽真实取消离开提示，原标签成功完成切换。二者还验证忘记账号、退出本浏览器全部账号、另一个浏览器会话保持有效。
+- `secure235noany` 仅去掉 [AbortSignal.any](https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/any_static) 即可重现登录 POST 200 后看不到当前账号。`secure236a` 的 Chromium 320、`secure236c` 的 Firefox 390 及上述 `secure237b` 均已通过相同缺失条件。兼容函数仅在浏览器没有原生实现时安装。Node 24 独立检查组合 5000 份请求信号，保留其中一份，强制回收后父信号监听数从 5000 降到 1，注销后为 0。该实验说明引用可释放，不能据此推算真实手机的内存曲线或回收时机。支持范围仍需 ES2022、WeakRef、FinalizationRegistry 等基础能力。
+- `w235u` 的客户端、导航和登录协作四组共 43 项，`ab236u` 三项，均已通过。不能将浏览器模拟当成实体手机验收。私密模式禁用服务工作线程、系统杀死浏览器、代理截断响应仍可能需要重新登录。
+
+```sh
+tools/rewrite/lab run python3 -Bu tools/rewrite/resume_browser.py "$A3_WEB" webkit --delay 420 --switch --no-locks --avatar-race
+PROFILE_ON_EXIT=1 ENGINE=webkit WIDTH=390 tools/rewrite/lab run python3 -Bu tools/rewrite/browser_accounts.py
+PROFILE_ON_EXIT=stay ENGINE=chromium NO_CHANNEL=1 NO_SIGNAL_ANY=1 WIDTH=320 tools/rewrite/lab run python3 -Bu tools/rewrite/browser_accounts.py
+```
+
+运行全套前端单测时，`vit237-all` 的 1420 个断言用例虽通过，但模拟窗口因空闲期卸载未注册的事件处理器产生了 16 个未捕获异常，退出码 1。按实际订阅状态清理后，`vit237-all2` 为 128 个文件、1420 个用例、退出码 0。`install237a` 另用 Chromium 1366／390 检查安装更新、旧页草稿和回到 .81，确认缓存继续只命中公开静态资源。

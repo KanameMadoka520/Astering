@@ -8,6 +8,7 @@ const browser = await { chromium, webkit, firefox }[ENGINE].launch({ executableP
 const expect = baseExpect.configure({ timeout: 9500 })
 const calls = []
 const errors = []
+const pages = new WeakMap()
 async function device() {
 	const context = await browser.newContext({
 		ignoreHTTPSErrors: true,
@@ -18,13 +19,23 @@ async function device() {
 		isMobile: mobile && ENGINE !== 'firefox',
 	})
 	context.setDefaultTimeout(10500)
+	if (process.env.NO_SIGNAL_ANY === '1') {
+		await context.addInitScript(() => {
+			Reflect.deleteProperty(AbortSignal, 'any')
+		})
+	}
 	context.on('weberror', (e) => {
 		const err = e.error()
 		const frames = err.stack?.match(/\/assets\/[A-Za-z0-9_-]+\.js:\d+:\d+/g)?.slice(0, 5)
 		const kind = err.message.match(
 			/Failed to fetch dynamically imported module|Importing a module script failed|undefined is not|Cannot read properties|Load failed|Failed to fetch/,
 		)?.[0]
-		errors.push([err.name, kind, frames])
+		const endpoint = [err.name, err.message, err.stack]
+			.join(' ')
+			.match(
+				/\/api\/v2\/(avatar|user|tasks|projects|notifications|system|info|labels|filters|ai|calendar)\b/,
+			)?.[1]
+		errors.push([pages.get(e.page()), kind, endpoint, calls.length, frames])
 	})
 	context.on('requestfailed', (req) => {
 		const path = new URL(req.url()).pathname
@@ -122,6 +133,9 @@ try {
 	const first = await primary.newPage(),
 		tab = await primary.newPage()
 	const other = await second.newPage()
+	pages.set(first, 'first')
+	pages.set(tab, 'tab')
+	pages.set(other, 'other')
 	await first.goto(home)
 	await login(first, 'mapper')
 	await board(tab)
@@ -150,9 +164,70 @@ try {
 	await expect(choose(first, 'visitor')).toBeVisible()
 	await click(first.getByRole('button', { name: '从此设备移除 visitor', exact: true }))
 	await expect(choose(first, 'visitor')).toHaveCount(0)
+	const cancelLeave = process.env.PROFILE_ON_EXIT === 'stay'
+	const profileOnExit = cancelLeave || process.env.PROFILE_ON_EXIT === '1'
+	if (profileOnExit) {
+		if (cancelLeave) {
+			await tab.bringToFront()
+			await click(tab.locator('#password'))
+		}
+		await tab.evaluate((stay) => {
+			// A second tab hears the account switch and begins restoring the
+			// new session. Its real profile response arrives as we leave it.
+			const read = window.fetch
+			let leaving = false
+			const exit = new Promise((resolve) => {
+				window.addEventListener(
+					'beforeunload',
+					(event) => {
+						if (stay) {
+							event.preventDefault()
+							event.returnValue = true
+						}
+						sessionStorage.setItem('test-profile-on-exit', '0')
+						leaving = true
+						resolve()
+					},
+					{ once: true },
+				)
+			})
+			window.fetch = async function (request, ...args) {
+				const path = new URL(request.url || request, location.href).pathname
+				if (leaving && path === '/api/v2/info') sessionStorage.setItem('test-profile-on-exit', '1')
+				const response = await read.call(this, request, ...args)
+				if (path === '/api/v2/user' && response.ok) {
+					await response.clone().arrayBuffer()
+					window.profileReceived = true
+					await exit
+				}
+				return response
+			}
+		}, cancelLeave)
+	}
 	await click(choose(first, 'mapper'))
 	await first.locator('.identity').waitFor()
+	if (profileOnExit) await tab.waitForFunction(() => window.profileReceived)
+	if (cancelLeave) {
+		await tab.bringToFront()
+		const dialog = tab.waitForEvent('dialog', { timeout: 5000 })
+		const navigate = tab.goto(home + '/about').catch(() => undefined)
+		const prompt = await dialog
+		assert.equal(prompt.type(), 'beforeunload')
+		await prompt.dismiss()
+		await navigate
+		await expect(tab.locator('.identity')).toContainText('mapper')
+		assert.notEqual(tab.url(), home + '/about')
+		console.log('PASS dismissed real leave dialog, resumed the new profile in the same tab')
+	}
 	await board(tab)
+	if (profileOnExit && !cancelLeave) {
+		assert.equal(
+			await tab.evaluate(() => sessionStorage.getItem('test-profile-on-exit')),
+			'0',
+			'old page fetched site configuration after leaving',
+		)
+		console.log('PASS profile resolved at exit without reloading site options in the previous tab')
+	}
 	await verifyCookies(primary)
 	await click(first.locator('.identity'))
 	await click(first.getByText('退出此浏览器全部账号', { exact: true }).first())

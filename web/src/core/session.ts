@@ -4,6 +4,7 @@ import { CompletionFeedback } from '../notifications/feedback'
 import { firstProfile } from './firstProfile'
 import { clearChatProfiles } from './chatProfiles'
 import { PendingNavigation } from './pendingNavigation'
+import { beforeAccountChange, resumeWorker } from '../instruments/worker'
 import { exclusive, loginNotice, watchLogin, type LoginGuard, type LoginNotice } from './accountChanges'
 import { patchConflict } from './patchFailure'
 import { retryAt } from './retry'
@@ -167,10 +168,32 @@ async function sendUpload(req: Request, signal: AbortSignal, token: string, prog
 }
 
 export const anonymous = transport()
+// A resume rotates an HttpOnly credential. Let the same-origin worker
+// finish receiving those headers if the document goes away mid-request.
+async function refreshBrowserSession(signal?: AbortSignal) {
+	await resumeWorker(signal)
+	signal?.throwIfAborted()
+	return api.authRefreshToken({
+		client: anonymous,
+		headers: { 'X-Astering-Session': 'renew' },
+		signal,
+	})
+}
 export const accounts = async (signal?: AbortSignal) =>
 	(await api.authAccountSessionsList({ client: anonymous, headers: manage, signal })).data.accounts ?? []
+
+function changeBrowserAccount<T>(op: () => Promise<T>, signal: AbortSignal) {
+	const unchanged = watchLogin()
+	return exclusive(async () => {
+		await beforeAccountChange(signal)
+		signal.throwIfAborted()
+		if (!unchanged()) cancelled()
+		return op()
+	}, signal)
+}
+
 export async function forget(session_id: string, signal: AbortSignal) {
-	await exclusive(
+	await changeBrowserAccount(
 		() => api.authAccountSessionsForget({ client: anonymous, headers: manage, body: { session_id }, signal }),
 		signal,
 	)
@@ -183,10 +206,7 @@ const clearBrowser = (signal: AbortSignal) =>
 		signal: AbortSignal.any([signal, AbortSignal.timeout(12000)]),
 	})
 export function retryClearBrowser(signal: AbortSignal) {
-	return exclusive(async () => {
-		signal.throwIfAborted()
-		await clearBrowser(signal)
-	})
+	return changeBrowserAccount(() => clearBrowser(signal), signal)
 }
 
 function cancelled(): never {
@@ -215,7 +235,8 @@ export async function signIn(
 	expired: (guard?: LoginGuard, notice?: LoginNotice) => void,
 	signal: AbortSignal,
 ): Promise<Session> {
-	return exclusive(async () => {
+	const lock = request.kind === 'resume' ? exclusive : changeBrowserAccount
+	return lock(async () => {
 		const unchanged = watchLogin()
 		const options = { client: anonymous, signal }
 		const result =
@@ -233,7 +254,7 @@ export async function signIn(
 								headers: manage,
 								body: { session_id: request.session_id },
 							})
-						: await api.authRefreshToken(options)
+						: await refreshBrowserSession(signal)
 		if (!result.data.token) throw new Failure(401)
 		const session = new Session(result.data.token, expired, undefined, {
 			unchanged,
@@ -439,6 +460,7 @@ export class Session {
 	) {
 		this.token = token
 		this.key = guest ? 'guest' : keyOf(token)
+		this.navigation.watch(this.cache, this.signal)
 		if (guest)
 			this.client.interceptors.error.use((error) => {
 				// A revoked share can fail on any request, including in an already open drawer.
@@ -671,7 +693,7 @@ export class Session {
 						throw new Failure(503)
 					}
 				}
-				const { data } = await api.authRefreshToken({ client: anonymous, signal: this.signal })
+				const { data } = await refreshBrowserSession(this.signal)
 				this.check()
 				if (!data.token || keyOf(data.token) !== this.key) throw new Failure(401)
 				this.token = data.token
@@ -709,10 +731,10 @@ export class Session {
 		if (this.guest) throw new Failure(403)
 		const claims = JSON.parse(atob(this.token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')))
 		if (!Number.isFinite(claims.exp) || claims.exp * 1000 <= Date.now() + 10000) await this.renew()
-		return exclusive(() => {
+		return changeBrowserAccount(() => {
 			this.check()
 			return run({ Authorization: 'Bearer ' + this.token })
-		})
+		}, this.signal)
 	}
 	async remember() {
 		await this.deviceChange(async (headers) => {

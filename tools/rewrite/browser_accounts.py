@@ -9,14 +9,27 @@ from tempfile import TemporaryDirectory
 import time
 from urllib.parse import urlparse
 
+from browser_env import browser_env
 from restore import ROOT, database, verify_lab, out, psql, dump, restore
 from traffic_http import candidate
 
 
 @contextmanager
-def proxy(folder, port, upstream):
+def proxy(folder, port, upstream, *, refresh_port=None):
     binary = shutil.which('nginx')
     assert binary and urlparse(upstream).hostname == '127.0.0.1'
+    delayed = ''
+    if refresh_port is not None:
+        assert isinstance(refresh_port, int) and 1024 <= refresh_port <= 65535
+        delayed = """
+                location = /api/v2/user/token/refresh {
+                    proxy_set_header Host $http_host;
+                    proxy_set_header X-Forwarded-Proto https;
+                    proxy_set_header X-Forwarded-For 192.0.2.27;
+                    proxy_http_version 1.1;
+                    proxy_pass http://127.0.0.1:%d;
+                }
+        """ % refresh_port
     sp.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-keyout','test.key',
             '-out','test.pem','-days','1','-subj','/CN=localhost','-addext','subjectAltName=IP:127.0.0.1'],
            cwd=folder,check=True,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
@@ -39,6 +52,7 @@ def proxy(folder, port, upstream):
                 listen 127.0.0.1:PORT ssl;
                 ssl_certificate test.pem;
                 ssl_certificate_key test.key;
+                DELAY
                 location / {
                     proxy_set_header Host $http_host;
                     proxy_set_header X-Forwarded-Proto https;
@@ -51,7 +65,7 @@ def proxy(folder, port, upstream):
                 }
             }
         }
-        """.replace('PORT',str(port)).replace('UPSTREAM',upstream))
+        """.replace('PORT',str(port)).replace('UPSTREAM',upstream).replace('DELAY',delayed))
     proc = sp.Popen([binary,'-p',str(folder)+'/', '-e','stderr','-c','test.conf'],
                     cwd=folder,env={'PATH':os.environ['PATH']})
     try:
@@ -90,7 +104,11 @@ def main():
         with candidate(db,store,SERVICE_PUBLICURL=home+'/', WEB_ROOT=str(web),
                        SERVICE_IPEXTRACTIONMETHOD='xff',SERVICE_TRUSTEDPROXIES='127.0.0.1/32') as base:
             with proxy(work,port,base):
-                env=dict(os.environ,LAB_ORIGIN=home)
+                env=browser_env(folder, os.environ.get("ENGINE","chromium"))
+                env.update(LAB_ORIGIN=home,LAB_LOGIN=os.environ["LAB_LOGIN"])
+                for key in ("WIDTH","NO_CHANNEL","NO_SIGNAL_ANY","PROFILE_ON_EXIT"):
+                    if key in os.environ:
+                        env[key]=os.environ[key]
                 sp.run(['node','tests/secure-accounts.mjs'],cwd=ROOT/'web',env=env,check=True,timeout=140)
         # One other device was left logged in intentionally.
         count=out(*psql,db,'-c',"SELECT count(*) FROM sessions WHERE ip_address='192.0.2.27'")

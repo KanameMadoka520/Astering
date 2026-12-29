@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { activateWorker, waitingWorker, workerVersion } from './worker'
+import { activateWorker, beforeAccountChange, resumeWorker, waitingWorker, workerVersion } from './worker'
 
 const origin = 'https://app.example.test'
 function registration(worker: Partial<ServiceWorker>) {
@@ -12,6 +12,90 @@ function registration(worker: Partial<ServiceWorker>) {
 afterEach(() => {
 	vi.useRealTimers()
 	vi.unstubAllGlobals()
+	vi.unstubAllEnvs()
+})
+
+describe('changing accounts while another document is closing', () => {
+	function setup() {
+		vi.stubEnv('PROD', true)
+		vi.stubGlobal('window', globalThis)
+		vi.stubGlobal('isSecureContext', true)
+		vi.stubGlobal('location', { origin })
+		const postMessage = vi.fn()
+		const controller = { scriptURL: origin + '/sw.js', postMessage }
+		const sw = Object.assign(new EventTarget(), { controller, getRegistration: vi.fn() })
+		vi.stubGlobal('navigator', { serviceWorker: sw })
+		return { sw, postMessage }
+	}
+	it('waits for the worker to finish only when a response is still in flight', async () => {
+		const { postMessage } = setup()
+		const event = vi.fn()
+		const change = beforeAccountChange(new AbortController().signal).then(event)
+		await vi.waitFor(() => expect(postMessage).toHaveBeenCalledOnce())
+		const [message, [port]] = postMessage.mock.calls[0]
+		expect(message).toBe('getVersion')
+		port.postMessage({ version: '3', rotating: true })
+		await new Promise((resolve) => setTimeout(resolve, 10))
+		expect(event).not.toHaveBeenCalled()
+		port.postMessage({ rotating: false })
+		port.close()
+		await change
+		expect(event).toHaveBeenCalledOnce()
+	})
+	it('does not wait indefinitely on a rotation or commit an abandoned change', async () => {
+		for (const reason of ['abort', 'timeout']) {
+			vi.useFakeTimers()
+			const { postMessage } = setup()
+			const controller = new AbortController()
+			const change = beforeAccountChange(controller.signal)
+			await vi.advanceTimersByTimeAsync(0)
+			const port = postMessage.mock.calls[0][1][0]
+			port.postMessage({ version: '3', rotating: true })
+			await new Promise<void>((resolve) => port.on('close', resolve) && port.close())
+			const rejected = expect(change).rejects.toMatchObject({
+				name: reason === 'abort' ? 'AbortError' : 'NetworkError',
+			})
+			if (reason === 'abort') controller.abort()
+			else await vi.advanceTimersByTimeAsync(16001)
+			await rejected
+			expect(vi.getTimerCount()).toBe(0)
+			vi.useRealTimers()
+		}
+	})
+	it('checks the active worker even while an update is waiting and accepts a legacy reply', async () => {
+		const { sw, postMessage } = setup()
+		const active = { ...sw.controller, state: 'activated' }
+		Object.assign(sw, { controller: null })
+		sw.getRegistration.mockResolvedValue({ active, waiting: { postMessage: vi.fn() } })
+		postMessage.mockImplementation((message, [port]) => {
+			expect(message).toBe('getVersion')
+			port.postMessage({ version: 'v2.7.1-aster.81' })
+			port.close()
+		})
+		await beforeAccountChange(new AbortController().signal)
+		expect(postMessage).toHaveBeenCalledOnce()
+	})
+	it('blocks account changes if the active worker never acknowledges the check', async () => {
+		vi.useFakeTimers()
+		const { postMessage } = setup()
+		postMessage.mockImplementation((_, [port]) => port.close())
+		const pending = beforeAccountChange(new AbortController().signal)
+		const rejected = expect(pending).rejects.toMatchObject({ name: 'NetworkError' })
+		await vi.advanceTimersByTimeAsync(3001)
+		await rejected
+		expect(vi.getTimerCount()).toBe(0)
+	})
+	it('ignores a foreign script and never installs a worker from a sign-in request', async () => {
+		const { sw, postMessage } = setup()
+		sw.controller.scriptURL = 'https://other.invalid/sw.js'
+		await beforeAccountChange(new AbortController().signal)
+		expect(postMessage).not.toHaveBeenCalled()
+		expect(sw.getRegistration).not.toHaveBeenCalled()
+		Object.assign(sw, { controller: null })
+		sw.getRegistration.mockResolvedValue(undefined)
+		await resumeWorker()
+		expect(sw.getRegistration).toHaveBeenCalledExactlyOnceWith('/')
+	})
 })
 
 describe('waiting web app', () => {
