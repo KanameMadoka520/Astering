@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { ChevronDown } from '@lucide/svelte'
 	import Modal from '../drive/Modal.svelte'
 	import { Failure } from '../core/session'
 	import { validName, eligible, type Intent, type Context, type Outcome } from './model'
@@ -143,13 +144,20 @@
 			<input bind:value disabled={busy || blocked} autocomplete="off" required />
 		</label>
 	{:else}
-		<h3 class="row-name">#{intent.snapshot.sequence} · {intent.snapshot.name}</h3>
+		<details class="restore-target">
+			<summary>
+				<span class="digits">#{intent.snapshot.sequence}</span>
+				<span class="target-name" title={intent.snapshot.name}>{intent.snapshot.name}</span>
+				<ChevronDown size={16} aria-hidden="true" />
+			</summary>
+			<p class="row-name">{intent.snapshot.name}</p>
+		</details>
+		<Impact {zh} plan={intent.plan} />
 		<p class="notice">
 			{zh
 				? '恢复本项目的内容、任务、视图、看板分组、公告和附件关系。系统会先自动保留当前内容，方便核对后撤回。'
 				: 'Restore project content, tasks, views, columns, announcements and attachments. A snapshot of the current content will be saved first for a reviewed undo.'}
 		</p>
-		<Impact {zh} plan={intent.plan} />
 		<p class="hint">
 			{zh
 				? '评论中的附件、当前成员与共享、项目完成和归档状态均会保留。子项目独立。恢复无法撤回外部操作和已发通知。请先处理其他窗口中的草稿，避免之后误覆盖。'
@@ -193,8 +201,33 @@
 </Modal>
 
 <style>
-	h3 {
-		margin: 0 0 12px;
+	.restore-target {
+		border-block-end: 1px solid var(--line);
+	}
+	summary {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr) auto;
+		align-items: center;
+		gap: 8px;
+		padding-block: 8px;
+		cursor: pointer;
+		font-size: 0.875rem;
+		font-weight: 650;
+		list-style: none;
+	}
+	summary::-webkit-details-marker {
+		display: none;
+	}
+	.target-name {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.restore-target[open] summary :global(svg) {
+		transform: rotate(180deg);
+	}
+	.restore-target p {
+		margin: 0 0 10px;
 	}
 	.field,
 	.fault {

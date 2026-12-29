@@ -400,8 +400,27 @@
 			grid-template-columns: repeat(2, minmax(0, 1fr));
 		}
 		.fold {
+			display: grid;
+			grid-template-columns: fit-content(45%) minmax(0, 1fr) auto;
 			gap: 5px;
 			padding-inline: 0;
+		}
+		.fold .label,
+		.fold .operation {
+			grid-row: 1;
+			justify-self: start;
+			max-width: 100%;
+		}
+		.fold .operation {
+			grid-column: 2;
+		}
+		.fold :global(svg) {
+			grid-row: 1;
+			grid-column: 3;
+		}
+		.entity-name {
+			grid-row: 2;
+			grid-column: 1/-1;
 		}
 		.actions button:global(.action) {
 			font-size: 0.81rem;

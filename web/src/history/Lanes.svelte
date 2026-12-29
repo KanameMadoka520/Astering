@@ -142,7 +142,7 @@
 		</div>
 		<div class="interval">
 			<button
-				class="track"
+				class={['track', { annual: !month }]}
 				aria-label={(item.title ?? '') +
 					' · ' +
 					(zh ? '用方向键选日期，按回车筛选' : 'Use arrows to pick a day, then Enter to filter')}
@@ -153,7 +153,9 @@
 				onkeydown={(e) => keys(e, item.id!)}
 			>
 				{#each period.ticks as tick}
-					<i class="tick" style:left={tick.at + '%'}>{tick.text}</i>
+					<i class={['tick', { edge: month && tick.at > 87 }]} style:left={tick.at + '%'}>
+						<span>{tick.text}</span>
+					</i>
 				{/each}
 				{#each lane.planned as bar}
 					<i class="bar scheduled" style:left={bar.left + '%'} style:width={bar.width + '%'}></i>
@@ -309,9 +311,11 @@
 	.interval {
 		padding-inline: 6px;
 		min-width: 0;
+		container: ruler / inline-size;
 	}
 	.track {
-		height: 52px;
+		--ruler-label-height: max(18px, 1rem);
+		height: calc(var(--ruler-label-height) + 34px);
 		display: block;
 		width: 100%;
 		position: relative;
@@ -320,7 +324,7 @@
 	.track:before {
 		content: '';
 		position: absolute;
-		inset: 18px 0 0;
+		inset: var(--ruler-label-height) 0 0;
 		background: var(--surface);
 		border: 1px solid var(--line);
 	}
@@ -331,18 +335,35 @@
 		position: absolute;
 		top: 0;
 		bottom: 0;
-		padding-left: 4px;
 		border-inline-start: 1px solid var(--line);
 		font: 500 0.69rem var(--mono);
 		color: var(--muted);
 	}
+	.tick {
+		border: 0;
+	}
+	.tick::after {
+		content: '';
+		position: absolute;
+		inset: var(--ruler-label-height) 0 0;
+		border-inline-start: 1px solid var(--line);
+	}
+	.tick span {
+		position: absolute;
+		inset-inline-start: 3px;
+		white-space: nowrap;
+	}
+	.tick.edge span {
+		inset-inline-start: 0;
+		transform: translateX(-75%);
+	}
 	.today {
-		top: 12px;
+		top: calc(var(--ruler-label-height) - 6px);
 		border-color: var(--ink);
 		border-inline-start-width: 2px;
 	}
 	.chosen {
-		top: 14px;
+		top: calc(var(--ruler-label-height) - 4px);
 		background: var(--accent);
 		border-color: #171819;
 	}
@@ -353,7 +374,7 @@
 	}
 	.bar {
 		position: absolute;
-		top: 27px;
+		top: calc(var(--ruler-label-height) + 9px);
 		height: 15px;
 		min-width: 1px;
 	}
@@ -383,7 +404,7 @@
 	}
 	.track .mark {
 		position: absolute;
-		top: 30px;
+		top: calc(var(--ruler-label-height) + 12px);
 		margin-inline-start: -4.5px;
 	}
 	.mark.done {
@@ -435,6 +456,11 @@
 		text-underline-offset: 3px;
 		min-height: 36px;
 	}
+	@container ruler (max-width: 14rem) {
+		.annual .tick:not(:nth-child(3n + 1)) span {
+			display: none;
+		}
+	}
 	@container history (max-width:760px) {
 		article {
 			grid-template-columns: minmax(0, 1fr) auto;
@@ -450,7 +476,6 @@
 			grid-column: 2;
 		}
 		.tick {
-			padding-inline-start: 1px;
 			font-size: 0.66rem;
 		}
 		dl {
