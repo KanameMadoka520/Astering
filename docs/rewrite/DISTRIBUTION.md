@@ -43,3 +43,9 @@ python3 -B tools/rewrite/distribution/rehearse.py "$output"/*.tar.gz --commit "$
 ### 2026-12-29　包含字体补丁与语音传输变更的复测
 
 从 `e5c28b3b7785` 独立构建 `dist209a`，Rust release 编译 16 分 01 秒。压缩包 SHA-256 `626f9d9a22c365b26d4699123090930f793f693f32ae5d7495275a74fe37a16d`。离线非特权运行镜像 `sha256:bfe3d95c783f4a9d2f555375acb4e3f8488d05f53befcf13f0a02d6932f3236b`，181,633,403 字节。独立空库初始化、运行时就绪、五种静态资源、写入任务与附件、替换候选容器、再次核对静态资源和业务原件、清理临时卷和网络均通过。记录在实验区 `dist209a.log` 和 `package209a.log`，两份对应的退出码都是 0。该快照用于隔离演练，尚未对外发布。
+
+### 2026-12-29　包含跨进程项目权限通知的第十一版
+
+`dist272a` 仅归档 `01bf59c10280ad356690091f1e6273fc1546233d`，本地离线 release 编译 16 分 30 秒，产物 `Astering-v3.0.0-dev-linux-amd64-01bf59c10280.tar.gz` 的 SHA-256 为 `9bdcd7ca30230733c3b0d4c34393fdd43ae93393dfbe14dcddc794ea240da38f`。校验产物后，`tools/rewrite/distribution/rehearse.py` 以该提交和包摘要为输入，在私有 Docker 网络从零初始化、替换实例、重新读取。非特权镜像 `sha256:d4fddb0e6b1902f7693409d664f7d26aa6134055b540eec933124a55ba55947d`，入口、版本、Worker、清单、图标两次均匹配。日志 `dist272a.log` 和 `package272a.log` 均退出 0，测试实例已清理。该包仅用于本机验收，不涵盖之后的 UI 提交。
+
+同一版 Rust 的 `witness270` 与 `verify-witness270` 都通过。158 个套件完成，97 套提供 SDK 必要证据，369 个方法共 4154 个必要观测点。362 项直接成功，另 7 项外部服务使用本地对端和另行链接的应用库。离线报告摘要 `fd4f3bd9ffaba66e2da9e0f8b496ee19ad3a5b0f8f0a9ed6411746593a4805d3`，在 1366、390、320 宽度复验。
