@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { localize } from '../i18n/messages.svelte'
-	import { anticipateFormatting } from './Message.svelte'
+	import { anticipateFormatting } from './loadTranscript'
 	import {
 		Search,
 		ChevronLeft,

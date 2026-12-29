@@ -2,6 +2,7 @@
 	import { localize } from '../i18n/messages.svelte'
 	import { Failure } from '../core/session'
 	import { openView } from '../core/viewLoader'
+	import Preview from './Preview.svelte'
 	import { onDestroy, onMount, tick, untrack } from 'svelte'
 	import {
 		ArrowLeft,
@@ -136,8 +137,7 @@
 	let bypass = false
 	let newest: Article | undefined
 	let unconfirmed: { revision: number; fields: Text } | undefined
-	let retryRead = $state(0),
-		retryTranscript = $state(0)
+	let retryTranscript = $state(0)
 	function edit() {
 		if (message === 'title' || message === 'content' || message === 'append') message = ''
 	}
@@ -622,11 +622,7 @@
 			<div class={['panels', { source: tab === 'transcript' }]} data-note-panel={note.id} data-active={tab}>
 				<div class="article" id={panelID + '-article'}>
 					{#if preview}
-						{#key retryRead}{#await openView('notes/Read', () => import('./Read.svelte'))}<div class="stage">
-									{zh ? '正在排版…' : 'Formatting…'}
-								</div>{:then p}<p.default {lang} {nav} text={form.content} />{:catch}{@render offline(
-									() => retryRead++,
-								)}{/await}{/key}
+						<Preview {lang} {nav} text={form.content} />
 					{:else}
 						<textarea
 							data-voice-scroll="article"

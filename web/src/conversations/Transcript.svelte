@@ -23,7 +23,7 @@
 
 	import { stamp, seconds, number, activity } from './format'
 	import OutputSpeed from './OutputSpeed.svelte'
-	import Message, { canRead } from './Message.svelte'
+	import type { MessageRenderer } from './loadTranscript'
 	import Attachment from './Attachment.svelte'
 	import Execution from './Execution.svelte'
 	import Phases from './Phases.svelte'
@@ -31,6 +31,7 @@
 	import Evidence from './Evidence.svelte'
 	import VersionReceipts from './VersionReceipts.svelte'
 	let {
+		renderer,
 		session,
 		chat,
 		nav,
@@ -41,6 +42,7 @@
 		initialReading,
 		history,
 	}: {
+		renderer: MessageRenderer
 		session: Session
 		chat: Conversation
 		nav: Navigation
@@ -161,6 +163,14 @@
 	let selected = $state(1)
 	let clearCopy: number, followFrame: number
 	let newest = $derived(chat.latest_reply_id?.split(':')[0])
+	let readable = $state.raw<{ reply?: string }>()
+	function replyDisplayed() {
+		const marker = { reply: chat.latest_reply_id }
+		readable = marker
+		return () => {
+			if (readable === marker) readable = undefined
+		}
+	}
 	let following = true
 	let restoring = false
 	let previousScroll = 0
@@ -554,10 +564,11 @@
 							{/if}
 						</div>
 						{#if run}
-							{#if run.steps?.length}<Phases {nav} {run} {zh} prefs={$prefs} />{/if}
+							{#if run.steps?.length}<Phases {renderer} {nav} {run} {zh} prefs={$prefs} />{/if}
 							<Evidence {nav} {run} {zh} />
-							{#if run.reply}<Message
+							{#if run.reply}<renderer.default
 									text={run.reply}
+									onReadable={chat.unread && turn.id === newest ? replyDisplayed : undefined}
 									{nav}
 									{zh}
 									streaming={turn.status === 'running'}
@@ -618,7 +629,7 @@
 						{#if copyError === turn.id}<small class="issue">
 								{zh ? '复制失败，请手动选择文字。' : 'Copy failed. Select the text manually.'}
 							</small>{/if}
-						{#if chat.unread && turn.id === newest && chat.latest_reply_id && !covered && canRead(run?.reply)}
+						{#if chat.unread && turn.id === newest && chat.latest_reply_id && !covered && (!run?.reply || readable?.reply === chat.latest_reply_id)}
 							{#key chat.latest_reply_id + readAttempt}
 								<div class="ar-sentinel" {@attach (node) => watch(node, chat.latest_reply_id!)}></div>
 							{/key}

@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { localize } from '../i18n/messages.svelte'
-	import { anticipateFormatting } from './Message.svelte'
-	import { loadTranscript as transcriptModule } from './loadTranscript'
+	import { anticipateFormatting, loadTranscript as transcriptModule } from './loadTranscript'
 	import { openView } from '../core/viewLoader'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { onMount, tick, untrack } from 'svelte'
@@ -179,8 +178,9 @@
 	let unnamed = $derived(zh ? '未命名对话' : 'Untitled chat')
 	let chatTitle = $derived(chat?.title || unnamed)
 	let transfers = $state<ReturnType<typeof Transfers>>()
-	type TranscriptModule = typeof import('./Transcript.svelte')
+	type TranscriptModule = Awaited<ReturnType<typeof transcriptModule>>
 	let transcriptCode = $state.raw<Promise<TranscriptModule>>()
+	let readerSlot = $state<HTMLElement>()
 	let transcript = $state<ReturnType<TranscriptModule['default']>>()
 	let priorReading: { owner: Session; key: string; chat: string } | undefined
 	let returning = $state.raw<{ chat: string; position: ReadingPosition }>()
@@ -203,14 +203,12 @@
 		})
 	})
 	let receiptLocation = $state.raw<{ reader: HistoryReader; index: number }>()
-	function loadTranscript(retry = false) {
-		transcriptCode = transcriptModule(retry)
+	function retryTranscript(event: MouseEvent) {
+		if (event.detail === 0) readerSlot?.focus({ preventScroll: true })
+		transcriptCode = transcriptModule(true)
 	}
 	$effect.pre(() => {
-		if (id)
-			untrack(() => {
-				if (!transcriptCode) loadTranscript()
-			})
+		if (id) untrack(() => (transcriptCode = transcriptModule()))
 	})
 	let agent = $state<ReturnType<typeof Agent>>()
 	function locate(index: number) {
@@ -812,29 +810,49 @@
 				</div>{/if}
 			{#key id}
 				{#if chat?.turns?.length && transcriptCode}
-					{#await transcriptCode}
-						<div class="stage" role="status">{zh ? '正在准备对话记录…' : 'Opening transcript…'}</div>
-					{:then module}
-						<module.default
-							bind:this={transcript}
-							{session}
-							{chat}
-							{nav}
-							{zh}
-							{fork}
-							initialReading={returning?.chat === id ? returning.position : undefined}
-							history={reader.mode === 'window' ? reader : undefined}
-							busy={working || active}
-							covered={!visible || covered || inHistory || choosing}
-						/>
-					{:catch}
-						<div class="ar-warning" role="status">
-							{zh ? '暂时无法显示对话记录。' : 'Could not open the transcript.'}
-							<button class="action" onclick={() => loadTranscript(true)}>
-								{zh ? '重新加载记录' : 'Retry loading transcript'}
-							</button>
-						</div>
-					{/await}
+					<div
+						class="ar-reading-slot"
+						role="group"
+						aria-label={zh ? '对话内容' : 'Conversation content'}
+						tabindex="-1"
+						bind:this={readerSlot}
+					>
+						{#await transcriptCode}
+							<div class="ar-reader-state" role="status">
+								<span class="ar-pulse" aria-hidden="true"></span>
+								{zh ? '正在准备对话记录…' : 'Opening transcript…'}
+							</div>
+						{:then module}
+							<module.default
+								bind:this={transcript}
+								renderer={module.renderer}
+								{session}
+								{chat}
+								{nav}
+								{zh}
+								{fork}
+								initialReading={returning?.chat === id ? returning.position : undefined}
+								history={reader.mode === 'window' ? reader : undefined}
+								busy={working || active}
+								covered={!visible || covered || inHistory || choosing}
+							/>
+						{:catch}
+							<div class="ar-reader-state">
+								<HistoryIcon size={24} aria-hidden="true" />
+								<strong role="status">
+									{zh ? '暂时无法显示对话记录。' : 'Could not open the transcript.'}
+								</strong>
+								<span>
+									{zh
+										? '你可以继续写草稿。重试不会发送消息。'
+										: 'Keep drafting here. Retrying won’t send a message.'}
+								</span>
+								<button class="action frame" onclick={retryTranscript}>
+									{zh ? '重新加载记录' : 'Retry loading transcript'}
+								</button>
+							</div>
+						{/await}
+					</div>
 				{/if}
 				<Agent
 					bind:this={agent}

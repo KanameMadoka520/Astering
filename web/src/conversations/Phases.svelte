@@ -3,9 +3,15 @@
 	import type { Navigation } from '../core/navigation.svelte'
 	import { phases, type Display } from './display'
 	import { seconds } from './format'
-	import Message from './Message.svelte'
+	import type { MessageRenderer } from './loadTranscript'
 	import PhaseFold from './PhaseFold.svelte'
-	let { run, prefs, zh, nav }: { run: RunResult; prefs: Display; zh: boolean; nav: Navigation } = $props()
+	let {
+		run,
+		prefs,
+		zh,
+		nav,
+		renderer,
+	}: { run: RunResult; prefs: Display; zh: boolean; nav: Navigation; renderer: MessageRenderer } = $props()
 	let limit = $state(6)
 	const items = $derived(
 		phases(run).filter(
@@ -25,7 +31,7 @@
 		{#each items.slice(start) as phase, i (i + start)}
 			<div class="phase">
 				{#if prefs.showIntermediate && phase.text}
-					<div data-intermediate><Message text={phase.text} {nav} {zh} /></div>
+					<div data-intermediate><renderer.default text={phase.text} {nav} {zh} /></div>
 				{/if}
 				<PhaseFold
 					prefer={prefs.expandReasoning}

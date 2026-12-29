@@ -1,8 +1,13 @@
 <script lang="ts">
 	import { ChevronLeft, ChevronRight } from '@lucide/svelte'
-	import Message from '../conversations/Message.svelte'
+	import type { MessageRenderer } from '../conversations/loadTranscript'
 	import { sections, type Context } from './model'
-	let { text, lang, nav }: { text: string } & Pick<Context, 'lang' | 'nav'> = $props()
+	let {
+		text,
+		lang,
+		nav,
+		renderer,
+	}: { text: string; renderer: MessageRenderer } & Pick<Context, 'lang' | 'nav'> = $props()
 	let zh = $derived(lang === 'zh-CN')
 	// Render one bounded block at a time for very long records. The untouched
 	// Markdown source is used for editing, saving and export.
@@ -37,7 +42,9 @@
 		</button>
 	</div>{/if}
 <div class="read" bind:this={pane} data-voice-scroll="article">
-	{#if text}<Message text={block} {nav} {zh} />{:else}<p>{zh ? '暂无正文。' : 'No article yet.'}</p>{/if}
+	{#if text}<renderer.default text={block} {nav} {zh} />{:else}<p>
+			{zh ? '暂无正文。' : 'No article yet.'}
+		</p>{/if}
 </div>
 
 <style>

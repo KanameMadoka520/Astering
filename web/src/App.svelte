@@ -17,7 +17,7 @@
 	import { baseLanguage, direction, isLocale, labelLanguage, locales, type Locale } from './i18n/locales'
 	import { messages } from './i18n/messages.svelte'
 	import Deferred from './shell/Deferred.svelte'
-	import { loadTranscript } from './conversations/loadTranscript'
+	import { anticipateFormatting, loadTranscript } from './conversations/loadTranscript'
 	import { isConversationId } from './conversations/identifier'
 	import Shell from './shell/Shell.svelte'
 	import Brand from './shell/Brand.svelte'
@@ -182,8 +182,7 @@
 					return
 				}
 				if (!valid() || document.hidden) return
-				const renderer = await import('./conversations/Message.svelte')
-				if (valid()) renderer.anticipateFormatting()
+				anticipateFormatting()
 			}
 			void prepare().catch(() => {}) // The normal route owns error presentation and retry.
 		}

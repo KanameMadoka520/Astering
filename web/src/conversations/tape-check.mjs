@@ -57,6 +57,7 @@ try {
 			root.remove()
 		}
 		const samples = [
+			'![星图 · 北方 & 南方](https://example.test/sky.png)',
 			'# 中英 🌟\n\n[先看][here]\n\n[here]: /notes/1\n',
 			'## 进度\n\n|列|标题|\n|---|---|\n|甲|[一](/drive)|\n|乙|**二**|\n\n# 结束',
 			'## Note\n\n~~~md\n<img src=x>\n   ~~~\n\n**done**',
@@ -77,6 +78,10 @@ try {
 		against(['### Temporary\n\n**a**', '### Replacement', '### Replacement\n\n**b**'])
 		against(['|a|\n|-|\n|b|\n', '## New reference\n\n[link][x]\n\n[x]: /ai'])
 		against(['~~~ts\n', '~~~ts\nreturn 1\n', '', '# rewritten'])
+		const image = document.createElement('article')
+		new MarkdownTape(image).update(samples[0], false)
+		if (image.textContent.trim() !== '[星图 · 北方 & 南方]' || image.querySelector('a, img'))
+			throw Error('Expected only the picture caption as text')
 		return count
 	})
 	await page.close()

@@ -14,7 +14,7 @@
 	import Modal from '../drive/Modal.svelte'
 	import { publish, record } from './api'
 	import { article, isId, type Context, type Article } from './model'
-	import Read from './Read.svelte'
+	import Preview from './Preview.svelte'
 	let {
 		session,
 		lang,
@@ -271,7 +271,7 @@
 			{#if job.source === 'transcript' && job.source_end_id}<small>
 					{zh ? '原始转录截至分段' : 'Transcript through segment'} #{job.source_end_id}
 				</small>{/if}
-			{#if job.result}<div class="result"><Read {lang} {nav} text={job.result} /></div>{/if}
+			{#if job.result}<div class="result"><Preview {lang} {nav} text={job.result} /></div>{/if}
 			<div class="row">
 				{#if active}<button class="action frame" disabled={busy} onclick={() => run('cancel')}>
 						{zh ? '停止整理' : 'Stop job'}

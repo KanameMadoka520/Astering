@@ -10,8 +10,11 @@ const md = new Marked({
 		html() {
 			return ''
 		},
-		image() {
-			return ''
+		image({ text }) {
+			// A picture may be the entire reply. Keep the alternative text
+			// without creating an image, following its URL, or parsing markup.
+			const alt = text.trim().replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+			return alt ? '<em>[' + alt + ']</em>' : ''
 		},
 	},
 })
