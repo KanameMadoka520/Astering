@@ -58,6 +58,7 @@
 		headHeight = $state(0)
 	let rem = $state(16)
 	let { gutter, col, columns } = $derived(trackWidths(width, days.length, compact, rem || 16))
+	let visibleTrack = $derived(Math.max(0, width - gutter))
 	let selecting = $state(false)
 	let length = $derived(days.length ? Math.max(...days.map(duration)) : 1440)
 	let ticks = $derived(days.map((day) => hourTicks(day, zone, lang)))
@@ -341,6 +342,7 @@
 		style:--col={col + 'px'}
 		style:--count={days.length}
 		style:--gutter={gutter + 'px'}
+		style:--visible-track={visibleTrack + 'px'}
 		style:--head={headHeight + 'px'}
 		style:--scale={px * 60 + 'px'}
 	>
@@ -505,7 +507,14 @@
 						)}
 						{const lanes = $derived(Math.floor((height - 6 - rem * text.clockLines) / (1.125 * rem)))}
 						{const project = $derived(!filtered && !row && lanes >= 3)}
-						{const lines = $derived(Math.max(1, Math.min(3, lanes - Number(project))))}
+						{const lines = $derived(Math.max(1, Math.min(lane < 11 * rem ? 5 : 3, lanes - Number(project))))}
+						{const wide = $derived(event.columnCount === 1 && col > visibleTrack)}
+						{#snippet caption()}
+							<b dir="auto">{event.item.title}</b><small>
+								{#if split}<time>{split[0]}–</time><wbr /><time>{split[1]}</time>{:else}{desc}{/if}
+							</small>
+							{#if project}<span class="project-label">{event.item.project_title}</span>{/if}
+						{/snippet}
 						<button
 							class={[
 								'event',
@@ -514,6 +523,7 @@
 									deadline: event.kind === 'due',
 									done: event.item.done,
 									row,
+									wide,
 									multi: !row && lines > 1,
 									marked: event.durationMinutes > 0 && event.durationMinutes < event.visualDurationMinutes,
 								},
@@ -531,15 +541,18 @@
 							style:width={'calc(' + 100 / event.columnCount + '% - 4px)'}
 							onclick={() => display.inspect(event.taskId)}
 						>
-							<b dir="auto">{event.item.title}</b><small>
-								{#if split}<time>{split[0]}–</time><wbr /><time>{split[1]}</time>{:else}{desc}{/if}
-							</small>
-							{#if project}<span>{event.item.project_title}</span>{/if}
+							{#if wide}<span class="event-caption">{@render caption()}</span>{:else}{@render caption()}{/if}
 						</button>
 					{/each}
 					{#each layout.overflow as group (group.id)}
 						<button
-							class={['overflow', { row: budget.row && group.visualDurationMinutes * px < rem * 2.7 }]}
+							class={[
+								'overflow',
+								{
+									row: budget.row && group.visualDurationMinutes * px < rem * 2.7,
+									wide: group.columnCount === 1 && col > visibleTrack,
+								},
+							]}
 							title={group.segments[0].item.title}
 							style:--swatch={theme(group.segments[0].item)}
 							aria-label={(zh ? '展开同时段安排' : 'View overlapping events') + ' · ' + group.segments.length}
@@ -881,7 +894,7 @@
 	}
 	.event b,
 	.event small,
-	.event span {
+	.project-label {
 		display: block;
 		flex: none;
 		white-space: nowrap;
@@ -911,7 +924,7 @@
 		line-clamp: var(--lines);
 	}
 	.event small,
-	.event span {
+	.project-label {
 		line-height: 1rem;
 		font-size: 0.745rem;
 		font-variant-numeric: tabular-nums;
@@ -925,8 +938,21 @@
 		display: inline-block;
 		max-width: 100%;
 	}
-	.event span {
+	.project-label {
 		color: var(--muted);
+	}
+	.event.wide {
+		overflow: clip;
+	}
+	.event-caption {
+		position: sticky;
+		display: flex;
+		flex-direction: column;
+	}
+	.event-caption,
+	.overflow.wide .group-label {
+		inset-inline-start: calc(var(--gutter) + 4px);
+		inline-size: clamp(0px, calc(var(--visible-track) - 13px - max(6px, 0.25rem)), 100%);
 	}
 	.event:hover,
 	.event:focus-visible,
@@ -982,6 +1008,7 @@
 		font-size: 0.73rem;
 	}
 	.event.row,
+	.event.row .event-caption,
 	.overflow.row .group-label {
 		flex-direction: row;
 		align-items: center;

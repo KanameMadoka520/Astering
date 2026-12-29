@@ -144,7 +144,7 @@
 			: display,
 	)
 	let current = $derived(period(opts, lang))
-	let currentParts = $derived(zh ? current.split(/(?<=年|日–)/u) : [])
+	let currentParts = $derived(zh ? (current.match(/.+?(?:年|日–|$)/gu) ?? [current]) : [])
 	let dayCount = $derived(segments.get(opts.selected)?.length ?? 0)
 	let focusNow = $state(0)
 	function todayView() {
