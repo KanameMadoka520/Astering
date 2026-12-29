@@ -114,11 +114,11 @@ await flow('guest password, write boundary and revocation', async (context) => {
 	const guestWrites = []
 	const info = await call(mobile.client, '/info')
 	const taskEndpoint = api + projectPath + '/tasks'
-	const boardEndpoint =
+	const createEndpoint =
 		info.task_creation_receipts && info.creation_receipt_paths ? taskEndpoint + '/with-receipt' : taskEndpoint
 	mobilePage.on('response', (reply) => {
 		const path = new URL(reply.url()).pathname
-		if (reply.request().method() === 'POST' && [taskEndpoint, boardEndpoint].includes(path))
+		if (reply.request().method() === 'POST' && [taskEndpoint, createEndpoint].includes(path))
 			guestWrites.push(reply.status())
 	})
 	const accountCookies = await mobile.client.cookies()
@@ -180,20 +180,30 @@ await flow('guest password, write boundary and revocation', async (context) => {
 		await field.fill(title)
 		return field
 	}
-	const submitTask = async (field, status = 201, lane = false) => {
-		const saved = response(mobilePage, 'POST', lane ? boardEndpoint : taskEndpoint)
-		if (lane) await mobilePage.locator('.composer').getByRole('button', { name: 'Add', exact: true }).click()
+	let failedKey
+	const submitTask = async (field, status = 201, lane = false, retry = false) => {
+		const saved = response(mobilePage, 'POST', createEndpoint)
+		if (retry) await button(mobilePage, 'Retry this draft').click()
+		else if (lane) await mobilePage.locator('.composer').getByRole('button', { name: 'Add', exact: true }).click()
 		else await field.press('Enter')
 		const reply = await saved
-		if (lane && boardEndpoint !== taskEndpoint)
-			assert.ok(await reply.request().headerValue('idempotency-key'))
+		if (createEndpoint !== taskEndpoint) {
+			const key = await reply.request().headerValue('idempotency-key')
+			assert.ok(key)
+			if (retry) assert.equal(key, failedKey)
+			else if (status === 503) failedKey = key
+			else assert.notEqual(key, failedKey)
+		}
 		assert.equal(reply.status(), status)
 		return reply.json()
 	}
 	const quickInput = quickTitle + ' *unknownlabel'
 	const draft = await addTask(quickInput)
+	// Advance the lease before opening the short retry window. Trigger
+	// renewal separately while the first receipt is still outstanding.
+	await mobilePage.evaluate(() => (globalThis.leaseAdvance = 365 * 86400000))
 	await mobilePage.route(
-		api + projectPath + '/tasks',
+		createEndpoint,
 		(route) =>
 			route.request().method() === 'POST' ? route.fulfill({ status: 503, json: {} }) : route.fallback(),
 		{ times: 1 },
@@ -203,13 +213,14 @@ await flow('guest password, write boundary and revocation', async (context) => {
 	await expect(mobilePage.getByRole('alert')).toBeVisible()
 	const renewal = response(mobilePage, 'POST', api + '/user/token')
 	await mobilePage.evaluate(() => {
-		globalThis.leaseAdvance = 365 * 86400000
 		document.dispatchEvent(new Event('visibilitychange'))
 	})
 	const renewed = await renewal
 	assert.equal(renewed.status(), 200)
 	assert.equal(await renewed.request().headerValue('cookie'), null)
-	const quick = await submitTask(draft)
+	await expect(draft).toHaveValue(quickInput)
+	await expect(draft).not.toBeEditable()
+	const quick = await submitTask(draft, 201, false, true)
 	await expect(
 		mobilePage.getByText('Labels could not be applied from a shared link.', { exact: false }),
 	).toBeVisible()

@@ -25,6 +25,13 @@
 	import { projectViewTasksList, tasksCreate } from '@sdk/sdk.gen'
 	import type { Session } from '../core/session'
 	import { Failure } from '../core/session'
+	import {
+		creationKey,
+		creationTimeRemaining,
+		receiptRoute,
+		startCreationWindow,
+		type CreationWindow,
+	} from '../core/creation'
 	import type { Lang, Project, ProjectView, Task } from '../board/types'
 	import { type Navigation } from '../core/navigation.svelte'
 	import { showPage } from '../core/pageNumber'
@@ -136,8 +143,11 @@
 		enabled: false,
 	}))
 	const deletedTask = $derived(
-		deletion.data?.deletedByUser && deletion.data.project === pid && deletion.data.task === nav.current.task &&
-		inspect.error instanceof Failure && inspect.error.status === 404,
+		deletion.data?.deletedByUser &&
+			deletion.data.project === pid &&
+			deletion.data.task === nav.current.task &&
+			inspect.error instanceof Failure &&
+			inspect.error.status === 404,
 	)
 	const source = untrack(() => boardSource(session, project, view))
 	let tasks = $derived(pageTasks(itemQuery.data?.items))
@@ -187,7 +197,26 @@
 		untimed = $state(false)
 	let createFrom = $state(''),
 		createTo = $state('')
+	type DirectCreation = {
+		body: { title: string; start_date?: string; end_date?: string }
+		receipt?: CreationWindow & { key: string }
+		unavailable?: 'unavailable' | 'conflict'
+	}
+	let uncertainCreation = $state.raw<DirectCreation>()
+	let retryExpired = $state(false)
 	let saving = $derived(board.pending.has('create'))
+	let lockedCreation = $derived(saving || uncertainCreation !== undefined)
+	$effect(() => {
+		const receipt = uncertainCreation?.receipt
+		retryExpired = false
+		if (!receipt || panel !== 'create') return
+		const remaining = creationTimeRemaining(receipt)
+		retryExpired = remaining <= 0
+		if (remaining > 0) {
+			const timer = setTimeout(() => (retryExpired = true), remaining)
+			return () => clearTimeout(timer)
+		}
+	})
 	let windowError = $state(false)
 
 	let body = $state<HTMLElement>()
@@ -274,12 +303,15 @@
 		change({ dateFrom: from, dateTo: to, showTasksWithoutDates: untimed })
 		panel = undefined
 	}
-	async function create() {
-		if (!canWrite || !draft.trim() || repeatsBatch || saving || review || entryComposing || composingReturn) return
+	async function create(retry = false) {
+		const previous = uncertainCreation
+		if (!canWrite || !draft.trim() || repeatsBatch || saving || review || entryComposing || composingReturn)
+			return
+		if (retry ? !previous?.receipt || previous.unavailable : previous) return
 		const guest = session.guest ? guestTaskTitle(draft) : undefined
 		const title = guest?.title ?? draft.trim()
 		let schedule = {}
-		if (kind === 'gantt') {
+		if (kind === 'gantt' && !previous) {
 			const start_date = clock.utc(createFrom + 'T00:00')
 			const end_date = clock.utc(createTo + 'T23:59:59')
 			if (!start_date || !end_date || createFrom > createTo) {
@@ -288,7 +320,7 @@
 			}
 			schedule = { start_date, end_date }
 		}
-		if (!session.guest) {
+		if (!session.guest && !previous) {
 			const parsed = parseDraft(draft, session.user.settings)
 			if (parsed) {
 				nextDraft = ''
@@ -297,24 +329,74 @@
 				return
 			}
 		}
+		const owner = session
+		const attempt: DirectCreation = previous ?? { body: { title, ...schedule } }
 		const saved = await board.run('create', async () => {
-			const { data } = await tasksCreate({
-				client: session.client,
-				path: { project: pid },
-				body: { title, ...schedule },
-			})
-			session.check()
-			for (const key of [['board', pid], ['history'], ['upcoming'], ['calendar-tasks']])
-				void session.cache.invalidateQueries({ queryKey: key })
-			await session.cache.invalidateQueries({ queryKey: ['views', pid] })
-			return data
+			const receipt = previous?.receipt
+			if (receipt && creationTimeRemaining(receipt) <= 0) {
+				retryExpired = true
+				return
+			}
+			const supported = await source.actions.ontaskreceipts(retry).catch(() => undefined)
+			if (owner !== session || owner.signal.aborted || board.closed || !canWrite || masked) return
+			if (receipt) {
+				if (creationTimeRemaining(receipt) <= 0) {
+					retryExpired = true
+					return
+				}
+				if (supported === false) uncertainCreation = { ...attempt, unavailable: 'unavailable' }
+				if (supported === undefined) board.errors.set('create', 'failed')
+				if (!supported) return
+			} else if (supported) {
+				attempt.receipt = { ...startCreationWindow(), key: creationKey() }
+			}
+			try {
+				const { data } = await tasksCreate({
+					client: owner.client,
+					path: { project: pid },
+					body: attempt.body,
+					...(attempt.receipt ? receiptRoute('/projects/{project}/tasks', attempt.receipt.key) : {}),
+				})
+				owner.check()
+				if (
+					!Number.isSafeInteger(data?.id) ||
+					data.id! <= 0 ||
+					data.project_id !== pid ||
+					data.title !== attempt.body.title
+				)
+					throw new TypeError('Unverified task receipt')
+				for (const key of [['board', pid], ['history'], ['upcoming'], ['calendar-tasks']])
+					void owner.cache.invalidateQueries({ queryKey: key })
+				await owner.cache.invalidateQueries({ queryKey: ['views', pid] })
+				return data
+			} catch (error) {
+				if (owner !== session || owner.signal.aborted || board.closed) throw error
+				const status = (error as { status?: number } | null)?.status
+				if (!status || status === 408 || status === 429 || status >= 500) uncertainCreation = attempt
+				else if (previous)
+					uncertainCreation = {
+						...attempt,
+						unavailable: status === 404 || status === 405 ? 'unavailable' : 'conflict',
+					}
+				throw error
+			}
 		})
-		if (saved) {
+		if (saved?.result && owner === session && !owner.signal.aborted) {
+			uncertainCreation = undefined
 			draft = ''
 			previousBatch = ''
 			panel = undefined
-			board.informCreation(!tasks.some((task) => task.id === saved.result.id), guest?.skippedLabel)
+			board.informCreation(!tasks.some((task) => task.id === saved.result?.id), guest?.skippedLabel)
 		}
+	}
+	function discardUncertainCreation() {
+		if (saving) return
+		uncertainCreation = undefined
+		draft = ''
+		previousBatch = ''
+		board.errors.delete('create')
+		close()
+		void itemQuery.refetch()
 	}
 	function entryKey(event: KeyboardEvent) {
 		if (event.key !== 'Enter') return
@@ -463,12 +545,26 @@
 {#snippet dates(creating: boolean)}
 	<label>
 		{zh ? '开始日期' : 'From'}
-		{#if creating}<input type="date" required min="1970-01-01" max="9998-12-31" bind:value={createFrom} />
+		{#if creating}<input
+				type="date"
+				required
+				min="1970-01-01"
+				max="9998-12-31"
+				bind:value={createFrom}
+				readonly={lockedCreation}
+			/>
 		{:else}<input type="date" required min="1970-01-01" max="9998-12-31" bind:value={from} />{/if}
 	</label>
 	<label>
 		{zh ? '结束日期' : 'To'}
-		{#if creating}<input type="date" required min={createFrom} max="9998-12-31" bind:value={createTo} />
+		{#if creating}<input
+				type="date"
+				required
+				min={createFrom}
+				max="9998-12-31"
+				bind:value={createTo}
+				readonly={lockedCreation}
+			/>
 		{:else}<input type="date" required min={from} max="9998-12-31" bind:value={to} />{/if}
 	</label>
 	<small>{zone}{creating ? ' · 00:00 – 23:59:59' : ''}</small>
@@ -477,7 +573,12 @@
 		</p>{/if}
 {/snippet}
 
-<section class="ba-board views" data-view={kind} data-voice-reference={!board.mask ? '/projects/' + pid : undefined} aria-label={t('view')}>
+<section
+	class="ba-board views"
+	data-view={kind}
+	data-voice-reference={!board.mask ? '/projects/' + pid : undefined}
+	aria-label={t('view')}
+>
 	<div class="ba-header">
 		<div class="ba-title">
 			<ProjectHeading
@@ -756,7 +857,7 @@
 								oncompositionend={() => (entryComposing = false)}
 								onblur={() => (entryComposing = false)}
 								onkeydown={entryKey}
-								readonly={saving || !canWrite}></textarea>
+								readonly={lockedCreation || !canWrite}></textarea>
 							<small>
 								{zh
 									? '每行一项，缩进表示子任务。Shift + Enter 换行。'
@@ -773,22 +874,61 @@
 								oncompositionend={() => (entryComposing = false)}
 								onblur={() => (entryComposing = false)}
 								onkeydown={entryKey}
-								readonly={saving || !canWrite}
+								readonly={lockedCreation || !canWrite}
 							/>
 						{/if}
 					</label>
 					{#if kind === 'gantt'}{@render dates(true)}{/if}
-					{#if board.errors.has('create')}<p class="ba-issue" role="alert">
-							{t(board.errors.get('create')!)}
-						</p>{/if}
-					{#if repeatsBatch}
-						<p class="ba-issue" role="status">
-							{zh ? '这与已提交的一批原文相同。请在新建前修改草稿。' : 'This matches the submitted batch. Edit the draft before creating it.'}
-						</p>
+					{#if uncertainCreation}
+						<p class="ba-issue" role="alert">{t('uncertain')}</p>
+						{#if uncertainCreation.unavailable || retryExpired || !uncertainCreation.receipt}
+							<p class="ba-issue">
+								{uncertainCreation.unavailable === 'conflict'
+									? zh
+										? '无法确认原任务。请返回项目核对。'
+										: 'The original task could not be confirmed. Check the project.'
+									: retryExpired
+										? zh
+											? '安全重试时限已过。请返回项目核对。'
+											: 'The safe retry window has ended. Check the project.'
+										: zh
+											? '当前无法安全重试。请返回项目核对。'
+											: 'A safe retry is unavailable. Check the project.'}
+							</p>
+						{:else}
+							<button
+								type="button"
+								class="ba-control ba-solid"
+								disabled={saving}
+								onclick={() => void create(true)}
+							>
+								{saving ? t('saving') : t('creationRetry')}
+							</button>
+						{/if}
+						{#if board.errors.has('create') && board.errors.get('create') !== 'uncertain'}
+							<p class="ba-issue" role="status">{t(board.errors.get('create')!)}</p>
+						{/if}
+						<button type="button" class="ba-control" disabled={saving} onclick={discardUncertainCreation}>
+							{t('creationDiscard')}
+						</button>
+					{:else}
+						{#if board.errors.has('create')}<p class="ba-issue" role="alert">
+								{t(board.errors.get('create')!)}
+							</p>{/if}
+						{#if repeatsBatch}
+							<p class="ba-issue" role="status">
+								{zh
+									? '这与已提交的一批原文相同。请在新建前修改草稿。'
+									: 'This matches the submitted batch. Edit the draft before creating it.'}
+							</p>
+						{/if}
+						<button
+							class="ba-control ba-solid"
+							disabled={!canWrite || saving || !draft.trim() || repeatsBatch}
+						>
+							{saving ? t('saving') : t('create')}
+						</button>
 					{/if}
-					<button class="ba-control ba-solid" disabled={!canWrite || saving || !draft.trim() || repeatsBatch}>
-						{saving ? t('saving') : t('create')}
-					</button>
 				</form>
 			</Drawer>
 			{#if review}

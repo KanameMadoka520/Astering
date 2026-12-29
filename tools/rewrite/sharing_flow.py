@@ -24,7 +24,13 @@ def main():
     parser.add_argument("evidence", type=Path)
     parser.add_argument("engine", choices=("chromium", "firefox", "webkit"))
     parser.add_argument("--project-case", choices=("grant-conflict", "grant-conflict-zh"))
+    parser.add_argument("--guest-receipt-view", choices=("list", "table", "gantt", "member"))
+    parser.add_argument("--expect-guest-create-duplicate", action="store_true", help="Reproduce the older app defect")
     args = parser.parse_args()
+    if args.guest_receipt_view and args.suite != "guest":
+        parser.error("--guest-receipt-view requires the guest suite")
+    if args.expect_guest_create_duplicate and not args.guest_receipt_view:
+        parser.error("--expect-guest-create-duplicate requires --guest-receipt-view")
     if args.project_case and args.suite != "project":
         parser.error("--project-case requires the project suite")
     os.umask(0o077)
@@ -67,8 +73,13 @@ def main():
                 env = browser_env(lab, args.engine)
                 if args.project_case:
                     env["SHARING_PROJECT_CASE"] = args.project_case
+                test = f"tests/sharing-flow-{args.suite}.mjs"
+                if args.guest_receipt_view:
+                    test = "tests/sharing-flow-guest-receipt.mjs"
+                    env["GUEST_RECEIPT_VIEW"] = args.guest_receipt_view
+                    env["EXPECT_GUEST_CREATE_DUPLICATE"] = str(int(args.expect_guest_create_duplicate))
                 result = subprocess.run(
-                    ["node", f"tests/sharing-flow-{args.suite}.mjs"],
+                    ["node", test],
                     input=json.dumps(value), text=True, env=env,
                     cwd=ROOT / "web", timeout=240, check=False,
                 )
