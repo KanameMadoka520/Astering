@@ -852,10 +852,28 @@ async function detachAttachment(width) {
 			assert.deepEqual(await preserved.body(), note.buffer)
 		}
 		await close()
+		if (!legacy) {
+			// A missing marker alone cannot prove that history.back() has completed.
+			await expect(detail).toBeHidden()
+			await expect(page).toHaveURL(boardUrl)
+			await expect(card).toBeVisible()
+		}
 		await expect(paperclip).toHaveCount(0)
 		assert.equal(await page.evaluate(() => window.detachBoardDocument), true)
 		await page.reload()
-		await expect(card).toBeVisible()
+		try {
+			await expect(card).toBeVisible()
+		} catch (error) {
+			console.log(version, width, 'detach reload state', await page.evaluate(() => ({
+				board: !!document.querySelector('[data-board]'),
+				task: new URL(location.href).searchParams.has('task'),
+				drawer: !!document.querySelector('dialog.detail[open]'),
+				cards: document.querySelectorAll('[data-open]').length,
+				login: !!document.querySelector('input[autocomplete=username]'),
+			})))
+			await shot('task-attachment-reload-failure')
+			throw error
+		}
 		await expect(paperclip).toHaveCount(0)
 		await press(card)
 		await expect(detail).toBeVisible()

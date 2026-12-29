@@ -5,10 +5,10 @@ from hashlib import sha256
 import os
 from pathlib import Path
 import signal
-import subprocess
 
 from browser_apps import app_copy, terminate
 from browser_env import browser_env
+from browser_loopback import browser_test
 from restore import ROOT, verify_lab
 
 
@@ -55,9 +55,12 @@ def main():
                        UPLOAD_DETACH=str(int(args.detach)),
                        UPLOAD_PASTE_IMAGE=str(int(args.paste_image)),
                        SYNTHETIC_LAB_LOGIN=os.environ['LAB_LOGIN'])
-            result = subprocess.run(['node', 'tests/' + script.name], cwd=ROOT / 'web', env=env, timeout=160)
-        results.append(result.returncode)
-        print('Result', version, result.returncode, flush=True)
+            status = browser_test(
+                origin, 'tests/' + script.name, cwd=ROOT / 'web', env=env,
+                isolated=args.detach and version == 'candidate', timeout=160,
+            )
+        results.append(status)
+        print('Result', version, status, flush=True)
     return int(any(results))
 
 

@@ -14,6 +14,7 @@ from zipfile import ZipFile
 from archive_http import cli
 from arona_live_dictation import (check_continuous_dictation, check_live_dictation, check_overlap,
                                   configure_live_dictation)
+from browser_env import browser_env
 from browser_loopback import browser_test
 from entry_contract import call, signup
 from private_fixture import private_peer
@@ -309,13 +310,7 @@ def main(suite):
     assert not any(path.is_symlink() for path in web.rglob("*"))
     assert evidence != lab and evidence.is_relative_to(lab)
     evidence.mkdir(parents=True, mode=0o700, exist_ok=True)
-    allowed = (
-        "PATH", "HOME", "LANG", "PLAYWRIGHT_BROWSERS_PATH", "LD_LIBRARY_PATH",
-        "XDG_DATA_DIRS", "XDG_RUNTIME_DIR", "GIO_EXTRA_MODULES", "GST_PLUGIN_PATH_1_0",
-        "__EGL_VENDOR_LIBRARY_DIRS", "LIBGL_DRIVERS_PATH", "EGL_PLATFORM",
-        "GIO_USE_PROXY_RESOLVER", "GSETTINGS_BACKEND",
-    )
-    env = {name: os.environ[name] for name in allowed if name in os.environ}
+    env = browser_env(lab, engine)
     transcript_lazy = suite == "first-visit" and os.environ.get("ARONA_TRANSCRIPT_LAZY_REGRESSION") == "1"
     if transcript_lazy:
         env["ARONA_TRANSCRIPT_LAZY_REGRESSION"] = "1"
@@ -358,8 +353,6 @@ def main(suite):
         env["ARONA_COMPASS_SCOPED"] = "1"
     if not site_unavailable and speech_provider in ("openai", "dash") and os.environ.get("ARONA_VOICE_PREVIEW") == "1":
         env["ARONA_VOICE_PREVIEW"] = "1"
-    if engine == "webkit" and (lab / "wk-browser").is_file():
-        env["BROWSER_PATH"] = str(lab / "wk-browser")
     if (suite in ("recorded-dictation", "dictation-gestures") or speech_provider) and "ASTERING_LAB_SOUND_DIR" in os.environ:
         audio_dir = Path(os.environ["ASTERING_LAB_SOUND_DIR"]).resolve(strict=True)
         assert audio_dir.parent == lab and audio_dir.name.startswith("ps-") and (audio_dir / "only").is_socket()
@@ -522,7 +515,10 @@ def main(suite):
                 scenario = f"tests/arona-live-{script}.mjs"
                 payload = json.dumps(dict(base=base, users=users, evidence=str(evidence), engine=engine))
                 try:
-                    if transcript_lazy:
+                    # The diagnostic journey visits a newly created conversation
+                    # in WebKit. Give the browser its own loopback network so
+                    # starting another lab container cannot cancel that navigation.
+                    if transcript_lazy or (suite == "branch-diagnostics" and engine == "webkit"):
                         status = browser_test(base, scenario, cwd=ROOT / "web", env=env,
                                               isolated=True, timeout=160, payload=payload)
                         if status:
