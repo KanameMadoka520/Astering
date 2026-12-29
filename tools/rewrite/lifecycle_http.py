@@ -1,4 +1,5 @@
 """Soft deletion must remove task visibility, never the owner's stored file."""
+from legacy_task_clock import legacy_task_clock
 from roundtrip import clients, rehearse
 
 def exercise(base, previous, keep):
@@ -23,10 +24,13 @@ def exercise(base, previous, keep):
         return
     tid = req('/projects/9/tasks',dict(title='存档底稿'),status=201)['id']
     path = f'/tasks/{tid}'
-    req(path+'/comments',dict(comment='a record'),status=201)
-    response = owner.post(base+'/v2'+path+'/attachments',
-                          files={'files': ('log.txt', b'archive record')}, timeout=15)
-    assert response.status_code == 201
+    with legacy_task_clock(base, tid) as clock:
+        with clock(1):
+            req(path+'/comments',dict(comment='a record'),status=201)
+        with clock(1):
+            response = owner.post(base+'/v2'+path+'/attachments',
+                                  files={'files': ('log.txt', b'archive record')}, timeout=15)
+            assert response.status_code == 201
     attachment = response.json()['success'][0]
     for actor in (reader,stranger):
         req(path,method='DELETE',who=actor,status=(403,404))
