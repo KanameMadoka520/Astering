@@ -66,7 +66,7 @@ impl Share {
 }
 
 // Password hashes and user email addresses are never selected for these views.
-const SELECT:&str="SELECT s.id,s.hash,COALESCE(s.name,'') name,s.permission,s.sharing_type,s.created,s.updated,
+const SELECT:&str="SELECT s.id,s.hash,COALESCE(s.name,'') AS name,s.permission,s.sharing_type,s.created,s.updated,
         u.id AS author_id,u.username,u.name AS author_name,u.created AS author_created,u.updated AS author_updated
     FROM link_shares s LEFT JOIN users u ON u.id=s.shared_by_id WHERE s.project_id=$1";
 

@@ -103,7 +103,7 @@ async fn load(db: &mut PgConnection, ids: &[i64]) -> Result<BTreeMap<i64, Value>
     let rows = sqlx::query(
         "SELECT t.id AS team_id,t.name AS team_name,t.description,t.is_public,t.external_id,
            t.created AS team_created,t.updated AS team_updated,
-           u.id,u.username,COALESCE(u.name,'') name,u.bot_owner_id,u.created,u.updated
+           u.id,u.username,COALESCE(u.name,'') AS name,u.bot_owner_id,u.created,u.updated
          FROM teams t LEFT JOIN users u ON u.id=t.created_by_id WHERE t.id=ANY($1)",
     )
     .bind(ids)
@@ -126,7 +126,7 @@ async fn load(db: &mut PgConnection, ids: &[i64]) -> Result<BTreeMap<i64, Value>
         }));
     }
     let members=sqlx::query(
-        "SELECT m.team_id,COALESCE(m.admin,false) AS admin,u.id,u.username,COALESCE(u.name,'') name,
+        "SELECT m.team_id,COALESCE(m.admin,false) AS admin,u.id,u.username,COALESCE(u.name,'') AS name,
            u.bot_owner_id,u.created,u.updated
          FROM team_members m JOIN users u ON u.id=m.user_id WHERE m.team_id=ANY($1) ORDER BY m.id")
         .bind(ids).fetch_all(db).await?;

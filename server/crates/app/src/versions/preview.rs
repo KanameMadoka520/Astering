@@ -166,7 +166,7 @@ async fn facts(
     kept: &BTreeSet<i64>,
 ) -> Result<Value> {
     let ids: Vec<i64> = target.tasks.union(&current.tasks).copied().collect();
-    let mut data:Value=sqlx::query_scalar("WITH allowed AS MATERIALIZED(SELECT id FROM tasks WHERE project_id=$1 AND id=ANY($2))
+    let mut data:Value=sqlx::query_scalar("WITH allowed AS (SELECT id FROM tasks WHERE project_id=$1 AND id=ANY($2))
         SELECT json_build_object('permissions',true,
         'comments',(SELECT count(*) FROM task_comments WHERE task_id IN (SELECT id FROM allowed)),
         'checkins',(SELECT count(*) FROM task_routine_checkins WHERE task_id IN (SELECT id FROM allowed)),

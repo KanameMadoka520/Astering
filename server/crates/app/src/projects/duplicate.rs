@@ -132,14 +132,41 @@ pub(super) async fn copy(
     if input.duplicate_shares {
         share(&mut tx, &app, &actor, src, dest).await?
     }
-    let map = sqlx::query_as::<_, (i64, i64, i64, i64)>(include_str!("duplicate/graph.sql"))
+    let task_uids = if tx.server_version_num().is_some_and(|v| v >= 130_000) {
+        None
+    } else {
+        // PostgreSQL <13 does not provide gen_random_uuid in core. The source
+        // project is already locked. Use the same UUIDs as ordinary inserts,
+        // in a single array parameter instead of issuing a query per task.
+        let count = sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM tasks WHERE project_id=$1 AND deleted_at IS NULL",
+        )
         .bind(src)
-        .bind(dest)
-        .bind(actor.id())
-        .bind(files.originals)
-        .bind(files.copies)
-        .fetch_all(&mut *tx)
+        .fetch_one(&mut *tx)
         .await?;
+        Some(
+            (0..count)
+                .map(|_| uuid::Uuid::new_v4().to_string())
+                .collect::<Vec<_>>(),
+        )
+    };
+    const GRAPH: &str = include_str!("duplicate/graph.sql");
+    const LEGACY: &str = const_str::replace!(
+        GRAPH,
+        "gen_random_uuid()::text",
+        "($6::text[])[tt.num::int]"
+    );
+    let mut statement =
+        sqlx::query_as::<_, (i64, i64, i64, i64)>(if task_uids.is_some() { LEGACY } else { GRAPH })
+            .bind(src)
+            .bind(dest)
+            .bind(actor.id())
+            .bind(files.originals)
+            .bind(files.copies);
+    if let Some(keys) = task_uids {
+        statement = statement.bind(keys);
+    }
+    let map = statement.fetch_all(&mut *tx).await?;
     project_copy::rebase(
         &app,
         &mut tx,

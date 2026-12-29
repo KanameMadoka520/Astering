@@ -190,7 +190,7 @@ async fn unavailable(db: &mut PgConnection, id: i64) -> Result<Problem> {
 
 async fn record(db: &mut PgConnection, uid: i64, id: i64, lock: bool) -> Result<Value> {
     const RECORD:&str="SELECT f.id,f.title,coalesce(f.description,'') description,f.is_favorite,f.filters,
-        f.created,f.updated,u.username,coalesce(u.name,'') name,u.created owner_created,u.updated owner_updated
+        f.created,f.updated,u.username,coalesce(u.name,'') AS name,u.created owner_created,u.updated owner_updated
         FROM saved_filters f JOIN users u ON u.id=f.owner_id WHERE f.id=$1 AND f.owner_id=$2";
     let query = if lock {
         const_str::concat!(RECORD, " FOR UPDATE OF f")

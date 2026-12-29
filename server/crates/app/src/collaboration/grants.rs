@@ -134,7 +134,7 @@ async fn directory(
               WHERE $4 OR ($5 AND t.is_public) OR EXISTS(SELECT FROM team_members x
                 WHERE x.team_id=tm.team_id AND x.user_id=$1)
          )
-         SELECT u.id,COALESCE(u.name,'') name,u.username,u.created,u.updated,u.bot_owner_id
+         SELECT u.id,COALESCE(u.name,'') AS name,u.username,u.created,u.updated,u.bot_owner_id
          FROM users u LEFT JOIN memberships m ON m.user_id=u.id
          WHERE u.status=0 AND NULLIF(u.deletion_scheduled_at,TIMESTAMP '0001-01-01') IS NULL
            AND (COALESCE(u.bot_owner_id,0)=0 OR u.bot_owner_id=$1)

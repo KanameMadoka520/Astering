@@ -5,7 +5,7 @@ use lol_html::{Settings, element, rewrite_str};
 use std::collections::BTreeMap;
 
 const SELECT: &str =
-    "SELECT f.id,coalesce(f.name,'') name,coalesce(f.mime,'') mime,f.size,f.created
+    "SELECT f.id,coalesce(f.name,'') AS name,coalesce(f.mime,'') mime,f.size,f.created
     FROM files f LEFT JOIN drive_files d ON d.file_id=f.id WHERE NOT coalesce(d.purging,false)";
 
 pub(crate) async fn inspect(

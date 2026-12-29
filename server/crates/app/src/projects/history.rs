@@ -54,10 +54,10 @@ fn history_preserves_typed_filters() {
 // Restrict every aggregate to the same ACL snapshot. The database already
 // carries IANA rules, so DST and civil day boundaries need no fixed offset.
 const HISTORY: &str = r#"
-WITH scope AS MATERIALIZED (
+WITH scope AS (
  SELECT id,title,created,is_archived,is_completed FROM projects WHERE id=ANY($1)
  AND ($2=0 OR id=$2) AND ($3='' OR position(lower($3) in lower(title))>0)
-), events AS MATERIALIZED (
+), events AS (
  SELECT e.id,e.project_id,e.kind,e.occurred_at,
  ((e.occurred_at AT TIME ZONE 'UTC') AT TIME ZONE $4)::date AS day
  FROM project_lifecycle_events e JOIN scope p ON p.id=e.project_id

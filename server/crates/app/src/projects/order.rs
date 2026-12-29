@@ -47,7 +47,7 @@ struct Snapshot {
 }
 impl Snapshot {
     async fn load(db: &mut PgConnection, p: ProjectId, v: ViewId, bucket: i64) -> Result<Self> {
-        let row=sqlx::query("SELECT view_kind,coalesce(bucket_configuration_mode,0) mode,filter FROM project_views WHERE id=$1 AND project_id=$2")
+        let row=sqlx::query("SELECT view_kind,coalesce(bucket_configuration_mode,0) AS mode,filter FROM project_views WHERE id=$1 AND project_id=$2")
             .bind(v).bind(p).fetch_optional(&mut *db).await?.ok_or_else(Problem::no_view)?;
         let mode = match row.try_get::<i32, _>("mode")? {
             0 => "none",

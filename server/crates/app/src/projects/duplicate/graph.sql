@@ -1,18 +1,18 @@
 -- All identifiers are reserved once per row. Only source project views
 -- participate, excluding placements in other people's saved filters.
 WITH
-vt AS MATERIALIZED (
+vt AS (
     SELECT id AS old, nextval(pg_get_serial_sequence('project_views','id')) AS new
     FROM project_views WHERE project_id=$1 ORDER BY position,id
-), bt AS MATERIALIZED (
+), bt AS (
     SELECT b.id AS old, nextval(pg_get_serial_sequence('buckets','id')) AS new,
            v.old AS old_view,v.new AS new_view
     FROM buckets b JOIN vt v ON b.project_view_id=v.old ORDER BY b.id
-), tt AS MATERIALIZED (
+), tt AS (
     SELECT id AS old, nextval(pg_get_serial_sequence('tasks','id')) AS new,
            row_number() OVER (ORDER BY "index",id) AS num
     FROM tasks WHERE project_id=$1 AND deleted_at IS NULL
-), atts AS MATERIALIZED (
+), atts AS (
     SELECT a.id AS old, nextval(pg_get_serial_sequence('task_attachments','id')) AS new,
            tt.old AS old_task, tt.new AS new_task, f.dest
     FROM task_attachments a JOIN tt ON a.task_id=tt.old
@@ -70,7 +70,7 @@ vt AS MATERIALIZED (
 ), ancestors AS (
     SELECT ancestor_id AS project_id FROM project_ancestors WHERE project_id=$2
 ), eligible AS (
-    SELECT p.owner_id uid FROM projects p JOIN ancestors a ON a.project_id=p.id
+    SELECT p.owner_id AS uid FROM projects p JOIN ancestors a ON a.project_id=p.id
     UNION SELECT user_id FROM users_projects JOIN ancestors USING(project_id) WHERE permission BETWEEN 0 AND 2
     UNION SELECT tm.user_id FROM team_projects tp JOIN ancestors USING(project_id)
         JOIN team_members tm USING(team_id) WHERE tp.permission BETWEEN 0 AND 2

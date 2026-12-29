@@ -201,7 +201,7 @@ pub(crate) async fn cleanup(db: &mut PgConnection, users: &[i64], roots: &[i64])
     sqlx::query(
         "WITH affected AS (
            SELECT DISTINCT project_id FROM project_ancestors WHERE ancestor_id=ANY($1)
-        ), lost AS MATERIALIZED (
+        ), lost AS (
            SELECT project_id,uid FROM affected CROSS JOIN unnest($2::bigint[]) AS usr(uid)
            WHERE NOT EXISTS (
              SELECT 1 FROM project_ancestors a JOIN projects p ON p.id=a.ancestor_id

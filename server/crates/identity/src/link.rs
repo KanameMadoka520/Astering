@@ -65,7 +65,7 @@ impl Link {
 
     async fn scope(&self, db: &mut PgConnection, lock: bool) -> Result<Scope, AuthError> {
         const SCOPE: &str =
-            "SELECT s.project_id,s.permission,COALESCE(s.name,'') name,s.created,s.updated
+            "SELECT s.project_id,s.permission,COALESCE(s.name,'') AS name,s.created,s.updated
             FROM link_shares s JOIN projects p ON p.id=s.project_id
             WHERE s.id=$1 AND s.hash=$2 AND s.project_id=$3 AND s.permission BETWEEN 0 AND 2";
         let row: Scope = sqlx::query_as(if lock {
@@ -211,8 +211,8 @@ struct Record {
 }
 
 async fn find(db: &mut PgConnection, hash: &str, lock: bool) -> Result<Record, AuthError> {
-    const LOOKUP: &str = "SELECT s.id,s.project_id,s.permission,COALESCE(s.name,'') name,s.created,s.updated,
-        s.shared_by_id,s.sharing_type,COALESCE(s.password,'') password FROM link_shares s JOIN projects p ON p.id=s.project_id
+    const LOOKUP: &str = "SELECT s.id,s.project_id,s.permission,COALESCE(s.name,'') AS name,s.created,s.updated,
+        s.shared_by_id,s.sharing_type,COALESCE(s.password,'') AS password FROM link_shares s JOIN projects p ON p.id=s.project_id
         WHERE s.hash=$1 AND s.id>0 AND s.permission BETWEEN 0 AND 2";
     sqlx::query_as(if lock {
         const_str::concat!(LOOKUP, " FOR SHARE OF s")

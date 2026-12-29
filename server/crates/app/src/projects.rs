@@ -291,7 +291,7 @@ async fn projection(
             .fetch_one(&mut *tx)
             .await?;
         }
-        let filters=sqlx::query("SELECT -f.id-1 AS id, f.title, f.created, f.updated,coalesce(f.description,'') description,f.is_favorite,u.username,coalesce(u.name,'') name
+        let filters=sqlx::query("SELECT -f.id-1 AS id, f.title, f.created, f.updated,coalesce(f.description,'') description,f.is_favorite,u.username,coalesce(u.name,'') AS name
            FROM saved_filters f JOIN users u ON f.owner_id=u.id WHERE f.owner_id=$1
            AND ($2='' OR f.title ILIKE '%' || $2 || '%') ORDER BY f.id LIMIT $3 OFFSET $4")
            .bind(actor.id()).bind(search).bind(room).bind(skip).fetch_all(&mut *tx).await?;

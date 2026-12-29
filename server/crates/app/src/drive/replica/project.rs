@@ -12,7 +12,7 @@ async fn references(db: &mut PgConnection, project: ProjectId) -> Result<Vec<Ori
             SELECT a.id,a.file_id FROM task_attachments a JOIN tasks t ON t.id=a.task_id
             WHERE t.project_id=$1 AND t.deleted_at IS NULL
         )
-        SELECT r.attachment, r.fid AS id,COALESCE(f.name,'') name,COALESCE(f.mime,'') mime,
+        SELECT r.attachment, r.fid AS id,COALESCE(f.name,'') AS name,COALESCE(f.mime,'') mime,
             CASE WHEN d.purging THEN -1 ELSE COALESCE(f.size,-1) END AS size,f.created
         FROM refs r LEFT JOIN files f ON f.id=r.fid LEFT JOIN drive_files d ON d.file_id=r.fid
         ORDER BY r.attachment",

@@ -80,7 +80,7 @@ impl Fields {
 }
 
 pub(super) const META:&str="id,space_id,kind,title,COALESCE(subtitle,'') subtitle,
-    COALESCE(quote,'') quote,COALESCE(category,'') category,
+    COALESCE(quote,'') AS quote,COALESCE(category,'') category,
     COALESCE(NULLIF(tags::text,'null'),'[]')::json tags,theme,pinned,state,revision,
     created,updated,created_by_id,updated_by_id,COALESCE(excerpt,'') excerpt,image_count,content_bytes";
 

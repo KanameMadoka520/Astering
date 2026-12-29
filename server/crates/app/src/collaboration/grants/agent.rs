@@ -63,7 +63,7 @@ async fn candidates(
             FROM team_members mine JOIN team_members tm USING(team_id) JOIN teams t ON t.id=tm.team_id
             WHERE mine.user_id=$1 GROUP BY tm.user_id
          )
-         SELECT u.id user_id,u.username,COALESCE(u.name,'') name,up.permission::bigint permission
+         SELECT u.id user_id,u.username,COALESCE(u.name,'') AS name,up.permission::bigint permission
          FROM users u JOIN projects p ON p.id=$2
          LEFT JOIN memberships m ON m.user_id=u.id
          LEFT JOIN users_projects up ON up.user_id=u.id AND up.project_id=$2
