@@ -50,7 +50,7 @@ def main():
     parser.add_argument(
         "cases", nargs="+",
         choices=("recovery", "aliases", "sentences", "device", "deviceTouch", "routing", "account",
-                 "quiet", "dock", "keyboard", "passage", "decline", "hold", "nativeTouch"),
+                 "quiet", "dock", "keyboard", "passage", "decline", "hold", "nativeTouch", "answers"),
     )
     args = parser.parse_args()
     os.umask(0o077)
@@ -74,6 +74,24 @@ def main():
                 ("resume control", "drive", "打开网盘。"),
             ])
         samples.extend(generate(lab / "asr-eval", rows, repeatable=True))
+    answers = {}
+    if "answers" in args.cases:
+        # The same generated phrases and attenuated/noisy inputs as .81
+        # voice-navigation:571,592. Reject substituted or private recordings.
+        assets = Path(os.environ["ASTERING_SYNTHETIC_VOICE"]).resolve(strict=True) / "speech"
+        for label, digest in {
+            "06": "02c97e8c2527056ea6e7fa94e48915718689a5a3bc082d3d6f2e355cd01009e3",
+            "06-veryQuiet": "8c677fb3e9ea591deddb19588254e0c821fa457b355e7ed5009fc9136add2912",
+            "confirm": "1af36cecd521f60923fcc6a729e559a233ee1d6706c104c904c1c322f44d154b",
+            "13-noise10": "6c80537b4c6aac34bcc5f0ca9aa464a81dddbdd652e32c52ec526c621b454028",
+        }.items():
+            path = assets / (label + ".wav")
+            assert path.is_file() and not path.is_symlink() and path.stat().st_size <= 480044
+            audio = path.read_bytes()
+            if sha256(audio).hexdigest() != digest:
+                raise ValueError("Unrecognized synthetic phrase")
+            answers[label] = len(samples)
+            samples.append(audio)
     print("Source SHA256", *(sha256(s).hexdigest() for s in samples), flush=True)
     print("browser evidence", evidence.name, flush=True)
     with tempfile.TemporaryDirectory() as work, database("a") as db:
@@ -96,6 +114,7 @@ def main():
                 password=os.environ["LAB_LOGIN"],
                 evidence=str(evidence),
                 cases=args.cases,
+                answers=answers,
                 notes=notes,
                 clips=[b64encode(sample).decode("ascii") for sample in samples],
                 microphone=str(microphone),

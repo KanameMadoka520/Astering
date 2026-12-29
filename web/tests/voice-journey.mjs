@@ -1202,8 +1202,13 @@ async function hold() {
 	}
 }
 
+async function answers() {
+	const { handsFree } = await import('./voice-answers.mjs')
+	await handsFree({ ...(await open('zh-CN', 390)), base, evidence, samples: config.answers, expect })
+}
 try {
 	const cases = {
+		answers,
 		recovery,
 		aliases,
 		device,

@@ -692,6 +692,16 @@
 		event.preventDefault()
 		next?.focus()
 	}
+	function choose(c: Choice) {
+		if (working) return
+		// A tap answers the question. Release a single-turn microphone
+		// before navigating so a late answer cannot cause a second jump.
+		if (capture && mode !== 'continuous') {
+			stoppedByUser = true
+			capture.close()
+		}
+		void run(c)
+	}
 	function start(press?: import('./hold.svelte').Hold, resume = false) {
 		typingAgain = false
 		if (
@@ -725,6 +735,19 @@
 		pause = 0
 		stoppedByUser = false
 		if (!ondictate) spoken = traceFor(mode, current)
+		// Only the explicitly enabled hands-free site mode may listen once
+		// for a choice. A follow-up never arms another follow-up.
+		const allowAnswer =
+			!press &&
+			!resume &&
+			!result &&
+			!ondictate &&
+			!review &&
+			auto &&
+			mode === 'once' &&
+			!!current.engine &&
+			!profile
+		const engine = current.engine
 		let accepted = false
 		const recorder = new VoiceCapture(session, {
 			speech: current,
@@ -859,6 +882,25 @@
 				announcement = ''
 				if (pending) speak(pending)
 				live = false
+				if (
+					allowAnswer &&
+					accepted &&
+					result?.choices.length &&
+					!stoppedByUser &&
+					!signal.aborted &&
+					!document.hidden &&
+					!problem &&
+					!draft &&
+					!text &&
+					!show &&
+					!reviewing &&
+					!nav?.preparingPage &&
+					nav?.url.href === capturePage &&
+					current?.engine === engine &&
+					!profile &&
+					auto
+				)
+					start(undefined, true)
 				if (press && accepted && !signal.aborted) onclose()
 			},
 		})
@@ -1101,7 +1143,13 @@
 			</p>
 		{:else if output && !nav?.preparingPage}
 			<div class="v-receipt">
-				<p class="v-output" role="status">{output}</p>
+				<p class="v-output" role="status">
+					{#if capture && stage === 'listening' && result?.choices.length && (result.prompt === 'project' || result.prompt === 'choose')}
+						{messages[result.choices.length === 1 ? 'confirmChoice' : 'choose'][locale]}
+					{:else}
+						{output}
+					{/if}
+				</p>
 				{#if arrival && arrival.to === nav?.url.href}
 					<a href={arrival.from} data-navigation-return onclick={returnToPage}>
 						{zh ? '返回上一页' : 'Go back'}
@@ -1130,7 +1178,7 @@
 				<ol bind:this={choiceList}>
 					{#each result.choices as c, i (i)}
 						<li>
-							<button disabled={working} onkeydown={focusChoice} onclick={() => run(c)}>
+							<button disabled={working} onkeydown={focusChoice} onclick={() => choose(c)}>
 								<b>{i + 1}</b><span>
 									{c.label || pages[c.page][locale]}<small>
 										{[c.label ? pages[c.page][locale] : '', c.detail].filter(Boolean).join(' · ')}
@@ -1371,8 +1419,8 @@
 							</label>
 							<small>
 								{zh
-									? '仅在使用本站识别并关闭阿罗娜理解时生效。'
-									: 'Site recognition only, with Arona interpretation off.'}
+									? '仅用于本站识别，需关闭阿罗娜理解。选「说完识别」时，如需选择，会再听一次回答。'
+									: 'Site recognition only, with Arona interpretation off. In Automatic mode, the mic listens once more if you need to choose.'}
 							</small>
 						{/if}
 						<label>
