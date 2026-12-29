@@ -70,7 +70,7 @@ if __name__ == "__main__":
     parser.add_argument("evidence")
     parser.add_argument("engine", choices=("chromium", "firefox", "webkit"))
     parser.add_argument("suite", choices=(
-        "cache", "taskcache", "browser", "batch", "batchfields", "categories", "lifecycle", "storage", "storagechat", "network",
+        "cache", "taskcache", "browser", "batch", "batchfields", "batchread", "categories", "lifecycle", "storage", "storagechat", "network",
         "bulknetwork", "ownership", "ownershipretry", "uploadbatch", "uploadnav", "surfaces", "referencechain",
     ))
     parser.add_argument("--version", choices=("both", "legacy", "candidate"), default="both")

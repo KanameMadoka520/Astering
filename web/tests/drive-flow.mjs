@@ -1152,6 +1152,162 @@ function signal() {
 	return { promise, notify }
 }
 
+async function batchReadback(owner) {
+	const { page } = owner
+	const first = fixture('shared-task-survey.txt')
+	const second = fixture('private-survey-notes.txt')
+	const attached = await owner.upload(first)
+	const unused = await owner.upload(second)
+	const original = '/drive/files/' + attached.file_id
+	const project = await owner.call('/projects', { title: 'Survey team' }, 'POST', 201)
+	const members = `/projects/${project.id}/users`
+	const task = await owner.call(`/projects/${project.id}/tasks`, { title: 'Survey report' }, 'POST', 201)
+	const attachment = await owner.call(
+		original + '/attach',
+		{ task_id: task.id, revision: attached.revision },
+		'POST',
+		[200, 201],
+	)
+	const projectFile = `/tasks/${task.id}/attachments/${attachment.id}`
+	const member = await actor('reader')
+	const review = modal(page)
+	const finished = (done, total = done) =>
+		legacy
+			? review.locator('.drive-batch-review[data-stage=results]')
+			: review.getByRole('status').filter({ hasText: `Done ${done} / ${total}` })
+	const close = () =>
+		command(page, legacy ? 'Close' : 'Done')
+			.last()
+			.click()
+	const current = (file) => owner.list(file.name).then(({ files }) => files[0])
+	const release = signal()
+	const writes = []
+	let hold = false
+	try {
+		await owner.request(members, { username: 'reader', permission: 0 }, 'POST', [200, 201])
+		assert.deepEqual(await (await member.request(projectFile)).body(), first.buffer)
+		await member.request(original + '/download', undefined, 'GET', [403, 404])
+		await member.request(original + '/usages', undefined, 'GET', [403, 404])
+		const privateRecord = await current(first)
+		await member.request(
+			original,
+			{
+				action: 'edit',
+				name: first.name,
+				category: 'Member must not change this original',
+				pinned: privateRecord.pinned,
+				revision: privateRecord.revision,
+			},
+			'PATCH',
+			[403, 404],
+		)
+		await visit(member.page, '/drive')
+		await expect(search(member.page)).toBeVisible()
+		assert.equal((await member.list(first.name)).total, 0)
+		assert.equal((await member.list(second.name)).total, 0)
+		await expect(row(member.page, first.name)).toHaveCount(0)
+		await expect(row(member.page, second.name)).toHaveCount(0)
+		await visit(page, '/drive')
+		await expect(cards(page)).toHaveCount(2)
+		await page.evaluate(() => (window.driveBatchReadback = true))
+		await page.route('**/api/v2/drive/files*', async (route) => {
+			const request = route.request()
+			if (!hold || request.method() !== 'GET') return route.continue()
+			await release.promise
+			await route.continue().catch(() => undefined)
+		})
+		page.on('response', (response) => {
+			const match = /^\/api\/v2\/drive\/files\/(\d+)$/.exec(new URL(response.url()).pathname)
+			if (match && response.request().method() === 'PATCH') writes.push([Number(match[1]), response.status()])
+		})
+		await selectPage(page)
+		await button(page, 'Set category').click()
+		await review.getByLabel(legacy ? 'Category' : 'New category', { exact: true }).fill('Field archive')
+		const refresh = page.waitForRequest(
+			(request) => request.method() === 'GET' && new URL(request.url()).pathname === '/api/v2/drive/files',
+		)
+		hold = true
+		await command(page, legacy ? 'Apply to eligible files' : 'Confirm Set category · 2').click()
+		await refresh
+		for (const [file, uploaded] of [
+			[first, attached],
+			[second, unused],
+		]) {
+			const record = await current(file)
+			assert.equal(record.file_id, uploaded.file_id)
+			assert.equal(record.category, 'Field archive')
+			assert.deepEqual(
+				await (await owner.request(`/drive/files/${uploaded.file_id}/download`)).body(),
+				file.buffer,
+			)
+		}
+		assert.deepEqual(await (await member.request(projectFile)).body(), first.buffer)
+		await owner.request(members + '/reader', undefined, 'DELETE', [200, 204])
+		await member.request(projectFile, undefined, 'GET', [403, 404])
+		if (legacy) {
+			await expect(review.locator('.drive-batch-review[data-stage=running]')).toBeVisible()
+			await shot(page, '390-category-written-waiting-for-directory')
+			release.notify()
+		} else {
+			try {
+				await expect(finished(2)).toBeVisible({ timeout: 3500 })
+			} catch (error) {
+				await shot(page, '390-category-written-waiting-for-directory')
+				throw error
+			}
+			await shot(page, '390-category-results-before-directory')
+		}
+		await expect(finished(2)).toBeVisible()
+		await close()
+		await expect(review).toHaveCount(0)
+		assert.equal(await page.evaluate(() => window.driveBatchReadback), true)
+		if (!legacy) {
+			await button(page, 'Select').tap()
+			await expect(button(page, 'Select page')).toBeDisabled()
+			await button(page, 'Cancel').tap()
+		}
+		hold = false
+		release.notify()
+		assert.deepEqual(
+			writes.toSorted(([a], [b]) => a - b),
+			[
+				[attached.file_id, 200],
+				[unused.file_id, 200],
+			],
+		)
+		await expect(row(page, first.name)).toBeVisible()
+		let unverified = 0
+		await page.route('**/api/v2' + original + '/usages', (route) => {
+			assert.equal(route.request().method(), 'GET')
+			unverified++
+			return route.fulfill({ status: 503, contentType: 'text/html', body: 'Lab reference check unavailable' })
+		})
+		await selectPage(page)
+		await recycleSelection(page, 1)
+		await expect(finished(1, 2)).toBeVisible()
+		const protectedRow = review.locator('li').filter({ hasText: first.name })
+		await expect(protectedRow).toContainText(
+			legacy ? 'Its usages could not be verified' : 'Could not check references',
+		)
+		await expect(protectedRow).not.toContainText(task.title)
+		await shot(page, '390-reference-outage-protects-original')
+		await close()
+		assert.equal(unverified, 1)
+		assert.equal((await current(first)).file_id, attached.file_id)
+		assert.equal((await owner.list(second.name, true)).files[0].file_id, unused.file_id)
+		assert.deepEqual(writes.slice(2), [[unused.file_id, 200]])
+		assert.deepEqual(await (await owner.request(original + '/download')).body(), first.buffer)
+		assert.deepEqual(await (await owner.request(projectFile)).body(), first.buffer)
+		console.log(
+			version,
+			'390 batch category wrote each original once; shared bytes revoke; 503 usage skips one original and the verified unused file alone enters Trash',
+		)
+	} finally {
+		release.notify()
+		await member.context.close()
+	}
+}
+
 async function uploadNavigation(owner) {
 	const { page } = owner
 	const upcoming = page.locator('a[href="/tasks/by/upcoming"]').first()
@@ -1494,6 +1650,7 @@ const scenarios = {
 	browser: browse,
 	batch,
 	batchfields,
+	batchread: batchReadback,
 	categories,
 	lifecycle,
 	storage,

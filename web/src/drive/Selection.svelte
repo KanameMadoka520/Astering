@@ -99,11 +99,13 @@
 	})
 	async function run() {
 		if (!canSubmit) return
+		const owner = session
+		const requestSignal = signal
 		stage = 'sending'
 		try {
-			await perform(session, signal, rows, ready, action, category, update)
+			await perform(owner, requestSignal, rows, ready, action, category, update)
 		} catch {
-			if (signal.aborted) return
+			if (requestSignal.aborted || owner !== session) return
 			results = results.map((result) =>
 				result.step === 'sending'
 					? { step: 'unknown', reason: 'unknown' }
@@ -112,8 +114,8 @@
 						: result,
 			)
 		} finally {
-			await invalidateDrive(session)
-			if (!signal.aborted) stage = 'done'
+			if (!requestSignal.aborted && owner === session) stage = 'done'
+			void invalidateDrive(owner).catch(() => undefined)
 		}
 	}
 </script>

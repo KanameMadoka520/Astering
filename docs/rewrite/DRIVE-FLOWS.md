@@ -95,6 +95,10 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/drive_flow.py pw185 drive-flow-c
 
 `drive-uploadnav-b.log/.exit` 对照 .81 与 gate245。上传未放行时，点击近期，旧版弹窗聚焦「继续上传」，候选将焦点留在上传对话框，点击遮罩或按 Esc 仍保持上传。放行后各实际保存一次，网盘可见，用户可进入近期。第二批的第一件由实际服务保存，浏览器回执暂缓，用户主动停止。旧版从近期确认离开并取消，候选显示首件回执不明及第二件未上传，可以在目录 GET 暂缓期间点击「完成」并进入近期。双版各仅发送两批的第一件，独立读取确认两件各一份、第二批未开始的文件无记录。A 轮候选曾在等目录读取时禁用停止、关闭和完成，无法退出。前后截图见 `drive-flow-uploadnav-a/candidate/1440-stopped-waiting-for-directory.png` 和 `drive-flow-uploadnav-b/candidate/1440-upload-stopped-without-waiting-for-directory.png`。双版上传保持截图见 `drive-flow-uploadnav-b/{legacy,candidate}/1440-upload-kept-before-releasing.png`。
 
+`drive-batchread-a.log` 在 390 模拟触屏用两个独立账号复现分类已修改但回执界面锁住。服务已确认两次 PATCH 200，独立读回原 ID、文件字节和更新后的分类，从任务读取同一附件的成员不会取得网盘原件或用途权限。成员被撤权后同一任务附件地址马上拒绝。暂缓后续目录 GET 时，两版仍停在进度且无法关闭。旧版放行后完成，并通过另一个文件真实用途检查失败时的保护；候选在 3.5 秒内仍未出回执，A 汇总退出 1。截图见 `drive-flow-batchread-a/{legacy,candidate}/390-category-written-waiting-for-directory.png`。
+
+`drive-batchread-b.log` 退出 0。候选在目录 GET 尚未放行时显示两件已经完成的回执，并可点「完成」回原文档。等待目录期间「全选本页」仍禁用，旧快照不能再次提交。目录恢复后用实际任务附件的原件和另一份独立文件再做混合回收。对原件的用途 GET 注入 HTML 503，两版均提示无法核实，原件、字节与任务引用保留，仅确认无引用的另一件成功回收。两版各两次真分类写入、一次真回收写入，另一个成员账号实际收到原件改分类、下载、用途的权限拒绝。前景切换与设备触摸不在本组，浏览器连隔离回环服务。旧版遇一次主机 `ERR_NETWORK_CHANGED`，仅重试了导航。截图见 `drive-flow-batchread-b/candidate/390-category-results-before-directory.png` 和 `drive-flow-batchread-b/{legacy,candidate}/390-reference-outage-protects-original.png`。
+
 ```bash
 export ASTERING_TEST_PROFILE=gate193
 tools/rewrite/lab run python3 -Bu tools/rewrite/drive_flow.py pw205 drive-flow-ownership-repro chromium ownership
@@ -102,6 +106,7 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/drive_flow.py pw205 drive-flow-o
 tools/rewrite/lab run python3 -Bu tools/rewrite/drive_flow.py pw205 drive-flow-uploadbatch-repro chromium uploadbatch
 export ASTERING_TEST_PROFILE=gate245
 tools/rewrite/lab run flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 python3 -Bu tools/rewrite/drive_flow.py drive-uploadnav-b drive-flow-uploadnav-repeat chromium uploadnav
+tools/rewrite/lab run flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 python3 -Bu tools/rewrite/drive_flow.py drive-views-layout-a drive-flow-batchread-repeat chromium batchread
 ```
 
 ## 一原件同时成为背景、附件和聊天材料
