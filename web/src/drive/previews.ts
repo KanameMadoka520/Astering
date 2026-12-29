@@ -13,6 +13,7 @@ type Work = {
 const sizes: PreviewSize[] = ['lg', 'md', 'sm']
 const queues = new WeakMap<Session, Previews>()
 const limit = 8 * 1024 * 1024
+const batchSize = 4
 // Backend permits two parallel decodes. Keep the queue scoped to one identity.
 // Each mounted item owns its object URL only while close to the viewport.
 class Previews {
@@ -129,17 +130,25 @@ class Previews {
 			this.start()
 		})
 	}
+	// On a fresh pane of 4n+1 photos the spare request can carry the first
+	// photo instead of the last. Do not split full batches or reorder mixed
+	// sizes, cached previews, or a queue that is already scrolling.
+	private firstAlone(size: PreviewSize) {
+		if (this.inFlight || this.cache.size || !this.pending.size || this.pending.size % batchSize) return false
+		for (const item of this.pending) if (item.size !== size) return false
+		return true
+	}
 	private start() {
 		while (this.pending.size && this.inFlight < 2 && !this.session.signal.aborted) {
 			const job = this.pending.values().next().value!
 			this.pending.delete(job)
 			const group = [job]
-			if (groupedPreviews(this.session) && !this.cache.has(job.key)) {
+			if (groupedPreviews(this.session) && !this.cache.has(job.key) && !this.firstAlone(job.size)) {
 				for (const item of this.pending) {
 					if (item.size !== job.size || this.cache.has(item.key)) continue
 					this.pending.delete(item)
 					group.push(item)
-					if (group.length === 4) break
+					if (group.length === batchSize) break
 				}
 			}
 			this.inFlight++

@@ -266,7 +266,7 @@ def advise_cold_originals(files, count, trash):
 def run(args, output, binary):
     count, trash, foreign = (137, 65, 17) if args.smoke else (6001, 601, 117)
     options = {"output": str(output), "widths": args.width or ([390] if args.smoke else [1366, 390, 320]),
-               "smoke": args.smoke, "previewSets": args.preview_sets}
+               "smoke": args.smoke, "previewSets": args.preview_sets, "slow": args.slow}
     with database("18", statistics=True) as (ip, sql), TemporaryDirectory(dir=output.parent) as temp:
         work = Path(temp)
         files = work / "files"
@@ -286,7 +286,8 @@ def run(args, output, binary):
                 options.update({"site": site, "auth": os.environ["LAB_LOGIN"], "monitor": monitor,
                                 "counts": fixture, "references": references})
                 subprocess.run(["node", ROOT / "web/tests/drive-scale-stress.mjs"], cwd=ROOT / "web",
-                               env=browser_env(), input=json.dumps(options), text=True, check=True, timeout=330)
+                               env=browser_env(), input=json.dumps(options), text=True, check=True,
+                               timeout=540 if args.slow else 330)
             latest = fixtures_after(site, count, references)
             if args.preview_sets:
                 from drive_preview_sets import verify
@@ -321,6 +322,8 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--web", type=Path, required=True)
     parser.add_argument("--smoke", action="store_true")
+    parser.add_argument("--slow", action="store_true",
+                        help="Throttle only this Chromium page to 768 Kbit/s with 180 ms latency.")
     parser.add_argument("--preview-sets", action="store_true", help="Require private preview groups and validate every part.")
     parser.add_argument("--browser-cache", action="store_true", help="Verify decoded groups and browser cache validation.")
     parser.add_argument("--width", type=int, action="append", choices=(320, 390, 1366))
@@ -342,7 +345,7 @@ def main():
     assert binary.is_relative_to(ROOT / "server/target")
     release = binary.parent.name.startswith("opt")
     assert release or (args.smoke and args.preview_sets and re.fullmatch(r"gate[0-9]+", binary.parent.name))
-    versions = {"profile": binary.parent.name, "release": release, "smoke": args.smoke}
+    versions = {"profile": binary.parent.name, "release": release, "smoke": args.smoke, "slow": args.slow}
     for key, path in (("backend", binary), ("manifest", manifest)):
         with path.open("rb") as source:
             versions[key] = file_digest(source, "sha256").hexdigest()

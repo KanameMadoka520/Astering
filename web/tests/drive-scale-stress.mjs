@@ -3,10 +3,12 @@ import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { chromium, expect as baseExpect } from '@playwright/test'
 
-const { site, auth, output, counts, monitor, references, widths, smoke, previewSets } = JSON.parse(readFileSync(0, 'utf8'))
+const { site, auth, output, counts, monitor, references, widths, smoke, previewSets, slow } = JSON.parse(
+	readFileSync(0, 'utf8'),
+)
 assert.match(site, /^http:\/\/127\.0\.0\.1:\d+$/)
 assert.ok(Number.isInteger(monitor.port) && monitor.token && auth)
-const expect = baseExpect.configure({ timeout: 11_000 })
+const expect = baseExpect.configure({ timeout: slow ? 45_000 : 11_000 })
 const browser = await chromium.launch({
 	args: [
 		'--disable-background-networking',
@@ -73,10 +75,14 @@ async function scenario(width) {
 		const { token } = await login.json()
 		assert.ok(token)
 		const page = await context.newPage()
-		page.setDefaultTimeout(13_000)
+		page.setDefaultTimeout(slow ? 48_000 : 13_000)
 		page.on('pageerror', (error) => jsErrors.push(error.name))
 		const cdp = await context.newCDPSession(page)
 		await cdp.send('Network.enable')
+		if (slow) {
+			report.throttle = { offline: false, latency: 180, downloadThroughput: 96_000, uploadThroughput: 96_000 }
+			await cdp.send('Network.emulateNetworkConditions', report.throttle)
+		}
 		await cdp.send('Performance.enable')
 		cdp.on('Network.requestWillBeSent', ({ requestId, request }) => {
 			const url = new URL(request.url)
@@ -117,52 +123,55 @@ async function scenario(width) {
 			const record = observedImages.get(requestId)
 			if (record) record.failure = canceled ? 'canceled' : errorText
 		})
-		await context.addInitScript((active) => {
-			localStorage.setItem('astering.ui.drive-layout', 'list')
-			window.driveAction = { click: 0, input: 0 }
-			window.driveLongTasks = []
-			performance.setResourceTimingBufferSize(8000)
-			document.addEventListener('click', () => (window.driveAction.click = performance.now()), true)
-			document.addEventListener('input', () => (window.driveAction.input = performance.now()), true)
-			new PerformanceObserver((records) => {
-				window.driveLongTasks.push(...records.getEntries().map((entry) => entry.duration))
-			}).observe({ type: 'longtask', buffered: true })
-			const onscreen = (el) => {
-				if (!el) return false
-				const b = el.getBoundingClientRect()
-				return b.width > 0 && b.height > 0 && b.bottom > 0 && b.top < innerHeight
-			}
-			window.driveWatch = ({ selectors, kind, visible }) => {
-				const armed = performance.now()
-				const prior = window.driveAction[kind]
-				window.drivePaint = null
-				const tick = (ts) => {
-					const start = window.driveAction[kind]
-					if (
-						start > prior &&
-						start <= ts &&
-						selectors.every((selector) => document.querySelector(selector)) &&
-						(!visible || onscreen(document.querySelector(selectors[0])))
-					) {
-						window.drivePaint = ts - start
-					} else if (ts - armed < 12_000) requestAnimationFrame(tick)
+		await context.addInitScript(
+			({ active, limit }) => {
+				localStorage.setItem('astering.ui.drive-layout', 'list')
+				window.driveAction = { click: 0, input: 0 }
+				window.driveLongTasks = []
+				performance.setResourceTimingBufferSize(8000)
+				document.addEventListener('click', () => (window.driveAction.click = performance.now()), true)
+				document.addEventListener('input', () => (window.driveAction.input = performance.now()), true)
+				new PerformanceObserver((records) => {
+					window.driveLongTasks.push(...records.getEntries().map((entry) => entry.duration))
+				}).observe({ type: 'longtask', buffered: true })
+				const onscreen = (el) => {
+					if (!el) return false
+					const b = el.getBoundingClientRect()
+					return b.width > 0 && b.height > 0 && b.bottom > 0 && b.top < innerHeight
 				}
-				requestAnimationFrame(tick)
-			}
-			window.driveFirst = {}
-			const first = (ts) => {
-				const row = document.querySelector(
-					`.results[aria-busy="false"] button.record[data-file="${active}"]:not(:disabled)`,
-				)
-				if (onscreen(row)) {
-					window.driveFirst.visible ??= ts
-					const image = row.querySelector('img')
-					if (onscreen(image) && image.complete && image.naturalWidth > 0) window.driveFirst.firstImage = ts
+				window.driveWatch = ({ selectors, kind, visible }) => {
+					const armed = performance.now()
+					const prior = window.driveAction[kind]
+					window.drivePaint = null
+					const tick = (ts) => {
+						const start = window.driveAction[kind]
+						if (
+							start > prior &&
+							start <= ts &&
+							selectors.every((selector) => document.querySelector(selector)) &&
+							(!visible || onscreen(document.querySelector(selectors[0])))
+						) {
+							window.drivePaint = ts - start
+						} else if (ts - armed < 12_000) requestAnimationFrame(tick)
+					}
+					requestAnimationFrame(tick)
 				}
-				if (window.driveFirst.firstImage === undefined && ts < 15_000) requestAnimationFrame(first)
-			}
-			if (location.pathname === '/drive') requestAnimationFrame(first)
-		}, counts.active)
+				window.driveFirst = {}
+				const first = (ts) => {
+					const row = document.querySelector(
+						`.results[aria-busy="false"] button.record[data-file="${active}"]:not(:disabled)`,
+					)
+					if (onscreen(row)) {
+						window.driveFirst.visible ??= ts
+						const image = row.querySelector('img')
+						if (onscreen(image) && image.complete && image.naturalWidth > 0) window.driveFirst.firstImage = ts
+					}
+					if (window.driveFirst.firstImage === undefined && ts < limit) requestAnimationFrame(first)
+				}
+				if (location.pathname === '/drive') requestAnimationFrame(first)
+			},
+			{ active: counts.active, limit: slow ? 46_000 : 15_000 },
+		)
 
 		const root = page.locator('.browser.drive-ui')
 		const cards = root.locator('button.record')
@@ -295,6 +304,33 @@ async function scenario(width) {
 			persist()
 		}
 
+		// During a fast wheel gesture some requests can be superseded, but
+		// every actual photo left in the visible pane must eventually decode.
+		const visiblePhotos = async () => {
+			const done = await page.waitForFunction(() => {
+				const results = document.querySelector('.browser.drive-ui .results')
+				const pane = results?.getBoundingClientRect()
+				if (!pane) return false
+				const photos = [...results.querySelectorAll('button.record[title$=".jpg"] > .sample')].filter((el) => {
+					const box = el.getBoundingClientRect()
+					return box.bottom > Math.max(0, pane.top) && box.top < Math.min(innerHeight, pane.bottom)
+				})
+				if (
+					!photos.length ||
+					!photos.every((el) => {
+						const image = el.querySelector('img')
+						return image?.complete && image.naturalWidth > 0
+					})
+				)
+					return false
+				return { count: photos.length, at: performance.now() }
+			})
+			try {
+				return await done.jsonValue()
+			} finally {
+				await done.dispose()
+			}
+		}
 		const enter = async () => {
 			await usable(counts.active)
 			await expect(root.locator('footer > .digits').first()).toContainText(total(counts.active))
@@ -311,7 +347,7 @@ async function scenario(width) {
 			const verifiedImage = await draw()
 			const first = await page.evaluate(() => window.driveFirst)
 			assert.ok(first.visible > 0 && first.firstImage >= first.visible)
-			return { ...first, verifiedVisible, verifiedImage }
+			return { ...first, verifiedVisible, verifiedImage, fullPane: slow ? await visiblePhotos() : undefined }
 		}
 		await phase('cold', async () => {
 			await page.goto(site + '/drive', { waitUntil: 'domcontentloaded' })
@@ -343,8 +379,12 @@ async function scenario(width) {
 				return window.driveFrames.slice(1).map((t, i) => t - window.driveFrames[i])
 			})
 			assert.ok(Math.max(...seen) > 400, 'wheel input did not scroll the file results')
+			const stopped = await page.evaluate(() => performance.now())
+			const fullPane = slow ? await visiblePhotos() : undefined
 			return {
 				frames,
+				fullPane,
+				finalPaneWait: fullPane ? fullPane.at - stopped : undefined,
 				gaps: distribution(frames),
 				over50: frames.filter((frame) => frame > 50).length,
 				maxY: Math.max(...seen),
@@ -515,9 +555,17 @@ async function scenario(width) {
 		await memory('after-leave')
 		if (previewSets) {
 			const groups = network.filter((row) => row.type === 'preview-group')
-			assert.ok(groups.some((row) => row.status === 200 && row.etag), 'no successful viewport group')
+			assert.ok(
+				groups.some((row) => row.status === 200 && row.etag),
+				'no successful viewport group',
+			)
 			assert.ok(groups.every((row) => row.group >= 2 && row.group <= 4))
-			console.log('preview groups', groups.length, 'items', groups.reduce((s, row) => s + row.group, 0))
+			console.log(
+				'preview groups',
+				groups.length,
+				'items',
+				groups.reduce((s, row) => s + row.group, 0),
+			)
 		}
 		assert.deepEqual(jsErrors, [])
 		assert.deepEqual(external, [])

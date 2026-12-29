@@ -105,6 +105,38 @@ describe('Drive thumbnails', () => {
 })
 
 describe('Viewport preview sets', () => {
+	it('shows the leading photo while both four-photo sets are still decoding', async () => {
+		const { queue, leave } = library()
+		vi.spyOn(service, 'groupedPreviews').mockReturnValue(true)
+		const single = vi.spyOn(service, 'preview').mockResolvedValue(picture)
+		const decoders: (() => void)[] = []
+		const grouped = vi.spyOn(service, 'previewSet').mockImplementation((_session, ids) => {
+			return new Promise<FormData>((resolve) => {
+				decoders.push(() => {
+					const data = new FormData()
+					for (const id of ids) data.append(String(id), picture, 'preview.jpg')
+					resolve(data)
+				})
+			})
+		})
+		const visible = Array.from({ length: 9 }, () => vi.fn())
+		const off = visible.map((fn, i) => queue.subscribe(i + 1, 'sm', fn))
+		await vi.waitFor(() => expect(grouped).toHaveBeenCalledTimes(2))
+		expect(single.mock.calls.map((call) => call[1])).toEqual([1])
+		expect(grouped.mock.calls.map((call) => call[1])).toEqual([
+			[2, 3, 4, 5],
+			[6, 7, 8, 9],
+		])
+		expect(visible[0]).toHaveBeenCalledWith(expect.stringMatching(/^blob:/))
+		for (const fn of visible.slice(1)) expect(fn).not.toHaveBeenCalled()
+		for (const decode of decoders.reverse()) decode()
+		await vi.waitFor(() => {
+			for (const fn of visible) expect(fn).toHaveBeenCalledOnce()
+		})
+		for (const close of off) close()
+		leave()
+	})
+
 	it('combines same-size misses, joins by file ID and retries only unavailable parts', async () => {
 		const { queue, leave } = library()
 		vi.spyOn(service, 'groupedPreviews').mockReturnValue(true)
