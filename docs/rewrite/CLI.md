@@ -29,6 +29,7 @@
 | `restore FILE [--preserve-config]` | 要求 `--preserve-config`，增加 `--dry-run` | 仅用于隔离的空库和指定文件目录，禁止覆盖运行站点的配置。恢复演练另行验收。 |
 | `repair attachment-previews [--dry-run]` | 已实测 | 旧缓存中的附件预览清理，必须与真实文件删除分开。 |
 | `repair file-mime-types [--dry-run]` | 已实测 | 只填补缺失的文件 MIME。 |
+| 原版未提供等效命令 | `repair import-uploads` | 离线释放经过确认的旧上传占位，将原件保留在上传者的私人网盘。 |
 | `repair orphan-positions [--dry-run]` | 已实测 | 清点引用已消失任务或视图的位置行。 |
 | `repair projects [--dry-run]` | 已实测 | 孤儿项目重挂与祖先闭包重建，不得放宽继承权限。 |
 | `repair task-positions [--dry-run]` | 已实测 | 重复位置需保留各视图中原有任务次序。 |
@@ -104,6 +105,22 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/schema_http.py
 
 - 修复后一致性检查通过。仅允许重挂项目的修改时间存在两次运行间的时间差，分别检查两个时间落在执行窗口内。重新执行不产生变化。发现循环继承时停止，拒绝链接文件、缺失原件或错误大小，避免写入部分结果。这两处比 .81 的跳过策略更严格。MIME 检测和上传共用识别器，未声称所有小众格式的猜测都相同。
 - 旧预览单独使用 Redis 1.8.5 Rust 客户端，按指定逻辑库分页扫描和解除固定前缀的键。只有 `keyvalue.type=redis` 且明确启用 Redis 时会连接。内存缓存随旧进程退出释放。请先运行 `repair attachment-previews --dry-run`。测试在独立内部网络的 Redis 7.4.12 实例验证了错误口令拒绝、预览零删除、351 个旧键跨页清理、相似前缀和其他逻辑库保留、重复执行零删除。原件目录不参与此操作。扫描期间可能有重复命中，实际删除数单列。此命令用于提前停止旧写入后的遗留清理，连接中断后可重试。
+
+### 恢复中断的旧上传导入
+
+`.81` 的 CSV、TickTick、Wekan 和 Vikunja 文件导入会把原件与账号的导入占位关联。进程中断后，占位可能阻塞该账号继续导入。用与旧站点相同的配置在独立备份上演练。确认写入前，停止所有新旧服务、导入任务和后台作业，并断开该数据库的其他客户端。命令使用维护锁和排他表锁，检测到其他会话或锁冲突时退出。
+
+```sh
+astering repair import-uploads --dry-run
+astering repair import-uploads STATUS_ID --dry-run
+astering repair import-uploads STATUS_ID --confirm TOKEN
+```
+
+第一条只统计并列出最多 50 个 `ready` 状态 ID。第二条核对一个 ID，仅在 `ready` 时返回 `confirmation`。第三条使用刚取得的令牌写入该条记录。数据库身份、配置或相关记录发生变化时，必须重新预览和确认。新鲜心跳、无法识别的记录和关闭租约的配置都拒绝写入。租约至少按 `.81` 默认的五分钟计算。使用不同的历史 `migration.claimtimeout` 时，维护命令应配置原有的租约时长。
+
+修复会标记该次导入 `interrupted` 并释放占位。原 `files` 行和存储内容原样保留。上传者在私人网盘的 `Recovered imports` 分类中可找到新增的保留项。已有有效网盘项时沿用原分类和元数据。网盘保留项计入用户的存储配额。命令仅读写数据库，无法核验已丢失的存储对象。用户可下载原件，先核对中断前可能已导入的项目和任务，再重新选择导入参数。清除了旧状态中的上传指针后，回退 `.81` 仍能通过网盘读取原件，旧导入清理器不会经该指针删除它。
+
+专项隔离验证使用 `tools/rewrite/lab run python3 -Bu tools/rewrite/repair_imports.py`，核对临时数据库、原件字节及两代服务的访问权限。
 
 ## 站点品牌、日志与受保护指标
 

@@ -1,10 +1,11 @@
 //! Explicit, offline repairs. Preview uses a read-only transaction. Writes
 //! acquire table locks before inspecting the graph, never start job runners
 //! and either finish together or roll back together.
+mod imports;
 mod positions;
 mod previews;
 use crate::{Config, drive, schema};
-use sqlx::{Connection as _, PgConnection as Connection};
+use sqlx::{Connection as _, PgConnection as Connection, Postgres, Transaction};
 use std::io::Read;
 
 #[derive(Debug)]
@@ -15,7 +16,7 @@ impl From<sqlx::Error> for Failure {
         Self("Database operation failed. Check database access, locks and the target schema")
     }
 }
-const HELP: &str = "repair (projects|orphan-positions|task-positions|file-mime-types|attachment-previews) [--dry-run]";
+const HELP: &str = "repair (projects|orphan-positions|task-positions|file-mime-types|attachment-previews) [--dry-run]\nrepair import-uploads --dry-run\nrepair import-uploads STATUS_ID (--dry-run | --confirm TOKEN)";
 const ORPHANS: &str = "NOT EXISTS (SELECT FROM tasks t WHERE t.id=p.task_id) OR NOT EXISTS (SELECT FROM project_views v WHERE v.id=p.project_view_id)";
 
 async fn orphans(db: &mut Connection, dry: bool) -> Result<String> {
@@ -122,17 +123,7 @@ async fn mime(db: &mut Connection, cfg: &Config, dry: bool) -> Result<String> {
     Ok(format!("missing_mime={total}"))
 }
 
-async fn run(cfg: &Config, cmd: &str, dry: bool) -> Result<String> {
-    let lock = match cmd {
-        "projects" => "LOCK TABLE projects, project_ancestors IN SHARE ROW EXCLUSIVE MODE",
-        "task-positions" => "LOCK TABLE task_positions IN SHARE ROW EXCLUSIVE MODE",
-        "orphan-positions" => {
-            "LOCK TABLE tasks, project_views, task_positions IN SHARE ROW EXCLUSIVE MODE"
-        }
-        "file-mime-types" => "LOCK TABLE files IN SHARE ROW EXCLUSIVE MODE",
-        _ => return Err(Failure(HELP)),
-    };
-    let mut db = Connection::connect_with(&cfg.database).await?;
+async fn begin(db: &mut Connection, dry: bool) -> Result<Transaction<'_, Postgres>> {
     let mut tx = db.begin().await?;
     if dry {
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
@@ -147,6 +138,21 @@ async fn run(cfg: &Config, cmd: &str, dry: bool) -> Result<String> {
         return Err(Failure("Another maintenance operation is active"));
     }
     schema::inspect(&mut tx).await.map_err(Failure)?;
+    Ok(tx)
+}
+
+async fn run(cfg: &Config, cmd: &str, dry: bool) -> Result<String> {
+    let lock = match cmd {
+        "projects" => "LOCK TABLE projects, project_ancestors IN SHARE ROW EXCLUSIVE MODE",
+        "task-positions" => "LOCK TABLE task_positions IN SHARE ROW EXCLUSIVE MODE",
+        "orphan-positions" => {
+            "LOCK TABLE tasks, project_views, task_positions IN SHARE ROW EXCLUSIVE MODE"
+        }
+        "file-mime-types" => "LOCK TABLE files IN SHARE ROW EXCLUSIVE MODE",
+        _ => return Err(Failure(HELP)),
+    };
+    let mut db = Connection::connect_with(&cfg.database).await?;
+    let mut tx = begin(&mut db, dry).await?;
     if !dry {
         sqlx::query(lock).execute(&mut *tx).await?;
     }
@@ -167,6 +173,12 @@ async fn run(cfg: &Config, cmd: &str, dry: bool) -> Result<String> {
 
 impl Config {
     pub async fn repair_command(&self, args: &[String]) -> std::result::Result<(), &'static str> {
+        if args.first().is_some_and(|name| name == "import-uploads") {
+            crate::config::database::require_public(&self.database)?;
+            let report = imports::run(self, &args[1..]).await.map_err(|e| e.0)?;
+            println!("import-uploads {report}");
+            return Ok(());
+        }
         let (name, dry) = match args {
             [name] => (name, false),
             [name, flag] if flag == "--dry-run" => (name, true),
