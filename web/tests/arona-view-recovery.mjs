@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createServer, request } from 'node:http'
-import { chromium, firefox, webkit } from '@playwright/test'
+import { chromium, expect, firefox, webkit } from '@playwright/test'
 
 const config = JSON.parse(
 	await new Promise((resolve) => {
@@ -304,6 +304,20 @@ async function exercise(which, target, base, workerReplies, otherOrigin, restore
 	const outcome = page
 		.locator('.ar-composer textarea,[data-module-issue],input[autocomplete=username]')
 		.first()
+	async function openSeparate(container, link) {
+		await expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+		const prepared = container.getByText(/^(Files restored\.|Some files are still unavailable\.)/)
+		const popup = page.waitForEvent('popup')
+		await link.click()
+		// If there are registered resource failures the first press just
+		// prepares the original URL. The next press is a real user action.
+		trace.newTabStaged = (await Promise.race([popup, prepared.waitFor().then(() => null)])) === null
+		if (trace.newTabStaged) await link.click()
+		const tab = await popup
+		await tab.waitForLoadState('domcontentloaded')
+		assert.ok(await tab.evaluate(() => window.opener === null && document.referrer === ''))
+		return tab
+	}
 	async function manualReload() {
 		if (engine === 'webkit') await context.unrouteAll({ behavior: 'wait' })
 		await Promise.all([
@@ -314,11 +328,13 @@ async function exercise(which, target, base, workerReplies, otherOrigin, restore
 		trace.reloaded = await state()
 		assert.equal(trace.documents, 2)
 		if (trace.reloaded.issue && engine === 'webkit' && expected === 'recover') {
-			const [tab] = await Promise.all([
-				page.waitForEvent('popup'),
-				page.getByRole('link', { name: 'Open in a new tab', exact: true }).click(),
-			])
+			const issue = page.locator('[data-module-issue]')
+			const tab = await openSeparate(
+				issue,
+				issue.getByRole('link', { name: 'Open in a new tab', exact: true }),
+			)
 			await tab.locator('.ar-composer textarea').waitFor()
+			assert.equal(new URL(tab.url()).pathname, '/ai')
 			await tab.close()
 			trace.newTabRecovered = true
 		} else assert.ok(trace.reloaded.chat)
@@ -357,12 +373,35 @@ async function exercise(which, target, base, workerReplies, otherOrigin, restore
 			const blocked = page.locator('[data-navigation-state="failed"]')
 			await blocked.waitFor()
 			assert.equal(new URL(page.url()).pathname, '/')
-			assert.ok(await blocked.getByRole('button', { name: 'Retry navigation' }).isDisabled())
-			await context.setOffline(false)
 			const retry = blocked.getByRole('button', { name: 'Retry navigation' })
-			if (engine === 'chromium') {
-				await retry.click()
-				await page.locator('.ar-composer textarea,[data-navigation-state="failed"]').first().waitFor()
+			// A browser can report offline while a private origin is still reachable.
+			// A manual retry is allowed. A real outage must leave the user in place.
+			await expect(retry).toBeEnabled()
+			await retry.click()
+			await expect(retry).toBeEnabled()
+			trace.stillOffline = await state()
+			assert.ok(!trace.stillOffline.online && !trace.stillOffline.chat && !trace.stillOffline.login)
+			assert.equal(new URL(page.url()).pathname, '/')
+			assert.equal(context.pages().length, 1)
+			await context.setOffline(false)
+			await retry.click()
+			await expect(blocked.locator('[aria-disabled="true"]')).toHaveCount(0)
+			const composer = page.locator('.ar-composer textarea')
+			const fallback = blocked.getByRole('link', { name: 'Open in new tab', exact: true })
+			await expect(composer.or(fallback)).toBeVisible({ timeout: 10000 })
+			if (await composer.isVisible()) {
+				assert.equal(new URL(page.url()).pathname, '/ai')
+				await expect(blocked).toHaveCount(0)
+				trace.opened = 'same-tab'
+			} else {
+				// A failed static import can stay in the document's module map.
+				assert.equal(new URL(page.url()).pathname, '/')
+				await expect(fallback).toHaveAttribute('href', '/ai')
+				const tab = await openSeparate(blocked, fallback)
+				await tab.locator('.ar-composer textarea').waitFor()
+				assert.equal(new URL(tab.url()).pathname, '/ai')
+				await tab.close()
+				trace.opened = 'new-tab'
 			}
 			trace.backOnline = await state()
 			assert.equal(trace.documents, 1)
@@ -436,21 +475,17 @@ async function exercise(which, target, base, workerReplies, otherOrigin, restore
 			if (expected === 'recover') {
 				restoreDraft()
 				const link = issue.getByRole('link', { name: 'Open in a new tab', exact: true })
-				const popup = page.waitForEvent('popup')
-				const prepared = issue.getByText('Files restored. Open in a new tab to continue.')
-				await link.click()
-				trace.draftNewTabStaged = (await Promise.race([popup, prepared.waitFor().then(() => null)])) === null
-				if (trace.draftNewTabStaged) await link.click()
-				const tab = await popup
+				const tab = await openSeparate(issue, link)
+				trace.draftNewTabStaged = trace.newTabStaged
 				await tab.locator('[data-connection-add]').waitFor()
 				assert.equal(new URL(tab.url()).pathname, '/user/settings/ai')
 				assert.equal(new URL(page.url()).pathname, '/user/settings/ai')
-				assert.ok(await tab.evaluate(() => window.opener === null && document.referrer === ''))
 				await tab.close()
 			}
 			await page.locator('a[href="/ai"]:visible').first().click()
 			await input.waitFor()
 			assert.equal(await input.inputValue(), unsent)
+			assert.equal(trace.documents, 1)
 			assert.equal(trace.writes, 0)
 			trace.draftPreserved = true
 			return
@@ -467,15 +502,16 @@ async function exercise(which, target, base, workerReplies, otherOrigin, restore
 			)
 			assert.equal(trace.methods.filter((method) => method === 'GET').length, 1)
 		} else if (which === 'offline') {
-			assert.ok(trace.first.issue && !trace.first.online)
+			assert.ok(trace.first.issue && !trace.first.online && !trace.first.chat)
+			const beforeReconnect = trace.requests
 			await context.setOffline(false)
 			if (engine === 'chromium') await page.waitForFunction(() => navigator.onLine)
 			await page.waitForTimeout(600)
 			trace.backOnline = await state()
 			assert.equal(trace.documents, 1)
-			if (trace.backOnline.issue) {
-				await manualReload()
-			}
+			assert.ok(trace.backOnline.issue && !trace.backOnline.chat && !trace.backOnline.login)
+			assert.equal(trace.requests, beforeReconnect)
+			await manualReload()
 		} else if (which === 'dependency') {
 			assert.ok(trace.first.issue && !trace.first.chat)
 			assert.equal(trace.requests, 1)
