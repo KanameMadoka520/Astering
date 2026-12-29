@@ -20,6 +20,37 @@ MODEL = "sha256:1b00e7291b7c1a9f5c77ef5a9e0e4c52d1a6bbabb5782e0dfbbf6f5b29c51549
 SAMPLE = "5b523e6d97c68fba6f9281d94051edd6b40485c56fcd31821a71ed23ff824b4a"
 
 
+def check_sessions(value):
+    """Reject every other client, including probes. Never print query text."""
+    data = json.loads(value)
+    keys = {"other", "local", "remote", "transactions", "readiness"}
+    check(
+        isinstance(data, dict)
+        and data.keys() == keys
+        and all(type(n) is int and n >= 0 for n in data.values())
+        and data["other"] == data["local"] + data["remote"],
+        "Malformed database connection counts",
+    )
+    check(
+        not any(data.values()),
+        "Application database is not isolated: " + json.dumps(data, sort_keys=True),
+    )
+
+
+SESSIONS = """
+    SELECT json_build_object(
+        'other', count(*),
+        'local', count(*) FILTER (WHERE client_addr IS NULL),
+        'remote', count(*) FILTER (WHERE client_addr IS NOT NULL),
+        'transactions', count(*) FILTER (WHERE xact_start IS NOT NULL),
+        'readiness', count(*) FILTER (WHERE application_name = 'pg_isready')
+    )
+    FROM pg_stat_activity
+    WHERE datname=current_database() AND backend_type='client backend'
+        AND pid<>pg_backend_pid()
+"""
+
+
 def check_activity(report, revision, *, rollback):
     """Additional fixture invariants. A snapshot never replaces the writer fence."""
     check(
@@ -73,7 +104,9 @@ def fixture(work, postgres):
                 "mem_limit": "512m",
                 "cpus": 1,
                 "healthcheck": {
-                    "test": ["CMD", "pg_isready", "-U", "lab", "-d", "demo"],
+                    # Check the cluster on its maintenance DB. A probe that
+                    # joins demo races the strict no-other-client assertion.
+                    "test": ["CMD", "pg_isready", "-U", "lab", "-d", "postgres"],
                     "interval": "2s",
                     "timeout": "3s",
                     "retries": 30,
@@ -295,7 +328,7 @@ def exercise(work: Path, docker, clean, image, postgres, sample):
 
     def inactive():
         check(not compose("ps", "-q", "astering"), "Previous service still running")
-        count = compose(
+        counts = compose(
             "exec",
             "-T",
             "postgres",
@@ -306,9 +339,9 @@ def exercise(work: Path, docker, clean, image, postgres, sample):
             "-d",
             "demo",
             "-c",
-            "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND backend_type='client backend' AND pid<>pg_backend_pid()",
+            SESSIONS,
         )
-        check(count == "0", "Application still connected to database")
+        check_sessions(counts)
 
     def epoch(phase):
         new = phase in ("after", "verify")

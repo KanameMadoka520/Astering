@@ -1,13 +1,30 @@
 """Linux host plan checks without Docker, service data or live secrets."""
 
 from copy import deepcopy
+import json
 import unittest
 
 from host_plan import FILES, PLACEHOLDER, SOCKET, validate
-from legacy_host import check_activity
+from legacy_host import check_activity, check_sessions
 
 
 class Observation(unittest.TestCase):
+    def test_idle_only_when_all_other_clients_are_gone(self):
+        idle = dict(other=0, local=0, remote=0, transactions=0, readiness=0)
+        check_sessions(json.dumps(idle))
+        for data in (
+            idle | dict(other=1, local=1, readiness=1),
+            idle | dict(other=1, remote=1),
+            idle | dict(other=1, local=1, transactions=1),
+            idle | dict(unknown=0),
+            idle | dict(local=False),
+            idle | dict(transactions=-1),
+            idle | dict(other=1),
+            {},
+        ):
+            with self.subTest(data=data), self.assertRaises(ValueError):
+                check_sessions(json.dumps(data))
+
     def setUp(self):
         self.report = {
             "format": 1,
