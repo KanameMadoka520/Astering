@@ -6,8 +6,11 @@ import { api, base, browser, chats, engine, english, evidence, login, sameOrigin
 const expect = baseExpect.configure({ timeout: 12000 })
 const mobile = engine === 'webkit'
 const scoped = process.env.ARONA_LIST_ORDER_SCOPED === '1'
+const language = process.env.ARONA_LIST_ORDER_LANGUAGE ?? 'en'
+const zh = language === 'zh-CN'
+const text = (chinese, english) => (zh ? chinese : english)
 const context = await browser.newContext({
-	baseURL: base, locale: 'en', viewport: { width: mobile ? 390 : 1440, height: 900 },
+	baseURL: base, locale: language, viewport: { width: mobile ? 390 : 1440, height: 900 },
 	isMobile: mobile, hasTouch: mobile, serviceWorkers: 'block',
 })
 const page = await context.newPage()
@@ -16,8 +19,12 @@ const phases = []
 const issues = []
 page.on('pageerror', (error) => issues.push(error.name))
 const button = (parent, name) => parent.getByRole('button', { name, exact: true })
-const dock = page.getByRole('dialog', { name: 'Arona panel', exact: true })
-const review = page.getByRole('dialog', { name: 'Review changes', exact: true })
+const dock = page.getByRole('dialog', { name: text('阿罗娜浮窗', 'Arona panel'), exact: true })
+const review = page.getByRole('dialog', { name: text('审核变更', 'Review changes'), exact: true })
+const openDock = button(page, text('打开阿罗娜浮窗', 'Open Arona panel'))
+const minimize = button(dock, text('最小化', 'Minimize'))
+const reviewButton = button(dock, text('查看变更', 'Review changes'))
+const selectView = page.getByRole('combobox', { name: text('项目视图', 'Project view'), exact: true })
 const receipt = dock.locator('[data-receipt="order"]')
 const tasks = page.locator('[data-view="list"] [data-row]')
 const visibleIDs = () => tasks.evaluateAll((rows) => rows.map((row) => Number(row.dataset.row)))
@@ -25,7 +32,7 @@ const expression = 'priority >= 1'
 const title = (number) => `Task ${String(number).padStart(2, '0')}`
 
 try {
-	await english(page, users[0].uid)
+	if (!zh) await english(page, users[0].uid)
 	await sameOrigin(context, issues)
 	const headers = await login(context, users[0])
 	async function call(path, body) {
@@ -105,14 +112,14 @@ try {
 		if (new URL(response.url()).pathname === `${chats}/${chat.id}/events` && response.status() === 200 &&
 			response.headers()['content-type']?.startsWith('text/event-stream')) streams++
 	})
-	await button(page, 'Open Arona panel').click()
-	await button(dock, 'Conversation history').click()
+	await openDock.click()
+	await button(dock, text('对话历史', 'Conversation history')).click()
 	await dock.locator(`.ar-entry a[href*="chat=${chat.id}"]`).click()
 
 	async function propose(word) {
 		await dock.locator('.ar-composer textarea').fill(`${word} moving task ${target.id} to the head of project ${project.id} list ${list.id}.`)
-		await button(dock, 'Send').click()
-		await button(dock, 'Review changes').click()
+		await button(dock, text('发送', 'Send')).click()
+		await reviewButton.click()
 		await expect(review.getByRole('row').last()).toContainText(target.title)
 		assert.deepEqual(JSON.parse((await turn()).result.pending.arguments), {
 			project_id: project.id, view_id: list.id, bucket_id: 0, task_ids: [target.id],
@@ -125,7 +132,7 @@ try {
 
 	phases.push('reject the first proposal without changing list or board order')
 	await propose('Preview')
-	await button(review, 'Reject').click()
+	await button(review, text('拒绝', 'Reject')).click()
 	await expect(dock.getByText('The list order request was declined.', { exact: true })).toBeVisible()
 	assert.deepEqual(await manualOrder(), before)
 	assert.deepEqual(await boardOrder(), boardBefore)
@@ -136,9 +143,9 @@ try {
 	const siblingRequests = []
 	if (scoped) {
 		phases.push('show another view in the same project before the order receipt arrives')
-		await button(review, 'Close').click()
-		await button(dock, 'Minimize').click()
-		await page.getByRole('combobox', { name: 'Project view', exact: true }).selectOption(String(table.id))
+		await button(review, text('关闭', 'Close')).click()
+		await minimize.click()
+		await selectView.selectOption(String(table.id))
 		await expect(page).toHaveURL(base + `/projects/${project.id}/${table.id}`)
 		const sibling = page.locator('[data-view="table"]')
 		await expect(sibling.getByRole('button', { name: target.title, exact: true })).toBeVisible()
@@ -147,10 +154,10 @@ try {
 			if (request.method() === 'GET' && new URL(request.url()).pathname === siblingPath)
 				siblingRequests.push(siblingPath)
 		})
-		await button(page, 'Open Arona panel').click()
-		await button(dock, 'Review changes').click()
+		await openDock.click()
+		await reviewButton.click()
 	}
-	await button(review, 'Approve').click()
+	await button(review, text('批准执行', 'Approve')).click()
 	await expect(dock.getByText('The list order was saved.', { exact: true })).toBeVisible()
 	await expect(receipt).toHaveCount(1)
 	const updated = await manualOrder()
@@ -163,14 +170,14 @@ try {
 			'href', `${location}?sort_by=position&order_by=asc`,
 		)
 		assert.equal(siblingRequests.length, 0, 'A list-only order commit requested the unrelated table again')
-		await button(dock, 'Minimize').click()
-		await page.getByRole('combobox', { name: 'Project view', exact: true }).selectOption(String(list.id))
+		await minimize.click()
+		await selectView.selectOption(String(list.id))
 		await expect(page).toHaveURL((url) => url.pathname === location)
 		await expect.poll(() => Object.fromEntries(new URL(page.url()).searchParams)).toEqual(restored)
-		await button(page, 'Open Arona panel').click()
+		await openDock.click()
 	} else await expect(page).toHaveURL(initialURL)
 	await expect.poll(visibleIDs).toEqual(pageTwo)
-	const link = receipt.getByRole('link', { name: /See manual order/ })
+	const link = receipt.getByRole('link', { name: text(/查看手动顺序/, /See manual order/) })
 	await expect(link).toBeVisible()
 	await page.screenshot({ path: join(evidence, 'list-order-receipt.png') })
 
@@ -178,13 +185,10 @@ try {
 	await link.click()
 	const manual = new URLSearchParams({ q: 'Task', filter: expression, status: 'open', sort_by: 'position', order_by: 'asc' })
 	await expect.poll(() => Object.fromEntries(new URL(page.url()).searchParams)).toEqual(Object.fromEntries(manual))
-	await button(dock, 'Minimize').click()
+	await minimize.click()
 	const eligibleIDs = new Set(eligible.map(({ id }) => id))
 	const manualPage = updated.ids.filter((id) => eligibleIDs.has(id)).slice(0, 50)
-	const assertManualPage = async () => expect.poll(async () => {
-		const visible = await visibleIDs()
-		return visible.length > 1 && visible.every((id, i) => id === manualPage[i])
-	}).toBe(true)
+	const assertManualPage = () => expect.poll(visibleIDs).toEqual(manualPage)
 	await assertManualPage()
 	if (!scoped) assert.ok(await listing.evaluate((node) => node.isConnected))
 	assert.equal(navigations, 0)
@@ -192,7 +196,7 @@ try {
 	assert.deepEqual(issues, [])
 	await page.reload({ waitUntil: 'domcontentloaded' })
 	await assertManualPage()
-	console.log('PASS real list order refusal and approval, scoped receipt and filtered legacy deep link', engine,
+	console.log('PASS real list order refusal and approval, scoped receipt and filtered legacy deep link', engine, language,
 		scoped ? 'with an unrelated open view' : '')
 } catch (error) {
 	console.log('List order phases:', phases)

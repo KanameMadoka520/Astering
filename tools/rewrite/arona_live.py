@@ -306,6 +306,10 @@ def main(suite):
         env["ARONA_PACKAGE_WIDTH"] = package_width
     if suite == "list-order" and os.environ.get("ARONA_LIST_ORDER_SCOPED") == "1":
         env["ARONA_LIST_ORDER_SCOPED"] = "1"
+    language = os.environ.get("ARONA_LIST_ORDER_LANGUAGE", "en") if suite == "list-order" else "en"
+    assert language in ("en", "zh-CN")
+    if suite == "list-order":
+        env["ARONA_LIST_ORDER_LANGUAGE"] = language
     if suite == "compass-edit" and os.environ.get("ARONA_COMPASS_SCOPED") == "1":
         env["ARONA_COMPASS_SCOPED"] = "1"
     if not site_unavailable and speech_provider in ("openai", "dash") and os.environ.get("ARONA_VOICE_PREVIEW") == "1":
@@ -324,7 +328,7 @@ def main(suite):
         files.mkdir()
         cli(db, files, "migrate", "init")
         cli(db, files, "migrate", "up")
-        users = [dict(signup(), language="en") for _ in range(3 if suite == "project-grant" else 2)]
+        users = [dict(signup(), language=language) for _ in range(3 if suite == "project-grant" else 2)]
         with candidate(db, files, **settings) as base:
             for user in users:
                 user["uid"] = call(base + "/api", "/register", 201, data=user)["id"]
