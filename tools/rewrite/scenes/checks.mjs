@@ -205,7 +205,7 @@ async function open({
 			en,
 			connection,
 			block,
-			trace: SUITE === 'function',
+			trace: SUITE === 'function' || SUITE === 'stress',
 			share: SUITE === 'share',
 		},
 	)
@@ -317,6 +317,7 @@ async function stress() {
 		}
 		await close()
 		const timings = []
+		const firstDraws = []
 		let baseline
 		for (let i = -5; i < 100; i++) {
 			if (i === 0) baseline = await sample(i)
@@ -324,12 +325,21 @@ async function stress() {
 			await show.click()
 			await ready.waitFor()
 			if (i >= 0) timings.push(performance.now() - start)
+			if (i >= 0) {
+				// Separate the browser's own click-to-first-clear interval from
+				// Playwright's actionability and visibility polling overhead.
+				const first = await p.evaluate(() => window.sceneFrames[0])
+				assert.ok(Number.isFinite(first) && first >= 0)
+				firstDraws.push(first)
+			}
 			await close()
 			if (i >= 0 && (i + 1) % 25 === 0) await sample(i + 1)
 		}
 		await p.waitForTimeout(5400)
 		const end = await sample('released')
 		timings.sort((a, b) => a - b)
+		firstDraws.sort((a, b) => a - b)
+		console.log(name, 'DOM click to first WebGL clear, ms', { p50: firstDraws[49], p95: firstDraws[94] })
 		console.log(name, 'click to ready including Playwright, ms', { p50: timings[49], p95: timings[94] })
 		console.log(
 			name,
@@ -462,6 +472,18 @@ async function verify() {
 			await stars(p).locator('.selectors button').first().click()
 			await expect(p.locator('[data-entry]')).toHaveCount(1)
 			await expect(p.getByRole('region', { name: en ? 'Orrery' : '星图仪' })).toBeVisible()
+			if (available) {
+				await orbit(p).evaluate((canvas) => {
+					const box = canvas.getBoundingClientRect()
+					const parent = canvas.parentElement.getBoundingClientRect()
+					if (
+						box.width < 1 ||
+						box.height < 1 ||
+						['top', 'left', 'width', 'height'].some((key) => Math.abs(box[key] - parent[key]) > 1)
+					)
+						throw new Error('The rendered globe no longer matches the pointer surface')
+				})
+			}
 			if (width === 320) {
 				const report = await stars(p).evaluate((panel) => {
 					const field = panel.querySelector('canvas.ready,.still').getBoundingClientRect()
@@ -600,7 +622,7 @@ async function share() {
 		}
 		const target = {
 			map: '.terrain .surface canvas',
-			stars: '.instrument .stage canvas',
+			stars: '.instrument .orbit-canvas canvas',
 		}
 		const watch = (scene) =>
 			p.evaluate((selector) => {

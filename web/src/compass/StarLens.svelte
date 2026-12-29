@@ -193,7 +193,7 @@
 		{/if}
 		{#if render}
 			<div
-				class={['stage', { ready }]}
+				class={['orbit-canvas', { ready }]}
 				aria-hidden="true"
 				bind:this={stage}
 				onpointerdown={down}
@@ -335,7 +335,7 @@
 		letter-spacing: 0.1em;
 		color: var(--cs-hot);
 	}
-	.stage,
+	.orbit-canvas,
 	.still {
 		position: absolute;
 		inset: 0;
@@ -345,14 +345,14 @@
 	.still {
 		container-type: size;
 	}
-	.stage:not(.ready) {
+	.orbit-canvas:not(.ready) {
 		visibility: hidden;
 	}
-	.stage.ready {
+	.orbit-canvas.ready {
 		touch-action: pan-y pinch-zoom;
 		cursor: grab;
 	}
-	.stage.ready:active {
+	.orbit-canvas.ready:active {
 		cursor: grabbing;
 	}
 	.tools {
@@ -439,7 +439,7 @@
 			border: 0;
 			background: transparent;
 		}
-		.stage,
+		.orbit-canvas,
 		.still,
 		.leaders {
 			top: var(--title-height);
