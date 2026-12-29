@@ -10,12 +10,13 @@ import subprocess
 from browser_apps import app_copy, terminate
 from browser_env import browser_env
 from restore import ROOT, verify_lab
+from traffic_http import sql
 
 
 def main():
     options = argparse.ArgumentParser(description=__doc__)
-    options.add_argument('suite', choices=('subscription', 'recurrence', 'deletion', 'deletion-list',
-                                           'deletion-neighbor', 'routine', 'routine-board', 'routine-reset',
+    options.add_argument('suite', choices=('subscription', 'recurrence', 'deletion', 'deletion-list', 'deletion-home',
+                                           'deletion-home-safety', 'deletion-neighbor', 'routine', 'routine-board', 'routine-reset',
                                            'routine-eligibility', 'routine-detail', 'routine-schedule',
                                            'related-description',
                                            'related-description-recovery', 'duplicate-recovery', 'date-shortcut',
@@ -55,6 +56,12 @@ def main():
         folder.mkdir()
         for width in widths:
             with app_copy(version, web) as (origin, db):
+                if args.suite in ('deletion-home', 'deletion-home-safety'):
+                    assert sql(db, """
+                        INSERT INTO users (username, password, email, issuer, language, created, updated)
+                        SELECT 'taskdepart', password, 'taskdepart@example.test', 'local', 'en', now(), now()
+                        FROM users WHERE username = 'reader' RETURNING 1
+                    """) == '1'
                 env = browser_env(lab, args.engine)
                 env.update(LAB_ORIGIN=origin, LAB_DATABASE=db, APP_EVIDENCE=str(folder), APP_VERSION=version,
                            APP_FOLLOW_CASE=args.suite, APP_FOLLOW_OBSERVE='1' if args.observe else '0',

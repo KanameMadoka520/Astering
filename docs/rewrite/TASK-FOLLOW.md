@@ -82,6 +82,16 @@
 
 复验参数 `reminders`。截图 `task-reminders-final2/{legacy,candidate}/fixed-reminder-before-save-{1440,320}.png`。同一候选构建在 1440／320 的 WebKit `task-reminders-webkit1` 复验相同断言，退出 0。冻结构建 `task-reminders-build2` 的生产构建、21 项定向单测和 Svelte 零错误零警告均通过。
 
+## E131 · 删除工作台打开的任务
+
+`task-home-delete-baseline5` 在真实 .81 的 Chromium 1440 和 390 完成原工作台返回流程，两个尺寸均通过。改前候选确实收到删除 204，仍落在项目视图，未回到原工作台。截图为 `task-home-delete-baseline5/candidate/task-deleted-away-from-worktable-1440.png`。[原工作台用例](../../frontend/tests/e2e/task/task.spec.ts#L475)
+
+`task-home-delete-final4` 用 .81 和 gate217 的 Chromium 1440／390 双版通过。各从工作台的真实任务链接进入详情，明确保存并独立读回编辑的正文，取消删除零请求，确认只有一次 204。删除后目标实际 404，相邻任务保持，返回同一个文档中的工作台。候选返回包含逾期和项目筛选的完整原地址，列表重排后焦点回待办标题。`task-home-delete-webkit1` 以同一候选构建在 1440 和 390 通过相同断言。各证据目录含 `task-deleted-returned-to-worktable-{1440,390}.png`。
+
+`task-home-delete-safety3`、`task-home-delete-safety-webkit1` 在候选 Chromium、WebKit 模拟触屏 390 均退出 0。打开不同的关联任务并实际删除后保留项目地址。从工作台打开的删除回执由同一授权请求实际返回 204，再延迟交付；用户在此期间后退打开另一任务，收到旧回执后仍停在后来打开的详情。删除发出前的受控 503 可明确重试，独立读取确认任务仍在。真实 204 转为浏览器 503 后仅复核读取，详情地址保持，页面只提示资源不可用，独立读取为 404。直接打开任务时前一条历史是无站点来源的 `data:` 页面，确认删除后留在同一个项目文档。全程各目标只收到一次删除请求，无合成业务读回。截图在同名候选目录内。
+
+仅当前登录、同一条工作台历史和相同任务可触发返回。导航记录只在内存与当前历史项联用。`task-home-delete-build1` 的生产构建、27 项定向单测和 Svelte 检查退出 0。复验用 `deletion-home` 双版和 `deletion-home-safety --version candidate`，分别可加 `--engine webkit`。真机历史手势未测试。
+
 ## E129 周期累计量的并发与回执
 
 `task-routine-detail-final1` 与 `task-routine-detail-final3` 在隔离 .81 和 gate194 的 Chromium 1440 退出 0。浏览器时区为洛杉矶，账号为上海。普通任务第一次启用时只写一份每日、午夜、目标一、无单位的配置。双击提交一次，取消和 `t` 复打各提交一次，重开后仍为原任务。普通重复功能在启用期间不可用。此前候选 `task-routine-detail-before2` 已通过这些写入，缺每日只需一次的说明，也未在本期显示实际记录时刻和本人。候选现在在任务详情及本期面板显示任务时区、实际时刻与记录人。记录人沿用原有本人与账号编号规则。

@@ -5,6 +5,7 @@ import type { Lang } from '../board/types'
 import { formats, frontend, taskDates } from '../settings/preferred'
 import { readPreference } from '../shell/prefs'
 import { Failure, type Session } from '../core/session'
+import type { Navigation } from '../core/navigation.svelte'
 
 export const views = ['current', 'today', 'overdue'] as const
 export type AgendaView = (typeof views)[number]
@@ -103,21 +104,79 @@ export function scopeDenied(error: unknown) {
 
 // Keep positions in the live session. History stores an opaque marker only.
 // A fresh visit via the rail must not jump to an old task or another account.
-type ReturnPoint = { key: string; href: string; top: number; inList: boolean }
+type ReturnPoint = {
+	key: string
+	href: string
+	top: number
+	inList: boolean
+	index: number
+	detail?: { id: number; nav: Navigation }
+}
 const positions = new WeakMap<Session, ReturnPoint>()
 export function rememberLink(session: Session, link: HTMLAnchorElement) {
 	if (session.guest || session.signal.aborted) return
 	try {
 		const key = Array.from(crypto.getRandomValues(new Uint32Array(2))).join('.')
+		const index = Number(history.state?.asteringIndex)
+		if (!Number.isSafeInteger(index)) return
 		history.replaceState({ ...history.state, asteringAgenda: key }, '')
-		positions.set(session, {
+		const point = {
 			key,
 			href: link.href,
 			top: link.getBoundingClientRect().top,
 			inList: link.classList.contains('next'),
-		})
+			index,
+		}
+		positions.set(session, point)
+		return point
 	} catch {
 		/* Restricted browsers can still follow the link. */
+	}
+}
+export function rememberAgendaDetail(session: Session, point: ReturnPoint, id: number, nav: Navigation) {
+	if (
+		positions.get(session) !== point ||
+		session.signal.aborted ||
+		location.href !== point.href ||
+		nav.current.task !== id ||
+		history.state?.asteringIndex !== point.index + 1
+	)
+		return
+	try {
+		history.replaceState({ ...history.state, asteringAgendaTask: point.key }, '')
+		point.detail = { id, nav }
+	} catch {
+		/* The usual detail close remains available. */
+	}
+}
+export function agendaDeletionReturn(session: Session, id: number) {
+	const point = positions.get(session)
+	const detail = point?.detail
+	if (!point || detail?.id !== id) return
+	const current = () =>
+		positions.get(session) === point &&
+		point.detail === detail &&
+		!session.guest &&
+		!session.signal.aborted &&
+		location.href === point.href &&
+		detail.nav.current.task === id &&
+		!detail.nav.preparingPage &&
+		history.state?.asteringAgendaTask === point.key &&
+		history.state?.asteringIndex === point.index + 1
+	if (!current()) return
+	return () => {
+		if (!current()) return false
+		point.detail = undefined
+		session.cache.setQueriesData<PaginatedTask>({ queryKey: ['upcoming', 'home'] }, (list) => {
+			if (!list?.items?.some((task) => task.id === id)) return list
+			return {
+				...list,
+				items: list.items.filter((task) => task.id !== id),
+				total: list.total === undefined ? undefined : Math.max(0, list.total - 1),
+			}
+		})
+		history.back()
+		return true
 	}
 }
 export function returnPoint(session: Session) {

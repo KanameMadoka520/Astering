@@ -41,6 +41,7 @@
 		agenda,
 		calendar,
 		defaultAgenda,
+		rememberAgendaDetail,
 		rememberLink,
 		returnPoint,
 		scopeDenied,
@@ -281,11 +282,12 @@
 	function open(project: Project) {
 		nav.go(projectURL(project, session.user.settings))
 	}
-	function link(event: MouseEvent, url: string) {
+	function link(event: MouseEvent, url: string, task?: number) {
 		if (event.shiftKey || event.metaKey || event.altKey || event.ctrlKey || event.button !== 0) return
 		event.preventDefault()
-		if (event.currentTarget instanceof HTMLAnchorElement) rememberLink(session, event.currentTarget)
+		const point = event.currentTarget instanceof HTMLAnchorElement ? rememberLink(session, event.currentTarget) : undefined
 		nav.go(url)
+		if (point && task) rememberAgendaDetail(session, point, task, nav)
 	}
 	function detail(task: Task) {
 		const project = index.get(task.project_id)
@@ -627,7 +629,7 @@
 					<a
 						class="action"
 						href={detail(receipt)}
-						onclick={(event) => link(event, detail(receipt))}
+						onclick={(event) => link(event, detail(receipt), receipt.id)}
 						bind:this={capturedLink}
 					>
 						{receipt.title}<ArrowUpRight size={15} />
@@ -693,7 +695,7 @@
 							class="next"
 							data-agenda-id={task.id}
 							href={url}
-							onclick={(e) => link(e, url)}
+							onclick={(e) => link(e, url, task.id)}
 							onkeydown={navigate}
 						>
 							<span class={['when', { late: due < now }]}>

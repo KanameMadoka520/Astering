@@ -78,6 +78,7 @@ async function actor(width, username = 'mapper', timezoneId = 'UTC', storageStat
 	})
 	await p.addInitScript(
 		({ base, token, id }) => {
+			if (location.origin !== base) return
 			localStorage.setItem('API_URL', base)
 			localStorage.setItem('token', token)
 			for (const suffix of ['auto', 'zh-CN', 'en']) {
@@ -454,6 +455,206 @@ async function deletion(viewKind = 'kanban', stayOnNeighbor = false) {
 		release.resolve()
 		await deleted
 		await p.unroute(routePattern, hold)
+		await owner.ctx.close()
+	}
+}
+
+async function deletionFromHome(width) {
+	const owner = await actor(width, 'taskdepart')
+	const { p, press, shot, send, read, create } = owner
+	try {
+		const { path } = await project(owner, 'Temporary worktable tasks ' + width)
+		const today = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString()
+		const item = await create(path + '/tasks', {
+			title: 'Remove from worktable ' + width, due_date: today, description: '<p>Initial description</p>',
+		})
+		const neighbor = await create(path + '/tasks', { title: 'Keep on worktable ' + width, due_date: today })
+		const entry = (task) => legacy
+			? p.getByRole('link', { name: task.title, exact: true })
+			: p.locator('[data-agenda-id="' + task.id + '"]')
+		const endpoint = taskPath(item)
+		const writes = []
+		p.on('request', (request) => {
+			if (match(endpoint)(request.url()) && request.method() !== 'GET') writes.push(request.method())
+		})
+		const home = base + (legacy ? '/' : '/?view=overdue&station=' + item.project_id)
+		await openPage(p, home, entry(item))
+		await expect(entry(item)).toBeVisible()
+		await expect(entry(neighbor)).toBeVisible()
+		const started = await p.evaluate(() => performance.timeOrigin)
+		await press(entry(item))
+		await expect(taskTitle(p, item)).toBeVisible()
+		const description = legacy
+			? p.locator('.task-view .details.content.description')
+			: p.getByRole('region', { name: 'Description', exact: true })
+		await press(legacy ? description.locator('.tiptap button.done-edit') : button(description, 'Edit description'))
+		const editor = legacy
+			? description.locator('.tiptap__editor .tiptap.ProseMirror')
+			: description.getByRole('textbox', { name: 'Task description', exact: true })
+		await editor.fill('Edited explicitly before removing the task')
+		const saved = p.waitForResponse((response) => match(endpoint)(response.url()) && ['PATCH', 'POST'].includes(response.request().method()))
+		await press(button(description, legacy ? 'Save' : 'Save description'))
+		assert((await saved).ok())
+		assert.match((await read(endpoint)).description, /Edited explicitly before removing the task/)
+		if (!legacy) {
+			await press(button(description, 'Done'))
+			await expect(editor).toHaveCount(0)
+		}
+		const saveMethod = (await saved).request().method()
+		const remove = legacy ? button(p.locator('.task-view .action-buttons'), 'Delete') : button(p, 'Delete task')
+		const dialog = p.getByRole('dialog', { name: legacy ? 'Delete this task' : 'Delete this task?', exact: true })
+		await press(remove)
+		await expect(dialog).toContainText(item.title)
+		await press(button(dialog, 'Cancel'))
+		assert.deepEqual(writes, [saveMethod])
+		await press(remove)
+		const deleted = taskChange(p, endpoint, 'DELETE')
+		await press(button(dialog, 'Delete task'))
+		assert.equal((await deleted).status(), 204)
+		await send(endpoint, { status: 404 })
+		assert.equal((await read(taskPath(neighbor))).id, neighbor.id)
+		try {
+			await expect(p).toHaveURL(home, { timeout: 3500 })
+		} catch (error) {
+			await shot('task-deleted-away-from-worktable')
+			console.log(version, width, 'retains a project URL after successful deletion', /^\/projects\//.test(new URL(p.url()).pathname))
+			throw error
+		}
+		await expect(entry(item)).toHaveCount(0)
+		await expect(entry(neighbor)).toBeVisible()
+		if (!legacy) await expect(p.locator('main h2[tabindex="-1"]')).toBeFocused()
+		assert.deepEqual(writes, [saveMethod, 'DELETE'])
+		assert.equal(await p.evaluate(() => performance.timeOrigin), started)
+		await shot('task-deleted-returned-to-worktable')
+		console.log(version, width, 'one saved edit, cancel made no write, one true deletion returned to same-document worktable and kept the neighbor PASS')
+	} finally {
+		await owner.ctx.close()
+	}
+}
+
+async function deletionFromHomeSafety() {
+	assert(!legacy)
+	const owner = await actor(390, 'taskdepart')
+	const { p, press, shot, send, read, create } = owner
+	try {
+		const { path } = await project(owner, 'Worktable history boundaries')
+		const due_date = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString()
+		const task = (title) => create(path + '/tasks', { title, due_date })
+		const source = await task('Worktable relation source')
+		const related = await task('Linked to another task')
+		const delayed = await task('Deletion response delayed')
+		const lost = await task('Deletion response lost')
+		const failed = await task('Failed before deletion')
+		const direct = await task('Task opened from outside')
+		await send(taskPath(source) + '/relations', { method: 'POST', status: 201,
+			data: { relation_kind: 'related', other_task_id: related.id },
+		})
+		const home = base + '/?view=overdue&station=' + source.project_id
+		const entry = (item) => p.locator('[data-agenda-id="' + item.id + '"]')
+		const open = async (item) => {
+			await press(entry(item))
+			await expect(taskTitle(p, item)).toBeVisible()
+		}
+		const confirm = async () => {
+			await press(button(p, 'Delete task'))
+			return button(p.getByRole('dialog', { name: 'Delete this task?', exact: true }), 'Delete task')
+		}
+		const remove = async (item, status = 204) => {
+			const answer = taskChange(p, taskPath(item), 'DELETE')
+			await press(await confirm())
+			assert.equal((await answer).status(), status)
+		}
+		const closedInProject = async () => {
+			await expect(p).toHaveURL((url) => url.pathname.startsWith(path + '/') && !url.searchParams.has('task'))
+		}
+		const writes = []
+		p.on('request', (request) => {
+			const url = new URL(request.url())
+			if (request.method() === 'DELETE' && url.pathname.startsWith('/api/v2/tasks/')) writes.push(url.pathname)
+		})
+
+		await p.goto(home)
+		await open(source)
+		await press(p.locator('.links').getByRole('button', { name: new RegExp(related.title) }).first())
+		await expect(taskTitle(p, related)).toBeVisible()
+		await remove(related)
+		await closedInProject()
+		await send(taskPath(related), { status: 404 })
+		assert.equal((await read(taskPath(source))).id, source.id)
+		await shot('related-deletion-remains-in-project')
+
+		await p.evaluate(() => history.back())
+		await expect(p).toHaveURL(home)
+		await open(delayed)
+		const accepted = Promise.withResolvers()
+		const release = Promise.withResolvers()
+		const delivered = Promise.withResolvers()
+		const hold = async (route) => {
+			if (route.request().method() !== 'DELETE') return route.fallback()
+			const response = await route.fetch()
+			assert.equal(response.status(), 204)
+			accepted.resolve()
+			await release.promise
+			await route.fulfill({ response })
+			delivered.resolve()
+		}
+		await p.route(match(taskPath(delayed)), hold)
+		const late = taskChange(p, taskPath(delayed), 'DELETE')
+		try {
+			await press(await confirm())
+			await accepted.promise
+			await p.evaluate(() => history.back())
+			await expect(p).toHaveURL(home)
+			await open(source)
+			const later = p.url()
+			release.resolve()
+			await delivered.promise
+			assert.equal((await late).status(), 204)
+			await send(taskPath(delayed), { status: 404 })
+			await expect(taskTitle(p, source)).toBeVisible()
+			await expect(p).toHaveURL(later)
+			await shot('late-deletion-preserves-later-task')
+		} finally {
+			release.resolve()
+			await p.unroute(match(taskPath(delayed)), hold)
+		}
+
+		for (const item of [failed, lost]) {
+			await p.evaluate(() => history.back())
+			await expect(p).toHaveURL(home)
+			await open(item)
+			const href = p.url()
+			await p.route(match(taskPath(item)), async (route) => {
+				if (route.request().method() !== 'DELETE') return route.fallback()
+				if (item === lost) assert.equal((await route.fetch()).status(), 204)
+				await route.fulfill({ status: 503, json: { message: 'Synthetic response interruption' } })
+			})
+			await remove(item, 503)
+			if (item === failed) {
+				await expect(p.getByText('The task is still there. You can retry deleting it.')).toBeVisible()
+				assert.equal((await read(taskPath(item))).id, item.id)
+			} else {
+				await expect(p.getByRole('alert')).toContainText('Task removed or not loaded. Return to the board.')
+				await expect(p.getByText('This task was deleted.', { exact: true })).toHaveCount(0)
+				await send(taskPath(item), { status: 404 })
+			}
+			await expect(p).toHaveURL(href)
+			await shot(item === failed ? 'failed-deletion-keeps-task-address' : 'lost-delete-receipt-keeps-task-address')
+		}
+
+		await p.goto('data:text/html,<title>Unrelated prior document</title>')
+		assert.equal(await p.evaluate(() => location.origin), 'null')
+		await p.goto(base + taskPath(direct))
+		await expect(taskTitle(p, direct)).toBeVisible()
+		const origin = await p.evaluate(() => performance.timeOrigin)
+		await remove(direct)
+		await closedInProject()
+		await send(taskPath(direct), { status: 404 })
+		assert.equal(await p.evaluate(() => performance.timeOrigin), origin)
+		assert.deepEqual(writes, [related, delayed, failed, lost, direct].map((item) => '/api/v2' + taskPath(item)))
+		await shot('direct-deletion-keeps-project-and-document')
+		console.log(version, '390 related/direct deletion, true delayed and missing receipts, rejected write and safe history PASS')
+	} finally {
 		await owner.ctx.close()
 	}
 }
@@ -1742,6 +1943,8 @@ try {
 		'routine-schedule': async () => { await routineSchedule(1440); await routineSchedule(320) },
 		'routine-board': routineBoard,
 		'deletion-list': () => deletion('list'),
+		'deletion-home': async () => { await deletionFromHome(1440); await deletionFromHome(390) },
+		'deletion-home-safety': deletionFromHomeSafety,
 		'deletion-neighbor': () => deletion('kanban', true),
 		'routine-reset': routineReset,
 		'routine-eligibility': routineEligibility,

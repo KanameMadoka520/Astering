@@ -18,6 +18,7 @@
 	import type { BoardModel } from '../board/model.svelte'
 	import Modal from '../drive/Modal.svelte'
 	import { invalidateDrive } from '../drive/service'
+	import { agendaDeletionReturn } from '../workspace/dashboard'
 	let {
 		session,
 		task,
@@ -136,6 +137,7 @@
 		if (action === 'move' && (!next || next === project || session.guest)) return
 		let duplicate: number | undefined
 		const linkedTasks = Object.values(task.related_tasks ?? {})
+		const returnToAgenda = action === 'delete' ? agendaDeletionReturn(session, id) : undefined
 		const release = action === 'delete' ? undefined : board.props.guard?.(() => false)
 		busy = true
 		message = ''
@@ -234,7 +236,7 @@
 		target = undefined
 		if (alive && !board.closed && board.props.selection === id) {
 			if (!duplicate) board.forgetRemovedCard(id)
-			board.props.onselect(duplicate ?? null, true)
+			if (!returnToAgenda?.()) board.props.onselect(duplicate ?? null, true)
 		}
 		const { cache } = session
 		const taskQuery = { queryKey: ['task', id], exact: true } as const
