@@ -13,7 +13,13 @@
 		close,
 		field = 'due_date',
 		confirmSelection = false,
-	}: { board: BoardModel; task: Card; close: () => void; field?: DateKey; confirmSelection?: boolean } = $props()
+	}: {
+		board: BoardModel
+		task: Card
+		close: () => void
+		field?: DateKey
+		confirmSelection?: boolean
+	} = $props()
 	let dialog: HTMLDialogElement
 	const zh = $derived(board.props.lang === 'zh-CN')
 	const zone = $derived(zoneFor(board.props.timezone))
@@ -21,9 +27,11 @@
 	const allDay = $derived(field !== 'due_date' && !!task.all_day)
 	const selected = $derived(clock.draft(task)[field])
 	const preferred = $derived(
-		field === 'due_date' ? preferredDueTime(board.props.session?.user.settings?.frontend_settings) : undefined,
+		field === 'due_date'
+			? preferredDueTime(board.props.session?.user.settings?.frontend_settings)
+			: undefined,
 	)
-	const defaultTime = $derived(field === 'start_date' ? '00:00' : preferred ?? '23:59')
+	const defaultTime = $derived(field === 'start_date' ? '00:00' : (preferred ?? '23:59'))
 	const calendarDueTime = $derived(preferred ?? '12:00')
 	const today = $derived(localDate(zone))
 	const start = $derived(board.props.session?.user.settings?.week_start ?? 1)
@@ -76,7 +84,13 @@
 	}
 	function observed() {
 		if (field === 'due_date') return task.due_date
-		return JSON.stringify([task.start_date, task.end_date, task.all_day, task.all_day_start, task.all_day_end])
+		return JSON.stringify([
+			task.start_date,
+			task.end_date,
+			task.all_day,
+			task.all_day_start,
+			task.all_day_end,
+		])
 	}
 	async function enterTime() {
 		if (!writable()) return
@@ -95,15 +109,18 @@
 		error = ''
 		outcome = ''
 		if (staged && observed() !== observedDate) {
-			error = zh ? '日期已更新。请关闭并重新打开选择器，查看最新日期。' : 'The date changed. Reopen this picker to see the latest date.'
+			error = zh
+				? '日期已更新。请关闭并重新打开选择器，查看最新日期。'
+				: 'The date changed. Reopen this picker to see the latest date.'
 			return
 		}
 		const timeChanged = staged && proposedTime !== originalTime
 		let changes
 		if (field === 'due_date') {
-			const due_date = timeChanged && day
-				? clock.utc(day + 'T' + proposedTime)
-				: dueOn(clock, day, task.due_date, staged ? proposedTime : (fallbackTime ?? defaultTime))
+			const due_date =
+				timeChanged && day
+					? clock.utc(day + 'T' + proposedTime)
+					: dueOn(clock, day, task.due_date, staged ? proposedTime : (fallbackTime ?? defaultTime))
 			if (due_date) changes = due_date === task.due_date || (!day && !selected) ? {} : { due_date }
 		} else {
 			const draft = clock.draft(task)
@@ -113,7 +130,8 @@
 				error = zh ? '开始日期不能晚于结束日期。' : 'The start must be on or before the end.'
 				return
 			}
-			if (!allDay || (isDay(draft.end_date) && isDay(dateShift(draft.end_date, 1)))) changes = clock.changes(draft, task)
+			if (!allDay || (isDay(draft.end_date) && isDay(dateShift(draft.end_date, 1))))
+				changes = clock.changes(draft, task)
 		}
 		if (!changes) {
 			error = zh
@@ -146,7 +164,15 @@
 		if (day) cursor = day
 	}
 	function quickKey(event: KeyboardEvent, index: number, day: string) {
-		if (event.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+		if (
+			event.isComposing ||
+			event.keyCode === 229 ||
+			event.altKey ||
+			event.ctrlKey ||
+			event.metaKey ||
+			event.shiftKey
+		)
+			return
 		if (event.key === 'Enter') {
 			event.preventDefault()
 			if (!event.repeat) {
@@ -207,44 +233,56 @@
 						disabled={busy}
 						onclick={() => pick(option.day)}
 						onkeydown={(event) => quickKey(event, index, option.day)}
-					>{option.title[zh ? 1 : 0]}</button>
+					>
+						{option.title[zh ? 1 : 0]}
+					</button>
 				{/each}
 			</div>
 		{/if}
 		<div class="value">
 			{#if staged}
-				<strong>{proposedDay || (localize('misc.notSet', zh ? '未设置' : 'Not set'))}</strong>
+				<strong>{proposedDay || localize('misc.notSet', zh ? '未设置' : 'Not set')}</strong>
 				{#if !allDay}<label>
-					{zh ? '时刻' : 'Time'}
-					<input
-						type="time"
-						bind:this={timeInput}
-						bind:value={proposedTime}
-						disabled={busy}
-						oninput={() => {
-							timeEdited = true
-							if (!proposedDay) proposedDay = cursor
-						}}
-						onkeydown={(event) => {
-							if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return
-							event.preventDefault()
-							if (!event.repeat) void save(proposedDay || cursor)
-						}}
-					/>
-				</label><small>{zone}{#if field === 'due_date' && !selected && !timeEdited}
-					· {zh ? '日历日期默认为 ' : 'Calendar days default to '}{calendarDueTime}{/if}</small>{:else}
+						{zh ? '时刻' : 'Time'}
+						<input
+							type="time"
+							bind:this={timeInput}
+							bind:value={proposedTime}
+							disabled={busy}
+							oninput={() => {
+								timeEdited = true
+								if (!proposedDay) proposedDay = cursor
+							}}
+							onkeydown={(event) => {
+								if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return
+								event.preventDefault()
+								if (!event.repeat) void save(proposedDay || cursor)
+							}}
+						/>
+					</label><small>
+						{zone}{#if field === 'due_date' && !selected && !timeEdited}
+							· {zh ? '日历日期默认为 ' : 'Calendar days default to '}{calendarDueTime}{/if}
+					</small>{:else}
 					<small>{zh ? '全天，包含首尾两天' : 'All day, including both dates'}</small>
 				{/if}
 			{:else}
-				<strong>{selected
-					? selected.replace('T', ' ').slice(0, 16)
-					: localize('misc.notSet', zh ? '未设置' : 'Not set')}</strong>
+				<strong>
+					{selected
+						? selected.replace('T', ' ').slice(0, 16)
+						: localize('misc.notSet', zh ? '未设置' : 'Not set')}
+				</strong>
 				<button class="ba-control" onclick={enterTime} disabled={busy}>{zh ? '设置时刻' : 'Set time'}</button>
-				<small>{zone} · {selected
-					? (zh ? '保留时间' : 'Keep time')
-					: preferred || field !== 'due_date'
-						? (zh ? '默认时刻 ' : 'Default time ') + defaultTime
-						: (zh ? '日历日期 12:00，快捷日期 23:59' : 'Calendar day 12:00, quick date 23:59')}</small>
+				<small>
+					{zone} · {selected
+						? zh
+							? '保留时间'
+							: 'Keep time'
+						: preferred || field !== 'due_date'
+							? (zh ? '默认时刻 ' : 'Default time ') + defaultTime
+							: zh
+								? '日历日期 12:00，快捷日期 23:59'
+								: 'Calendar day 12:00, quick date 23:59'}
+				</small>
 			{/if}
 		</div>
 		<div class="month">
@@ -296,7 +334,11 @@
 					{localize('input.datepicker.tomorrow', zh ? '明天' : 'Tomorrow')}
 				</button>
 			{/if}
-			<button class="ba-control" disabled={busy || !highlightedDay || allDay || anchored} onclick={() => pick('')}>
+			<button
+				class="ba-control"
+				disabled={busy || !highlightedDay || allDay || anchored}
+				onclick={() => pick('')}
+			>
 				{localize('input.datepicker.clear', zh ? '清除日期' : 'Clear date')}
 			</button>
 		</div>

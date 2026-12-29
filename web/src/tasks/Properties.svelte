@@ -122,7 +122,8 @@
 
 {#snippet reminders()}
 	<h3>
-		<BellPlus size={17} />{localize('task.attributes.reminders', zh ? '提醒' : 'Reminders')} · {form.reminders.length}
+		<BellPlus size={17} />{localize('task.attributes.reminders', zh ? '提醒' : 'Reminders')} · {form.reminders
+			.length}
 		<small>{clock.zone}</small>
 	</h3>
 	{#each form.reminders as r, i (r)}
@@ -140,9 +141,7 @@
 					{#each dateKeys as k}<option value={k} disabled={form.allDay && k !== 'due_date'}>
 							{fields[k][n]}
 						</option>{/each}
-					{#if task.routine?.revision || r.anchor === 'routine_period_end'}<option
-							value="routine_period_end"
-						>
+					{#if task.routine?.revision || r.anchor === 'routine_period_end'}<option value="routine_period_end">
 							{zh ? '打卡周期结束' : 'End of check-in period'}
 						</option>{/if}
 				</select>
@@ -196,9 +195,7 @@
 				</div>
 				{#if r.anchor === 'routine_period_end'}
 					<p class="routine-reminder">
-						{zh
-							? '仅在本期尚未达标时提醒。'
-							: 'Reminds you only if the period target has not been reached.'}
+						{zh ? '仅在本期尚未达标时提醒。' : 'Reminds you only if the period target has not been reached.'}
 					</p>
 				{/if}
 			{:else}
@@ -279,8 +276,14 @@
 						</button>
 					</div>
 				</div>
-				<Palette bind:color={form.color} name={localize('task.attributes.color', zh ? '任务颜色' : 'Task color')} {lang} />
-				<h3><FileText size={17} />{localize('task.attributes.description', zh ? '任务描述' : 'Description')}</h3>
+				<Palette
+					bind:color={form.color}
+					name={localize('task.attributes.color', zh ? '任务颜色' : 'Task color')}
+					{lang}
+				/>
+				<h3>
+					<FileText size={17} />{localize('task.attributes.description', zh ? '任务描述' : 'Description')}
+				</h3>
 				{#await openView('tasks/AttachmentEditor', () => import('./AttachmentEditor.svelte'))}
 					<p class="hint" role="status">{zh ? '正在打开编辑器…' : 'Loading editor…'}</p>
 				{:then editor}
