@@ -16,6 +16,8 @@
 	import { clearBoardPreferences } from './board/preferences'
 	import type { Lang } from './board/types'
 	import Deferred from './shell/Deferred.svelte'
+	import { loadTranscript } from './conversations/loadTranscript'
+	import { isConversationId } from './conversations/identifier'
 	import Shell from './shell/Shell.svelte'
 	import Brand from './shell/Brand.svelte'
 	import { visualKey, accountTheme } from './settings/preferred'
@@ -169,6 +171,7 @@
 			const target = nav.url.href
 			const id = nav.url.searchParams.get('chat')
 			const valid = () => session === next && !next.signal.aborted && nav.url.href === target
+			if (id && isConversationId(id) && valid() && !document.hidden) void loadTranscript()
 			const prepare = async () => {
 				if (!id) {
 					const api = await import('./conversations/api')

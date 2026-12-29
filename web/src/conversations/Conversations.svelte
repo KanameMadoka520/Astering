@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { anticipateFormatting } from './Message.svelte'
+	import { loadTranscript as transcriptModule } from './loadTranscript'
 	import { openView } from '../core/viewLoader'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { onMount, tick, untrack } from 'svelte'
@@ -36,7 +37,6 @@
 	import History from './History.svelte'
 	import { chatLink, type Dock } from './companion'
 	import arona from './arona.png'
-	import Transcript from './Transcript.svelte'
 	import CompactionEvidence from './CompactionEvidence.svelte'
 	import Agent from './Agent.svelte'
 	import './conversations.css'
@@ -151,21 +151,44 @@
 		enabled: needsHistory,
 	}))
 	let filtering = $derived(filter.trim() !== q)
-	let data = $derived(
-		filtering || result.isLoadingError || denied(result.error) ? undefined : result.data,
-	)
+	let data = $derived(filtering || result.isLoadingError || denied(result.error) ? undefined : result.data)
 	let unnamed = $derived(zh ? '未命名对话' : 'Untitled chat')
 	let chatTitle = $derived(chat?.title || unnamed)
 	let transfers = $state<ReturnType<typeof Transfers>>()
-	let transcript = $state<ReturnType<typeof Transcript>>()
+	type TranscriptModule = typeof import('./Transcript.svelte')
+	let transcriptCode = $state.raw<Promise<TranscriptModule>>()
+	let transcript = $state<ReturnType<TranscriptModule['default']>>()
+	let receiptLocation = $state.raw<{ reader: HistoryReader; index: number }>()
+	function loadTranscript(retry = false) {
+		transcriptCode = transcriptModule(retry)
+	}
+	$effect.pre(() => {
+		if (id)
+			untrack(() => {
+				if (!transcriptCode) loadTranscript()
+			})
+	})
 	let agent = $state<ReturnType<typeof Agent>>()
 	function locate(index: number) {
-		const target = transcript
+		receiptLocation = { reader, index }
 		close()
-		void tick().then(() => {
-			if (target && target === transcript) target.move(index)
-		})
 	}
+	$effect(() => {
+		const location = receiptLocation
+		if (!location) return
+		if (location.reader !== reader) {
+			receiptLocation = undefined
+			return
+		}
+		const target = transcript
+		if (!target) return
+		receiptLocation = undefined
+		void tick().then(() => {
+			if (target === transcript && location.reader === reader && !session.signal.aborted) {
+				void target.move(location.index)
+			}
+		})
+	})
 	let dragging = $state(false)
 
 	function denied(error: unknown) {
@@ -736,18 +759,29 @@
 					</button>
 				</div>{/if}
 			{#key id}
-				{#if chat?.turns?.length}
-					<Transcript
-						bind:this={transcript}
-						{session}
-						{chat}
-						{nav}
-						{zh}
-						{fork}
-						history={reader.mode === 'window' ? reader : undefined}
-						busy={working || active}
-						covered={!visible || covered || inHistory || choosing}
-					/>
+				{#if chat?.turns?.length && transcriptCode}
+					{#await transcriptCode}
+						<div class="stage" role="status">{zh ? '正在准备对话记录…' : 'Opening transcript…'}</div>
+					{:then module}
+						<module.default
+							bind:this={transcript}
+							{session}
+							{chat}
+							{nav}
+							{zh}
+							{fork}
+							history={reader.mode === 'window' ? reader : undefined}
+							busy={working || active}
+							covered={!visible || covered || inHistory || choosing}
+						/>
+					{:catch}
+						<div class="ar-warning" role="status">
+							{zh ? '暂时无法显示对话记录。' : 'Could not open the transcript.'}
+							<button class="action" onclick={() => loadTranscript(true)}>
+								{zh ? '重新加载记录' : 'Retry loading transcript'}
+							</button>
+						</div>
+					{/await}
 				{/if}
 				<Agent
 					bind:this={agent}
