@@ -13,8 +13,9 @@ import {
 	ShaderMaterial,
 	Vector2,
 	Vector3,
-	WebGLRenderer,
+	type WebGLRenderer,
 } from 'three'
+import { borrowWebGL } from '../graphics/webgl'
 import { fragment, vertex } from './ink'
 import { contextAttributes, pixels, sleep, slowFrames, wake } from './schedule'
 import { stations3d } from './sites'
@@ -35,32 +36,10 @@ type Mount = {
 	onerror: () => void
 }
 
-let owned: WebGLRenderer | undefined
-let occupant: Schedule | undefined
-let idle: ReturnType<typeof setTimeout> | undefined
-let cache: { key: string; model: TerrainGeometry } | undefined
+const cache = new WeakMap<WebGLRenderer, { key: string; model: TerrainGeometry }>()
 
-/** Only geography is retained briefly across route changes. No project data enters the worker or the pool. */
-function release(renderer: WebGLRenderer, failed: boolean) {
-	renderer.domElement.remove()
-	renderer.renderLists.dispose()
-	if (renderer !== owned) return
-	clearTimeout(idle)
-	const dispose = () => {
-		if (owned !== renderer) return
-		cache = undefined
-		owned = undefined
-		renderer.dispose()
-		if (!renderer.getContext().isContextLost()) renderer.forceContextLoss()
-	}
-	if (failed) dispose()
-	else idle = setTimeout(dispose, 5000)
-}
-
-function terrain({ scene, detail, signal }: Mount): Promise<TerrainGeometry> {
+function terrain(scene: Site, detail: Detail, signal: AbortSignal): Promise<TerrainGeometry> {
 	signal.throwIfAborted()
-	const key = scene + '/' + detail
-	if (cache?.key === key) return Promise.resolve(cache.model)
 	const worker = new Worker(new URL('./terrain.worker.ts', import.meta.url), { type: 'module' })
 	return new Promise((resolve, reject) => {
 		const finish = () => {
@@ -100,53 +79,30 @@ const initial = 0.804
 const azimuth = -0.115
 
 export async function mount(options: Mount): Promise<Schedule> {
-	const { element, signal, scene, detail, onready, onproject, onerror } = options
-	const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+	const { element, signal, scene, detail, onerror } = options
 	signal.throwIfAborted()
-	occupant?.dispose()
-	clearTimeout(idle)
-	// Acquire a usable context first. On devices with WebGL disabled no worker
-	// should start, and no mesh should be kept waiting for a renderer.
 	const attributes = contextAttributes(detail, element.clientWidth, element.clientHeight)
-	const current = owned?.getContext().getContextAttributes()
-	if (
-		owned &&
-		(!current ||
-			current.antialias !== attributes.antialias ||
-			current.preserveDrawingBuffer !== attributes.preserveDrawingBuffer)
-	)
-		release(owned, true)
-	if (!owned) {
-		const canvas = document.createElement('canvas')
-		const context = canvas.getContext('webgl2', attributes)
-		if (!context) throw new Error('WebGL unavailable')
-		try {
-			owned = new WebGLRenderer({ canvas, context, ...attributes })
-		} catch (error) {
-			context.getExtension('WEBGL_lose_context')?.loseContext()
-			throw error
-		}
-	}
-	const renderer = owned
-	const cancel = () => release(renderer, false)
-	signal.addEventListener('abort', cancel, { once: true })
-	let data: TerrainGeometry
+	const lease = borrowWebGL(attributes, onerror)
+	signal.addEventListener('abort', () => lease.release(), { signal: lease.signal, once: true })
 	try {
-		data = await terrain(options)
-		signal.throwIfAborted()
-		if (renderer.getContext().isContextLost()) throw new Error('Context lost during generation')
+		const key = scene + '/' + detail
+		const saved = cache.get(lease.renderer)
+		const model = saved?.key === key ? saved.model : await terrain(scene, detail, lease.signal)
+		lease.signal.throwIfAborted()
+		if (lease.renderer.getContext().isContextLost()) throw new Error('Context lost during generation')
+		cache.set(lease.renderer, { key, model })
+		return show(options, lease, model)
 	} catch (error) {
-		if (!signal.aborted) release(renderer, true)
+		lease.release(true)
 		throw error
-	} finally {
-		signal.removeEventListener('abort', cancel)
 	}
-	cache = { key: scene + '/' + detail, model: data }
+}
+
+function show(options: Mount, lease: ReturnType<typeof borrowWebGL>, data: TerrainGeometry): Schedule {
+	const { element, scene, detail, onready, onproject, onerror } = options
+	const { renderer, signal } = lease
+	const reduced = matchMedia('(prefers-reduced-motion: reduce)')
 	const { vertices, indices, normals, shadow, extent } = data
-	const canvas = renderer.domElement
-	canvas.setAttribute('aria-hidden', 'true')
-	canvas.style.cssText = 'display:block;width:100%;height:100%;pointer-events:none'
-	element.append(canvas)
 
 	const world = new Scene()
 	const camera = new OrthographicCamera(-1, 1, 1, -1, 0.1, 9)
@@ -198,10 +154,8 @@ export async function mount(options: Mount): Promise<Schedule> {
 		frames = 0
 	const slow = slowFrames(26, 4)
 	let tracking: { pointer: number; x: number; y: number; angle: number; tilt: number } | undefined
-	let dropped = false,
-		released = false
-	const lifecycle = new AbortController()
-	const bind = { signal: lifecycle.signal }
+	let dropped = false
+	const bind = { signal }
 	const resize = new ResizeObserver(() => {
 		if (width !== element.clientWidth || height !== element.clientHeight) wake(render)
 	})
@@ -231,24 +185,24 @@ export async function mount(options: Mount): Promise<Schedule> {
 			move()
 		},
 		dispose() {
-			if (released) return
-			released = true
-			if (occupant === control) occupant = undefined
-			lifecycle.abort()
+			lease.release()
+		},
+	}
+	signal.addEventListener(
+		'abort',
+		() => {
 			resize.disconnect()
 			sleep(render)
 			world.remove(model)
 			paint.dispose()
 			geography.dispose()
 			atlas.dispose()
-			renderer.debug.onShaderError = null
-			release(renderer, dropped)
 		},
-	}
+		{ once: true },
+	)
 	function failure() {
-		if (released) return
-		dropped = true
-		control.dispose()
+		if (signal.aborted) return
+		lease.release(true)
 		onerror()
 	}
 	function paintFrame(now: number) {
@@ -309,7 +263,7 @@ export async function mount(options: Mount): Promise<Schedule> {
 		if (moving) wake(render)
 	}
 	function render(now: number) {
-		if (released || signal.aborted || document.hidden) return
+		if (signal.aborted || document.hidden) return
 		try {
 			paintFrame(now)
 		} catch {
@@ -319,15 +273,6 @@ export async function mount(options: Mount): Promise<Schedule> {
 	renderer.debug.onShaderError = () => {
 		dropped = true
 	}
-	signal.addEventListener('abort', control.dispose, { ...bind, once: true })
-	canvas.addEventListener(
-		'webglcontextlost',
-		(event) => {
-			event.preventDefault()
-			failure()
-		},
-		bind,
-	)
 	element.addEventListener(
 		'pointerdown',
 		(event) => {
@@ -356,8 +301,8 @@ export async function mount(options: Mount): Promise<Schedule> {
 	}
 	for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const)
 		element.addEventListener(type, lift, bind)
+	element.append(renderer.domElement)
 	resize.observe(element)
-	occupant = control
 	wake(render)
 	return control
 }

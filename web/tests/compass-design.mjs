@@ -982,7 +982,7 @@ async function stress(person) {
 	const trigger = p.locator('.poster .launch')
 	const cdp = await p.context().newCDPSession(p)
 	const snapshot = async (label) => {
-		const m = await release(p)
+		const m = await measures(p)
 		await cdp.send('HeapProfiler.collectGarbage')
 		const { nodes, jsEventListeners } = await cdp.send('Memory.getDOMCounters')
 		const { usedSize, backingStorageSize } = await cdp.send('Runtime.getHeapUsage')
@@ -1040,7 +1040,12 @@ async function stress(person) {
 		}
 		await trigger.click()
 		await expect(atlas).toHaveCount(0)
-		await p.waitForFunction((n) => window.metrics.lost === n, i)
+		const closed = await measures(p)
+		assert.equal(closed.contexts, 1)
+		assert.equal(closed.lost, 0)
+		assert.equal(closed.buffers, 0)
+		assert.equal(closed.programs, 0)
+		assert.equal(closed.chartUploads, closed.chartReleases)
 		if (i === 1 || i % 20 === 0) await snapshot('cycle-' + i)
 	}
 	const samples = await p.evaluate(() => window.samples)
@@ -1049,8 +1054,9 @@ async function stress(person) {
 		const sorted = [...values].sort((a, b) => a - b)
 		console.log(name, JSON.stringify({ n: values.length, p50: sorted[49], p95: sorted[94], max: sorted[99] }))
 	}
-	const m = await measures(p)
-	assert.equal(m.contexts, 100)
+	const m = await release(p)
+	assert.equal(m.contexts, 1)
+	assert.equal(m.lost, 1)
 	assert.equal(m.chartUploads, 100)
 	writeFileSync(join(out, 'stress.json'), JSON.stringify(samples))
 	await p.context().close()

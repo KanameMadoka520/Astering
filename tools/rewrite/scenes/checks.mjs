@@ -102,7 +102,7 @@ async function open({
 		return route.abort()
 	})
 	await p.addInitScript(
-		({ id, quality, scene, en, connection, block, trace }) => {
+		({ id, quality, scene, en, connection, block, trace, share }) => {
 			localStorage.setItem('astering.ui.terrain.' + id + '.quality', quality)
 			localStorage.setItem('astering.ui.terrain.' + id + '.site', scene)
 			if (en) {
@@ -172,8 +172,42 @@ async function open({
 					}
 				}
 			}
+			if (share) {
+				const raf = window.requestAnimationFrame
+				window.requestAnimationFrame = (callback) =>
+					raf.call(window, (t) => {
+						const before = m.draws
+						callback(t)
+						if (m.draws === before || !window.paintScene) return
+						const canvas = document.querySelector(window.paintScene)
+						const gl = canvas?.getContext('webgl2')
+						if (!gl || canvas.width <= 1) return
+						const width = gl.drawingBufferWidth
+						const height = gl.drawingBufferHeight
+						const rgba = new Uint8Array(width * height * 4)
+						gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, rgba)
+						let lit = 0
+						let signature = 1
+						for (let at = 0; at < rgba.length; at += 4 * 13) {
+							if (rgba[at + 3] && (rgba[at] || rgba[at + 1] || rgba[at + 2])) lit++
+							for (let channel = 0; channel < 4; channel++)
+								signature = (Math.imul(signature, 31) + rgba[at + channel]) | 0
+						}
+						window.scenePaint = { width, height, lit, signature }
+						window.paintScene = ''
+					})
+			}
 		},
-		{ id, quality, scene, en, connection, block, trace: SUITE === 'function' },
+		{
+			id,
+			quality,
+			scene,
+			en,
+			connection,
+			block,
+			trace: SUITE === 'function',
+			share: SUITE === 'share',
+		},
 	)
 	await p.goto(base + (compass ? key : '/'))
 	await p.locator('input[autocomplete=username]').fill(login.username)
@@ -193,6 +227,17 @@ async function expand(p) {
 	await atlas(p).click()
 	await stars(p).waitFor()
 	await stars(p).evaluate((node) => node.scrollIntoView({ block: 'center' }))
+}
+async function setHidden(p, hidden) {
+	await p.evaluate((value) => {
+		if (value)
+			Object.defineProperty(document, 'hidden', {
+				value: true,
+				configurable: true,
+			})
+		else delete document.hidden
+		document.dispatchEvent(new Event('visibilitychange'))
+	}, hidden)
 }
 async function report(p, name) {
 	await p.waitForTimeout(380)
@@ -240,6 +285,7 @@ async function stress() {
 				'.instrument .scope,.desk .map {height:245px!important; min-height:245px!important;width:460px!important;align-self:start}',
 		})
 		const cdp = await p.context().newCDPSession(p)
+		let warmContexts
 		const sample = async (n) => {
 			await p.waitForTimeout(100)
 			await cdp.send('HeapProfiler.collectGarbage')
@@ -252,7 +298,9 @@ async function stress() {
 				JSON.stringify({ ...state, nodes, jsEventListeners, usedSize, backingStorageSize }),
 			)
 			assert.equal(state.workers, state.finished)
-			assert.equal(state.contexts - state.lost, compass || n === 'released' ? 0 : 1)
+			assert.equal(state.contexts - state.lost, n === 'released' ? 0 : 1)
+			if (n === 0) warmContexts = state.contexts
+			assert.equal(state.contexts, warmContexts)
 			return { nodes, jsEventListeners, usedSize, backingStorageSize }
 		}
 		if (compass) await expand(p)
@@ -308,7 +356,7 @@ const noEngine = async (p) => {
 		performance.getEntriesByType('resource').map((e) => new URL(e.name).pathname),
 	)
 	assert.deepEqual(
-		paths.filter((path) => /\/(?:engine-|orrery-|three\.module|terrain\.worker)/.test(path)),
+		paths.filter((path) => /\/(?:engine-|orrery-|webgl-|three\.module|terrain\.worker)/.test(path)),
 		[],
 	)
 	const { workers, contexts } = await read(p)
@@ -335,12 +383,6 @@ async function verify() {
 		)
 		assert.equal((await read(p)).draws, before.draws)
 	}
-	const hidden = async (p, flag) =>
-		p.evaluate((flag) => {
-			if (flag) Object.defineProperty(document, 'hidden', { value: true, configurable: true })
-			else delete document.hidden
-			document.dispatchEvent(new Event('visibilitychange'))
-		}, flag)
 	for (const seed of themes) {
 		const p = await open(seed)
 		const { width, en } = seed
@@ -382,10 +424,10 @@ async function verify() {
 				assert.equal((await read(p)).buffers, 0)
 				await network(p, '4g')
 				await live(p).waitFor()
-				await hidden(p, true)
+				await setHidden(p, true)
 				await expect(map(p)).toHaveAttribute('data-terrain', 'static')
 				await idle(p)
-				await hidden(p, false)
+				await setHidden(p, false)
 				await live(p).waitFor()
 				const shifted = await p.addStyleTag({ content: '.desk .map{transform:translateY(200vh)}' })
 				await expect(map(p)).toHaveAttribute('data-terrain', 'static')
@@ -445,11 +487,11 @@ async function verify() {
 				await screen(p, width + '-exploded')
 				await ui('放大', 'Zoom in').click()
 				await idle(p)
-				await hidden(p, true)
+				await setHidden(p, true)
 				await expect(orbit(p)).toHaveCount(0)
 				await expect(stars(p).locator('.still')).toBeVisible()
 				assert.equal((await read(p)).buffers, 0)
-				await hidden(p, false)
+				await setHidden(p, false)
 				await orbit(p).waitFor()
 				await expect(ui('合拢', 'Assemble')).toHaveAttribute('aria-pressed', 'true')
 				await btn(stars(p), en ? 'Reset' : '复位').click()
@@ -545,10 +587,156 @@ async function recovery() {
 	await blocked.close()
 }
 
+async function share() {
+	for (const width of [1366, 390]) {
+		const p = await open({ width, quality: 'standard', compass: true })
+		const lens = stars(p)
+		const canvas = lens.locator('canvas.ready')
+		const home = () => p.getByRole('link', { name: 'Astering', exact: true }).click()
+		const orrery = async () => {
+			if (width < 600) await p.locator('[data-open-navigation]').click()
+			await p.locator('a[href="/compass"]:visible').first().click()
+			await expand(p)
+		}
+		const target = {
+			map: '.terrain .surface canvas',
+			stars: '.instrument .stage canvas',
+		}
+		const watch = (scene) =>
+			p.evaluate((selector) => {
+				window.scenePaint = undefined
+				window.paintScene = selector
+			}, target[scene])
+		const pixels = async () => {
+			await p.waitForFunction(() => window.scenePaint)
+			const paint = await p.evaluate(() => window.scenePaint)
+			assert.ok(paint.lit > 500, 'The framebuffer must contain a lit scene')
+			return paint
+		}
+		const shared = async (scene) => {
+			const state = await p.evaluate(
+				({ next, other }) => {
+					const active = document.querySelector(next)
+					return {
+						contexts: window.metric.contexts,
+						lost: window.metric.lost,
+						sameCanvas: active === window.initialCanvas,
+						sameContext: active?.getContext('webgl2') === window.initialContext,
+						otherScene: !!document.querySelector(other),
+						workers: window.metric.workers - window.metric.finished,
+					}
+				},
+				{
+					next: target[scene],
+					other: target[scene === 'map' ? 'stars' : 'map'],
+				},
+			)
+			assert.deepEqual(state, {
+				contexts: 1,
+				lost: 0,
+				sameCanvas: true,
+				sameContext: true,
+				otherScene: false,
+				workers: 0,
+			})
+		}
+		await watch('stars')
+		await expand(p)
+		await canvas.waitFor()
+		const initialStars = await pixels()
+		await canvas.evaluate((el) => {
+			window.initialCanvas = el
+			window.initialContext = el.getContext('webgl2')
+		})
+		await shots(p, width + '-atlas-initial')
+		await watch('stars')
+		await btn(lens, '拆解').click()
+		const spread = await pixels()
+		assert.notEqual(spread.signature, initialStars.signature)
+
+		await watch('map')
+		await home()
+		await live(p).waitFor()
+		const initialMap = await pixels()
+		await shared('map')
+		await watch('map')
+		await btn(map(p), '俯视').click()
+		assert.notEqual((await pixels()).signature, initialMap.signature)
+
+		await watch('stars')
+		await orrery()
+		await canvas.waitFor()
+		await shared('stars')
+		assert.deepEqual(await pixels(), initialStars, 'Star chart, geometry and lighting after terrain')
+		await expect(btn(lens, '拆解')).toHaveAttribute('aria-pressed', 'false')
+		await shots(p, width + '-atlas-reused')
+
+		await watch('map')
+		await home()
+		await live(p).waitFor()
+		await shared('map')
+		assert.deepEqual(await pixels(), initialMap, 'Terrain shader and lighting after orrery')
+		await shots(p, width + '-terrain-reused')
+
+		await btn(map(p), '项目列表').press('Enter')
+		await expect(btn(map(p), '返回地图')).toBeFocused()
+		await expect(live(p)).toHaveCount(0)
+		const parked = await read(p)
+		assert.equal(parked.contexts - parked.lost, 1)
+		assert.equal(parked.buffers, 0)
+		assert.equal(parked.programs, 0)
+		await p.waitForFunction(() => window.initialContext.isContextLost(), undefined, { timeout: 7000 })
+		assert.equal((await read(p)).draws, parked.draws)
+		await btn(map(p), '返回地图').press('Enter')
+		await live(p).waitFor()
+		await expect(btn(map(p), '项目列表')).toBeFocused()
+
+		await orrery()
+		await canvas.waitFor()
+		await btn(lens, '拆解').click()
+		await setHidden(p, true)
+		await expect(canvas).toHaveCount(0)
+		await p.waitForFunction(() => window.metric.contexts === window.metric.lost)
+		const hidden = await read(p)
+		assert.equal(hidden.buffers, 0)
+		assert.equal(hidden.programs, 0)
+		await setHidden(p, false)
+		await canvas.waitFor()
+		await expect(btn(lens, '合拢')).toHaveAttribute('aria-pressed', 'true')
+
+		await canvas.evaluate((el) => el.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext())
+		const enable = btn(lens, '打开三维星图仪')
+		await expect(enable).toBeVisible()
+		await expect(canvas).toHaveCount(0)
+		await enable.press('Enter')
+		await canvas.waitFor()
+		await expect(btn(lens, '切换到平面')).toBeFocused()
+		await expect(btn(lens, '合拢')).toHaveAttribute('aria-pressed', 'true')
+		console.log(
+			width,
+			JSON.stringify({
+				initialStars,
+				initialMap,
+				spread,
+				parked,
+				hidden,
+				recovered: await read(p),
+			}),
+		)
+		await p.close()
+	}
+	const p = await open({ quality: 'static', compass: true })
+	await expand(p)
+	await expect(stars(p).locator('.still')).toBeVisible()
+	await noEngine(p)
+	await p.close()
+}
+
 try {
 	if (SUITE === 'probe') await probe()
 	else if (SUITE === 'function') await verify()
 	else if (SUITE === 'recovery') await recovery()
+	else if (SUITE === 'share') await share()
 	else await stress()
 	assert.deepEqual(errors, [])
 } catch (e) {

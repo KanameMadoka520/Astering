@@ -17,8 +17,8 @@ import {
 	TorusGeometry,
 	Vector2,
 	Vector3,
-	WebGLRenderer,
 } from 'three'
+import { borrowWebGL } from '../graphics/webgl'
 import { contextAttributes, pixels, wake, sleep, slowFrames } from '../terrain/schedule'
 import type { Detail } from '../terrain/types'
 import { skyChart } from './skyChart'
@@ -32,27 +32,35 @@ export type Orrery = {
 	pick: (x: number, y: number) => void
 	dispose: () => void
 }
-export function instrument(
-	canvas: HTMLCanvasElement,
-	level: Detail,
-	tint: string,
-	activate: (layer: number) => void,
-	fail: () => void,
-	shown: (visible: boolean) => void,
-	leaders: SVGSVGElement,
-	to: { ax: number; ay: number; z: number; open: number },
-): Orrery | undefined {
-	const attributes = contextAttributes(level, canvas.clientWidth, canvas.clientHeight)
-	const context = canvas.getContext('webgl2', attributes)
-	if (!context) return
-	let renderer: WebGLRenderer
+type Instrument = {
+	host: HTMLElement
+	level: Detail
+	tint: string
+	activate: (layer: number) => void
+	fail: () => void
+	shown: (visible: boolean) => void
+	leaders: SVGSVGElement
+	to: { ax: number; ay: number; z: number; open: number }
+}
+
+export function instrument(options: Instrument): Orrery {
+	const { host, level, fail } = options
+	const lease = borrowWebGL(contextAttributes(level, host.clientWidth, host.clientHeight), fail)
 	try {
-		renderer = new WebGLRenderer({ canvas, context, ...attributes })
+		return show(lease, options)
 	} catch (error) {
-		context.getExtension('WEBGL_lose_context')?.loseContext()
+		lease.release(true)
 		throw error
 	}
-	renderer.debug.onShaderError = fail
+}
+
+function show(lease: ReturnType<typeof borrowWebGL>, options: Instrument): Orrery {
+	const { host, level, tint, activate, fail, shown, leaders, to } = options
+	const { renderer, signal } = lease
+	let failed = false
+	renderer.debug.onShaderError = () => {
+		failed = true
+	}
 	const reduced = matchMedia('(prefers-reduced-motion: reduce)')
 	const world = new Scene()
 	const camera = new OrthographicCamera(-4, 4, 4, -4, 0.1, 80)
@@ -193,7 +201,6 @@ export function instrument(
 	// context without discarding the user's rotation, zoom or exploded view.
 	const at = { ...to }
 	let selected = -1,
-		live = true,
 		ready = false,
 		w = 0,
 		h = 0
@@ -250,7 +257,7 @@ export function instrument(
 		invalidate()
 	}
 	function animate(now: number) {
-		if (!live || document.hidden || w <= 0 || h <= 0) return
+		if (signal.aborted || document.hidden || w <= 0 || h <= 0) return
 		// Match movement duration across refresh rates. A slow GPU can settle in two
 		// or three frames instead of accumulating a backlog of interpolation steps.
 		const dt = last ? Math.max(4, now - last) : 16.67
@@ -284,12 +291,15 @@ export function instrument(
 		})
 		try {
 			renderer.render(world, camera)
+			if (failed) throw new Error('Shader compilation failed')
 			annotate()
 		} catch {
+			lease.release(true)
 			fail()
 			return
 		}
 		if (!ready) {
+			renderer.domElement.classList.add('ready')
 			shown(true)
 			ready = true
 		}
@@ -297,11 +307,11 @@ export function instrument(
 		else last = 0
 	}
 	function invalidate() {
-		if (live && !document.hidden) wake(animate)
+		if (!signal.aborted && !document.hidden) wake(animate)
 	}
 	function fit(redraw = true) {
-		w = canvas.clientWidth
-		h = canvas.clientHeight
+		w = host.clientWidth
+		h = host.clientHeight
 		if (!w || !h) return
 		const span = Math.max(2.61, (3.19 * h) / (w >= 560 && h >= 270 ? w - 104 : w))
 		camera.top = span
@@ -317,10 +327,32 @@ export function instrument(
 		if (redraw) invalidate()
 	}
 	const size = new ResizeObserver(() => {
-		if (w !== canvas.clientWidth || h !== canvas.clientHeight) fit()
+		if (w !== host.clientWidth || h !== host.clientHeight) fit()
 	})
-	size.observe(canvas)
-	canvas.addEventListener('webglcontextlost', fail)
+	signal.addEventListener(
+		'abort',
+		() => {
+			sleep(animate)
+			size.disconnect()
+			const geometries = new Set<BufferGeometry>()
+			const materials = new Set([
+				ceramic,
+				graphite,
+				accent,
+				brass,
+				enamel,
+				...layers.map(({ color }) => color),
+			])
+			world.traverse((node) => {
+				if (node instanceof Mesh) geometries.add(node.geometry)
+				if (node instanceof InstancedMesh) node.dispose()
+			})
+			geometries.forEach((g) => g.dispose())
+			map?.dispose()
+			materials.forEach((m) => m.dispose())
+		},
+		{ once: true },
+	)
 	function select(kind: number) {
 		selected = kind
 		layers.forEach(({ color, marker, track, base }, i) => {
@@ -333,6 +365,8 @@ export function instrument(
 		invalidate()
 	}
 	select(-1)
+	host.append(renderer.domElement)
+	size.observe(host)
 	fit()
 	return {
 		select,
@@ -380,30 +414,7 @@ export function instrument(
 				activate(layers.findIndex(({ marker, track }) => hit.object === marker || hit.object === track))
 		},
 		dispose() {
-			if (!live) return
-			live = false
-			sleep(animate)
-			size.disconnect()
-			canvas.removeEventListener('webglcontextlost', fail)
-			const geometries = new Set<BufferGeometry>()
-			const materials = new Set([
-				ceramic,
-				graphite,
-				accent,
-				brass,
-				enamel,
-				...layers.map(({ color }) => color),
-			])
-			world.traverse((node) => {
-				if (node instanceof Mesh) geometries.add(node.geometry)
-				if (node instanceof InstancedMesh) node.dispose()
-			})
-			geometries.forEach((g) => g.dispose())
-			map?.dispose()
-			materials.forEach((m) => m.dispose())
-			renderer.debug.onShaderError = null
-			renderer.dispose()
-			if (!renderer.getContext().isContextLost()) renderer.forceContextLoss()
+			lease.release()
 		},
 	}
 }

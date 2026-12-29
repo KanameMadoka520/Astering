@@ -2,6 +2,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
 import os
+import re
 import subprocess
 import sys
 
@@ -13,11 +14,15 @@ def main(engine, suite):
     os.umask(0o077)
     verify_lab()
     assert engine in ("chromium", "firefox", "webkit")
-    assert suite in ("probe", "function", "stress", "recovery")
+    assert suite in ("probe", "function", "stress", "recovery", "share")
     assert suite == "function" or engine == "chromium"
     lab = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True)
     web = Path(os.environ["A3_WEB"]).resolve(strict=True)
-    assert web == lab / "scene-ux-web"
+    # Also accept frozen board builds. Compare the exact same bytes across
+    # scenes without copying over the evidence directory of another run.
+    assert web == lab / "scene-ux-web" or (
+        web.parent == lab / "board/bundles" and re.fullmatch(r"pw[0-9]+[a-z0-9]*", web.name)
+    )
     assert (web / "index.html").is_file() and (web / ".vite/manifest.json").is_file()
     assert all(not p.is_symlink() and (p.is_file() or p.is_dir()) for p in web.rglob("*"))
     allowed = ("PATH", "HOME", "TMPDIR", "LANG", "PLAYWRIGHT_BROWSERS_PATH",

@@ -37,7 +37,7 @@
 	let zh = $derived(lang === 'zh-CN')
 	let leaders: SVGSVGElement
 	let host: HTMLDivElement
-	let stage = $state<HTMLCanvasElement>(),
+	let stage = $state<HTMLDivElement>(),
 		control = $state.raw<Orrery | undefined>()
 	let ready = $state(false),
 		open = $state(untrack(() => !!resume?.view.open)),
@@ -86,9 +86,9 @@
 	})
 	onMount(() => observeDisplay(host, (next) => (display = next)))
 	$effect(() => {
-		const canvas = stage
+		const scene = stage
 		const detail = level
-		if (!canvas || !render || detail === 'static') return
+		if (!scene || !render || detail === 'static') return
 		let alive = true
 		function shutdown() {
 			alive = false
@@ -103,17 +103,16 @@
 		import('./orrery')
 			.then(({ instrument }) => {
 				if (!alive) return
-				control = instrument(
-					canvas,
-					detail,
-					getComputedStyle(canvas).getPropertyValue('--cs-hot').trim() || '#9bffdd',
-					choose,
-					fallback,
-					(value) => (ready = value),
+				control = instrument({
+					host: scene,
+					level: detail,
+					tint: getComputedStyle(scene).getPropertyValue('--cs-hot').trim() || '#9bffdd',
+					activate: choose,
+					fail: fallback,
+					shown: (value) => (ready = value),
 					leaders,
-					view,
-				)
-				if (!control) fallback()
+					to: view,
+				})
 			})
 			.catch(fallback)
 		return shutdown
@@ -135,7 +134,10 @@
 	}
 	function up(e: PointerEvent) {
 		if (drag?.id !== e.pointerId) return
-		if (drag.travel < 5) control?.pick(e.offsetX, e.offsetY)
+		if (drag.travel < 5 && stage) {
+			const { left, top } = stage.getBoundingClientRect()
+			control?.pick(e.clientX - left, e.clientY - top)
+		}
 		drag = undefined
 	}
 	function turn(event: KeyboardEvent) {
@@ -190,16 +192,16 @@
 			<div class="still"><LensPlate {zh} {choose} {selected} /></div>
 		{/if}
 		{#if render}
-			{#key level}<canvas
-					class={{ ready }}
-					aria-hidden="true"
-					bind:this={stage}
-					onpointerdown={down}
-					onpointermove={move}
-					onpointerup={up}
-					onpointercancel={() => (drag = undefined)}
-					onlostpointercapture={() => (drag = undefined)}
-				></canvas>{/key}
+			<div
+				class={['stage', { ready }]}
+				aria-hidden="true"
+				bind:this={stage}
+				onpointerdown={down}
+				onpointermove={move}
+				onpointerup={up}
+				onpointercancel={() => (drag = undefined)}
+				onlostpointercapture={() => (drag = undefined)}
+			></div>
 		{/if}
 		<svg class={['leaders', { ready }]} aria-hidden="true" bind:this={leaders}>
 			{#each COMPASS_KINDS as k, i}
@@ -233,10 +235,18 @@
 				>
 					<Layers3 size={15} />{open ? (zh ? '合拢' : 'Assemble') : zh ? '拆解' : 'Explode'}
 				</button>
-				<button onkeydown={turn} aria-label={localize('misc.zoomOut', zh ? '缩小' : 'Zoom out')} onclick={() => control?.zoom(0.83)}>
+				<button
+					onkeydown={turn}
+					aria-label={localize('misc.zoomOut', zh ? '缩小' : 'Zoom out')}
+					onclick={() => control?.zoom(0.83)}
+				>
 					<Minus size={17} />
 				</button>
-				<button onkeydown={turn} aria-label={localize('misc.zoomIn', zh ? '放大' : 'Zoom in')} onclick={() => control?.zoom(1.2)}>
+				<button
+					onkeydown={turn}
+					aria-label={localize('misc.zoomIn', zh ? '放大' : 'Zoom in')}
+					onclick={() => control?.zoom(1.2)}
+				>
 					<Plus size={17} />
 				</button>
 				<button onkeydown={turn} aria-label={zh ? '复位' : 'Reset'} onclick={reset}>
@@ -325,7 +335,7 @@
 		letter-spacing: 0.1em;
 		color: var(--cs-hot);
 	}
-	canvas,
+	.stage,
 	.still {
 		position: absolute;
 		inset: 0;
@@ -335,14 +345,14 @@
 	.still {
 		container-type: size;
 	}
-	canvas:not(.ready) {
+	.stage:not(.ready) {
 		visibility: hidden;
 	}
-	canvas.ready {
+	.stage.ready {
 		touch-action: pan-y pinch-zoom;
 		cursor: grab;
 	}
-	canvas.ready:active {
+	.stage.ready:active {
 		cursor: grabbing;
 	}
 	.tools {
@@ -429,7 +439,7 @@
 			border: 0;
 			background: transparent;
 		}
-		canvas,
+		.stage,
 		.still,
 		.leaders {
 			top: var(--title-height);

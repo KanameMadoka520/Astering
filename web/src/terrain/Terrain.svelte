@@ -420,6 +420,9 @@
 	.surface {
 		touch-action: pan-y pinch-zoom;
 	}
+	.surface :global(canvas) {
+		pointer-events: none;
+	}
 	.ready .surface {
 		cursor: grab;
 	}
