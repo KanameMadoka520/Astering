@@ -74,3 +74,13 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/account_flow_openid.py account-o
 export ASTERING_TEST_PROFILE=gate138
 tools/rewrite/lab run python3 -Bu tools/rewrite/access_flow.py account-openid-mobile-c access-flow-mobile-repro chromium mobile-login
 ```
+
+## 2026-12-29　外部登录恢复旧书签
+
+用 `.81` 路由源文件中 85 个字面量与现有样本核对，直接导航原本均可识别。登录另用前缀清单，导致 8 个旧入口返回首页，包括两种导入、自动化、三个团队入口、关于和工时。额外覆盖通知、无编号自动化、带尾斜杠的工时。修复后按照现有站内路由判断，只接受明确支持的工作区页面。公开展示、访客片段、账户回调使用各自入口，原先的参数清理、受限锚点和原生授权请求解析保持不变。
+
+- 初次运行漏设上文的测试依赖目录，没有发起登录。`oidc-bookmark-332oldb-team` 在 `pw332aqa` 与内部 TLS 发行方上实证从团队页登录后回到工作台。
+- `pw333red-unit` 复现，共 11 个样例丢失。`pw333greenall-unit` 3 个文件、38 项通过。改版 `pw333b` 中团队目录与顶栏各有一个 identity 元素。测试改为精确定位顶栏按钮，并兼容原账户的中文目录名称。早期失败日志保留。
+- `oidc-bookmark-333bc-team` 验证 320 宽真实发行方登录，`oidc-bookmark-333b-retry` 验证 1440 宽拒绝授权后重试返回自动化，`oidc-bookmark-333bd-local` 验证拒绝后本地登录回到团队，`oidc-bookmark-333b-calendar` 验证原日历日期和视图。均退出 0。
+
+复跑使用上面的 `PYTHONPATH`、独立候选与新的证据目录。给 `account_flow_openid.py` 附加 `--version candidate --bookmark teams` 或 `--version candidate --bookmark automations --denied`。本地登录回退另附加 `--denied --local-after-decline` 并选择 320 宽。

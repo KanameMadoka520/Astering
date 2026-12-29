@@ -138,6 +138,9 @@ def browser(args, folder, version, root, site, upstream, host, fix, key, output)
             payload = dict(site=site, issuer=ISSUER, host=host, pins=[spki(root / name) for name in
                            ("server.crt", "test.pem")], supplied=fix["form_password"],
                            width=args.width, version=version, output=str(output), avatar=args.avatar, denied=args.denied)
+            if args.bookmark:
+                payload["bookmark"] = "/" + args.bookmark
+                payload["expectHome"] = args.expect_lost_bookmark
             if args.local_after_decline:
                 payload["localPassword"] = os.environ["LAB_LOGIN"]
             node.stdin.write(json.dumps(payload) + "\n")
@@ -204,7 +207,7 @@ def run_version(args, folder, evidence, version):
                 assert seen.count("authorization-page") == seen.count("authorization-declined") == 1
                 assert seen.count("authorization-return") == seen.count("exchange") == 0
                 assert sql(db, f"SELECT count(*) FROM users WHERE issuer='{ISSUER}'") == "0"
-                print(version, args.width, "PASS denial followed by local login at the original calendar")
+                print(version, args.width, "PASS denial followed by local login at the original destination")
                 return
             assert seen.count("authorization-page") == (2 if args.denied else 1)
             assert seen.count("authorization-declined") == int(args.denied)
@@ -229,10 +232,17 @@ if __name__ == "__main__":
     parser.add_argument("evidence")
     parser.add_argument("width", type=int, choices=(320, 1440))
     parser.add_argument("--version", choices=("both", "legacy", "candidate"), default="both")
+    parser.add_argument("--bookmark", choices=("teams", "automations"))
+    parser.add_argument("--expect-lost-bookmark", action="store_true",
+                        help="Reproduce the previous candidate's fallback to the home page")
     parser.add_argument("--avatar", action="store_true", help="check the candidate's verified issuer portrait")
     parser.add_argument("--denied", action="store_true", help="decline the first issuer request and try again")
     parser.add_argument("--local-after-decline", action="store_true", help="after declining, sign in with a lab account")
     args = parser.parse_args()
+    if args.bookmark and (args.version != "candidate" or args.avatar):
+        parser.error("--bookmark requires --version candidate without --avatar")
+    if args.expect_lost_bookmark and not args.bookmark:
+        parser.error("--expect-lost-bookmark requires --bookmark")
     if args.avatar and args.version != "candidate":
         parser.error("--avatar requires --version candidate for the explicit private issuer policy")
     if args.local_after_decline and (args.version != "candidate" or args.width != 320 or not args.denied or args.avatar):

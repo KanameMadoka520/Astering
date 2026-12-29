@@ -1,4 +1,5 @@
 import type { AuthorizeRequestWritable, Provider } from '@sdk/types.gen'
+import { route } from '../core/navigation.svelte'
 
 export type Entry =
 	| { kind: 'confirm' | 'reset' | 'remove'; token: string }
@@ -151,12 +152,10 @@ export function providerReturn(raw: string, origin: string) {
 		if (authorization?.kind !== 'authorize') return '/'
 		return url.pathname + '?' + new URLSearchParams(authorization.body as Record<string, string>).toString()
 	}
-	if (
-		!/^\/(?:projects|tasks|ai|calendar|notes|compass|drive|filters|user|labels|admin)(?:\/|$)/.test(
-			url.pathname,
-		)
-	)
-		return '/'
+	// Only return to a named workspace view. Account callbacks, public pages
+	// and guest invitations have their own flows outside of this router.
+	const view = route(url).name
+	if (view === 'missing' || view === 'home') return '/'
 	for (const name of [...url.searchParams.keys()]) {
 		const field = name.toLowerCase().replace(/[^a-z]/g, '')
 		if (

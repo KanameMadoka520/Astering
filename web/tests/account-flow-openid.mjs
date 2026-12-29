@@ -5,8 +5,21 @@ import { chromium, expect as baseExpect } from '@playwright/test'
 
 const channel = createInterface({ input: process.stdin })
 const lines = channel[Symbol.asyncIterator]()
-const { site, issuer, host, pins, supplied, width, version, output, avatar, denied, localPassword } =
-	JSON.parse((await lines.next()).value)
+const {
+	site,
+	issuer,
+	host,
+	pins,
+	supplied,
+	width,
+	version,
+	output,
+	avatar,
+	denied,
+	localPassword,
+	bookmark,
+	expectHome,
+} = JSON.parse((await lines.next()).value)
 assert.match(site, /^https:\/\/127\.0\.0\.1:\d+$/)
 assert.equal(issuer, 'https://signin.example.invalid:8443/tenant')
 assert.match(host, /^(?:172\.(?:1[6-9]|2[0-9]|3[01])|192\.168|10\.\d+)\.\d+\.\d+$/)
@@ -20,7 +33,19 @@ const engine = await chromium.launch({
 })
 const expect = baseExpect.configure({ timeout: 10000 })
 const legacy = version === 'legacy'
-const deepLink = !legacy && width === 320 ? '/calendar?date=2026-02-11&view=day' : '/'
+const deepLink = bookmark ?? (!legacy && width === 320 ? '/calendar?date=2026-02-11&view=day' : '/')
+async function checkReturn(page) {
+	stage = 'bookmark-address'
+	await page.waitForURL(site + (expectHome ? '/' : deepLink))
+	if (!bookmark) return
+	stage = 'bookmark-view'
+	if (expectHome) {
+		await expect(page.locator('.desk')).toBeVisible()
+		return
+	}
+	if (bookmark === '/teams') await expect(page.getByRole('region', { name: /^(Teams|团队)$/ })).toBeVisible()
+	else await expect(page.getByRole('heading', { name: /^(Automations|自动化)$/, level: 1 })).toBeVisible()
+}
 let stage = 'starting'
 let portraitRequests = 0
 
@@ -35,9 +60,13 @@ async function localAfterDecline(page, errors) {
 	])
 	assert.equal(exchange.status(), 200)
 	assert.equal((await profile.json()).username, 'mapper')
-	await page.waitForURL(site + deepLink)
-	await expect(page.locator('.identity')).toBeVisible()
-	await page.screenshot({ path: join(output, '02-authenticated-local-calendar.png'), animations: 'disabled' })
+	await checkReturn(page)
+	stage = 'local-workspace'
+	await expect(page.locator('button.action.identity')).toBeVisible()
+	await page.screenshot({
+		path: join(output, bookmark ? '02-local-bookmark.png' : '02-authenticated-local-calendar.png'),
+		animations: 'disabled',
+	})
 	assert.deepEqual(errors, [])
 }
 
@@ -169,10 +198,10 @@ async function exercise() {
 	const user = await profile
 	assert.equal((await user.json()).username, 'fixture-agent')
 	assert.equal(exchanges, 1)
-	await page.waitForURL(site + deepLink)
+	await checkReturn(page)
 	assert.ok(!/\b(?:code|state|nonce)=/.test(page.url()))
 	stage = 'workspace'
-	const ui = legacy ? page.locator('[data-tour="account-menu"]') : page.locator('.identity')
+	const ui = legacy ? page.locator('[data-tour="account-menu"]') : page.locator('button.action.identity')
 	await expect(ui).toBeVisible()
 	await page.evaluate(() => document.fonts.ready)
 	await page.screenshot({ path: join(output, '02-authenticated-workspace.png'), animations: 'disabled' })

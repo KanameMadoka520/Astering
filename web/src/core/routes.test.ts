@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { readEntry } from '../access/entry'
+import { providerReturn, readEntry } from '../access/entry'
 import { invitation } from '../guest/invitation'
 import { route } from './navigation.svelte'
 import { allowed, canonical, projectEntry } from './projectEntry'
@@ -45,6 +45,22 @@ function classify(test: URL) {
 }
 
 describe('Legacy navigation inventory', () => {
+	it('returns to every authenticated workspace bookmark after external sign-in', () => {
+		const source = readFileSync(resolve('../frontend/src/router/index.ts'), 'utf8')
+		const lost: string[] = []
+		const paths = Array.from(source.matchAll(/\bpath:\s*'([^']*)'/g), (m) =>
+			example(m[1].replaceAll('\\\\', '\\')),
+		)
+		paths.push(url('/notifications'), url('/automations'), url('/time-tracking/'))
+		for (const test of paths) {
+			const name = classify(test)
+			if (['missing', 'public', 'invitation', 'home'].includes(name) || name.startsWith('account/')) continue
+			const target = canonical(test)
+			const path = target.pathname + target.search
+			if (providerReturn(path, target.origin) !== path) lost.push(path)
+		}
+		expect(lost).toEqual([])
+	})
 	it('maps every .81 route literal to a named destination with no unreviewed changes', () => {
 		const source = readFileSync(resolve('../frontend/src/router/index.ts'), 'utf8')
 		const rows = Array.from(source.matchAll(/\bpath:\s*'([^']*)'/g), (m) => {
