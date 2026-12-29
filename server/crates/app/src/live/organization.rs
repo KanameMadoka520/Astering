@@ -310,7 +310,7 @@ pub(super) async fn start(
 }
 
 fn launch(app: Application, actor: Actor, job: Job, request: TextModel, lease: Lease) {
-    tokio::spawn(async move {
+    app.0.in_flight.clone().spawn(async move {
         let uid = actor.id();
         let key = job.id;
         let note = job.note_id;

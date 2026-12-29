@@ -73,10 +73,12 @@ async fn upgrade(
         .clone()
         .try_acquire_owned()
         .map_err(|_| busy())?;
+    let in_flight = app.0.in_flight.token();
     let mut response = ws
         .max_message_size(32_768)
         .max_frame_size(32_768)
         .on_upgrade(move |ws| async move {
+            let _in_flight = in_flight;
             let _slot = session;
             socket::run(app, ws, handshake, pending).await;
         });

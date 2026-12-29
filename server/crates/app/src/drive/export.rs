@@ -132,7 +132,7 @@ async fn request(
     // snapshot are both reserved now. Archive publication is a later action.
     app.0.auth.record_export_requested(&actor.0);
     let task = app.clone();
-    app.0.exports.spawn(async move {
+    app.0.in_flight.spawn(async move {
         let _permit = permit;
         if let Err(problem) = generate(&task, &actor, db, scope, prior, file_id).await {
             let _ = problem;

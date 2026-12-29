@@ -232,7 +232,7 @@ async fn start(
         "MigrationStartedBodyBody",
         json!({"message":"Migration was started successfully."}),
     );
-    tokio::spawn(async move {
+    app.0.in_flight.clone().spawn(async move {
         let _permit = permit;
         let result = async {
             let (projects, extra) = work.prepare(limits).await?;

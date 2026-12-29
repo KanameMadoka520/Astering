@@ -86,7 +86,12 @@ pub(super) async fn open(
     }
     let note = uri.path().ends_with("/notes/live");
     let status = receipt.status();
+    // Register before sending 101. If the upgrade fails, dropping the closure
+    // returns the token. An authenticated stream keeps its existing deadline
+    // so the last provider result can be saved and acknowledged before exit.
+    let in_flight = app.0.in_flight.token();
     let mut response=upgrade.max_frame_size(32768).max_message_size(32768).on_upgrade(move|mut ws|async move{
+        let _in_flight = in_flight;
         let mut stats=Progress::default();
         let limit=Duration::from_secs(if note{600}else{245});
         let run=session(&app,&slots,&limits,&mut ws,note,&mut stats,receipt);
@@ -317,8 +322,11 @@ async fn session(
     stats: &mut Progress,
     receipt: astering_identity::throttle::Receipt,
 ) -> StreamResult<()> {
-    let Ok(Some(Ok(Message::Text(first)))) = timeout(Duration::from_secs(5), ws.recv()).await
-    else {
+    let initial = tokio::select! {
+        _ = app.0.stopping.cancelled() => return Err("disconnected"),
+        start = timeout(Duration::from_secs(5), ws.recv()) => start,
+    };
+    let Ok(Some(Ok(Message::Text(first)))) = initial else {
         return Err("invalid_start");
     };
     if first.len() > 8192 {

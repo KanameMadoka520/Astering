@@ -201,6 +201,7 @@ async fn session(
             start + Duration::from_secs(30)
         };
         let frame = tokio::select! {
+            _=app.0.stopping.cancelled()=>return Err((close_code::RESTART, "")),
             _=time::sleep_until(expiry)=>return Err(if active.is_some(){EXPIRED}else{(close_code::POLICY,"auth timeout")}),
             _=time::sleep_until(ping)=>{
                 if waiting{return Err((close_code::POLICY,"pong timeout"))}

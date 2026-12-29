@@ -242,7 +242,7 @@ async fn change(app: Application, actor: Actor, action: Change) -> Result<Json<V
     // its advisory file lock. A disconnect cannot release the account gate
     // midway through a blocking rename.
     let lease = app.0.showcase.lease().await?;
-    let state = tokio::spawn(async move {
+    let state = app.0.in_flight.clone().spawn(async move {
         let tx = app.0.auth.begin_authorized(&actor.0).await?;
         let state = tokio::task::spawn_blocking(move || lease.apply(actor.id(), action))
             .await

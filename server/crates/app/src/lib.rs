@@ -78,7 +78,9 @@ pub struct Application(Arc<Shared>);
 
 struct Shared {
     stopping: tokio_util::sync::CancellationToken,
-    exports: tokio_util::task::TaskTracker,
+    // Work which outlives the originating HTTP response, including upgrades.
+    // Axum's graceful shutdown alone cannot wait for an upgraded socket.
+    in_flight: tokio_util::task::TaskTracker,
     readiness: health::Probe,
     features: &'static features::Features,
     capture_hooks: bool,
@@ -256,7 +258,7 @@ impl Application {
         let auth = settings.apply(Identity::new(pool.clone(), cfg.auth), &cfg.secret);
         let app = Self(Arc::new(Shared {
             stopping: Default::default(),
-            exports: Default::default(),
+            in_flight: Default::default(),
             readiness: health::Probe::default(),
             features: features::load()?,
             pool,
@@ -426,8 +428,8 @@ impl Application {
 
     pub async fn close(&self) {
         self.begin_shutdown();
-        self.0.exports.close();
-        tokio::join!(self.0.exports.wait(), self.0.conversations.drain());
+        self.0.in_flight.close();
+        tokio::join!(self.0.in_flight.wait(), self.0.conversations.drain());
         self.0.system.delivery.drain().await;
         self.0.pool.close().await;
         self.0.auth.drain_audit().await;
