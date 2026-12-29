@@ -1,4 +1,4 @@
-"""Record real mobile board movement on a disposable Rust and Vite site."""
+"""Record real board movement on a disposable Rust and Vite site."""
 
 import argparse
 from hashlib import file_digest
@@ -20,7 +20,8 @@ from restore import ROOT, candidate_binary, database, verify_lab
 from traffic_http import candidate
 
 BASELINE_BUNDLE = "pw305f"
-PROFILES = {BASELINE_BUNDLE: "opt297", "pw309touch": "opt304"}
+HEIGHTS = {390: 844, 320: 640, 1366: 850}
+DESKTOP = {"desktop", "desktop-observe"}
 TITLE = "海岸站巡检"
 SOURCE = "准备巡检"
 DESTINATION = "待复核"
@@ -66,7 +67,7 @@ def run(width, target, env, web, record, scenario):
         cli(db, files, "migrate", "init")
         with candidate(db, files, **config, **same_origin()) as base:
             payload = fixtures(base, delayed=scenario == "delayed")
-            payload.update(base=base, evidence=str(target), width=width, height=844 if width == 390 else 640,
+            payload.update(base=base, evidence=str(target), width=width, height=HEIGHTS[width],
                            static=width == 320, record=record, scenario=scenario)
             status = browser_test(base, "tests/field-board-touch.mjs", cwd=ROOT / "web", env=env,
                                   timeout=100, isolated=True, payload=json.dumps(payload))
@@ -77,15 +78,19 @@ def run(width, target, env, web, record, scenario):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("evidence")
-    parser.add_argument("--bundle", choices=PROFILES, default=BASELINE_BUNDLE)
-    parser.add_argument("--scenario", choices=("baseline", "fixed", "delayed"), default="baseline",
-                        help="manual target selection, automatic target landing, or delayed delivery")
-    parser.add_argument("--width", type=int, action="append", choices=(390, 320))
-    parser.add_argument("--smoke", action="store_true", help="exercise both paths without video pauses")
+    parser.add_argument("--bundle", default=BASELINE_BUNDLE)
+    parser.add_argument("--profile", help="expected optimized profile, matching ASTERING_TEST_PROFILE")
+    parser.add_argument("--app-sha256", help="optional expected SHA-256 of the frozen Rust binary")
+    parser.add_argument("--manifest-sha256", help="optional expected SHA-256 of the frozen Vite manifest")
+    parser.add_argument("--scenario", choices=("baseline", "fixed", "delayed", "desktop", "desktop-observe"),
+                        default="baseline", help="select a mobile or desktop drag rehearsal")
+    parser.add_argument("--width", type=int, action="append", choices=HEIGHTS)
+    parser.add_argument("--smoke", action="store_true", help="exercise the selected path without recording or video pauses")
     args = parser.parse_args()
     assert re.fullmatch(r"field-board-touch[0-9]{3}[a-z]", args.evidence)
-    profile = PROFILES[args.bundle]
-    assert os.environ.get("ASTERING_TEST_PROFILE") == profile
+    profile = os.environ.get("ASTERING_TEST_PROFILE", "")
+    assert re.fullmatch(r"opt[0-9]+[a-z0-9-]*", profile)
+    assert args.profile is None or profile == args.profile
     os.umask(0o077)
     signal.signal(signal.SIGTERM, terminate)
     verify_lab()
@@ -97,15 +102,19 @@ def main():
     available = int(next(line.split()[1] for line in Path("/proc/meminfo").read_text().splitlines()
                          if line.startswith("MemAvailable:")))
     assert available >= 5 * 1024 * 1024, "Recording requires at least 5 GiB available memory"
-    widths = args.width or ([390] if args.scenario == "delayed" else [390, 320])
+    desktop = args.scenario in DESKTOP
+    default_widths = [1366] if desktop else ([390] if args.scenario == "delayed" else [390, 320])
+    widths = args.width or default_widths
     assert len(set(widths)) == len(widths)
+    assert all((width == 1366) == desktop for width in widths)
     evidence = lab / args.evidence
     evidence.mkdir()
     build = dict(profile=profile, bundle=args.bundle, widths=widths, record=not args.smoke, scenario=args.scenario)
-    for key, path in (("binary_sha256", candidate_binary().resolve(strict=True)),
-                      ("manifest_sha256", web / ".vite/manifest.json")):
+    for key, path, expected in (("binary_sha256", candidate_binary().resolve(strict=True), args.app_sha256),
+                                ("manifest_sha256", web / ".vite/manifest.json", args.manifest_sha256)):
         with path.open("rb") as stream:
             build[key] = file_digest(stream, "sha256").hexdigest()
+        assert expected is None or build[key] == expected, f"Frozen artifact differs from {key}"
     (evidence / "build.json").write_text(json.dumps(build, indent=2) + "\n")
     env = browser_env(lab, "chromium")
     status = 1

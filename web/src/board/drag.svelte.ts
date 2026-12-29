@@ -229,7 +229,9 @@ export class BoardDrag {
 		const options = { capture: true, passive: true, signal: watch.signal }
 		for (const type of ['pointerdown', 'wheel', 'keydown', 'visibilitychange'])
 			document.addEventListener(type, release, options)
-		window.addEventListener('blur', release, options)
+		// Moving a focused card removes its button. Its blur must not be
+		// mistaken for the user switching to another window.
+		window.addEventListener('blur', release, { signal: watch.signal })
 		try {
 			const saved = await this.board.move(source.task, source.lane.id, mark.lane, mark.before)
 			if (
