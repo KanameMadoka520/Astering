@@ -27,3 +27,12 @@ A real HTTP exchange with the original build verifies private history, export by
 `gate344` 的 Rust 工作区常规运行通过 405 项，另外 48 项需要专用测试服务。按名称核对单独运行结果，其中 22 项领域操作及模型协议用例写入 `domain-gate344.log`，18 项持久化、账号和会话用例写入 `extra344.log`，2 项副本操作写入 `labextra344.log`。断开请求、Pebble 本地签发、图片浏览、看板与笔记、完整对话的结果分别在 `conncancel344`、`cert344`、`extra344-photo`、`extra344-board-notes` 和 `extra344-full4` 的日志及退出码。计数为 1、1、1、2、1，其中签发脚本重复执行的 3 项常规测试不重复计数。所有组退出码均为 0。使用临时 PostgreSQL 副本、内部网络及本地服务替身。
 
 对话 Chromium 联测覆盖 1440、390 像素中文及 320、430 像素英文。旧脚本仍假设点击新对话会提交创建、删除场景后保留写权限、切换服务地址会无条件继承密钥。更新断言，检查未发送草稿无写入、选中场景删除后退回仅聊天、切换地址后停用和重新授权。手工恢复的失败文本允许在当前浏览器标签页找回，清除后刷新不重发。沿实际移动菜单往返日历并检查未读、选择语音来源、语音跳转第十个看板栏、插话、审批、停止和压缩都有明确断言。拒绝不合法的插话请求预期为 HTTP 400。
+
+### 可复算的独立测试清单
+
+```bash
+python3 -B tools/rewrite/ignored_matrix_test.py
+python3 -B tools/rewrite/ignored_matrix.py "$L"/{gate344-test,domain-gate344,extra344,labextra344,conncancel344,cert344,extra344-photo,extra344-board-notes,extra344-full4}.log
+```
+
+`L` 为本机实验日志目录。按工作区测试名列出需要单跑的项目，并要求各专项退出码为 0、测试结果完整、成功数和实际名称数吻合。重复成功不会抵消缺测。证据只导出组名、用例名和日志的 SHA-256。脚本无法单凭输出推断服务、二进制和前端资源是否来自同一提交，使用前仍应按构建清单核实输入。
