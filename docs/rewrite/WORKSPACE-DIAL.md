@@ -27,3 +27,11 @@ tools/rewrite/lab run python3 -B tools/rewrite/workspace_browser.py pw268 dial-r
 tools/rewrite/lab run python3 -B tools/rewrite/workspace_browser.py pw268 dial-large chromium --group extended
 tools/rewrite/lab run python3 -B tools/rewrite/workspace_browser.py pw268 dial-long chromium --group cycles
 ```
+
+## 2026 年 12 月 30 日 · 拨动、减速与吸附
+
+快速连续转动会根据松手前最后一段轨迹推算方向和速度。转向、穿过圆心或停住会消除之前的惯性。预测距离最多 28 度，直接落在刻度中心、慢转或开启减少动态效果时使用最近刻度。选中项和焦点立即生效，转动由可中断的 CSS transform 完成，松手不打开页面。键盘和取消操作继续使用原有语义。
+
+- `pw343dial` 在 opt324 上用 `tools/rewrite/workspace_browser.py` 运行 Chromium、Firefox、WebKit 的 1440、390、320 边界，另用 Chromium 的 `--group extended` 查 667 × 320 横屏到 2560 × 1000 及 20、24、32 像素根字号。四次退出码均为 0，见 `dial-343{a,b,c,d}-run`。均验证文档未重载、焦点和按钮可达。
+- 强制可复现的同一圆弧测试使用 Chromium 的浏览器级输入和受控事件时间戳。鼠标和触屏的相同 42 度落点，慢拨选 30 度工作台，快拨选 70 度项目。开启减少动态后快拨选工作台，过渡时长为 0。三种情况下都没有自动跳页。这个用例验证输入语义，不能代表实体设备手感。
+- `dial343-unit` 6/6，含跨过北向、反转、快速松手、慢拨、停顿、采样频率和减少动态。构建 `pw343dial` 通过类型检查及编码校验。

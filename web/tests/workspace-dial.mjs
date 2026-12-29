@@ -22,6 +22,61 @@ const profiles = [
 const stations = ['home', 'projects', 'calendar', 'notes', 'compass', 'ai', 'drive', 'automations']
 const sections = ['/', '/projects', '/calendar', '/notes', '/compass', '/ai', '/drive', '/automations']
 
+async function releaseJourney(page, panel, selected, mobile) {
+	const cdp = await page.context().newCDPSession(page)
+	const mode = await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches)
+	const location = page.url()
+	try {
+		const box = await panel.locator('[data-dial-face]').boundingBox()
+		const x = box.x + box.width / 2
+		const y = box.y + box.height / 2
+		const radius = box.width * 0.136
+		// Browser input with controlled timestamps keeps both arcs identical
+		// even on a busy test host. The last point is 42° in both cases.
+		for (const [step, reduce, landing] of [
+			[80, false, 'home'],
+			[12, false, 'projects'],
+			[12, true, 'home'],
+		]) {
+			await page.emulateMedia({ reducedMotion: reduce ? 'reduce' : 'no-preference' })
+			const start = Date.now() / 1000 - 0.6
+			for (let i = 0; i <= 6; i++) {
+				const angle = ((2 + Math.min(5, i) * 8) * Math.PI) / 180
+				const point = { x: x + radius * Math.sin(angle), y: y - radius * Math.cos(angle) }
+				const timestamp = start + (Math.min(i, 5) * step + (i === 6 ? 1 : 0)) / 1000
+				if (mobile) {
+					await cdp.send('Input.dispatchTouchEvent', {
+						type: i === 0 ? 'touchStart' : i === 6 ? 'touchEnd' : 'touchMove',
+						touchPoints: i === 6 ? [] : [point],
+						timestamp,
+					})
+				} else {
+					await cdp.send('Input.dispatchMouseEvent', {
+						type: i === 0 ? 'mousePressed' : i === 6 ? 'mouseReleased' : 'mouseMoved',
+						button: 'left',
+						buttons: i === 6 ? 0 : 1,
+						clickCount: 1,
+						...point,
+						timestamp,
+					})
+				}
+			}
+			await expect(selected).toHaveAttribute('data-station', landing)
+			await expect(selected).toBeFocused()
+			assert.equal(page.url(), location, 'release triggered navigation')
+			const rotor = panel.locator('.wd-rotor')
+			const duration = await rotor.evaluate((el) => getComputedStyle(el).transitionDuration)
+			assert.equal(duration, reduce ? '0s' : landing === 'projects' ? '0.265s' : '0.245s')
+			await rotor.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)))
+			await expect(rotor).toHaveJSProperty('isConnected', true)
+			console.log('PASS dial release', mobile ? 'touch' : 'mouse', step, reduce, landing, duration)
+		}
+	} finally {
+		await cdp.detach()
+		await page.emulateMedia({ reducedMotion: mode ? 'reduce' : 'no-preference' })
+	}
+}
+
 async function cycles(page, width, show, close, selected, panel) {
 	const stats = []
 	const cdp = await page.context().newCDPSession(page)
@@ -189,6 +244,8 @@ async function profile([width, height, language, tone, font = 16]) {
 		}
 		await close()
 		await show()
+		if (process.env.ENGINE === 'chromium' && [1440, 390].includes(width))
+			await releaseJourney(page, panel, selected, mobile)
 		if (!mobile) {
 			const from = await station('projects').locator('.wd-label').boundingBox()
 			const to = await station('drive').locator('.wd-label').boundingBox()

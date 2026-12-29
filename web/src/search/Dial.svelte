@@ -20,7 +20,18 @@
 	import type { Project } from '../board/types'
 	import { recentProjects } from '../settings/preferred'
 	import { stations, type Station } from './stations'
-	import { blades, bearings, closest, delta, direction, encoder, ringMarks, rimMarks, point } from './dial'
+	import {
+		blades,
+		bearings,
+		closest,
+		delta,
+		DialMotion,
+		direction,
+		encoder,
+		ringMarks,
+		rimMarks,
+		point,
+	} from './dial'
 	import StationPrint from './StationPrint.svelte'
 	import './dial.css'
 
@@ -126,6 +137,7 @@
 	let angle = $state<number>(untrack(() => bearings[index]))
 	type Turn = {
 		pointer: number
+		motion: DialMotion
 		cx: number
 		cy: number
 		radius: number
@@ -133,11 +145,13 @@
 		center?: { x: number; y: number; moved: boolean }
 	}
 	let turn = $state.raw<Turn>()
+	let gliding = $state(false)
 	let suppressClick = false
 	function align(next: number) {
 		angle += delta(angle, next)
 	}
-	function pointTo(next: number, focus = true) {
+	function pointTo(next: number, focus = true, coast = false) {
+		gliding = coast
 		index = (next + stations.length) % stations.length
 		align(bearings[index])
 		if (focus) void tick().then(() => keys[index]?.focus({ preventScroll: true }))
@@ -145,10 +159,15 @@
 	function start(e: PointerEvent, i?: number) {
 		if (!e.isPrimary || e.button !== 0 || turn) return
 		const { left, top, width, height } = face.getBoundingClientRect()
+		const cx = left + width / 2
+		const cy = top + height / 2
+		const motion = new DialMotion()
+		if (i !== undefined) motion.add(direction(e.clientX - cx, e.clientY - cy), e.timeStamp)
 		turn = {
 			pointer: e.pointerId,
-			cx: left + width / 2,
-			cy: top + height / 2,
+			motion,
+			cx,
+			cy,
 			radius: width / 2,
 			original: index,
 			center: i === undefined ? { x: e.clientX, y: e.clientY, moved: false } : undefined,
@@ -166,18 +185,21 @@
 		}
 		const x = e.clientX - turn.cx,
 			y = e.clientY - turn.cy
-		if (Math.hypot(x, y) < turn.radius * (center ? 0.14 : 0.35)) return
+		if (Math.hypot(x, y) < turn.radius * (center ? 0.14 : 0.35)) return turn.motion.reset()
 		align(direction(x, y))
+		turn.motion.add(angle, e.timeStamp)
 		index = closest(angle)
 	}
 	function finish(e: PointerEvent, cancelled = false) {
 		if (!turn || turn.pointer !== e.pointerId) return
 		const center = turn.center
 		if (center && !cancelled) move(e)
-		const next = cancelled ? turn.original : index
+		const next = cancelled
+			? turn.original
+			: turn.motion.target(angle, e.timeStamp, matchMedia('(prefers-reduced-motion: reduce)').matches)
 		turn = undefined
 		suppressClick = !center || center.moved || cancelled
-		if (suppressClick) pointTo(next)
+		if (suppressClick) pointTo(next, true, !cancelled && next !== index)
 	}
 	function confirm(e: MouseEvent) {
 		const openSelection = !suppressClick || e.detail === 0
@@ -241,11 +263,13 @@
 		<button class="action" onclick={search} data-dial-search aria-label={zh ? '搜索' : 'Search'}>
 			<Search size={16} /><span>{zh ? '搜索' : 'Search'}</span>
 		</button>
-		<button class="icon-key" onclick={close} aria-label={localize('misc.close', zh ? '关闭' : 'Close')}><X size={20} /></button>
+		<button class="icon-key" onclick={close} aria-label={localize('misc.close', zh ? '关闭' : 'Close')}>
+			<X size={20} />
+		</button>
 	</header>
 	<div class="wd-layout">
 		<div class="wd-instrument">
-			<div class={['wd-face', { turning: !!turn }]} bind:this={face} data-dial-face>
+			<div class={['wd-face', { turning: !!turn, gliding }]} bind:this={face} data-dial-face>
 				<svg
 					class="wd-plate"
 					viewBox="-400 -400 800 800"
