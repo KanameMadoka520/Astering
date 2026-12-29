@@ -663,6 +663,10 @@
 		min-width: 0;
 		padding: 0;
 	}
+	.find input::placeholder {
+		color: var(--muted);
+		opacity: 1;
+	}
 	.find input:focus-visible {
 		outline: none;
 	}

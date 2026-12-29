@@ -42,6 +42,8 @@
 	let field = $state(''),
 		q = $state(''),
 		pinned = $state(false)
+	let notebookWidth = $state(0)
+	let searchScope = $derived(zh ? '搜索标题和正文' : 'Search titles and text')
 	let searching = $state(false),
 		creating = $state(false),
 		creationError = $state<'unknown' | 'conflict' | 'rejected' | ''>(''),
@@ -278,6 +280,7 @@
 <section
 	class={['notebook', { 'has-note': !!id, focused: !!id && focused }]}
 	aria-label={zh ? '个人笔记' : 'Personal notes'}
+	bind:clientWidth={notebookWidth}
 >
 	<aside class="library">
 		<header>
@@ -300,8 +303,9 @@
 				<Search size={16} /><input
 					type="search"
 					bind:value={field}
-					placeholder={zh ? '搜索标题和正文' : 'Search titles and text'}
+					placeholder={notebookWidth < 360 ? (zh ? '搜索笔记' : 'Search notes') : searchScope}
 					aria-label={zh ? '搜索笔记' : 'Search notes'}
+					title={searchScope}
 				/>
 			</label>
 			<button
@@ -675,6 +679,10 @@
 		color: var(--ink);
 		font-size: 0.86rem;
 		height: 36px;
+	}
+	.search input::placeholder {
+		color: var(--muted);
+		opacity: 1;
 	}
 	[aria-pressed='true'] {
 		color: var(--blue);

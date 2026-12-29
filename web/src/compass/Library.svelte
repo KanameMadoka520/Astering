@@ -84,6 +84,8 @@
 	let uri = $derived(nav.url.pathname + nav.url.search + nav.url.hash)
 	let book = $derived(parse(nav.url.searchParams))
 	let search = $state(untrack(() => book.q))
+	let searchWidth = $state(0)
+	let searchScope = $derived(zh ? '搜索文字和标题' : 'Title or content')
 	let composing = $state(false)
 	let view = $state<HTMLElement>(),
 		rail = $state<HTMLElement>()
@@ -401,7 +403,9 @@
 						<Search size={16} /><input
 							type="search"
 							aria-label={zh ? '搜索星图' : 'Search writings'}
-							placeholder={zh ? '搜索文字和标题' : 'Title or content'}
+							title={searchScope}
+							placeholder={searchWidth < 150 ? (zh ? '搜索星图' : 'Find text') : searchScope}
+							bind:clientWidth={searchWidth}
 							bind:value={search}
 							onkeydown={searchKey}
 							oncompositionstart={() => (composing = true)}
@@ -878,6 +882,10 @@
 		border: 0;
 		min-width: 0;
 		color: inherit;
+	}
+	.query input::placeholder {
+		color: var(--muted);
+		opacity: 1;
 	}
 	.kind {
 		gap: 1px;
