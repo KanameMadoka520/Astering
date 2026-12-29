@@ -14,13 +14,18 @@ pub(super) async fn collect(
     page: &Page,
     order: String,
 ) -> Result<(i64, Vec<i64>)> {
+    // Both sides use exactly the filtered IDs. Keep this as a set difference:
+    // before ANALYZE, PostgreSQL can estimate one matching row and run a
+    // correlated anti-join over the entire parent CTE for every single task.
+    // An edge to a parent outside the authorized filter must not hide a root.
     let (total, roots) = matching
         .push(
             "), roots AS (
-            SELECT m.id FROM matching m WHERE NOT EXISTS (
-              SELECT 1 FROM task_relations edge JOIN matching parent ON parent.id=edge.other_task_id
-              WHERE edge.task_id=m.id AND edge.relation_kind='parenttask'
-            )
+            SELECT id FROM matching
+            EXCEPT
+            SELECT edge.task_id FROM task_relations edge
+            WHERE edge.relation_kind='parenttask'
+              AND edge.other_task_id IN (SELECT id FROM matching)
           ) SELECT count(*), ARRAY(
             SELECT t.id FROM roots r JOIN tasks t ON t.id=r.id
             LEFT JOIN task_positions pos ON pos.task_id=t.id AND pos.project_view_id=",

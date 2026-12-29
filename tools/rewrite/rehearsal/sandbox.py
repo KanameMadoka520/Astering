@@ -163,6 +163,9 @@ class Isolated:
             == b"rehearsal|rehearsal|off",
             "incorrect migration role",
         )
+        # Restore statistics before the first audit or browser request.
+        # This process is connected to its own disposable clone only.
+        self.sql(b"ANALYZE;")
 
     def command(self, action):
         check(

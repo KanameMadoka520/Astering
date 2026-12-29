@@ -68,10 +68,14 @@ def dump(db,path):
     return sha256(path.read_bytes()).digest()
 
 
-def restore(db,path,digest):
+def restore(db,path,digest,*,analyze=True):
     assert db in created and sha256(path.read_bytes()).digest() == digest
     with path.open("rb") as f:
         sp.run([*pg,"pg_restore","-U","lab","--single-transaction","-d",db],check=True,stdin=f)
+    if analyze:
+        # Dumps lack the column distributions used by the task tree planner.
+        # Only the dedicated before/after benchmark should omit this step.
+        out(*psql, db, "-c", "ANALYZE")
 
 
 def manifest(db,folder):

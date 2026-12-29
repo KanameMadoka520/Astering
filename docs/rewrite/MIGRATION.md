@@ -58,3 +58,7 @@ astering --config "$COPY_B" migrate audit >after.json
 ## 0008 合成库回归
 
 gate82 的 postgres8、schema8、cli8 退出均为 0。postgres_versions.py 在 9.5、9.6、10、11、12、13、14、15、16、17 和 18 的本机隔离容器建库，核对升级后读写、扩展回退及旧版回读。schema_http.py 对比空库、原始 .81 DDL 和初始化步骤，cli_http.py 检查清单至 0008。storage_receipts.py 单独验证活跃记录阻止回退，过期后允许移除扩展。上述测试未使用生产副本。
+
+### 恢复后的首次读取
+
+从 PostgreSQL 快照导入隔离目标后，先在该目标数据库执行 `ANALYZE`，再做核验、开放请求。原生 ZIP 恢复会在安装事务内按应用表收集统计。实验站的 `restore.py` 和独立恢复容器都已执行这一步。缺统计时的列表也单独实测，不能用预热掩盖问题。详见[万卡项目列表](LIST-SCALE.md)。`cycle262a` 验证重复升级和故障中止。`rollback263a` 验证回到 .81 并通过三个写入时期、原始文件、权限和工时记录检查。两者使用专用合成库。
