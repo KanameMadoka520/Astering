@@ -7,7 +7,7 @@ import { chromium, firefox, webkit, expect } from '@playwright/test'
 
 const { site, password, output, width, note, flow, shared, zh } = JSON.parse(readFileSync(0, 'utf8'))
 assert.match(site, /^http:\/\/127\.0\.0\.1:\d+$/)
-assert.ok(['note', 'chat'].includes(flow))
+assert.ok(['note', 'chat', 'control', 'note-stop'].includes(flow))
 const engine = process.env.ENGINE
 const browser = await { chromium, firefox, webkit }[engine].launch({
 	executablePath: process.env.BROWSER_PATH,
@@ -37,9 +37,10 @@ await context.routeWebSocket(
 	},
 )
 const voice = flow === 'chat'
-const endpoint = voice ? '/api/v2/ai/speech/live' : '/api/v2/notes/live'
+const recording = flow === 'note' || flow === 'note-stop'
+const endpoint = recording ? '/api/v2/notes/live' : '/api/v2/ai/speech/live'
 await context.addInitScript(
-	({ speechPath, wpe }) => {
+	({ speechPath, wpe, controlled }) => {
 		const stats = (window.speechStats = {
 			bytes: 0,
 			sockets: 0,
@@ -82,6 +83,10 @@ await context.addInitScript(
 			src.type = 'triangle'
 			src.frequency.value = 270
 			level.gain.value = 0.46
+			if (controlled) {
+				window.voiceLevel = level.gain
+				level.gain.value = 0
+			}
 			src.connect(level)
 			src.start()
 			return level
@@ -109,7 +114,7 @@ await context.addInitScript(
 		}
 		Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia: audioSource } })
 	},
-	{ speechPath: endpoint, wpe: engine === 'webkit' },
+	{ speechPath: endpoint, wpe: engine === 'webkit', controlled: flow === 'control' },
 )
 const page = await context.newPage()
 const click = (target) => (width < 500 ? target.tap() : target.click())
@@ -126,8 +131,8 @@ const button = (root, name) => root.getByRole('button', { name: zh ? names[name]
 const asrLabel = zh ? '语音识别' : 'Speech recognition'
 const recorderLabel = zh ? '实时识别连接' : 'Live speech connection'
 const draft = zh ? '这段草稿还没有发出去。' : 'Keep this draft'
-const where = voice ? '/ai' : '/notes/' + note + '?section=transcript'
-const panel = page.locator(voice ? 'dialog.voice-unit' : '.recorder')
+const where = flow === 'control' ? '/drive' : voice ? '/ai' : '/notes/' + note + '?section=transcript'
+const panel = page.locator(recording ? '.recorder' : 'dialog.voice-unit')
 const partial = panel.locator(voice ? '.v-heard' : '.partial')
 const input = page.locator('.ar-composer textarea')
 page.setDefaultTimeout(11500)
@@ -139,6 +144,32 @@ try {
 	await page.locator('input[autocomplete=username]').fill('reader')
 	await page.locator('#password').fill(password)
 	await click(page.locator('button[type=submit]'))
+	if (flow === 'control') {
+		const { sharedControl } = await import('./voice-shared-control.mjs')
+		await sharedControl({ page, panel, site, shared, zh, click, stats, shot })
+		assert.deepEqual(issues, [])
+	} else await revokedDuringRecording()
+} catch (e) {
+	console.error(
+		'stage',
+		flow,
+		await stats(),
+		issues,
+		await page.evaluate(() => [
+			window.source?.ac.state,
+			window.tracks?.map((t) => t.readyState),
+			window.isSecureContext,
+			typeof AudioWorkletNode,
+			typeof window.AudioContext?.prototype.createMediaStreamDestination,
+		]),
+	)
+	await shot('error').catch(() => {})
+	throw e
+} finally {
+	await browser.close()
+}
+
+async function revokedDuringRecording() {
 	if (voice) {
 		await input.fill(draft)
 		await click(
@@ -161,6 +192,18 @@ try {
 	}
 	await expect.poll(async () => (await stats()).bytes, { timeout: 10000 }).toBeGreaterThan(15500)
 	assert.ok((await stats()).signal, 'audio must include non-silent samples')
+	if (flow === 'note-stop') {
+		await page.evaluate(() => window.tracks[0].stop())
+		await expect(panel).toContainText(zh ? '麦克风输入被中断' : 'Microphone capture was interrupted')
+		await expect.poll(async () => (await stats()).closed).toBe(1)
+		const { finals, sockets, error, leak } = await stats()
+		assert.equal(finals, 1)
+		assert.equal(sockets, 1)
+		assert.ok(!error && !leak)
+		assert.deepEqual(issues, [])
+		await shot('stopped')
+		return
+	}
 	await click(button(panel, voice ? 'Stop and transcribe' : 'Stop'))
 	await expect(partial).toContainText('星图')
 	await expect(partial).toBeVisible()
@@ -206,22 +249,4 @@ try {
 		'bytes, one partial, revoked and closed',
 		error ?? 'account event',
 	)
-} catch (e) {
-	console.error(
-		'stage',
-		flow,
-		await stats(),
-		issues,
-		await page.evaluate(() => [
-			window.source?.ac.state,
-			window.tracks?.map((t) => t.readyState),
-			window.isSecureContext,
-			typeof AudioWorkletNode,
-			typeof window.AudioContext?.prototype.createMediaStreamDestination,
-		]),
-	)
-	await shot('error').catch(() => {})
-	throw e
-} finally {
-	await browser.close()
 }

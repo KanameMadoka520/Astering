@@ -151,8 +151,10 @@ export class VoiceCapture {
 			if (!tracks.length) return this.fail('no-device')
 			if (document.hidden || tracks.some((track) => track.readyState === 'ended'))
 				return this.fail('interrupted')
-			for (const track of tracks)
+			for (const track of tracks) {
 				track.addEventListener('ended', () => this.fail('interrupted'), { signal })
+				track.addEventListener('mute', () => this.fail('interrupted'), { signal })
+			}
 			this.watchdog = setTimeout(() => this.fail('unavailable'), 8000)
 			await Promise.all([resume, context.audioWorklet.addModule(pcmURL)])
 			if (signal.aborted) return
@@ -169,6 +171,10 @@ export class VoiceCapture {
 					if (!this.waiting) void this.finish()
 				} else if (e.data instanceof ArrayBuffer) {
 					node.port.postMessage('ack')
+					// A stopped track need not emit 'ended'. AudioWorklet can
+					// keep delivering silence after the source has gone away.
+					if (!this.closing && (!stream.active || tracks.some((track) => track.readyState === 'ended')))
+						return this.fail('interrupted')
 					clearTimeout(this.watchdog)
 					this.watchdog = setTimeout(() => this.fail('interrupted'), 4000)
 					this.append(e.data)
@@ -178,7 +184,9 @@ export class VoiceCapture {
 			this.opts.onstage('listening')
 		} catch (error) {
 			if (!signal.aborted)
-				this.fail(error instanceof DOMException && error.name === 'NotAllowedError' ? 'denied' : 'unavailable')
+				this.fail(
+					error instanceof DOMException && error.name === 'NotAllowedError' ? 'denied' : 'unavailable',
+				)
 		}
 	}
 	private append(data: ArrayBuffer) {

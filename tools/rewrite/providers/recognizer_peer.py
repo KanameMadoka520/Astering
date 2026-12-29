@@ -18,6 +18,11 @@ from websockets.sync.server import serve
 logging.disable(logging.CRITICAL)
 TOKEN = Path("token").read_text()
 MODE = Path("mode")
+# Only used by the isolated voice-control browser journey. The interim
+# transcript intentionally names a different page from each confirmed turn.
+CONTROL = iter((
+    "Open notes", "Open drive", "Open notes", "Open voice control settings", "Open calendar",
+))
 PATHS = {
     "/v1/realtime?intent=transcription": "openai",
     "/v1/api-ws/v1/realtime?model=qwen3-asr-flash-realtime": "qwen",
@@ -128,10 +133,15 @@ def recognize(conn):
         index += 1
         uid = "turn-" + str(index)
         print("commit", kind, size)
+        control = MODE.read_text() == "control"
+        if control:
+            assert kind == "openai"
+            answer = next(CONTROL)
+            preview = "Open drive" if answer == "Open calendar" else "Open calendar"
         prefix = "conversation.item.input_audio_transcription."
         if kind == "openai":
             send({"type": "input_audio_buffer.committed", "item_id": uid})
-            send({"type": prefix + "delta", "item_id": uid, "delta": "星图"})
+            send({"type": prefix + "delta", "item_id": uid, "delta": preview if control else "星图"})
         else:
             send({"type": prefix + "text", "item_id": uid, "text": "星", "stash": "图"})
         if MODE.read_text() == "disconnect":
@@ -143,7 +153,9 @@ def recognize(conn):
         until = time.monotonic() + 12
         while MODE.read_text() == "hold" and time.monotonic() < until:
             time.sleep(0.02)
-        send({"type": prefix + "completed", "item_id": uid, "transcript": TEXT})
+        if control:
+            time.sleep(0.65)
+        send({"type": prefix + "completed", "item_id": uid, "transcript": answer if control else TEXT})
         print("caption", kind)
         size = 0
 

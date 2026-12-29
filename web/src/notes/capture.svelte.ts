@@ -559,6 +559,7 @@ export function capture(
 		await s.context.audioWorklet.addModule(pcmWorkletURL)
 		if (!s.current() || s.disposed || s.ending || !s.stream) return
 		const node = new AudioWorkletNode(s.context, 'astering-live-pcm', { processorOptions: { rate: s.rate } })
+		const tracks = s.stream.getAudioTracks()
 		s.node = node
 		node.port.onmessage = (event) => {
 			if (!s.current()) return cleanup(s)
@@ -578,6 +579,12 @@ export function capture(
 				return
 			}
 			node.port.postMessage('ack')
+			// A stream stopped without an ended event can still produce
+			// empty render quanta. Drain confirmed audio and stop once.
+			if (!s.ending && (!s.stream?.active || tracks.some((track) => track.readyState === 'ended'))) {
+				void stop('microphone')
+				return
+			}
 			if (s.queueBytes + frame.byteLength > s.rate * 2 * MAX_BUFFER_SECONDS) {
 				fail(s, 'buffer_full')
 				return
@@ -594,13 +601,13 @@ export function capture(
 		s.captureStartedAt = performance.now()
 		display.diagnostics = {
 			...display.diagnostics,
-			microphoneName: s.stream.getAudioTracks()[0]?.label?.slice(0, 512) ?? '',
+			microphoneName: tracks[0]?.label?.slice(0, 512) ?? '',
 		}
 		s.source = s.context.createMediaStreamSource(s.stream)
 		s.silent = s.context.createGain()
 		s.silent.gain.value = 0
 		s.source.connect(node).connect(s.silent).connect(s.context.destination)
-		for (const track of s.stream.getAudioTracks()) {
+		for (const track of tracks) {
 			track.onended = () => {
 				if (!s.ending) void stop('microphone')
 			}

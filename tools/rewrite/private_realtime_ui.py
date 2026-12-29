@@ -19,6 +19,9 @@ def arguments():
     parser.add_argument("--engine", choices=["chromium", "webkit", "firefox"], default="chromium")
     parser.add_argument("--width", type=int, choices=[320, 390, 1366], default=390)
     parser.add_argument("--zh", action="store_true")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--control", action="store_true")
+    group.add_argument("--note-stop", action="store_true")
     args = parser.parse_args()
     args.lab = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True)
     args.web = args.web.resolve(strict=True)
@@ -93,6 +96,11 @@ def journey(options, site, note, flow, shared, guest, call):
         try:
             proc.stdin.write(json.dumps(params))
             proc.stdin.close()
+            if flow in {"control", "note-stop"}:
+                assert proc.wait(timeout=110) == 0
+                assert not proc.stdout.read()
+                call(SHARES + "/" + shared.removeprefix("shared-"), code=204, method="DELETE")
+                return
             assert select.select([proc.stdout], [], [], 55)[0], "no caption signal"
             assert proc.stdout.readline() == "partial\n", "browser failed before first partial"
             call(SHARES + "/" + shared.removeprefix("shared-"), code=204, method="DELETE")

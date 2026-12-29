@@ -49,10 +49,15 @@ class LivePcmCapture extends AudioWorkletProcessor {
 		this.outstanding++
 		this.position = 0
 	}
-	process(inputs) {
+	process(inputs, outputs) {
 		const channels = inputs[0]
-		if (!this.running || !channels?.length) return true
-		for (let index = 0; index < channels[0].length; index++) {
+		if (!this.running || !channels) return true
+		// In Firefox an active, unmuted MediaStream can yield zero input
+		// channels during digital silence. Preserve the render clock for
+		// turn detection and transcript offsets. A suspended clock still
+		// produces no callbacks and is handled by the recording watchdog.
+		const samples = channels[0]?.length ?? outputs[0]?.[0]?.length ?? 0
+		for (let index = 0; index < samples; index++) {
 			let sample = 0
 			for (const channel of channels) sample += channel[index] / channels.length
 			let remaining = 1

@@ -314,23 +314,32 @@ def exercise(db, root, address, token, events, mode, browser=None):
                 assert sum(r["id"] == "personal" for r in options) == 1
                 return [r["id"] for r in options if r["id"].startswith("shared-")]
 
-            for flow in ["note", "chat"]:
+            flows = ["note", "chat"]
+            if browser.control:
+                flows = ["control"]
+            if browser.note_stop:
+                flows = ["note-stop"]
+            for flow in flows:
                 assert call(SHARES, grant, 201)["added"] == 1
                 (shared,) = choices()
                 before = events().count("handshake openai")
-                mode.write_text("hold")
+                mode.write_text({"control": "control", "note-stop": "normal"}.get(flow, "hold"))
                 try:
                     journey(browser, site, note, flow, shared, guest, call)
                 finally:
                     mode.write_text("normal")
                 assert not choices()
-                assert events().count("handshake openai") == before + 1
-                assert call(f"/notes/{note}", who=guest)["content"] == "Keep"
-                assert (
-                    sql(db, f"SELECT count(*) FROM aster_note_segments WHERE note_id={int(note)}")
-                    == "0"
-                )
+                expected = 3 if flow == "control" else 1
+                assert events().count("handshake openai") == before + expected
+                original = call(f"/notes/{note}", who=guest)["content"]
+                rows = sql(db, f"SELECT count(*) FROM aster_note_segments WHERE note_id={int(note)}")
                 assert not any(line.startswith("unexpected") for line in events())
+                if flow == "note-stop":
+                    assert original.startswith("Keep") and original.count(TEXT) == 1
+                    assert rows == "1"
+                    print("PASS note stream interrupted, previous text kept and one segment saved")
+                    continue
+                assert original == "Keep" and rows == "0"
                 print("PASS", flow, "revoked, unchanged note and no extra model connection")
 
 
