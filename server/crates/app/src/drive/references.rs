@@ -1,5 +1,5 @@
 use super::*;
-use astering_conversations::{DriveUsage, Owner};
+use astering_conversations::{DriveUsage, Error, Owner, Uuid};
 use std::collections::BTreeMap;
 
 const UNREADABLE: Problem = Problem::Request(StatusCode::CONFLICT, 0, "drive_chat_unreadable");
@@ -21,13 +21,39 @@ pub(super) async fn used(db: &mut PgConnection, id: i64) -> Result<bool> {
     .await?)
 }
 
-pub(super) async fn chats(app: &Application, actor: &Actor, id: i64) -> Result<Vec<DriveUsage>> {
+pub(super) async fn check_chats(app: &Application, actor: &Actor, id: i64) -> Result<bool> {
     let owner = Owner::new(actor.id()).map_err(|_| Problem::denied())?;
-    app.0
+    let found = app
+        .0
         .conversations
         .drive_references(owner, id)
         .await
-        .map_err(|_| UNREADABLE)
+        .map_err(|_| UNREADABLE)?;
+    let live = reconcile(
+        app,
+        actor,
+        id,
+        found.iter().map(|use_at| use_at.id).collect(),
+    )
+    .await?;
+    Ok(!found.is_empty() || !live.is_empty())
+}
+
+async fn reconcile(
+    app: &Application,
+    actor: &Actor,
+    id: i64,
+    found: Vec<Uuid>,
+) -> Result<Vec<DriveUsage>> {
+    app.0
+        .conversations
+        .reconcile_drive_pins(app.0.auth.clone(), actor.0.clone(), id, found)
+        .await
+        .map_err(|error| match error {
+            Error::Forbidden => Problem::denied(),
+            Error::Missing => MISSING,
+            _ => UNREADABLE,
+        })
 }
 
 fn restricted(kind: &str) -> Value {
@@ -59,7 +85,7 @@ async fn locations_for(app: &Application, actor: &AccountActor, id: i64) -> Resu
     // Mirror DriveUsagesForAPIToken. No Key scope admits private chat
     // decryption. Keep each pin as a restricted record without identifiers.
     if pinned && let AccountActor::Human(actor) = actor {
-        for c in chats(app, actor, id).await? {
+        for c in reconcile(app, actor, id, Vec::new()).await? {
             chat.insert(c.id.to_string(), c);
         }
     }

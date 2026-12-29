@@ -28,9 +28,14 @@ def check(db, files):
             path.write_bytes(record)
             body = {"action": "purge", "revision": 3, "confirm": True, "confirm_name": name}
 
-            def attempt():
+            def attempt(*, reviewed=True):
                 if direct:
-                    response = owner(f"/drive/files/{fid}", method="PATCH", code=0, body=body)
+                    confirmed = body.copy()
+                    if reviewed:
+                        [row] = owner(f"/drive/files?file_id={fid}&trash=true").json()["files"]
+                        assert row["purging"]
+                        confirmed["revision"] = row["revision"]
+                    response = owner(f"/drive/files/{fid}", method="PATCH", code=0, body=confirmed)
                     return response.json().get("detail")
                 return apply(owner, approval["token"])["reason"]
 
@@ -39,6 +44,9 @@ def check(db, files):
             denied = attempt()
             assert path.exists() and path.read_bytes() == record, "purge retry removed a referenced original"
             assert denied == ("drive_in_use" if direct else "in_use")
+            if direct:
+                # The recovered pin changes the revision, so resubmit with a fresh review.
+                assert attempt(reviewed=False) == "drive_changed"
             chats.path(1).write_bytes(b"unreadable")
             assert attempt() == ("drive_chat_unreadable" if direct else "references_unavailable")
             assert path.read_bytes() == record

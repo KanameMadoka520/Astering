@@ -12,7 +12,7 @@ impl<'a> Purge<'a> {
     // Decrypt before taking SQL locks. A tombstone prevents new DB pins but
     // cannot tell us whether an older encrypted backup has been recovered.
     pub(super) async fn check(app: &'a Application, actor: &'a Actor, id: i64) -> Result<Self> {
-        if !references::chats(app, actor, id).await?.is_empty() {
+        if references::check_chats(app, actor, id).await? {
             return Err(IN_USE);
         }
         Ok(Self { app, actor, id })
