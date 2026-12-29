@@ -1,6 +1,26 @@
 import assert from 'node:assert/strict'
 import { expect } from '@playwright/test'
 
+// New starts the user's unsent draft. Its first send creates the durable chat.
+export async function freshDraft(page) {
+	const paths = []
+	const observe = (request) => {
+		const path = new URL(request.url()).pathname
+		if (request.method() === 'POST' && path === '/api/v2/ai/conversations') paths.push(path)
+	}
+	page.on('request', observe)
+	try {
+		await page.locator('.ar-bar button:has(.lucide-plus)').click()
+		await expect(page.locator('.ar-landing')).toBeVisible()
+		await expect(page.locator('.ar-modal[open]')).toHaveCount(0)
+		await expect(page.locator('.ar-composer textarea')).toBeFocused()
+		assert.equal(new URL(page.url()).searchParams.has('chat'), false)
+		assert.deepEqual(paths, [])
+	} finally {
+		page.off('request', observe)
+	}
+}
+
 // The local gateway returns only fixtures. Never submit to a configured service.
 export async function welcome(p, base, shot, name) {
 	const created = [],

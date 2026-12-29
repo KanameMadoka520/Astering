@@ -1,18 +1,11 @@
 import { expect } from '@playwright/test'
+import { freshDraft } from './welcome-journey.mjs'
 import assert from 'node:assert/strict'
 
 // Use the real Rust queue. The simulated model waits; only receipt transport
 // is interrupted. Never send a replay or credential to a remote endpoint.
 export async function steering(p, shot, name) {
-	const fresh = async (label) => {
-		await p.locator('.ar-bar button:has(.lucide-plus)').click()
-		await p.locator('.ar-modal[open] input').fill(label)
-		await p.locator('.ar-modal[open] form button').click()
-		await expect(p.locator('.ar-title')).toContainText(label)
-		return new URL(p.url()).searchParams.get('chat')
-	}
-	const id = await fresh('hold ' + name)
-	assert.ok(id)
+	await freshDraft(p)
 	const composer = p.locator('.ar-composer textarea')
 	const post = async (msg) => {
 		await composer.fill(msg)
@@ -47,6 +40,9 @@ export async function steering(p, shot, name) {
 	})
 	await post('simulate_stop')
 	await p.locator('.ar-stop').waitFor()
+	const id = new URL(p.url()).searchParams.get('chat')
+	assert.ok(id)
+	await expect(p.locator('.ar-title')).toContainText('simulate_stop')
 	await post('A1')
 	await expect(composer).toHaveValue('')
 	await post('A2')
@@ -55,14 +51,13 @@ export async function steering(p, shot, name) {
 	release()
 	await p.locator('[data-steer-retry]').waitFor()
 	await shot(p, name + '-queue')
-	const other = await fresh('other ' + name)
-	assert.notEqual(other, id)
+	await freshDraft(p)
 	await expect(p.locator('.ar-queue')).toHaveCount(0)
 	await expect(composer).toHaveValue('')
 	const link = p.locator('.ar-entry a[href*="' + id + '"]:visible').first()
 	const search = p.locator('.ar-directory .ar-search input:visible').first()
 	if (!(await search.isVisible())) await p.locator('.ar-bar button').first().click()
-	await search.fill('hold ' + name)
+	await search.fill('simulate_stop')
 	await link.click()
 	await p.locator('[data-steer-retry]').click()
 	await expect(p.locator('.ar-steer')).toHaveCount(2)
@@ -82,10 +77,19 @@ export async function steering(p, shot, name) {
 	await p.locator('[data-steer-restore]').click()
 	await expect(composer).toHaveValue('local-only')
 	await expect(p.locator('.ar-queue')).toHaveCount(0)
+	// Explicit restoration turns the failed steer into a normal unsent draft.
+	// Wait for encrypted recovery to be armed before testing the tab reload.
+	await expect(composer).toHaveAttribute('data-text-recovery', 'true')
 	await p.reload()
 	await expect(p.locator('.ar-steer')).toHaveCount(2)
-	await expect(composer).toHaveValue('')
+	await expect(p.locator('[data-restored-text]')).toBeVisible()
+	await expect(composer).toHaveValue('local-only')
 	await expect(p.locator('.ar-queue')).toHaveCount(0)
+	await composer.clear()
+	await expect(p.locator('[data-restored-text]')).toHaveCount(0)
+	await p.reload()
+	await expect(composer).toHaveValue('')
+	await expect(p.locator('.ar-steer')).toHaveCount(2)
 	assert.equal(sent.length, 4)
 	assert.deepEqual(messages, ['simulate_stop'])
 	assert.equal(

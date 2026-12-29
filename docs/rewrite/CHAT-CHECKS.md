@@ -21,3 +21,9 @@ tools/rewrite/lab run python3 -B tools/rewrite/agent_lifecycle.py
 2026-12-28，gate108 的 chat108-108、added108、steer108 通过。conv108 中 62 个会话测试全部通过，包括必须显式执行的隔离测试。早期 conv106 发现错误工具模块预览曾被当作默认值，已经修复。补充检查见[请求形状](AGENT-SHAPES.md)、[会话持久化](CONVERSATIONS.md)和[对话性能](CONVERSATION-SCALE.md)。
 
 A real HTTP exchange with the original build verifies private history, export bytes and steering receipts. Refused provider requests exercise the actual failure path. The successful upstream model calls covered separately by isolated fixtures do not certify a live provider.
+
+## 单独运行需要配套服务的用例
+
+`gate344` 的 Rust 工作区常规运行通过 405 项，另外 48 项需要专用测试服务。按名称核对单独运行结果，其中 22 项领域操作及模型协议用例写入 `domain-gate344.log`，18 项持久化、账号和会话用例写入 `extra344.log`，2 项副本操作写入 `labextra344.log`。断开请求、Pebble 本地签发、图片浏览、看板与笔记、完整对话的结果分别在 `conncancel344`、`cert344`、`extra344-photo`、`extra344-board-notes` 和 `extra344-full4` 的日志及退出码。计数为 1、1、1、2、1，其中签发脚本重复执行的 3 项常规测试不重复计数。所有组退出码均为 0。使用临时 PostgreSQL 副本、内部网络及本地服务替身。
+
+对话 Chromium 联测覆盖 1440、390 像素中文及 320、430 像素英文。旧脚本仍假设点击新对话会提交创建、删除场景后保留写权限、切换服务地址会无条件继承密钥。更新断言，检查未发送草稿无写入、选中场景删除后退回仅聊天、切换地址后停用和重新授权。手工恢复的失败文本允许在当前浏览器标签页找回，清除后刷新不重发。沿实际移动菜单往返日历并检查未读、选择语音来源、语音跳转第十个看板栏、插话、审批、停止和压缩都有明确断言。拒绝不合法的插话请求预期为 HTTP 400。

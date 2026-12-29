@@ -1,13 +1,11 @@
 import { expect } from '@playwright/test'
+import { freshDraft } from './welcome-journey.mjs'
 import assert from 'node:assert/strict'
 
 // This hook observes the committed DOM only. The local Rust model emits
 // synthetic deltas and the real session, SSE decoder and router consume them.
 export async function tape(p, shot, name) {
-	await p.locator('.ar-bar button:has(.lucide-plus)').click()
-	await p.locator('.ar-modal[open] input').fill('Station · ' + name)
-	await p.locator('.ar-modal[open] form button').click()
-	await expect(p.locator('.ar-title')).toContainText('Station · ' + name)
+	await freshDraft(p)
 	const box = p.locator('.ar-composer textarea')
 	await box.fill('simulate_tape')
 	const samples = process.env.ENGINE === 'chromium' ? await p.context().newCDPSession(p) : null
@@ -19,6 +17,7 @@ export async function tape(p, shot, name) {
 	await p.locator('.ar-send').click()
 	const root = p.locator('.ar-content').last()
 	await expect(root.locator('h2')).toHaveText('Coastal record')
+	await expect(p.locator('.ar-title')).toContainText('simulate_tape')
 	await root.evaluate((el) => {
 		const times = []
 		let prior = performance.now()

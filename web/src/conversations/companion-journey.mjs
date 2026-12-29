@@ -4,7 +4,17 @@ export async function dockJourney(p, shot, name, mobile, base) {
 	const chat = new URL(p.url()).searchParams.get('chat')
 	assert.ok(chat)
 	const go = async (path) => {
-		await p.locator('#rail a[href="/' + path + '"]').evaluate((a) => a.click())
+		if (mobile) {
+			if (new URL(p.url()).pathname === '/ai') {
+				await p.getByRole('button', { name: /^(对话历史|Conversation history)$/ }).click()
+				await p.locator('.ar-site:visible').click()
+			} else await p.locator('[data-open-navigation]:visible').first().click()
+		}
+		const navigation = p.locator(mobile ? '#mobile-menu[open] nav' : '#rail')
+		await navigation
+			.locator('a[href="/' + path + '"]')
+			.first()
+			.click()
 		await expect(p).toHaveURL(base + path)
 	}
 	const draft = '提醒我明天交报告'
@@ -60,7 +70,11 @@ export async function dockJourney(p, shot, name, mobile, base) {
 			.toBe(true)
 		await p.setViewportSize({ width: 320, height: 800 })
 	}
+	// On narrow screens the dock covers the menu. Navigate just as a reader
+	// would, then verify the original editor was retained while minimized.
+	if (mobile) await minimize.click()
 	await go('calendar')
+	if (mobile) await p.locator('.ar-open').click()
 	assert.equal(await same.evaluate((t) => t.isConnected), true)
 	await expect(text).toHaveValue('draft · 机密')
 	const overflow = await dock.evaluate((el) =>

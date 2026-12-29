@@ -9,7 +9,7 @@ import { displays } from './display-journey.mjs'
 import { uploadJourney } from './transfer-journey.mjs'
 import { tidyJourney } from '../speech/tidy-journey.mjs'
 import assert from 'node:assert/strict'
-import { welcome, savedReceipts } from './welcome-journey.mjs'
+import { freshDraft, welcome, savedReceipts } from './welcome-journey.mjs'
 import { dockJourney } from './companion-journey.mjs'
 import { dictate, navigate, voiceFixture } from '../speech/journey.mjs'
 import { mkdirSync } from 'node:fs'
@@ -315,19 +315,14 @@ async function check(width, lang = 'zh-CN') {
 	}
 }
 async function interact(p, name, width, mobile) {
-	await p
-		.locator('.ar-bar button[title]')
-		.filter({ has: p.locator('svg.lucide-plus') })
-		.click()
-	const chat = '模拟 ' + width
-	await p.locator('.ar-modal[open] input').fill(chat)
-	await p.locator('.ar-modal[open] form button').click()
-	await expect(p.locator('.ar-title')).toContainText(chat)
+	await freshDraft(p)
 	const send = p.locator('.ar-send')
 	const box = p.locator('.ar-composer textarea')
 	await box.fill('simulate_wait')
 	await send.click()
+	await p.waitForURL(/chat=/)
 	await p.locator('.ar-stop').waitFor()
+	await expect(p.locator('.ar-title')).toContainText('simulate_wait')
 	await expect(p.locator('.ar-content').last()).toContainText('模拟结果')
 	await box.fill('补充 ' + width)
 	await send.click()
@@ -542,7 +537,19 @@ async function configure(p, name) {
 	await expect(box.locator('[data-mcp-key]')).toHaveValue('')
 	await box.locator('[data-mcp-url]').fill('https://other.invalid/mcp')
 	await expect(box.locator('[data-mcp-test]')).toBeDisabled()
-	await expect(box.locator('[data-mcp-save]')).toBeDisabled()
+	// A changed destination may only be saved as a disabled connection.
+	await expect(box.locator('[data-mcp-key]')).toBeEmpty()
+	await expect(box.locator('[data-mcp-reads]')).toBeEmpty()
+	await expect(box.locator('[data-mcp-reads]')).toBeDisabled()
+	for (const label of [
+		/允许在对话中选择此连接|Enable for conversation selection/,
+		/^允许写入$|^Allow writes$/,
+	]) {
+		const control = box.getByRole('checkbox', { name: label })
+		await expect(control).not.toBeChecked()
+		await expect(control).toBeDisabled()
+	}
+	await expect(box.locator('[data-mcp-save]')).toBeEnabled()
 	await shot(p, name + '-mcp')
 	p.once('dialog', (dialog) => dialog.accept())
 	await p.keyboard.press('Escape')
@@ -556,10 +563,17 @@ async function configure(p, name) {
 
 async function profile(p, name) {
 	const modal = p.locator('.ar-scenarios[open]')
+	const settings = p.locator('.ar-config[open]')
 	const open = async () => {
 		await p.locator('.ar-profile').click()
-		await p.locator('.ar-config[open] [data-scenarios]').click()
+		await settings.locator('[data-scenarios]').click()
 		await modal.locator('[data-scenario]').waitFor()
+	}
+	const apply = async () => {
+		await modal.locator('[data-apply]').click()
+		await expect(settings.locator('[data-scenarios]')).toBeFocused()
+		await settings.locator('header .icon-key').click()
+		await expect(p.locator('.ar-profile')).toBeFocused()
 	}
 	await open()
 	const choose = modal.locator('[data-scenario]')
@@ -585,19 +599,21 @@ async function profile(p, name) {
 	await modal.locator('.ap-editor').evaluate((el) => (el.scrollTop = 0))
 	await shot(p, name + '-scenarios')
 	assert.equal(await modal.locator('.ap-editor').evaluate((el) => el.scrollWidth > el.clientWidth), false)
-	await modal.locator('[data-apply]').click()
+	await apply()
 	await expect(p.locator('.ar-profile')).toContainText('轻量查询更新')
+	const before = await p.locator('.ar-composer textarea').inputValue()
 	await open()
 	await expect(choose).toHaveValue(key)
 	await expect(modal.locator('[data-module=notes]')).toHaveValue('read')
 	await modal.locator('[data-remove]').click()
 	await modal.locator('[data-confirm-remove]').click()
 	await expect(choose).toHaveValue('ask')
-	const before = await p.locator('.ar-composer textarea').inputValue()
-	await expect(p.locator('[data-profile-missing]')).toBeVisible()
-	await expect(p.locator('.ar-send')).toBeDisabled()
-	await modal.locator('[data-apply]').click()
-	await expect(p.locator('[data-profile-missing]')).toHaveCount(0)
+	await expect(p.locator('[data-profile-restricted]')).toContainText(/仅对话|Chat only/)
+	await expect(p.locator('.ar-profile strong')).toHaveText(/仅对话|Chat only/)
+	await expect(p.locator('.ar-composer textarea')).toHaveValue(before)
+	if (!before.trim()) await expect(p.locator('.ar-send')).toBeDisabled()
+	await apply()
+	await expect(p.locator('[data-profile-restricted]')).toHaveCount(0)
 	await expect(p.locator('.ar-composer textarea')).toHaveValue(before)
 	if (before) await expect(p.locator('.ar-send')).toBeEnabled()
 	await expect(modal).toHaveCount(0)

@@ -19,7 +19,14 @@ export async function voiceFixture(p) {
 		labels: [],
 		assignees: [],
 	}
-	const bucket = { id: 716, title: '验收', project_view_id: 715, count: 1, tasks: [task] }
+	const buckets = Array.from({ length: 10 }, (_, index) => ({
+		id: 720 + index,
+		title: index === 8 ? '验收' : '阶段 ' + (index + 1),
+		project_view_id: 715,
+		position: index + 1,
+		count: index ? 0 : 1,
+		tasks: index ? [] : [task],
+	}))
 	await p.route('**/api/v2/tasks/717**', (r) => {
 		const path = new URL(r.request().url()).pathname
 		if (path.endsWith('/reactions')) return r.fulfill({ json: {} })
@@ -45,7 +52,7 @@ export async function voiceFixture(p) {
 		r.fulfill({
 			json: r.request().url().includes('announcement')
 				? { title: '公告', content: '离线测试', updated: '2026-03-12T01:00:00Z' }
-				: { items: [bucket], total_pages: 1 },
+				: { items: buckets, total_pages: 1 },
 		}),
 	)
 	await p.route('**/api/v2/ai/navigation**', (r) => {
@@ -225,10 +232,12 @@ export async function dictate(p, state, shot, name) {
 
 export async function navigate(p, state, base, shot, name, media) {
 	const panel = p.locator('.voice-unit')
-	const open = p.locator('.mast button:has(.lucide-mic)')
+	const open = p.getByRole('button', { name: /^(语音控制|Voice control)$/ })
 	await p.goto(base + 'projects/714/715')
-	await p.locator('.mast button:has(.lucide-megaphone)').waitFor()
-	await p.locator('.mast .notice.shown').waitFor()
+	const announcement = p.locator('.announcement')
+	await expect(announcement.locator('[data-announcement-open="714"]')).toBeVisible()
+	await expect(announcement.locator('h2')).toHaveText('公告')
+	await expect(announcement.locator('.announcement-preview')).toContainText('离线测试')
 	await p.context().setOffline(true)
 	try {
 		await p.locator('.mast .offline').waitFor()
@@ -243,12 +252,20 @@ export async function navigate(p, state, base, shot, name, media) {
 	}
 	await open.click()
 	await panel.locator('.v-mode').waitFor()
-	await panel.locator('button:has(.lucide-settings-2)').click()
+	// Dictation defaults do not give voice control permission to send audio.
+	const settings = panel.getByRole('button', { name: /^(语音设置|Voice settings)$/ })
+	await expect(settings).toHaveAttribute('aria-expanded', 'true')
+	const recognizer = panel.locator('label select').first()
+	await expect(recognizer).toHaveValue('')
+	const source = await recognizer.locator('option').filter({ hasText: '合成收音' }).getAttribute('value')
+	assert.ok(source)
+	await recognizer.selectOption(source)
 	await panel.locator('details summary').click()
 	await panel.locator('details input').fill('资料档案')
 	await panel.locator('details select').selectOption('drive')
 	await panel.locator('details form button').click()
 	await expect(panel.locator('details strong')).toHaveText('资料档案')
+	await panel.locator('details summary').click()
 	await shot(p, name + '-commands')
 	const send = async (phrase) => {
 		const type = panel.locator('input[type=text]')
@@ -269,17 +286,21 @@ export async function navigate(p, state, base, shot, name, media) {
 	await panel.locator('button:has(.lucide-chevron-down)').click()
 	await send('打开光路的看板')
 	await expect(p).toHaveURL(base + 'projects/714/715')
+	await expect(p.locator('[data-lane="720"]')).toBeInViewport()
+	await expect(p.locator('[data-lane="728"]')).not.toBeInViewport()
 	await panel.locator('button:has(.lucide-chevron-down)').click()
 	await send('跳到验收那一列')
-	await expect(p).toHaveURL(base + 'projects/714/715?bucket=716')
+	await expect(p.locator('[data-station="728"]')).toHaveAttribute('aria-current', 'true')
+	await expect(p.locator('[data-lane="728"]')).toBeInViewport({ ratio: 0.4 })
 	await panel.locator('button:has(.lucide-settings-2)').click()
 	await panel.locator('[data-command-profile]').selectOption({ index: 1 })
 	await send('想了解一下文件夹里的常用资料')
-	await panel.locator('li button').first().waitFor()
+	const choice = panel.locator('.v-body > ol button').first()
+	await choice.waitFor()
 	assert.equal(state.decisions[0].profile_id, 'fast')
 	assert.equal(state.decisions[0].connection_id, 'mock')
 	assert.equal(state.decisions[0].recent.length, 0)
-	await panel.locator('li button').first().click()
+	await choice.click()
 	await expect(p).toHaveURL(base + 'drive?show=pinned')
 	if (media) {
 		state.set('打开日历')
