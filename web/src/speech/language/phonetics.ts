@@ -35,10 +35,10 @@ export function repetitionRepairs(name: string) {
 	return repairs
 }
 
-// Load the dictionary only for a failed title lookup with plausible matches.
+// Load the dictionary only when there are plausible matches.
 // Keep syllable boundaries (西安 != 先), require the same Latin fragments,
 // and only ever surface hits for explicit confirmation.
-export async function homophones<T extends { title: string }>(items: T[], name: string) {
+export async function homophones<T extends { title: string }>(items: T[], name: string, required = false) {
 	const needle = phoneticKey(name)
 	if (!needle) return []
 	const candidates: [T, string][] = []
@@ -48,7 +48,9 @@ export async function homophones<T extends { title: string }>(items: T[], name: 
 		if (candidates.length === 600) break
 	}
 	if (!candidates.length) return []
-	const dictionary = await import('pinyin-pro').catch(() => undefined)
+	const dictionary = await import('pinyin-pro').catch((error: unknown) => {
+		if (required) throw error
+	})
 	if (!dictionary) return []
 	const read = (word: string) =>
 		dictionary

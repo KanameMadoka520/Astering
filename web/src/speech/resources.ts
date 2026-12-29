@@ -31,28 +31,36 @@ export function resources(session: Session, nav: Navigation, signal: AbortSignal
 			is_favorite: !!p.is_favorite,
 		}))
 	}
-	const notes = async (page: number, q = '') => {
+	const notes = async (page: number, q = '', requestSignal = signal) => {
 		const { data } = await api.notesList({
 			...base,
+			signal: requestSignal,
 			query: { page, per_page: directorySize, q: q || undefined },
 		})
 		const pages = data.total_pages ?? 1
 		return { items: items(data.items), more: page < pages, pages }
 	}
-	const documents: Library['documents'] = async (page, q, id, project) => {
+	const documents = async (
+		page: 'task' | 'note',
+		q: string,
+		id?: number,
+		project?: number,
+		requestSignal = signal,
+	) => {
+		const scoped = { ...base, signal: requestSignal }
 		if (page === 'note') {
-			if (!id) return notes(1, q)
-			const { data } = await api.notesRead({ ...base, path: { id } })
+			if (!id) return notes(1, q, requestSignal)
+			const { data } = await api.notesRead({ ...scoped, path: { id } })
 			return { items: items([data]), more: false }
 		}
 		if (id) {
-			const { data } = await api.tasksRead({ ...base, path: { task: id } })
+			const { data } = await api.tasksRead({ ...scoped, path: { task: id } })
 			return { items: items(project && project !== data.project_id ? [] : [data]), more: false }
 		}
 		const query = { q: q || undefined, page: 1, per_page: 30 }
 		const { data } = await (project
-			? api.projectTasksList({ ...base, path: { project }, query })
-			: api.tasksList({ ...base, query }))
+			? api.projectTasksList({ ...scoped, path: { project }, query })
+			: api.tasksList({ ...scoped, query }))
 		return {
 			items: items(data.items).filter((t) => !project || t.project_id === project),
 			more: (data.total_pages ?? 1) > 1,
@@ -87,7 +95,16 @@ export function resources(session: Session, nav: Navigation, signal: AbortSignal
 			return all
 		},
 		documents,
-		recentDocuments: async (page, project) => (await documents(page, '', undefined, project)).items,
+		recentDocuments: async (page, project, additionalSignal) =>
+			(
+				await documents(
+					page,
+					'',
+					undefined,
+					project,
+					additionalSignal && AbortSignal.any([signal, additionalSignal]),
+				)
+			).items,
 		notes: async (lookup) => {
 			const { data } = await api.notesLookup({
 				...base,

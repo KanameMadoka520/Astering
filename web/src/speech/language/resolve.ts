@@ -32,7 +32,7 @@ export type Library = {
 	canOpenSettings?: (projectId: number, page: 'projectSharing' | 'projectBackground') => Promise<boolean>
 	spaces: () => Promise<Resource[]>
 	documents: (page: 'task' | 'note', text: string, id?: number, projectId?: number) => Promise<Documents>
-	recentDocuments?: (page: 'task' | 'note', projectId?: number) => Promise<Resource[]>
+	recentDocuments?: (page: 'task' | 'note', projectId?: number, signal?: AbortSignal) => Promise<Resource[]>
 	notes?: (lookup: NoteLookup) => Promise<Documents>
 }
 
@@ -46,6 +46,7 @@ export type Choice = {
 export type Resolution = {
 	choices: Choice[]
 	narrowProject?: Target
+	unreviewedTask?: boolean
 	narrowDocument?: {
 		page: 'note' | 'task'
 		projectId?: number
@@ -111,11 +112,63 @@ function matchResources<T extends Resource>(options: T[], name: string, allowNea
 	}
 }
 
-async function findResource<T extends Resource>(options: T[], subject: string) {
+async function checkSpokenTitle<T extends Resource>(
+	found: { matches: T[]; exact: boolean },
+	observed: T[],
+	name: string,
+	recent?: (signal: AbortSignal) => Promise<T[]>,
+) {
+	const title = found.matches[0]
+	if (
+		!title ||
+		!found.exact ||
+		found.matches.length !== 1 ||
+		!phoneticKey(name) ||
+		searchKey(title.title) !== searchKey(name)
+	)
+		return found
+
+	const peers = (items: T[]) =>
+		homophones(
+			items.filter((item) => item.id !== title.id),
+			name,
+			true,
+		)
+	const controller = new AbortController()
+	let timer: ReturnType<typeof setTimeout> | undefined
+	try {
+		const known = await peers(observed)
+		if (known.length) return { matches: [title, ...known], exact: false }
+		if (!recent) return found
+		timer = setTimeout(
+			() => controller.abort(new DOMException('Title lookup timed out', 'TimeoutError')),
+			1500,
+		)
+		const items = await recent(controller.signal)
+		controller.signal.throwIfAborted()
+		clearTimeout(timer)
+		const similar = await peers(items)
+		return similar.length ? { matches: [title, ...similar], exact: false } : found
+	} catch (error) {
+		if (
+			(error instanceof DOMException && error.name === 'AbortError' && !controller.signal.aborted) ||
+			(error &&
+				typeof error === 'object' &&
+				'status' in error &&
+				[401, 403, 404].some((code) => code === error.status))
+		)
+			throw error
+		return { matches: [title], exact: false }
+	} finally {
+		clearTimeout(timer)
+	}
+}
+
+async function findResource<T extends Resource>(options: T[], subject: string, unreviewedSpeech = false) {
 	const id = matchesId(subject)
 	if (id) return { matches: options.filter((item) => item.id === id), exact: true }
 	const named = matchResources(options, subject)
-	if (named.matches.length) return named
+	if (named.matches.length) return unreviewedSpeech ? checkSpokenTitle(named, options, subject) : named
 	const similar = await homophones(options, subject)
 	if (similar.length) return { matches: similar, exact: false }
 	return matchResources(options, subject, true)
@@ -171,6 +224,7 @@ async function documentResolution(
 	name: string,
 	library: Library,
 	projectId?: number,
+	unreviewedSpeech = false,
 ): Promise<Resolution> {
 	const narrowDocument = { page, projectId }
 	if (!name) return { ...results([], 'needName'), narrowDocument }
@@ -179,6 +233,15 @@ async function documentResolution(
 	let found = id
 		? { matches: items.filter((item) => item.id === id), exact: true }
 		: matchResources(items, name)
+	if (unreviewedSpeech && !id && found.exact && !more) {
+		const recent = library.recentDocuments
+		found = await checkSpokenTitle(
+			found,
+			items,
+			name,
+			recent && ((signal) => recent(page, projectId, signal)),
+		)
+	}
 	// Server search doesn't match homophones. Sample one recent page, never
 	// the entire library, and never retry in a less restricted project.
 	if (!id && !found.matches.length && phoneticKey(name) && library.recentDocuments) {
@@ -197,7 +260,11 @@ async function documentResolution(
 	return result.prompt ? { ...result, narrowDocument } : result
 }
 
-async function spaceResolution(target: Target, library: Library): Promise<Resolution> {
+async function spaceResolution(
+	target: Target,
+	library: Library,
+	unreviewedSpeech: boolean,
+): Promise<Resolution> {
 	const { page, subject } = target
 	if (page === 'compass' && !subject) return direct(page, { name: 'compass.index' })
 	const spaces = await library.spaces()
@@ -208,7 +275,7 @@ async function spaceResolution(target: Target, library: Library): Promise<Resolu
 		}
 	const selected = spaces.find((space) => space.id === library.currentSpace)
 	const { matches, exact } = subject
-		? await findResource(spaces, subject)
+		? await findResource(spaces, subject, unreviewedSpeech)
 		: { matches: selected ? [selected] : spaces, exact: true }
 	const kind = sections[page as keyof typeof sections]
 	const choices = matches.map((space) => ({
@@ -226,10 +293,12 @@ async function projectRoute(
 	target: Target,
 	project: NavigationProject,
 	library: Library,
+	unreviewedTask: boolean,
 ): Promise<Resolution> {
 	const { page } = target
 	const projectId = project.id
-	if (page === 'task') return documentResolution(page, target.subject ?? '', library, projectId)
+	if (page === 'task')
+		return documentResolution(page, target.subject ?? '', library, projectId, unreviewedTask)
 	if (page === 'calendar' || page === 'timeline' || page === 'lifecycle') {
 		return direct(page, datedRoute(target, projectId))
 	}
@@ -271,23 +340,29 @@ async function projectRoute(
 	)
 }
 
-async function projectResolution(target: Target, library: Library, chosen?: number): Promise<Resolution> {
+async function projectResolution(
+	target: Target,
+	library: Library,
+	chosen: number | undefined,
+	unreviewedSpeech: boolean,
+	unreviewedTask: boolean,
+): Promise<Resolution> {
 	const projects = await library.projects()
 	const { page } = target
 	const subject = page === 'task' ? target.inProject : target.subject
 	const selected = chosen ?? (subject ? undefined : library.currentProject)
 	if (selected) {
 		const project = projects.find((item) => item.id === selected)
-		if (project) return projectRoute(target, project, library)
+		if (project) return projectRoute(target, project, library, unreviewedTask)
 		if (chosen || target.current) return results([])
 	}
 	const { matches, exact } = subject
-		? await findResource(projects, subject)
+		? await findResource(projects, subject, unreviewedSpeech)
 		: {
 				matches: [...projects].sort((a, b) => Number(b.is_favorite) - Number(a.is_favorite)),
 				exact: !target.current,
 			}
-	if (matches.length === 1 && exact) return projectRoute(target, matches[0], library)
+	if (matches.length === 1 && exact) return projectRoute(target, matches[0], library, unreviewedTask)
 	const result = results(
 		matches.map((item) => ({
 			...resourceChoice(page, item),
@@ -296,7 +371,7 @@ async function projectResolution(target: Target, library: Library, chosen?: numb
 		})),
 		'project',
 	)
-	return { ...result, narrowProject: target }
+	return { ...result, narrowProject: target, ...(page === 'task' ? { unreviewedTask } : {}) }
 }
 
 export function refineProject(original: Target, name: string): Target {
@@ -322,8 +397,17 @@ const spokenPages: { title: string; page: Destination }[] = [
 	{ title: '语音识别', page: 'speech' },
 ]
 
-export async function resolveUnqualified(name: string, library: Library): Promise<Resolution> {
-	const project = await resolveTarget({ page: 'project', subject: name }, library)
+export async function resolveUnqualified(
+	name: string,
+	library: Library,
+	unreviewedSpeech = false,
+): Promise<Resolution> {
+	const project = await resolveTarget(
+		{ page: 'project', subject: name },
+		library,
+		undefined,
+		unreviewedSpeech,
+	)
 	if (project.choices.length || project.prompt !== 'noMatch') return project
 	const similar = await homophones(spokenPages, name)
 	if (!similar.length) return project
@@ -337,8 +421,10 @@ export async function resolveTarget(
 	target: Target,
 	library: Library,
 	projectId?: number,
+	unreviewedSpeech = false,
+	unreviewedTask = unreviewedSpeech,
 ): Promise<Resolution> {
-	const result = await resolvePage(target, library, projectId)
+	const result = await resolvePage(target, library, projectId, unreviewedSpeech, unreviewedTask)
 	const { focus } = target
 	if (!focus) return result
 	if (result.narrowDocument) result.narrowDocument.focus = focus
@@ -352,7 +438,13 @@ export async function resolveTarget(
 	return result
 }
 
-async function resolvePage(target: Target, library: Library, projectId?: number): Promise<Resolution> {
+async function resolvePage(
+	target: Target,
+	library: Library,
+	projectId: number | undefined,
+	unreviewedSpeech: boolean,
+	unreviewedTask: boolean,
+): Promise<Resolution> {
 	const { page, subject } = target
 	if (page === 'notes' && target.lookup) {
 		if (!library.notes) return results([])
@@ -379,9 +471,11 @@ async function resolvePage(target: Target, library: Library, projectId?: number)
 	const route = simpleRoute(page)
 	if (route) return direct(page, route)
 	if (page === 'task' && (target.inProject || target.current))
-		return projectResolution(target, library, projectId)
-	if (page === 'task' || page === 'note') return documentResolution(page, subject ?? '', library)
-	if (page === 'compass' || Object.hasOwn(sections, page)) return spaceResolution(target, library)
+		return projectResolution(target, library, projectId, unreviewedSpeech, unreviewedTask)
+	if (page === 'task' || page === 'note')
+		return documentResolution(page, subject ?? '', library, undefined, unreviewedSpeech)
+	if (page === 'compass' || Object.hasOwn(sections, page))
+		return spaceResolution(target, library, unreviewedSpeech)
 	if (!subject && !target.current && (page === 'calendar' || page === 'timeline' || page === 'lifecycle')) {
 		return direct(page, datedRoute(target))
 	}
@@ -395,7 +489,7 @@ async function resolvePage(target: Target, library: Library, projectId?: number)
 		page === 'timeline' ||
 		page === 'lifecycle'
 	) {
-		return projectResolution(target, library, projectId)
+		return projectResolution(target, library, projectId, unreviewedSpeech, unreviewedTask)
 	}
 	return results([])
 }

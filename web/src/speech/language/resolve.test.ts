@@ -347,6 +347,103 @@ describe('child locations from the assistant stay attached to their resource', (
 })
 
 describe('speech recognition repairs never skip review', () => {
+	it('shows exact and same-sounding notes only for unreviewed speech', async () => {
+		const exact = { id: 8, title: '小敏交接单' }
+		const sound = { id: 9, title: '萧敏交接单' }
+		const data = library()
+		data.documents = vi.fn(async () => ({ items: [exact], more: false }))
+		const recent = vi.fn(async () => [sound, exact, { id: 10, title: '消灭交接单' }])
+		data.recentDocuments = recent
+		const target = { page: 'note', subject: exact.title } as const
+		expect((await resolveTarget(target, data)).prompt).toBeUndefined()
+		expect(recent).not.toHaveBeenCalled()
+		expect(await resolveTarget(target, data, undefined, true)).toMatchObject({
+			prompt: 'choose',
+			choices: [{ label: exact.title }, { label: sound.title }],
+		})
+		expect(recent).toHaveBeenCalledExactlyOnceWith('note', undefined, expect.any(AbortSignal))
+
+		recent.mockClear()
+		data.documents = vi.fn(async () => ({ items: [exact, sound], more: false }))
+		expect((await resolveTarget(target, data, undefined, true)).choices).toHaveLength(2)
+		expect(recent).not.toHaveBeenCalled()
+	})
+
+	it('keeps an uncertain lookup explicit and propagates lost access or cancellation', async () => {
+		const exact = { id: 8, title: '小敏交接单' }
+		const data = library()
+		data.documents = vi.fn(async () => ({ items: [exact], more: false }))
+		const recent = vi
+			.fn<NonNullable<Library['recentDocuments']>>()
+			.mockResolvedValue([{ id: 7, title: '消灭交接单' }])
+		data.recentDocuments = recent
+		const target = { page: 'note', subject: exact.title } as const
+		expect((await resolveTarget(target, data, undefined, true)).prompt).toBeUndefined()
+		const denied = { status: 403 }
+		recent.mockRejectedValueOnce(denied)
+		await expect(resolveTarget(target, data, undefined, true)).rejects.toBe(denied)
+		recent.mockRejectedValueOnce(new DOMException('Navigation canceled', 'AbortError'))
+		await expect(resolveTarget(target, data, undefined, true)).rejects.toHaveProperty('name', 'AbortError')
+
+		vi.useFakeTimers()
+		try {
+			recent.mockImplementationOnce(
+				async (_page, _scope, signal) =>
+					new Promise((_, reject) =>
+						signal?.addEventListener('abort', () => reject(signal.reason), { once: true }),
+					),
+			)
+			const pending = resolveTarget(target, data, undefined, true)
+			await vi.advanceTimersByTimeAsync(1500)
+			expect(await pending).toMatchObject({ prompt: 'choose', choices: [{ label: exact.title }] })
+		} finally {
+			vi.useRealTimers()
+		}
+	})
+
+	it('keeps scope when picking a project without confirming the task name', async () => {
+		const a = project(3, '洪林研究')
+		const b = project(4, '红林研究')
+		const data = library([a, b])
+		const target = { page: 'task', subject: '萧敏交接单', inProject: a.title } as const
+		const found = await resolveTarget(target, data, undefined, true)
+		expect(found).toMatchObject({ unreviewedTask: true, choices: [{ projectId: 3 }, { projectId: 4 }] })
+		expect(data.documents).not.toHaveBeenCalled()
+		data.documents = vi.fn(async () => ({ items: [{ id: 12, title: target.subject }], more: false }))
+		data.recentDocuments = vi.fn(async () => [{ id: 13, title: '小敏交接单' }])
+		expect((await resolveTarget(target, data, a.id, true)).choices).toHaveLength(2)
+		expect(data.documents).toHaveBeenCalledExactlyOnceWith('task', target.subject, undefined, a.id)
+		expect(data.recentDocuments).toHaveBeenCalledExactlyOnceWith('task', a.id, expect.any(AbortSignal))
+
+		vi.mocked(data.documents).mockClear()
+		const typedProject = refineProject(found.narrowProject!, b.title)
+		const refined = await resolveTarget(typedProject, data, undefined, false, found.unreviewedTask)
+		expect(refined.prompt).toBe('choose')
+		expect(refined.choices).toHaveLength(2)
+		expect(data.documents).toHaveBeenCalledExactlyOnceWith('task', target.subject, undefined, b.id)
+	})
+
+	it('preserves direct static pages and identifiers, and asks about exact same-sounding space titles', async () => {
+		const data = library()
+		data.spaces = vi.fn(async () => [
+			{ id: 3, title: '晓雨图书馆' },
+			{ id: 4, title: '小雨图书馆' },
+		])
+		data.documents = vi.fn(async () => ({ items: [{ id: 12, title: '教室三' }], more: false }))
+		data.recentDocuments = vi.fn(async () => [])
+		expect((await resolveTarget({ page: 'notes' }, data, undefined, true)).prompt).toBeUndefined()
+		expect(
+			(await resolveTarget({ page: 'note', subject: '#12' }, data, undefined, true)).prompt,
+		).toBeUndefined()
+		expect(
+			(await resolveTarget({ page: 'note', subject: '教室三' }, data, undefined, true)).prompt,
+		).toBeUndefined()
+		expect(data.recentDocuments).not.toHaveBeenCalled()
+		expect(
+			(await resolveTarget({ page: 'compass', subject: '晓雨图书馆' }, data, undefined, true)).choices,
+		).toHaveLength(2)
+	})
+
 	it('only offers a whole title after a stutter and prefers genuine repeats', async () => {
 		const phrase = { page: 'board', subject: '研究研究计划' } as const
 		const base = project(3, '研究计划')

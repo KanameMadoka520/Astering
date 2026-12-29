@@ -138,6 +138,7 @@ export type Options = {
 	aliases: VoiceAlias[]
 	assistant?: VoiceChoice
 	local: boolean
+	unreviewedSpeech?: boolean
 	trace?: CommandTrace
 	onroute?: (href: string) => void
 }
@@ -331,8 +332,15 @@ export class Navigator {
 			this.offered = result
 			return { kind: 'options', result }
 		}
-		const target = (t?: Target, projectId?: number): Promise<Outcome> =>
-			t ? resolveTarget(t, library, projectId).then(resolve) : Promise.resolve({ kind: 'noMatch' })
+		const target = (
+			t?: Target,
+			projectId?: number,
+			unreviewedSpeech = options.unreviewedSpeech,
+			unreviewedTask = unreviewedSpeech,
+		): Promise<Outcome> =>
+			t
+				? resolveTarget(t, library, projectId, unreviewedSpeech, unreviewedTask).then(resolve)
+				: Promise.resolve({ kind: 'noMatch' })
 		const column = async (command: Extract<Command, { kind: 'column' }>, url: URL): Promise<Outcome> => {
 			const { project: projectId, view: viewId } = route(url)
 			if (!projectId || !viewId) return { kind: 'noMatch' }
@@ -363,7 +371,7 @@ export class Navigator {
 		}
 		const select = async (c?: Choice): Promise<Outcome> => {
 			if (!c) return { kind: 'clarify' }
-			if ('target' in c) return target(c.target, c.projectId)
+			if ('target' in c) return target(c.target, c.projectId, false, prior?.unreviewedTask)
 			if (!('route' in c)) return { kind: 'noMatch' }
 			const url = link(c.route)
 			if (!url) return { kind: 'unsupported' }
@@ -541,7 +549,13 @@ export class Navigator {
 			return target(alias)
 		}
 		if (cmd.kind === 'match') {
-			if (prior?.narrowProject) return target(refineProject(prior.narrowProject, cmd.name))
+			if (prior?.narrowProject)
+				return target(
+					refineProject(prior.narrowProject, cmd.name),
+					undefined,
+					options.unreviewedSpeech,
+					prior.unreviewedTask,
+				)
 			if (prior?.narrowDocument && !prior.narrowDocument.lookup) {
 				const { page, projectId, focus } = prior.narrowDocument
 				return target(
@@ -614,7 +628,8 @@ export class Navigator {
 					prompt: 'choose',
 				})
 		}
-		if (cmd.kind === 'match') return resolve(await resolveUnqualified(cmd.name, library))
+		if (cmd.kind === 'match')
+			return resolve(await resolveUnqualified(cmd.name, library, options.unreviewedSpeech))
 		return { kind: 'clarify' }
 	}
 }

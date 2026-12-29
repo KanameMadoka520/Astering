@@ -508,6 +508,7 @@
 	async function run(
 		input: string | Choice,
 		source: 'live' | 'typed' | 'example' = 'live',
+		unreviewedSpeech = false,
 	): Promise<boolean> {
 		if (working || signal.aborted) return false
 		const typing = source !== 'live'
@@ -568,6 +569,7 @@
 				aliases: example ? [] : (book?.aliases ?? []),
 				assistant: example ? undefined : selected,
 				local: !example && local,
+				unreviewedSpeech,
 				trace,
 				onroute: (href) => (capturePage = href),
 			})
@@ -949,7 +951,7 @@
 					}
 				}
 				try {
-					accepted = await run(words)
+					accepted = await run(words, 'live', true)
 					return accepted
 				} finally {
 					resetPreview()
