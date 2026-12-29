@@ -37,7 +37,7 @@
 		</button>
 	</div>{/if}
 <div class="read" bind:this={pane} data-voice-scroll="article">
-	{#if text}<Message text={block} {nav} />{:else}<p>{zh ? '暂无正文。' : 'No article yet.'}</p>{/if}
+	{#if text}<Message text={block} {nav} {zh} />{:else}<p>{zh ? '暂无正文。' : 'No article yet.'}</p>{/if}
 </div>
 
 <style>

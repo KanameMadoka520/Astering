@@ -18,7 +18,7 @@
 
 	import { stamp, seconds, number, activity } from './format'
 	import OutputSpeed from './OutputSpeed.svelte'
-	import Message from './Message.svelte'
+	import Message, { canRead } from './Message.svelte'
 	import Attachment from './Attachment.svelte'
 	import Execution from './Execution.svelte'
 	import Phases from './Phases.svelte'
@@ -53,7 +53,17 @@
 		voiceError = $state('')
 	let enabledVoice = $state(untrack(() => !session.deviceSid && 'speechSynthesis' in globalThis))
 	let candidate = '',
+		muted = '',
 		playGeneration = 0
+	// If a reply finished while hidden the UI can still have a running
+	// snapshot when reopened. Don't re-arm that same turn before its final
+	// frame arrives. The explicit playback button remains available.
+	function interrupt() {
+		const latest = turns.at(-1)
+		if (latest?.status === 'running') muted = latest.request_id || latest.id || ''
+		candidate = ''
+		stopVoice()
+	}
 	function stopVoice() {
 		playGeneration++
 		speaking = voiceError = ''
@@ -78,6 +88,7 @@
 		void covered
 		void $replies
 		untrack(() => {
+			if (covered) return interrupt()
 			candidate = ''
 			stopVoice()
 		})
@@ -89,16 +100,20 @@
 		const canPlay = !covered && $replies && enabledVoice
 		untrack(() => {
 			if (!latest || !id || !canPlay || document.hidden) {
+				if (id && phase === 'running' && (covered || document.hidden)) muted = id
 				candidate = ''
 				return
 			}
 			if (phase === 'running') {
+				if (muted === id) return
+				muted = ''
 				if (candidate !== id) stopVoice()
 				candidate = id
 				return
 			}
-			const shouldRead = phase === 'completed' && candidate === id
+			const shouldRead = phase === 'completed' && candidate === id && muted !== id
 			candidate = ''
+			muted = ''
 			if (shouldRead) void play(latest)
 		})
 	})
@@ -108,10 +123,7 @@
 				enabledVoice = !!info?.capabilities.speechPlayback
 			})
 		const hide = () => {
-			if (document.hidden) {
-				candidate = ''
-				stopVoice()
-			}
+			if (document.hidden) interrupt()
 		}
 		document.addEventListener('visibilitychange', hide)
 		return () => {
@@ -133,6 +145,19 @@
 	let selected = $state(1)
 	let clearCopy: number, followFrame: number
 	let newest = $derived(chat.latest_reply_id?.split(':')[0])
+	let following = true
+	function rememberPosition() {
+		if (!covered && view?.clientHeight)
+			following = view.scrollHeight - view.scrollTop - view.clientHeight < 60
+	}
+	function followLatest() {
+		if (covered || !following) return
+		cancelAnimationFrame(followFrame)
+		followFrame = requestAnimationFrame(() => {
+			if (following && !covered && view?.clientHeight && turns.length)
+				virtual.scrollToIndex(turns.length - 1, { align: 'end' })
+		})
+	}
 	function paint(v: Virtualizer<HTMLDivElement, HTMLElement>) {
 		total = v.getTotalSize()
 		rows = v.getVirtualItems()
@@ -159,15 +184,9 @@
 	$effect.pre(() => {
 		const items = turns
 		untrack(() => {
-			const pinned = view && view.scrollHeight - view.scrollTop - view.clientHeight < 60
 			virtual.setOptions({ ...virtual.options, count: items.length, getItemKey: (i) => items[i]?.id ?? i })
 			paint(virtual)
-			if (pinned && items.length) {
-				cancelAnimationFrame(followFrame)
-				followFrame = requestAnimationFrame(() => {
-					if (view) virtual.scrollToIndex(items.length - 1, { align: 'end' })
-				})
-			}
+			if (items.length) followLatest()
 		})
 	})
 	function measure(node: HTMLElement) {
@@ -181,7 +200,8 @@
 	export function move(index: number) {
 		if (!Number.isSafeInteger(index) || index < 0 || index >= turns.length) return
 		cancelAnimationFrame(followFrame)
-		const align = index === turns.length - 1 ? 'end' : 'start'
+		following = index === turns.length - 1
+		const align = following ? 'end' : 'start'
 		virtual.scrollToIndex(index, { align })
 		jump = false
 		view?.focus({ preventScroll: true })
@@ -189,10 +209,13 @@
 	onMount(() => {
 		const stop = virtual._didMount()
 		virtual._willUpdate()
-		followFrame = requestAnimationFrame(() => {
-			if (turns.length) virtual.scrollToIndex(turns.length - 1, { align: 'end' })
-		})
+		// Native dialogs have zero geometry while minimized. The old scroll
+		// offset is meaningful only if the reader wasn't following the end.
+		const bounds = new ResizeObserver(followLatest)
+		if (view) bounds.observe(view)
+		followLatest()
 		return () => {
+			bounds.disconnect()
 			stop()
 			clearTimeout(clearCopy)
 			cancelAnimationFrame(followFrame)
@@ -267,6 +290,7 @@
 	<div
 		class="ar-viewport"
 		bind:this={view}
+		onscroll={rememberPosition}
 		tabindex="-1"
 		role="region"
 		aria-label={zh ? '对话记录' : 'Conversation transcript'}
@@ -283,9 +307,9 @@
 						aria-label={(zh ? '第 ' : 'Turn ') + (row.index + 1) + (zh ? ' 轮' : '')}
 					>
 						<div class="ar-seq">
-							<span class="digits">{number(row.index + 1)}</span><i></i><time datetime={turn.started}
-								>{stamp(turn.started)}</time
-							>
+							<span class="digits">{number(row.index + 1)}</span><i></i><time datetime={turn.started}>
+								{stamp(turn.started)}
+							</time>
 						</div>
 						<div class="ar-user">{turn.prompt}</div>
 						{#if turn.attachments?.length}
@@ -307,7 +331,7 @@
 									{:else if item.status === 'pending'}
 										· {zh ? '已送达，待纳入' : 'Received, not yet in context'}{/if}
 									{#if stamp(item.created)}
-									· <time datetime={item.created}>{stamp(item.created)}</time>{/if}
+										· <time datetime={item.created}>{stamp(item.created)}</time>{/if}
 								</small>{item.message}
 							</div>
 						{/each}
@@ -328,7 +352,12 @@
 						{#if run}
 							{#if run.steps?.length}<Phases {nav} {run} {zh} prefs={$prefs} />{/if}
 							<Evidence {nav} {run} {zh} />
-							{#if run.reply}<Message text={run.reply} {nav} streaming={turn.status === 'running'} />{/if}
+							{#if run.reply}<Message
+									text={run.reply}
+									{nav}
+									{zh}
+									streaming={turn.status === 'running'}
+								/>{/if}
 							{#if run.question}<p>{run.question}</p>{/if}
 							{const issue = $derived(executionIssue(turn, zh))}
 							{#if issue}<div class="ar-warning">{issue}</div>{/if}
@@ -385,7 +414,7 @@
 						{#if copyError === turn.id}<small class="issue">
 								{zh ? '复制失败，请手动选择文字。' : 'Copy failed. Select the text manually.'}
 							</small>{/if}
-						{#if chat.unread && turn.id === newest && chat.latest_reply_id && !covered}
+						{#if chat.unread && turn.id === newest && chat.latest_reply_id && !covered && canRead(run?.reply)}
 							{#key chat.latest_reply_id + readAttempt}
 								<div class="ar-sentinel" {@attach (node) => watch(node, chat.latest_reply_id!)}></div>
 							{/key}

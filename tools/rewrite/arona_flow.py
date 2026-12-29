@@ -36,7 +36,7 @@ def files_report(evidence, engine):
         print("PASS original ZIP bytes and Markdown reference", engine, width, flush=True)
 
 
-def reading_record(files, owner, index):
+def reading_record(files, owner, index, reply="The synthetic survey is complete."):
     stamp = "2026-12-27T12:00:00Z"
     contents = {
         "id": chat(index), "title": "Survey follow-up", "created": stamp, "updated": stamp,
@@ -45,7 +45,7 @@ def reading_record(files, owner, index):
             "id": "058cf7ac-cee6-798d-9888-000000000001", "request_id": "survey-01",
             "status": "completed", "prompt": "Check the survey markers.",
             "started": stamp, "finished": stamp,
-            "result": {"reply": "The synthetic survey is complete.", "model": "Fixture",
+            "result": {"reply": reply, "model": "Fixture",
                        "auto_compactions": [{
                            "id": "survey-summary", "status": "completed", "before_tokens": 48,
                            "after_tokens": 12, "summary": "Public fixture summary.",
@@ -57,7 +57,7 @@ def reading_record(files, owner, index):
                        }],
                        "steps": [{"round": 1, "text": "Inspecting the survey markers.",
                                   "reasoning": "Hidden fixture reasoning", "model": "Fixture"},
-                                 {"round": 2, "text": "The synthetic survey is complete."}]},
+                                 {"round": 2, "text": reply}]},
         }],
     }
     records = Corpus(files, owner)

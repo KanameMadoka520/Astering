@@ -6,6 +6,10 @@ import { api, base, browser, chats, english, login, sameOrigin, users } from './
 const expect = baseExpect.configure({ timeout: 8000 })
 const width = Number(process.env.ARONA_WORKSPACE_WIDTH)
 const mode = process.env.ARONA_PRIVATE_MODE
+const retryViews = process.env.ARONA_RETRY_VIEWS === '1'
+const blocked = new Set(['Login', 'ReviewProposal'])
+const attempts = new Map()
+const signIns = []
 assert.ok([390, 1440].includes(width) && mode?.endsWith('/peer/mode'))
 const context = await browser.newContext({
 	baseURL: base,
@@ -80,7 +84,31 @@ try {
 	const displayed = calendar.locator(`[data-task-id="${insideTask.id}"]`)
 	const offscreen = calendar.locator(`[data-task-id="${outsideTask.id}"]`)
 	const target = `/calendar?view=agenda&date=${date}&selected=${date}&project=${visible.id}`
+	if (retryViews) {
+		await context.clearCookies()
+		page.on('request', (req) => {
+			if (new URL(req.url()).pathname === api + '/login' && req.method() === 'POST') signIns.push('login')
+		})
+		await page.route(/\/assets\/(Login|ReviewProposal)-[\w-]{8}\.js(?:[?#].*)?$/, (route) => {
+			const url = new URL(route.request().url())
+			assert.equal(url.origin, new URL(base).origin)
+			const view = url.pathname.split('/').pop().split('-')[0]
+			attempts.set(view, (attempts.get(view) || 0) + 1)
+			if (blocked.has(view))
+				return route.fulfill({ status: 503, contentType: 'text/plain', body: 'Temporary outage' })
+			return route.fallback()
+		})
+	}
 	await page.goto(target, { waitUntil: 'domcontentloaded' })
+	if (retryViews) {
+		const retry = button(page, 'Retry loading')
+		await expect(retry).toBeVisible()
+		await expect(form).toHaveCount(0)
+		assert.deepEqual(signIns, [])
+		blocked.delete('Login')
+		await retry.press('Enter')
+		await expect(form).toBeVisible()
+	}
 	await form.or(displayed).waitFor()
 	if (await form.isVisible()) {
 		await form.fill(users[0].username)
@@ -128,6 +156,18 @@ try {
 		const pending = (await turn()).result.pending
 		assert.equal(pending.tool, 'update_task')
 		assert.equal((await call(`/tasks/${row.id}`)).title, row.title)
+		if (retryViews && !affectsWindow) {
+			const retry = button(review, 'Retry loading')
+			await expect(retry).toBeVisible()
+			await expect(review.locator('.ar-review-actions button')).toHaveCount(0)
+			assert.equal((await turn()).status, 'awaiting_approval')
+			assert.equal((await call(`/tasks/${row.id}`)).title, row.title)
+			blocked.delete('ReviewProposal')
+			await retry.press('Enter')
+			await expect(button(review, 'Approve')).toBeEnabled()
+			assert.equal((await turn()).result.pending.id, pending.id)
+			assert.equal((await call(`/tasks/${row.id}`)).title, row.title)
+		}
 		const start = reads.length
 		observing = true
 		await button(review, 'Approve').click()
@@ -157,6 +197,13 @@ try {
 	assert.equal(await page.evaluate(() => performance.timeOrigin), navigationStart)
 	assert.equal(navigations, 0)
 	assert.deepEqual(issues, [])
+	if (retryViews) {
+		assert.equal(blocked.size, 0)
+		assert.deepEqual(signIns, ['login'])
+		assert.equal(attempts.size, 2)
+		for (const count of attempts.values()) assert.ok(count >= 2 && count <= 4)
+		console.log('Module failure and retry', Object.fromEntries(attempts), 'one manual sign in')
+	}
 	assert.deepEqual(relevant, [{ scoped: true, page: '1' }])
 	assert.deepEqual(unrelated, [], 'a write in another private project must not refresh this calendar')
 	console.log(

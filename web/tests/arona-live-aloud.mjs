@@ -127,19 +127,69 @@ try {
 	const second = await send('Finish this reply with the panel closed.', 'The hidden reply is underway.')
 	await button(dock, 'Minimize').click()
 	await expect(dock).toBeHidden()
+	const early = process.env.ARONA_REOPEN_STREAM === '1'
+	if (early) {
+		await launcher.click()
+		await expect(dock).toBeVisible()
+		assert.equal(await second(), 'running')
+	}
 	await writeFile(mode, 'release-hidden')
 	await expect.poll(second).toBe('completed')
-	await launcher.click()
+	if (!early) await launcher.click()
 	await expect(dock.getByText('The hidden reply is underway.', { exact: true }).last()).toBeVisible()
 	await expect(button(dock, 'Read reply aloud')).toHaveCount(2)
 	assert.deepEqual(await playback(), { spoken: [spoken, spoken], stopped: 2 })
 	assert.deepEqual(issues, [])
+	const playbackButtons = button(dock, 'Read reply aloud')
+	await expect(playbackButtons.last()).toBeInViewport()
 	await page.screenshot({ path: join(evidence, 'aloud-reopen-320.png') })
+	await playbackButtons.last().click()
+	await expect.poll(async () => (await playback()).spoken.length).toBe(3)
+	await stop.click()
+	await expect.poll(async () => (await playback()).stopped).toBe(3)
+	await button(dock, 'First turn').click()
+	const firstPrompt = dock.getByRole('article', { name: 'Turn 1', exact: true }).locator('.ar-user')
+	await expect(firstPrompt).toBeInViewport()
+	await button(dock, 'Minimize').click()
+	await expect(dock).toBeHidden()
+	await launcher.click()
+	await expect(firstPrompt).toBeInViewport()
+	await expect(playbackButtons.last()).not.toBeInViewport()
+	await button(dock, 'Latest turn').click()
+	await expect(playbackButtons.last()).toBeInViewport()
+	assert.equal((await playback()).spoken.length, 3)
+	console.log(
+		'PASS manual playback stays available and earlier reading position survives a second minimize',
+		early ? 'reopened before completion' : 'reopened after completion',
+	)
 	console.log(
 		'PASS real SSE final only, local voice and clean text, stop and replay, minimized final stays silent',
 		engine,
 	)
 } catch (error) {
+	console.log(
+		'Rendering state',
+		await dock
+			.evaluate((el) => ({
+				spoken: window.replyPlayback.spoken.length,
+				viewport: [...el.querySelectorAll('.ar-viewport')].map((n) => [
+					n.clientHeight,
+					n.scrollTop,
+					n.scrollHeight,
+				]),
+				records: [...el.querySelectorAll('.ar-tape article')].map((n) => ({
+					index: n.dataset.index,
+					labels: [...n.querySelectorAll('button')]
+						.map((b) => b.getAttribute('aria-label'))
+						.filter(Boolean)
+						.join(','),
+					active: n.querySelector('.ar-byline b')?.textContent,
+					formatted: n.querySelectorAll('.ar-content').length,
+				})),
+			}))
+			.catch(() => undefined),
+		issues,
+	)
 	await page.screenshot({ path: join(evidence, 'aloud-failure.png') }).catch(() => {})
 	throw error
 } finally {

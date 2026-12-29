@@ -7,15 +7,17 @@
 		title,
 		lang,
 		close,
+		standalone = false,
 		children,
 	}: {
-		load: () => Promise<T>
+		load: (manual: boolean) => Promise<T>
 		title: string
 		lang: Lang
 		close?: () => void
+		standalone?: boolean
 		children: Snippet<[T]>
 	} = $props()
-	let view = $state.raw<Promise<T>>(untrack(() => load()))
+	let view = $state.raw<Promise<T>>(untrack(() => load(false)))
 	let show = $state(false)
 	// Cached modules settle before a temporary dialog could steal focus.
 	const timer = setTimeout(() => (show = true), 180)
@@ -28,7 +30,7 @@
 		<p class="issue" role="alert">
 			{zh ? '暂时无法加载，请检查网络后重试。' : 'Could not load. Check your connection and try again.'}
 		</p>
-		<button class="action frame" type="button" onclick={() => (view = load())}>
+		<button class="action frame" type="button" onclick={() => (view = load(true))}>
 			{zh ? '重新加载' : 'Retry loading'}
 		</button>
 	{:else}
@@ -42,12 +44,12 @@
 			{@render status(failed)}
 		</Modal>
 	{:else}
-		<div aria-label={title} role="group">{@render status(failed)}</div>
+		<div class={{ stage: standalone }} aria-label={title} role="group">{@render status(failed)}</div>
 	{/if}
 {/snippet}
 
 {#await view}
-	{#if show}{@render notice(false)}{/if}
+	{#if show || standalone}{@render notice(false)}{/if}
 {:then component}
 	{@render children(component)}
 {:catch}

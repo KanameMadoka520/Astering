@@ -25,7 +25,7 @@
 		{#each items.slice(start) as phase, i (i + start)}
 			<div class="phase">
 				{#if prefs.showIntermediate && phase.text}
-					<div data-intermediate><Message text={phase.text} {nav} /></div>
+					<div data-intermediate><Message text={phase.text} {nav} {zh} /></div>
 				{/if}
 				<PhaseFold
 					prefer={prefs.expandReasoning}

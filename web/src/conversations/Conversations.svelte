@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { anticipateFormatting } from './Message.svelte'
 	import { openView } from '../core/viewLoader'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { onMount, tick, untrack } from 'svelte'
@@ -97,6 +98,9 @@
 	}
 	let noteDraft = $state.raw<{ id?: string; text: string }>()
 	type Command = 'create' | 'manage' | 'details' | 'rename' | 'erase' | 'export' | 'upload'
+	$effect.pre(() => {
+		if (id) anticipateFormatting()
+	})
 	const current = createQuery(() => api.record(session, id))
 	let chat = $derived(current.data?.id === id && !denied(current.error) ? current.data : undefined)
 	let active = $derived(!!chat?.compacting || chat?.turns?.at(-1)?.status === 'running')
@@ -720,7 +724,12 @@
 							{#if !dock}<SourceLink {zh} />{/if}
 						</div>
 						{#each data?.items?.slice(0, 3) ?? [] as row (row.id)}
-							<button class="ar-recent" onclick={() => open(row.id!)}>
+							<button
+								class="ar-recent"
+								onpointerenter={anticipateFormatting}
+								onfocus={anticipateFormatting}
+								onclick={() => open(row.id!)}
+							>
 								<span>{row.title || unnamed}</span><time>{stamp(row.updated, true)}</time><ArrowUpRight
 									size={16}
 								/>

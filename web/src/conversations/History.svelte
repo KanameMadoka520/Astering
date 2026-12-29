@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { anticipateFormatting } from './Message.svelte'
 	import {
 		Search,
 		ChevronLeft,
@@ -179,6 +180,8 @@
 				<div class={['ar-entry', { here: row.id === current }]}>
 					<a
 						href={link(row.id!)}
+						onpointerenter={anticipateFormatting}
+						onfocus={anticipateFormatting}
 						aria-current={row.id === current ? 'page' : undefined}
 						{title}
 						onclick={(e) => follow(e, row.id!)}

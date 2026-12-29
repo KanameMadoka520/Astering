@@ -308,6 +308,8 @@ def main(suite):
         "GIO_USE_PROXY_RESOLVER", "GSETTINGS_BACKEND",
     )
     env = {name: os.environ[name] for name in allowed if name in os.environ}
+    if suite == "aloud" and os.environ.get("ARONA_REOPEN_STREAM") == "1":
+        env["ARONA_REOPEN_STREAM"] = "1"
     if suite == "output-speed" and "ARONA_SPEED_WIDTH" in os.environ:
         width = os.environ["ARONA_SPEED_WIDTH"]
         assert width in ("320", "390", "1440")

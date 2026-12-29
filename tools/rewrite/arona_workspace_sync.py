@@ -32,6 +32,7 @@ SUITES = {
 
 def main(args):
     verify_lab()
+    assert not args.retry_views or args.suite == "calendar"
     lab = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True)
     web = Path(args.web).resolve(strict=True)
     evidence = lab / args.evidence
@@ -63,6 +64,8 @@ def main(args):
             pinned = dict(user_id=users[0]["uid"], connection_id=CONNECTION, protocol=connection["protocol"],
                           base_url=BASE, address=host, ca_pem=(work / "ca.crt").read_text())
             env = browser_env(lab, args.engine)
+            if args.retry_views:
+                env["ARONA_RETRY_VIEWS"] = "1"
             env.update(ARONA_PRIVATE_MODE=str(mode), ARONA_WORKSPACE_WIDTH=str(args.width))
             with candidate(db, files, **settings, **same_origin(), MODEL_PRIVATE_UPSTREAMS=json.dumps([pinned])) as base:
                 credentials = {field: users[0][field] for field in ("username", "password")}
@@ -87,5 +90,6 @@ if __name__ == "__main__":
     parser.add_argument("evidence")
     parser.add_argument("--engine", choices=("chromium", "webkit"), default="chromium")
     parser.add_argument("--width", type=int, choices=(390, 1440), default=1440)
+    parser.add_argument("--retry-views", action="store_true")
     parser.add_argument("--suite", choices=tuple(SUITES), default="calendar")
     main(parser.parse_args())

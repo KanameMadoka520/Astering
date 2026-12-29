@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Deferred from '../shell/Deferred.svelte'
 	import { openView } from '../core/viewLoader'
 	import { chooseRemotes, precondition } from './precondition'
 	import { continuation, scopeFailure } from './recovery'
@@ -15,13 +16,8 @@
 	import Clarify from './Clarify.svelte'
 	import { deletionPlan, grantPlan } from './evidence'
 	import type { Level } from './receipts'
-	import ImageReview from './ImageReview.svelte'
-	import ChangeReview from './ChangeReview.svelte'
-	import RenameReview from './RenameReview.svelte'
 	import { renameReview } from './renameReview'
-	import BoardReview from './BoardReview.svelte'
 	import { boardProposal } from './boardProposal'
-	import VersionReview from './VersionReview.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { ArrowUp, Check, ChevronDown, Pause, RotateCw, Square, X } from '@lucide/svelte'
 	import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte'
@@ -149,6 +145,19 @@
 			(chat.compactions?.at(-1)?.through ?? 0) < (chat.turns?.length ?? 0),
 	)
 	let compact = $derived(chat.compact_progress)
+	let compactFailure = $derived(
+		chat.compact_error === 'OUTPUT_LIMIT' || chat.compact_error === 'MODEL_OUTPUT_LIMIT'
+			? zh
+				? '模型达到了摘要输出上限。'
+				: 'The summary reached the model’s output limit.'
+			: chat.compact_error === 'STOPPED'
+				? zh
+					? '已停止压缩。'
+					: 'Summary stopped.'
+				: zh
+					? '上次压缩未完成。'
+					: 'The last summary failed.',
+	)
 	let compactStop = $derived(diagnosticStop(compact?.steps?.at(-1)?.stop_reason))
 	let compactInput = $derived(tokenCount(compact?.usage, 'input'))
 	let compactOutput = $derived(tokenCount(compact?.usage, 'output'))
@@ -712,18 +721,6 @@
 		e.preventDefault()
 		submit()
 	}
-	function pretty(value?: string) {
-		if (!value) return '—'
-		try {
-			return JSON.stringify(
-				JSON.parse(value),
-				(key, field) => (key === 'preview_jpeg' && typeof field === 'string' ? '[JPEG]' : field),
-				2,
-			)
-		} catch {
-			return value
-		}
-	}
 	function changeAccess(level: Level) {
 		if (lock || !operation?.id || operation.id !== openedProposal || !editableGrant || !grant) return
 		if (level !== 'read' && level !== 'write' && level !== 'admin') return
@@ -908,17 +905,7 @@
 		<div class="ar-compact-failure" data-compact-failure>
 			<div role="status">
 				<strong>
-					{chat.compact_error === 'OUTPUT_LIMIT' || chat.compact_error === 'MODEL_OUTPUT_LIMIT'
-						? zh
-							? '模型达到了摘要输出上限。'
-							: 'The summary reached the model’s output limit.'
-						: chat.compact_error === 'STOPPED'
-							? zh
-								? '已停止压缩。'
-								: 'Summary stopped.'
-							: zh
-								? '上次压缩未完成。'
-								: 'The last summary failed.'}
+					{compactFailure}
 				</strong>
 				<small>{zh ? '对话历史已保留。' : 'Conversation history is preserved.'}</small>
 				{#if compact?.batch && compact.batches && compact.attempt}
@@ -1355,6 +1342,12 @@
 			? '发送后，支持图片的模型可查看图片。UTF-8 文本和 JSON 最多提供前 64,000 字节，其他文件只提供文件信息。'
 			: 'Vision models can see sent images. UTF-8 text and JSON may include up to 64,000 bytes. Other files provide metadata only.'}
 	</p>
+	{#if chat.compact_error && !chat.compacting}
+		<p class="ar-warning">
+			{compactFailure}
+			{zh ? '原始消息和附件已保留。' : 'Existing records are preserved.'}
+		</p>
+	{/if}
 	{#if chat.compact_progress && !chat.compact_error}<ReportButton
 			{zh}
 			snapshot={{ compact: chat.compact_progress, failed: !!chat.compact_error }}
@@ -1395,82 +1388,33 @@
 		</header>
 		{#if draft.failure}<div class="ar-warning" role="alert">{draft.failure}</div>{/if}
 		{#if resume.recheck}<div class="ar-resume">{resume.message}</div>{/if}
-		{#if !operation.external && (operation.tool === 'save_project_version' || operation.tool === 'restore_project_version')}
-			<VersionReview {operation} {zh} dirty={edited !== operation.arguments} />
-		{/if}
-		{#if deletion && edited !== operation.arguments}
-			<p role="status">
-				{zh ? '更新预览后核对任务将移往哪里。' : 'Update the preview to verify where tasks will move.'}
-			</p>
-		{:else if deletion}
-			<p class="ar-warning">
-				{zh ? '将移除栏目' : 'Remove column'} <strong>{deletion.title}</strong> · {deletion.count}
-				{zh ? '项任务将保留并移至' : 'tasks will be kept and moved to'} <strong>{deletion.to}</strong>{zh
-					? '。'
-					: '.'}
-				{#if deletion.clear}{zh
-						? '同时清除该栏目的默认或完成标记。'
-						: 'This also clears its default or Done status.'}{/if}
-			</p>
-		{/if}
-		{#if rename && edited === operation.arguments}
-			<RenameReview plan={rename} {zh} />
-		{:else}
-			<ChangeReview
-				{operation}
-				{zh}
-				dirty={edited !== operation.arguments}
-				accessDraft={accessEdit && accessEdit.id === operation.id && accessEdit.arguments === edited
-					? accessEdit.level
-					: undefined}
-				onaccess={editableGrant ? changeAccess : undefined}
-				locked={lock}
-			/>
-		{/if}
-		<ImageReview {operation} {zh} dirty={edited !== operation.arguments} />
-		{#if board}
-			{#if edited !== operation.arguments}
-				<p role="status">
-					{zh
-						? '参数已修改，请更新预览后核对影响范围。'
-						: 'Update the preview to verify the changes to the board.'}
-				</p>
-			{:else}
-				<BoardReview plan={board} {zh} />
-			{/if}
-		{/if}
-		{#snippet snapshots()}
-			<strong>{zh ? '修改前' : 'Before'}</strong>
-			<pre>{pretty(operation.before)}</pre>
-			<strong>{zh ? '修改后' : 'After'}</strong>
-			<pre>{pretty(operation.after)}</pre>
-			<label>
-				{zh ? '工具参数' : 'Arguments'}<textarea rows="4" bind:value={edited} readonly={lock}></textarea>
-			</label>
-		{/snippet}
-		{#if board || rename || grant || deletion}
-			<details>
-				<summary>{zh ? '查看原始内容或编辑参数' : 'Review raw changes or edit arguments'}</summary>
-				<p><code>{operation.tool}</code></p>
-				{@render snapshots()}
-			</details>
-		{:else}
-			{@render snapshots()}
-		{/if}
-		<div class="ar-line ar-review-actions">
-			<button class="action" disabled={lock} onclick={() => decide('reject')}>
-				{zh ? '拒绝' : 'Reject'}
-			</button>
-			{#if edited !== operation.arguments}
-				<button class="action" disabled={lock} onclick={() => decide('edit')}>
-					{zh ? '更新预览' : 'Update preview'}
-				</button>
-			{:else}
-				<button class="action solid" disabled={lock} onclick={() => decide('approve')}>
-					{resume.recheck ? (zh ? '重新生成预览' : 'Refresh preview') : zh ? '批准执行' : 'Approve'}
-				</button>
-			{/if}
-		</div>
+		<!-- Fetch only for a pending operation. Keep every decision inside
+             the successfully loaded preview, including on a failed retry. -->
+		<Deferred
+			title={zh ? '审核变更' : 'Review changes'}
+			lang={zh ? 'zh-CN' : 'en'}
+			load={(manual) =>
+				openView('conversations/ReviewProposal', () => import('./ReviewProposal.svelte'), manual)}
+		>
+			{#snippet children(module)}
+				<module.default
+					{operation}
+					{zh}
+					{lock}
+					{board}
+					{rename}
+					{deletion}
+					grant={!!grant}
+					accessDraft={accessEdit && accessEdit.id === operation.id && accessEdit.arguments === edited
+						? accessEdit.level
+						: undefined}
+					onaccess={editableGrant ? changeAccess : undefined}
+					{decide}
+					recheck={!!resume.recheck}
+					bind:edited
+				/>
+			{/snippet}
+		</Deferred>
 	{/if}
 </dialog>
 

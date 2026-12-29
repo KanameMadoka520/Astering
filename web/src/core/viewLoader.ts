@@ -99,7 +99,9 @@ export function openView<T>(id: string, load: () => Promise<T>, manual = false):
 			rejectedByWorker.add(id)
 			if (!previousFailure) throw error
 		}
-		if (!navigator.onLine) throw error
+		// WebKit can report offline with a reachable private origin. Suppress
+		// speculation in that state, but honor an explicit, bounded retry.
+		if (!manual && !navigator.onLine) throw error
 		if (kind === 'style') {
 			if (!transient(error.message.slice('Unable to preload CSS for '.length))) throw error
 		}
@@ -120,7 +122,7 @@ export function openView<T>(id: string, load: () => Promise<T>, manual = false):
 		if (!(manual && direct) && !again()) throw error
 		const delay = worker ? Promise.resolve() : new Promise<void>((ready) => setTimeout(ready, 160))
 		const next = delay.then(() => {
-			if (!navigator.onLine) throw error
+			if (!manual && !navigator.onLine) throw error
 			// The fragment reuses the immutable request URL. WebKit also caches
 			// the failed preload without its fragment, so it needs a fixed query.
 			if (direct) {

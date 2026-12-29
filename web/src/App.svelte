@@ -15,7 +15,7 @@
 	import { PendingNavigation } from './core/pendingNavigation'
 	import { clearBoardPreferences } from './board/preferences'
 	import type { Lang } from './board/types'
-	import Login from './shell/Login.svelte'
+	import Deferred from './shell/Deferred.svelte'
 	import Shell from './shell/Shell.svelte'
 	import Brand from './shell/Brand.svelte'
 	import { visualKey, accountTheme } from './settings/preferred'
@@ -353,24 +353,33 @@
 	{/key}
 {:else}
 	{#key remoteChange}
-		<Login
-			accountsChanged={remoteChange > 0}
-			{credentials}
-			{renewal}
-			{partialSignOut}
-			cleared={() => {
-				partialSignOut = false
-				channel?.publish()
-			}}
-			{entry}
-			change={(next) => (entry = next)}
-			navigate={(path) => nav.go(path, true)}
+		<Deferred
+			standalone
+			title={lang === 'zh-CN' ? '登录' : 'Sign in'}
 			{lang}
-			{language}
-			{login}
-			{offline}
-			{notice}
-		/>
+			load={(manual) => openView('shell/Login', () => import('./shell/Login.svelte'), manual)}
+		>
+			{#snippet children(page)}
+				<page.default
+					accountsChanged={remoteChange > 0}
+					{credentials}
+					{renewal}
+					{partialSignOut}
+					cleared={() => {
+						partialSignOut = false
+						channel?.publish()
+					}}
+					{entry}
+					change={(next) => (entry = next)}
+					navigate={(path) => nav.go(path, true)}
+					{lang}
+					{language}
+					{login}
+					{offline}
+					{notice}
+				/>
+			{/snippet}
+		</Deferred>
 	{/key}
 {/if}
 
