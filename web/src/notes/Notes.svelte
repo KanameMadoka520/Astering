@@ -678,6 +678,13 @@
 		overscroll-behavior: contain;
 		flex: 1;
 	}
+	@media (max-height: 450px) {
+		.directory .stage {
+			min-height: 0;
+			padding: 10px 12px;
+			gap: 6px;
+		}
+	}
 	.directory > a {
 		display: grid;
 		gap: 6px;
@@ -778,7 +785,7 @@
 		display: grid;
 		gap: 12px;
 	}
-	@container notes (max-width: 860px) {
+	@container notes (width < 861px) {
 		.library {
 			width: 100%;
 			border: 0;

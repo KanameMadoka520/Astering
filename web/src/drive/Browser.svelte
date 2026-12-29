@@ -1201,6 +1201,34 @@
 	.hold-msg {
 		display: none;
 	}
+	@media (max-height: 450px) {
+		.browser:not(.picker) {
+			overflow: auto;
+			overscroll-behavior: contain;
+		}
+		.browser:not(.picker) .results {
+			min-height: min(128px, 42dvh);
+		}
+		.browser:not(.picker) .results > .stage[role='alert'] {
+			display: flex;
+			flex-wrap: wrap;
+			align-items: center;
+			justify-content: center;
+			min-height: 0;
+			margin: 0;
+			padding-block: 8px;
+		}
+		.mast {
+			padding-bottom: 6px;
+		}
+		.mast h1 {
+			margin: 0;
+		}
+		.mast .kicker,
+		.mast .meter {
+			display: none;
+		}
+	}
 	@media (pointer: coarse) {
 		.hold-msg {
 			display: inline;

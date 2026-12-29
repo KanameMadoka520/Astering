@@ -62,6 +62,7 @@
 	let zh = $derived(lang === 'zh-CN'),
 		row = $derived(item!)
 	let prefs = $state(untrack(() => parseCompassReadingPrefs(readCompassJson(localCompassKey(session, key)))))
+	let pendingPrefs = $state(untrack(() => ({ ...prefs })))
 	let status = $derived(row.state),
 		trash = $derived(status === 'trashed')
 	let acl = $derived(can(Math.min(row.max_permission, space!.max_permission)))
@@ -82,6 +83,8 @@
 	let node = $state<HTMLElement>(),
 		title = $state<HTMLHeadingElement>(),
 		actionsTrigger = $state<HTMLButtonElement>(),
+		contentsTrigger = $state<HTMLButtonElement>(),
+		preferencesTrigger = $state<HTMLButtonElement>(),
 		article = $state<Article>(),
 		progress = $state(0),
 		section = $state(''),
@@ -147,8 +150,28 @@
 	}
 	async function closeExport() {
 		exporting = false
+		await restoreFocus(actionsTrigger)
+	}
+	function closeContents() {
+		toc = false
+		void restoreFocus(contentsTrigger)
+	}
+	function openPreferences() {
+		pendingPrefs = { ...prefs }
+		settings = true
+	}
+	function closePreferences() {
+		settings = false
+		void restoreFocus(preferencesTrigger)
+	}
+	function savePreferences() {
+		prefs = { ...pendingPrefs }
+		writeCompassStorage(key, JSON.stringify(prefs))
+		closePreferences()
+	}
+	async function restoreFocus(trigger: HTMLButtonElement | undefined) {
 		await tick()
-		if (!life.signal.aborted && !session.signal.aborted) actionsTrigger?.focus({ preventScroll: true })
+		if (!life.signal.aborted && !session.signal.aborted) trigger?.focus({ preventScroll: true })
 	}
 	function back() {
 		const url = previous(session, row.space_id)?.url
@@ -266,15 +289,19 @@
 		<div class="grow"></div>
 		{#if hasContents}<button
 				class="icon-key contents-button"
+				bind:this={contentsTrigger}
 				aria-label={zh ? '目录' : 'Contents'}
+				aria-haspopup="dialog"
 				onclick={() => (toc = true)}
 			>
 				<List size={17} />
 			</button>{/if}
 		<button
 			class="icon-key"
+			bind:this={preferencesTrigger}
 			aria-label={zh ? '阅读偏好' : 'Reading preferences'}
-			onclick={() => (settings = true)}
+			aria-haspopup="dialog"
+			onclick={openPreferences}
 		>
 			<AArrowUp size={18} />
 		</button>
@@ -511,7 +538,7 @@
 		</Modal>
 	{/if}
 	{#if toc}
-		<Modal {lang} title={zh ? '目录' : 'Contents'} kicker={row.title} close={() => (toc = false)}>
+		<Modal {lang} title={zh ? '目录' : 'Contents'} kicker={row.title} close={closeContents}>
 			<div class="menu">
 				{#each prepared.headings as h}<button
 						class="section"
@@ -525,33 +552,22 @@
 		</Modal>
 	{/if}
 	{#if settings}
-		<Modal
-			{lang}
-			title={zh ? '阅读偏好' : 'Reading preferences'}
-			kicker={row.title}
-			close={() => (settings = false)}
-		>
+		<Modal {lang} title={zh ? '阅读偏好' : 'Reading preferences'} kicker={row.title} close={closePreferences}>
 			<label class="field">
-				{zh ? '字体' : 'Text style'}<select bind:value={prefs.font}>
+				<span>{zh ? '字体' : 'Text style'}</span><select bind:value={pendingPrefs.font}>
 					{#each COMPASS_READING_FONTS as font}<option value={font}>
 							{font === 'serif' ? (zh ? '衬线' : 'Serif') : zh ? '无衬线' : 'Sans'}
 						</option>{/each}
 				</select>
 			</label>
 			<label class="field">
-				{zh ? '字号' : 'Size'}<select bind:value={prefs.size}>
+				<span>{zh ? '字号' : 'Size'}</span><select bind:value={pendingPrefs.size}>
 					{#each COMPASS_READING_SIZES as value, i}<option {value}>
 							{(zh ? ['小', '中', '大'] : ['Small', 'Medium', 'Large'])[i]}
 						</option>{/each}
 				</select>
 			</label>
-			{#snippet footer()}<button
-					class="action solid"
-					onclick={() => {
-						writeCompassStorage(key, JSON.stringify(prefs))
-						settings = false
-					}}
-				>
+			{#snippet footer()}<button class="action solid" onclick={savePreferences}>
 					{zh ? '保存偏好' : 'Save preferences'}
 				</button>{/snippet}
 		</Modal>

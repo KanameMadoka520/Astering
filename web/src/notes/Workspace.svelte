@@ -796,14 +796,15 @@
 		overflow: hidden;
 		clip-path: inset(50%);
 	}
+	.wide-title {
+		display: none;
+	}
 	@container notes (min-width: 861px) {
 		.narrow-title {
 			display: none;
 		}
-	}
-	@container notes (max-width: 860px) {
 		.wide-title {
-			display: none;
+			display: block;
 		}
 	}
 	.recovery {
@@ -966,7 +967,7 @@
 			border-right: 1px solid var(--line);
 		}
 	}
-	@container notes (max-width:860px) {
+	@container notes (width < 861px) {
 		.workspace {
 			padding: 0;
 		}
@@ -984,6 +985,30 @@
 		.sheet {
 			border-inline: 0;
 			border-bottom: 0;
+		}
+	}
+	@media (max-height: 450px) {
+		.workspace {
+			overflow: auto;
+			overscroll-behavior: contain;
+		}
+		.sheet {
+			flex-shrink: 0;
+		}
+		.panels {
+			flex-basis: 260px;
+			flex-shrink: 0;
+		}
+		.transcript > :global(.recorder) {
+			flex-shrink: 0;
+		}
+		.transcript > :global(.stage) {
+			flex: 1;
+			min-height: 0;
+			margin: 0;
+			padding: 8px;
+			place-content: start center;
+			overflow: auto;
 		}
 	}
 	@container notes (max-width:540px) {

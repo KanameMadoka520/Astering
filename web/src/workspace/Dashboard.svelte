@@ -1470,6 +1470,61 @@
 			min-height: 44px;
 		}
 	}
+	@media (max-height: 450px) {
+		@container desk (540px <= width <= 850px) {
+			.primary-block {
+				display: block;
+				min-height: 0;
+			}
+			.date {
+				display: grid;
+				grid-template-columns: minmax(0, 0.72fr) minmax(0, 1.28fr);
+				align-items: center;
+				gap: 8px 16px;
+				padding: 8px 12px;
+			}
+			.toolbar,
+			.primary,
+			.welcome {
+				grid-column: 1/-1;
+			}
+			.toolbar {
+				grid-row: 1;
+				padding-top: 2px;
+			}
+			h1 {
+				font-size: 1.24rem;
+			}
+			.today {
+				grid-area: 2/1;
+				flex-wrap: nowrap;
+				gap: 4px 10px;
+			}
+			.today strong {
+				font-size: clamp(1.7rem, 11dvh, 3.2rem);
+			}
+			.calendar {
+				gap: 0;
+			}
+			.calendar b {
+				font-size: 1em;
+			}
+			.calendar .wide {
+				display: none;
+			}
+			.calendar .short {
+				display: block;
+			}
+			.summary {
+				grid-area: 2/2;
+				min-height: 0;
+			}
+			.map {
+				min-height: 0;
+				height: clamp(170px, 55dvh, 220px);
+			}
+		}
+	}
 	@media (forced-colors: active) {
 		.range[aria-pressed='true'] {
 			text-decoration: underline;
