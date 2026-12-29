@@ -68,6 +68,10 @@ def captions(work, env, settings):
         "prefix": "帮我打开。",
         "suffix": "我的网盘",
         "unclear": "得打开我上次看过的日历",
+        "near": "打开笔记《研究计划》",
+        "uncertain": "是这个吗？",
+        "decline": "不是这个",
+        "self_correction": "打开日历，不对，打开网盘。",
         "stop": "停止录音",
     }
     observed = set()

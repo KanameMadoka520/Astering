@@ -243,6 +243,67 @@ async function followUps() {
 		'PASS two real ASR segments merged locally, questionable phrase requires review, corrected by keyboard',
 	)
 }
+async function uncertainReply(headers) {
+	const note = await context.request.post(api + '/notes', {
+		headers,
+		data: { title: '研究计划草案', content: 'Private text' },
+	})
+	assert.ok(note.ok())
+	await open()
+	await expect(checkbox).toBeChecked()
+	await panel.locator('[data-delay]').selectOption('0.5')
+	const entries = panel.locator('.v-body > ol button')
+	const from = sockets.length
+	await listen()
+	await play('near')
+	await expect(entries).toHaveCount(1)
+	await expect(entries.first()).toContainText('研究计划草案')
+	await play('uncertain')
+	await expect(panel.locator('.v-heard')).toContainText('是这个吗')
+	await expect(entries).toHaveCount(1)
+	await at('/notes')
+	await take('uncertain')
+	await play('decline')
+	await expect(panel.locator('.v-output')).toContainText('Dismissed')
+	await expect(entries).toHaveCount(0)
+	await at('/notes')
+	await play('corrected')
+	await at('/drive')
+	await play('stop')
+	await expect(panel).toHaveCount(0)
+	await close()
+	assert.equal(sockets.length, from + 1)
+	assert.equal(seen.length, 4)
+	await page.goBack()
+	await at('/notes')
+	console.log('PASS uncertain answer retains the choice, refusal clears it and the next command works')
+}
+async function quietGap() {
+	await open()
+	await panel.locator('[data-delay]').selectOption('adaptive')
+	const from = paths.length
+	await listen()
+	await play('self_correction')
+	await at('/drive')
+	await expect(panel.locator('.v-heard')).toContainText('打开日历，不对，打开网盘')
+	const startTime = await page.evaluate(() => performance.now())
+	await page.waitForFunction(
+		(start) => performance.now() - start > 6700 && window.recordingRig.tracks.at(-1)?.readyState === 'live',
+		startTime,
+		{ timeout: 10800 },
+	)
+	assert.equal(
+		paths.slice(from).some((path) => path.startsWith('/calendar')),
+		false,
+	)
+	await play('stop')
+	await expect(panel).toHaveCount(0)
+	await close()
+	assert.equal(seen.length, 4)
+	await page.goBack()
+	await at('/notes')
+	console.log('PASS corrected destination, continuous microphone after 6.7 seconds of silence, spoken stop')
+}
 try {
 	const headers = await login(context, users[0])
 	const prefs = await (await context.request.get(api + '/ai/preferences', { headers })).json()
@@ -302,6 +363,8 @@ try {
 	await at('/notes')
 	await open()
 	await followUps()
+	await uncertainReply(headers)
+	await quietGap()
 	await open()
 	await preview(5)
 	const res = await context.request.post(api + '/ai/preferences', {
@@ -328,7 +391,7 @@ try {
 	}
 	assert.deepEqual(issues, [])
 	assert.equal(documents, 1)
-	assert.equal(sockets.length, 11)
+	assert.equal(sockets.length, 13)
 	console.log('PASS stale authorization refused after early reply', engine, width, { checks, documents })
 } catch (e) {
 	console.log('stopped', new URL(page.url()).pathname, seen.length, { paths, sockets, issues, checks })
