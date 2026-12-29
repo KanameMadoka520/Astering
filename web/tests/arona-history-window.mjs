@@ -226,6 +226,36 @@ try {
 		await visible(1000)
 		await stage('503 preserves the readable segment; one explicit retry succeeds')
 
+		if (engine !== 'chromium') {
+			const readStart = reads.length
+			const target = (request) => detail(request, 1, '/history-window')
+				&& new URL(request.url()).searchParams.get('start') === '80'
+			const attempts = () => reads.slice(readStart)
+				.filter(([id, kind, start]) => id === chat(1) && kind === 'window' && start === '80').length
+			await context.setOffline(true)
+			try {
+				const lost = page.waitForEvent('requestfailed', target)
+				void lost.catch(() => undefined)
+				await jump(81)
+				await lost
+				await expect(reader.getByRole('status')).toContainText('History could not be loaded.')
+				await visible(1000)
+				await expect(btn('Retry', reader)).toBeVisible()
+				assert.equal(attempts(), 1)
+			} finally {
+				await context.setOffline(false)
+			}
+			const regained = waitResponse((response) => target(response) && response.ok())
+			await btn('Retry', reader).click()
+			await regained
+			await visible(81)
+			assert.equal(attempts(), 2)
+			assert.equal(count(1, 'full'), 0)
+			await stage('the browser went offline; the original window stayed visible and one manual retry reached the server', {
+				windowStarts: reads.slice(readStart).filter(([id, kind]) => id === chat(1) && kind === 'window').map(([, , start]) => start),
+			})
+		}
+
 		// A real edit by the same authorized account changes the generation,
 		// while this browser's transcript has not received a focus event.
 		const upload = await ownerApi.request.post(path(1, '/attachments'), {
@@ -249,8 +279,11 @@ try {
 		await btn('Manage conversation').click()
 		await btn('Export', dialog).click()
 		const download = page.waitForEvent('download')
+		const exportResponse = engine === 'chromium' ? undefined
+			: waitResponse((response) => detail(response, 1, '/export'))
 		await btn('JSON', dialog).click()
 		const file = await download
+		if (exportResponse) assert.equal((await exportResponse).status(), 200)
 		const fullExport = JSON.parse(await readFile(await file.path(), 'utf8'))
 		assert.equal(fullExport.turns.length, 1000)
 		assert.match(fullExport.turns[0].prompt, /第 1 次近岸观测/)
@@ -387,16 +420,19 @@ try {
 
 		// Both routes independently enforce ownership, even with a revision
 		// observed in the primary account before this secondary login.
-		for (const [suffix, query] of [
+		const protectedReads = [
 			['', ''],
 			['/history-window', ''],
 			['/history-window', '?start=0&limit=16&revision=' + changed.revision],
-		]) {
+		]
+		if (engine !== 'chromium') protectedReads.push(['/export', '?format=json'])
+		for (const [suffix, query] of protectedReads) {
 			const denied = await otherApi.request.get(path(1, suffix) + query, { headers: other })
 			assert.ok([403, 404].includes(denied.status()))
 			assert.doesNotMatch(await denied.text(), /window-epoch|近岸观测/)
 		}
 		await stage('independent authorization on the complete record, initial window, and continuation')
+		if (engine !== 'chromium') await stage('another account cannot export the observed conversation')
 	}
 	assert.deepEqual(problems, [])
 } catch (error) {

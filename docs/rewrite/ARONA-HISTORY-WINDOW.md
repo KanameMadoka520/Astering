@@ -41,3 +41,26 @@ flock "$L/heavy.lock" tools/rewrite/lab run nice -n15 python3 -Bu tools/rewrite/
 对 323a 的冻结组合 gate323 + pw323aw3，使用[既有入口故障工具](ARONA-VIEW-RECOVERY.md)受控复现。未启用 Service Worker 时，让真正的 `receipts-C8N-96-n.js` 模块预加载连接断开一次，Chromium CDP 同时记录 `ERR_CONNECTION_RESET`，用户会话读取仍为 200，页面进入相同的局部提示。改为让直接入口 `Conversations-SVysvomQ.js` 断开一次，页面经过 GET、匿名 HEAD、GET 在原文档恢复。两组均无业务写入，`$L/arona-history-323a-view-dependency.exit` 和 `$L/arona-history-323a-view-reset.exit` 均为 0。原 323a 缺少资源级观测，具体失败文件和原因仍未确定。
 
 性能对照可原样复用 `conversation_scale.py chromium first-read`。现有监测同时匹配原详情及其子路径，仍要求从目录点击到实际第 1000 轮进入视口只发生一次正文读取。首次点击前先打开目录，所以该口径测的是目录到正文，也包含同文档的第二次打开；冷文档直达会话的能力探测耗时需要独立测量。新端的浏览器功能验证使用调试构建 gate323，正式耗时样本用经摘要核验的发布构建。
+
+## Firefox 与 WebKit
+
+使用同一份 `pw325aw` 前端和冻结的 `gate324` 服务。保留对 503 的重试测试，并在两个引擎各自的真实浏览器上下文临时禁用网络。跳转第 81 轮时，一次实际浏览器请求失败，已打开的第 1000 轮仍然可读。恢复网络后，点页面里的“重试”，同一范围由真实服务返回 200，浏览器定位第 81 轮。到达相邻分页边缘时，读者仍可按原逻辑载入另一段；证据单列各范围的 `start`。
+
+两个场景实际点击“导出 JSON”并检查本地下载文件，包含原会话第 1 至第 1000 轮。另一个合成账号请求同一会话的导出，须收到 403 或 404 且没有正文或附件名。浏览器继续走真实授权、附件变动、分支及压缩流程。网络控制来自 Playwright 浏览器上下文；物理手机、Safari 和操作系统切网另行验收。
+
+| 引擎和视口 | 冻结包证据 |
+|---|---|
+| WebKit 390 × 844 | `$L/arona-history-window-324wk-a/checks.json`、`$L/arona-history-324wk-a.exit`，0。相邻页前插偏移 0 像素，断线、重试、此前一页的范围起点依次为 80、80、64。完整导出、另一个账号被拒绝、短分支真发送及第 200 轮原地压缩全部通过。 |
+| Firefox 1366 × 900 | `$L/arona-history-window-324ff-c/checks.json`、`$L/arona-history-324ff-c.exit`，0。前插偏移 0 像素，范围请求同为 80、80、64。下载及跨账号访问边界通过；压缩时停留在第 150 轮，操作完成后仍可继续读这一轮。 |
+
+首轮 Firefox `$L/arona-history-324ff-a.log` 保留计数失败。初次断线后的测试把回到第 81 轮后自动加载的前一段也算作重试。最终按目标范围独立计数，并记录全部窗口请求。中间的 `324ff-b` 等待互斥锁超时，未启动浏览器或创建实验库。
+
+沿用上文的环境和私有实验库，设置 `ASTERING_TEST_PROFILE=gate324`，两条命令分别运行并使用新的证据名。WebKit 直接使用本机已存在的 MiniBrowser；测试进程添加其 WPE 运行时库并保留 `pw-env` 的动态库路径。
+
+```bash
+flock "$L/heavy.lock" tools/rewrite/lab run nice -n15 python3 -Bu tools/rewrite/arona_history_window.py \
+  --bundle pw325aw --engine firefox --width 1366 --evidence arona-history-window-verify-ff
+flock "$L/heavy.lock" tools/rewrite/lab run nice -n15 python3 -Bu tools/rewrite/arona_history_window.py \
+  --bundle pw325aw --engine webkit --width 390 --evidence arona-history-window-verify-wk \
+  --webkit-runtime "$HOME/.cache/ms-playwright/webkit-2359/minibrowser-wpe"
+```

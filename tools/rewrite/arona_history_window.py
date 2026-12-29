@@ -61,6 +61,27 @@ def main(args):
     assert re.fullmatch(r"arona-history-window-[a-z0-9][a-z0-9-]{0,40}", args.evidence)
     web = preview_root(args.bundle)
     assert (lab / f"{args.bundle}-bundle.exit").read_text().strip() == "0"
+    env = browser_env(lab, args.engine)
+    runtime = {}
+    if args.webkit_runtime:
+        assert args.engine == "webkit", "--webkit-runtime requires --engine webkit"
+        wpe = Path(args.webkit_runtime).resolve(strict=True)
+        executable = wpe / "bin/MiniBrowser"
+        libraries = [wpe / "lib", wpe / "sys/lib"]
+        assert executable.is_file() and os.access(executable, os.X_OK)
+        assert all(path.is_dir() for path in [*libraries, wpe / "share"])
+        library_paths = [str(path) for path in libraries]
+        if env.get("LD_LIBRARY_PATH"):
+            library_paths.append(env["LD_LIBRARY_PATH"])
+        env.update(
+            BROWSER_PATH=str(executable),
+            LD_LIBRARY_PATH=":".join(library_paths),
+            WEBKIT_EXEC_PATH=str(wpe / "bin"),
+            WEBKIT_INJECTED_BUNDLE_PATH=str(wpe / "lib"),
+            WEBKIT_INSPECTOR_RESOURCES_PATH=str(wpe / "share"),
+            WEBKIT_FORCE_COMPLEX_TEXT="1",
+        )
+        runtime = {"webkit_executable_sha256": digest(executable)}
     evidence = lab / args.evidence
     evidence.mkdir()
     (evidence / "build.json").write_text(json.dumps({
@@ -69,13 +90,13 @@ def main(args):
         "width": args.width, "mode": args.mode, "engine": args.engine,
         "runner_sha256": digest(Path(__file__)),
         "browser_sha256": digest(ROOT / "web/tests/arona-history-window.mjs"),
+        **runtime,
     }, indent=2) + "\n")
     settings = dict(
         WEB_ROOT=str(web), SERVICE_ENABLEREGISTRATION="true", WEBHOOKS_ENABLED="false",
         MAILER_ENABLED="false", JOBS_AUTH_MAINTENANCE="0", JOBS_AUTOMATIONS="0", JOBS_MAIL="0",
         JOBS_NOTIFICATION_MAIL="0", JOBS_REMINDERS="0", JOBS_BARK="0",
     )
-    env = browser_env(lab, args.engine)
     env.update(ARONA_HISTORY_WIDTH=str(args.width), ARONA_HISTORY_MODE=args.mode)
     with TemporaryDirectory(prefix="a3-arona-window-") as work, database("c") as db:
         root = Path(work)
@@ -141,5 +162,6 @@ if __name__ == "__main__":
     parser.add_argument("--bundle", required=True)
     parser.add_argument("--mode", choices=("window", "legacy", "rolled-back", "rolled-back-after-open"), default="window")
     parser.add_argument("--engine", choices=("chromium", "firefox", "webkit"), default="chromium")
+    parser.add_argument("--webkit-runtime", type=Path, help="Local Playwright minibrowser-wpe directory")
     parser.add_argument("--width", type=int, choices=(390, 1366), default=390)
     main(parser.parse_args())
