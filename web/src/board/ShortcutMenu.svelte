@@ -1,10 +1,11 @@
 <script lang="ts">
 	import { Keyboard } from '@lucide/svelte'
-	import { onMount, tick } from 'svelte'
+	import { onMount, tick, untrack } from 'svelte'
 	import Modal from '../drive/Modal.svelte'
 	import { command, buttonFor, copyTask, type Property } from './shortcut'
 	import type { Card } from './hierarchy'
 	import type { BoardModel } from './model.svelte'
+	import { preferences } from './preferences'
 
 	let {
 		board,
@@ -13,6 +14,7 @@
 		editing,
 		openProperty,
 		revealBody,
+		returnToProject,
 	}: {
 		board: BoardModel
 		task: Card
@@ -20,13 +22,29 @@
 		editing: boolean
 		openProperty: (field: Property) => void
 		revealBody: () => boolean
+		returnToProject?: () => void
 	} = $props()
 	const mac = /Mac|iP(ad|hone|od)/.test(navigator.platform)
 	let trigger: HTMLButtonElement
 	let visible = $state(false)
 	let zh = $derived(board.props.lang === 'zh-CN')
-	let enabled = $derived(board.display.shortcuts)
+	// Calendar and Upcoming use the owning project's board data. Their opt-in has its own scope.
+	const scheduled = untrack(() =>
+		returnToProject ? preferences(board.key + ':schedule', `${board.props.project.id}:0`) : undefined,
+	)
+	let scheduleEnabled = $state(scheduled?.load().shortcuts ?? false)
+	let enabled = $derived(scheduled ? scheduleEnabled : board.display.shortcuts)
 	let label = $derived(zh ? '任务快捷键' : 'Task shortcuts')
+	let boardScope = $derived(!scheduled && board.props.view.view_kind === 'kanban')
+	let scope = $derived(
+		scheduled
+			? zh
+				? '本项目的日历和近期任务'
+				: 'this project’s tasks in Calendar and Upcoming'
+			: zh
+				? '当前项目视图'
+				: 'this project view',
+	)
 	let feedback = $state('')
 	let dots = 0,
 		last = 0
@@ -60,13 +78,19 @@
 		visible = false
 		void tick().then(() => trigger?.focus({ preventScroll: true }))
 	}
+	function toggle(shortcuts: boolean) {
+		if (scheduled) scheduleEnabled = scheduled.save({ shortcuts }).shortcuts
+		else board.change({ shortcuts })
+	}
 	function keypress(e: KeyboardEvent, dialog: HTMLDialogElement) {
 		if (
 			!e.isTrusted ||
 			visible ||
 			board.mask ||
 			board.closed ||
+			board.props.session?.signal.aborted ||
 			document.hidden ||
+			!document.hasFocus() ||
 			!dialog.open ||
 			e.target !== document.activeElement ||
 			e.getModifierState('AltGraph')
@@ -127,7 +151,8 @@
 			return
 		}
 		if (action === 'project') {
-			if (task.project_id && task.project_id !== board.props.project.id && board.props.onproject)
+			if (returnToProject) returnToProject()
+			else if (task.project_id && task.project_id !== board.props.project.id && board.props.onproject)
 				board.props.onproject(task.project_id)
 			else board.closeDetail()
 			return
@@ -150,8 +175,16 @@
 		const dialog = trigger.closest('dialog')
 		if (!dialog) return
 		const listen = (e: KeyboardEvent) => keypress(e, dialog)
+		const clearCopy = () => {
+			dots = 0
+			last = 0
+		}
 		dialog.addEventListener('keydown', listen)
-		return () => dialog.removeEventListener('keydown', listen)
+		window.addEventListener('blur', clearCopy)
+		return () => {
+			dialog.removeEventListener('keydown', listen)
+			window.removeEventListener('blur', clearCopy)
+		}
 	})
 </script>
 
@@ -172,17 +205,19 @@
 {#if visible}
 	<Modal title={label} kicker="KEYBOARD · 01" lang={board.props.lang} {close}>
 		<label class="enable">
-			<input
-				type="checkbox"
-				checked={enabled}
-				onchange={(event) => board.change({ shortcuts: event.currentTarget.checked })}
-			/>
-			{zh ? '在此看板启用单键操作' : 'Enable single-key actions on this board'}
+			<input type="checkbox" checked={enabled} onchange={(event) => toggle(event.currentTarget.checked)} />
+			{boardScope
+				? zh
+					? '在此看板启用单键操作'
+					: 'Enable single-key actions on this board'
+				: zh
+					? `为${scope}启用单键操作`
+					: `Enable single-key actions for ${scope}`}
 		</label>
 		<p>
 			{zh
-				? '仅在任务详情的关闭、上一项、下一项或快捷键按钮获得焦点时生效。输入文字和打开其他窗口时暂停。仅对此账号、本设备和本看板保存。'
-				: 'These work when Close, Previous, Next or Task shortcuts has focus in task details. Paused while typing or in another dialog. Saved for this account, device and board.'}
+				? `仅在任务详情的关闭、上一项、下一项或快捷键按钮获得焦点时生效。输入文字和打开其他窗口时暂停。仅对此账号、本设备和${boardScope ? '本看板' : scope}保存。`
+				: `These work when Close, Previous, Next or Task shortcuts has focus in task details. Paused while typing or in another dialog. Saved on this device for this account and ${boardScope ? 'this board' : scope}.`}
 		</p>
 		{#if writable}
 			<p>

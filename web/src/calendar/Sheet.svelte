@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onDestroy, untrack } from 'svelte'
 	import { boardSource } from '../core/projects'
+	import { projectURL } from '../core/navigation.svelte'
 	import type { Project, ProjectView, Task } from '../board/types'
 	import { BoardModel } from '../board/model.svelte'
 	import Detail from '../board/Detail.svelte'
@@ -41,4 +42,4 @@
 	onDestroy(() => board.dispose())
 </script>
 
-<Detail {board} />
+<Detail {board} shortcuts returnToProject={() => nav.go(projectURL(project, session.user.settings))} />

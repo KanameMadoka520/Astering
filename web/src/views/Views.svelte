@@ -827,7 +827,7 @@
 
 	{#if !masked && valid}
 		{#if nav.current.task && (!inspect.isError || inspect.data)}
-			{#if board.detail}<Detail {board} pageOrder={reader?.orderedTasks()} />{:else}<Drawer
+			{#if board.detail}<Detail {board} pageOrder={reader?.orderedTasks()} shortcuts />{:else}<Drawer
 					title={t('details')}
 					closeLabel={t('close')}
 					dismiss={() => nav.select(null)}

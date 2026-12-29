@@ -546,3 +546,8 @@
 ## 2026 年 12 月 30 日 00:20 · 归档复核结束
 
 `pack342a` 验证私有 ZIP、两份源码补丁和解压后的首启、重开。三次 `automation-final342` 重跑均通过，241 个受观测脚本和样式响应无异常，首次失败原因仍不明。`faa269827` 仅修正两个表单格式，独立离线构建 726 个文件完全一致，1,641 项单测再次通过。以[交付后复验记录](CANDIDATE-3.zh-CN.md#12-月-30-日交付后复验)为准。服务器本机留存于私有目录 `/opt/astering/worklogs/a3/delivery-c9d337c587d8/`。不重跑长稳，实际 Android 设备与目标站点条件就绪后继续。
+
+### 2026-12-30 01:32 · 非看板入口的单键操作
+- 在表格、日历和近期任务打开详情，可先用快捷键帮助启用单键操作。表格按视图保存，日历和近期共用所属项目的日程偏好，不沿用看板的授权。切到其他窗口、编辑输入或存在未提交的变更时不会误触。读者可以查帮助，不能写任务。
+- `sol-web343/task-views-d-{candidate,legacy}-*` 在隔离 .81 和 Rust 上实测。新版三引擎都通过，.81 的 Chromium、Firefox 通过，旧版 WebKit 在打开日历时页面崩溃，保留未能对照的边界。用 `pw343cf` 和 `gate343h` 复查 Chromium，`task-343cf-chromium.exit` 为 0。W051、W052、E089、E105 和 E117 增加了直接操作证据。
+- 按顺序在私有环境跑 `tools/rewrite/lab run python3 -Bu tools/rewrite/browser_apps.py task-detail-views pw343cf NEW_NAME chromium --version candidate`，使用独立输出名和 ASTERING_TEST_PROFILE。

@@ -64,8 +64,10 @@
 		board,
 		pageOrder,
 		shortcuts = false,
+		returnToProject,
 	}: {
 		shortcuts?: boolean
+		returnToProject?: () => void
 		board: BoardModel
 		pageOrder?: { cards: Card[]; display: Map<number, number> }
 	} = $props()
@@ -113,6 +115,8 @@
 			() =>
 				!loaded ||
 				!shortcuts ||
+				!!returnToProject ||
+				board.props.view.view_kind !== 'kanban' ||
 				!matchMedia('(max-width: 600px)').matches ||
 				!!location.hash ||
 				board.drafts.size > 0,
@@ -619,6 +623,7 @@
 									board.drafts.has(current.id)}
 								{openProperty}
 								{revealBody}
+								{returnToProject}
 							/>
 						{/if}
 					{/if}

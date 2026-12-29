@@ -57,6 +57,7 @@ FLOWS = {
     "page-timing": "weak-navigation.mjs",
     "feedback": "completion-feedback.mjs",
     "guide": "guided-journey.mjs",
+    "task-detail-views": "task-detail-view-shortcuts.mjs",
     "missing": "unknown-route.mjs",
     "export": "account-export.mjs",
     "directory": "integration-directory.mjs",
