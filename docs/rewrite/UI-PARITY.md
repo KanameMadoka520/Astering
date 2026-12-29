@@ -34,6 +34,7 @@
 
 - W009、W012、W031、W077、W078 与 E140、E141、E143–E145、E147–E151 按[登录和会话联测](ACCESS-FLOWS.md)逐项更新。双版通过回原项目、浏览器时钟偏差、邮箱确认和注销隔离。个人令牌实签、撤销及权限范围、真实过期续期、回环授权、候选 HTTPS 双账户切换均有对应证据。OpenID 的 W077 和 E148 补双版 320／1440 实际回环 HTTPS 发行方授权或拒绝、303 和换码后选中账号，候选窄屏返回原日历。这一轮使用回环发行方。后续 `dex-run-209b/d` 在 1440、320 双版实际通过官方 Dex v2.46.1，真表单登录、发现与一次性换码后回工作台，重载会话保持，独立身份只有一条非管理员记录。使用本地镜像与临时证书，未连接生产目录。[独立 Dex 验证](IDENTITY.md#独立-dex-身份服务--w077e148)
 - W077 和 E148 在 gate193 的 320 Chromium 实测发行方 303 拒绝。候选消费一次性状态，清理查询后聚焦说明，此次零换码。再次选发行方只换码一次，改用本地账号也回到原日历且无换码或新增目录账号。TOTP 另用三引擎复验。E167 新增双版 360 登录子场景，真实触屏提交和身份回读，口令保持遮盖，未联动模型及工作线程设置。[拒绝与继续登录](ACCESS-FLOWS.md)
+- E139 与 E145 的 `resume-237c/f/m` 在候选 Chromium、Firefox 和 WebKit 的 320 手机视口处理真实续期响应、快速返回及跨标签换号，刷新保持所选账号，旧私有卡片不可读。`secure237a/b` 在 390 WebKit 和 320 Chromium 复验逐项忘记、退出本浏览器全部账号、独立浏览器仍有效。均使用隔离 HTTPS，后两种引擎也验证文档没有 Web Locks 的组合。[登录会话并发与恢复](IDENTITY-CHECKS.md)
 - W039、W061、W071–W073 与 E098–E100 使用 [分享与团队联测](SHARING-FLOWS.md)的四组 Chromium 零退出证据。访客续期只创建一次、实际撤销后旧访客失效。直接与继承授权、同名搜索竞态、同设备换号后旧清单迟回，以及团队角色、星图删除边界和窄屏分页均有各自真实请求。
 - W033、W034、W062 与 E097、E155、E171 使用 [集成目录联测](INTEGRATIONS.md)的双版 Chromium 1366、候选 Firefox 320 与 WebKit 390 流程。候选六宽度另外核对机器人专属令牌。Webhook 管理覆盖错误、重载、隐藏长地址、分页与删除，公网外发另验。
 - W001、W015、E168 的 `showcase-flow-editor-fixed-c` 和 `showcase-flow-privacy-fixed-c` 双版均退出 0。Chromium 覆盖预览后发布、撤下 404、替换模板、离开编辑与同浏览器换号。公开页按北京时间展示脱敏日程。候选还验证断网立即清除正文和标签页标题，撤权后重连返回 503，恢复授权后重试返回 200。第三方图片和实机未测。[公开主页联测](SHOWCASE-FLOWS.md)
@@ -50,6 +51,7 @@
 - E047 的真实收件箱验过分页、已读、清空及异常恢复，HTTPS 两个标签页换号后旧响应仍被隔离。E176 从实际评论的成员提及验证实时通知、已读、移动端接口和撤权，实体设备未测。[通知联测](NOTICE-FLOWS.md)
 - E048 的 `dual-feed142b` 在三个引擎上双版均退出 0。旧版重放 Vue 插件的两条同文临时通知。候选实际完成并读回两个任务，界面只显示一条回执并计数两次。关闭、超时及失败无回执也已验证。[完成提示联测](NOTICE-FLOWS.md#e048-临时完成提示)
 - W018 与 E070 核对独立发信角色、版本冲突及回环 SMTP 实际收信。W019 与 E154 另验 320 换服务器清空手填密钥、两种次序的百分号编码地址拦截、真实保存和节流、390 独立账户。Bark 受理使用本地替身，实体设备与外部 SMTP 未联调。[邮件和 Bark](NOTICE-FLOWS.md)
+- W019、E154 与 W028、E152 分别在 `settings-receipts-bark-reread-final`、`settings-receipts-general-reread` 验双版真写后浏览器接到 HTML 408，候选只读核对、遇只读 503 后主动重试。另一个实际会话的较新设置保留，Bark 真 409 后可读最新目标，密钥不回显，零试发或投递。[Bark 并发复验](NOTICE-FLOWS.md) · [常规设置复验](ACCOUNT-FLOWS.md)
 - E016、E054–E057 的 `voice-journey-ui1-final` 在 Chromium 和本站识别服务合跑六项。真实 PCM 覆盖键盘启动、断网或退出释放、持续模式切页及下一句、同一文档换号、真实 409 刷新口令且保留草稿，以及中英语句追加未发送的对话。测试使用模拟设备和本机模型。Android WebView、系统中断、第三方识别和其余旧定位组合尚未覆盖。[语音联测](VOICE-JOURNEY.md)
 - W017 与 E173 通过双版真实用量快照、只读角色隔离、错误恢复及真实撤权。60 秒刷新与前后台由浏览器时钟和合成可见性事件触发，候选另验断线后隐藏与重连。无外部计费证据。[用量复核](ADMIN-UX.md)
 - E142 的双版网盘验证批量字段保留、并发修订、引用保护、末页与回执丢失。W014 与 E175 验证双版真实清理、跨页及删除会话后原件字节保留，320 中文另有候选证据。数据库和文件都使用短期本机实例。[网盘与存储联测](DRIVE-FLOWS.md)
@@ -67,6 +69,8 @@
 - E009、E013 和 E015 在 768 × 390 检查真实流式长回复、文档内标签切换、关闭遮挡再回执、真实跨账户拒绝，以及提供者私有字段不进入会话 API 和界面。可见性事件使用浏览器模拟，旧版可展开私有推理为清楚保留的隐私差异。[横屏与未读](ARONA-LANDSCAPE.md)
 - E015 与 W003 的候选 `arona-unread-race-live1/2` 在 gate196 的 Chromium 与 WebKit 390 复验迟到的实际已读回执。两个新回复都保持未读，各自在真实阅读后确认，两份未发稿保留。首个 200 仅延迟交付，使用原有实际 REST 与 SSE，模型为私网 TLS 替身。原 .81 正常未读对照另有 `arona-legacy-unread1`，旧用例未含这次竞态。[横屏与未读](ARONA-LANDSCAPE.md)
 - E015、E064 与 W003 的候选 `arona-long-unread-live1/2` 在 390 Chromium 和 320 WebKit 读到真实历史的第三轮并保留草稿，另一标签产生的新万字回复只有跳到真实尾部后才发送一次准确回执，原位置和旧轮标识保持。[长历史未读](ARONA-LONG-UNREAD.md)
+- E015 的原唯一用例已核到流程。`.81` Chromium 1440／390 与候选 `arona-unread-reload-live1/2` 的 Chromium 1440／模拟触屏 WebKit 390，实际后台回复完成后，查看目录不会清除未读；读到对应回复才确认，冷重载后仍为已读，页面无横向溢出。候选再次查询仍只有一条该回复的确认。[阿罗娜逐项对照](ARONA-CASES.md#e013-至-e016)
+- E014 的候选 `arona-module-default-live3/4` 实际新建具名默认模板并冷重载，项目关闭、星图可写和笔记只读分别保留。真实旧设置写入返回 409 并保留草稿，明确审核后只写一条星图。双语首次调节与 Escape 回焦的组合另按原定义跟踪。[阿罗娜逐项对照](ARONA-CASES.md#e013-至-e016)
 - E009 与 W003 在 Chromium 320 双版验证缩起、恢复及选区保留。候选 Chromium 和 WebKit 按模拟软键盘区域操作真实流式回复、插话和停止，恢复后为原输入节点。设备软键盘、输入法和系统语音未参与。[窄屏浮窗](ARONA-DOCK.md)
 - E009 与 W003 的 `arona-legacy-site-menu1` 在 .81 Chromium 390 通过，`arona-site-menu-live6/7` 在候选 Chromium 320、WebKit 390 通过。检查通知实读、逐层 Escape 与键盘焦点，切页时确认保留或放弃任务草稿，返回后原会话及输入保持。输入法验证用组合事件。[手机菜单](ARONA-NAVIGATION.md)
 - E009 与 W003 的 `arona-legacy-chat-navigation1` 和 `arona-chat-navigation-live1/2` 核对 390 实际双会话内链、浏览器前进与后退。两版分别保留两份草稿，候选另恢复各输入框的选区及滚动。同文档切换账户后实测隔离，语音面板通过键盘追加，零麦克风请求。候选草稿限当前登录和文档内存，旧版测得草稿写入 `sessionStorage`。模型是隔离 TLS 替身。[聊天内链和草稿](ARONA-NAVIGATION.md)
@@ -620,12 +624,14 @@ E018 的 `compass-flow-core-chain-a` 双版 320 实际新建、遭遇另端写�
 - W004、W005、E061 的 `notebook-parity-create-receipt-a/b` 和 `notebook-parity-article-receipt-a/b` 分别验证真实建稿或保存后丢回执、限流、独立账号拒绝以及第二设备修改。候选对已保存的正文只核对真实修订，建稿的明确重试沿用原请求编号。旧版再次确认可新增一份。[笔记旧断言](NOTEBOOK-LEGACY-CASES.md)
 - W070、E086 的 `board-touch-perf-matrix-{1-after-a6,2-before-a1,3-before-a1,4-after-a6}` 在 320／390 模拟触屏中各执行真实移动并回读，对满栏及取消没有额外写入。之前 320 一次未找到移动把手未再复现，保留原失败且未确定原因。本轮没有追加耗时测量。[看板首屏与手势](BOARD.md)
 - W070、E086、E103 的 `board-filtered-move-c2` 在实际 .81 与 gate217 的 Chromium 390 验证旧搜索、优先级筛选、一次实际移栏以及重开详情。候选返回到已移动卡片，保留原条件，且真只读成员与失权用户不能写入。[看板操作](BOARD-FLOWS.md)
+- W065 的 `project-views-forms-search-final` 与 `project-views-forms-recovery-confirmed` 在实际 .81 与 gate224 的 Chromium 核对 1440 列表普通文字规则、320 转表格与甘特并读回日期和优先级筛选。模拟挡住一次保存或丢失真实 200，候选用重新读取确定结果。另一账号真正失权后服务端拒绝修改。最终 320 候选额外复验规则内容完整可读。`project-views-forms-concurrent-a` 双版让两会话实际同时新增首条筛选规则，候选旧版本收到 409，仍能看见本地草稿并读回已保存版本。[项目视图表单](PROJECT-VIEWS.md#w065-项目视图表单)
 - W040、E131 的 `task-pdf-c3` 双版均在 1440／390 从任务附件打开真实 PDF，读取原字节并绘制 PDF 页面。候选可安全重试错误格式，在查看器不可用时可明确下载，关闭后还焦及释放临时地址。[任务附件](MEDIA-FLOWS.md)
 - E133 的原三项在 Chromium 双版走真实看板弹窗 1440／390 的限速上传和 1440 直达任务 500 后主动重试，均复读精确字节与重载结果。320／390 另经真实看板重开和只读拒绝，候选在上传弹窗关闭后还焦。[上传行为](MEDIA-FLOWS.md)
 - W040、E131 的 `task-scroll-details-c4` 双版通过 1280 长正文和真实长讨论的尾部跳转、短任务及 375 模拟触屏浏览；候选支持 Shift+Tab、Enter 到尾部并给焦点到达提示。涉及原任务主套件的其他步骤维持逐项范围。[详情尾部跳转](TASK-FOLLOW.md)
 - W040、E131 的 `task-assignees-integrity-final1` 在双版 390 真添加一位负责人、移除另一位、再保存优先级，独立读回。双版 `task-legacy-checklist-final1` 在 1440／390 的两次明确勾选中确认旧清单编号补齐并保持，打开详情零写。`task-leave-deleted-final3` 在双版 1440 实测另一个用户删除任务后无确认返回，两版已发的背景写入各被服务拒绝，候选读到 404 后零写，原看板相邻任务保持。[负责人、清单与任务读权限](TASK-FOLLOW.md#e131--负责人旧清单编号与已不可读任务)
 - W006、W040 与 E131 的 `task-home-delete-final4` 在双版 Chromium 1440／390，候选 `task-home-delete-webkit1` 在相同宽度，通过从工作台实际编辑、取消与明确删除。候选返回原逾期和项目筛选、聚焦待办标题。迟到确认、遮盖真实成功回执、关联任务及无站内来源的前一历史条另验。[工作台任务删除回执](TASK-FOLLOW.md)
 - W040 与 E131 的 `task-label-receipts-final1`、`task-priority-progress-final1`、`task-link-geometry-final2` 核对标签真实挂接与解除、紧急优先级和 50% 进度各一次写入、描述滚动前后编辑链接。标签和链接另经候选 WebKit 1440／390 复验。标签首个受控 500 后需明确重试，原卡即时更新且邻卡不变。旧链接定位断言在 1440 复验，真实只读成员被拒写优先级与进度。[任务原套件 78 个定义及剩余范围](TASK-LEGACY-CASES.md)
+- W040 与 E131 的 `task-list-actions-final2`、`task-view-cache-base2` 在双版 Chromium 1440／390 通过两次置顶新增、原行完成和直接收藏，以及详情编号与正文、完成重开、改名同步三个视图、原位关闭与删除后读回 404。候选 WebKit 复验同两宽，候选 Chromium 320／390 额外验证收藏等回执期间重复点按、排序把手命中及只读 403。[任务原套件逐项复验](TASK-LEGACY-CASES.md)
 - E006 与 E010 的 gate224 候选复验包括 `arona-compass-scope-live1/2` 对独立条目零重读、原地址与草稿保持，`arona-note-create224-live1` 对笔记空库真实拒绝与审批首篇，及 `arona-note-delete224-live1` 对触屏 390 迟到删除确认、正文恢复仅限本机稿及账号隔离。模型经私网 TLS 替身。[阿罗娜逐项对照](ARONA-EVIDENCE.md)
 - E022 的 `compass-writer-focus-e` 与 `compass-writer-receipt-c` 验双版焦点、归档置顶正文断线后主动保存，候选在真写后丢回执时只核对并保留后续输入。E023 的 `compass-export-access-c` 验双版 320 权限撤销发生在 53 条授权导出的最后一批，候选中止下载并清除旧标题。[星图逐项对照](COMPASS-LEGACY-CASES.md)
 - W041、W043、E023 的 `compass-flow-library-tails-contrast-d` 在 390 对照两版，候选所选标签文字与计数亮色 17.78∶1、暗色 13.27∶1。[星图逐项对照](COMPASS-LEGACY-CASES.md)
@@ -634,6 +640,7 @@ E018 的 `compass-flow-core-chain-a` 双版 320 实际新建、遭遇另端写�
 - W020、E164、E166 在 gate224 补 `model-drafts-live5/6`、`model-compaction-live1/2` 和 `model-search-live7/8`。实际保存 422 后保留草稿，明确暂存清除密钥和含凭据地址，切换账号后隔离。两个连接分别保存和恢复压缩阈值及容量。搜索供应商没有提供检索证明时显示原因。WebKit 390 `model-mcp-revocation-live2` 实测工具流中撤权、409 留稿、重选仍拒绝旧工具；Chromium 320 `model-mcp-conversation-live2` 实测刷新保留模板，临时连接权限需重新勾选。模型服务为隔离 TLS。[连接实测与差异](AI-CONNECTION-FLOWS.md)
 - E054 至 E057 的 `v-flow-222mix`、`v-flow-222dev` 和 `v-flow-222recB` 以浏览器音源和实际站点识别验证连续中英文、切页中止、模糊候选、设备释放、键盘和触屏进入笔记。语料准确率、实体设备和实际 Android WebView 不计入这一轮。[语音操作复验](VOICE.md)
 - W003、E011 和 E013 的 gate224 真实执行补证覆盖 Chromium 1440 与模拟触屏 WebKit 320。`arona-column-budget-live1/2` 用两次真实模型请求用尽预算，保留已经移动的三个任务，暂停时显示两类额度，明确继续同一回合不重复操作。`arona-usage-scopes-live3/4` 实测九次已结算与第十次在途请求，明确零输出、未报告或不完整的计量，累计只结算一次。对话使用隔离 TLS 模型，旧版在途用量由夹具预置。[原阿罗娜用例逐项对照](ARONA-CASES.md)
+- E013 的 `arona-legacy-visible-timeline2` 与 `arona-visible-timeline-live7/8` 复查真实四轮时间线，两次重复工具各有独立可读回执，拒绝另账号私有任务，冷重载和浮窗重开仍能核验。候选保留公开说明和安全链接，旧供应商私有推理字段及原始 SVG 的显示有意变化。[四轮时间线与来源](ARONA-SOURCES.md)
 
 ## 迁移来源与回调
 
