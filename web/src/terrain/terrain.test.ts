@@ -20,6 +20,21 @@ describe('Project map', () => {
 		expect(stored[0].id).toBe(7)
 		expect(stations([])).toEqual([])
 	})
+	it('retains a linked project without promoting hidden, archived or virtual projects', () => {
+		const stored = [
+			{ id: 8, updated: '2026-03-01' },
+			{ id: 2, is_favorite: true },
+			{ id: 4, is_favorite: true },
+			{ id: 3, is_favorite: true },
+			{ id: 1, is_archived: true },
+			{ id: -1 },
+		]
+		const ids = (id: number | null) => stations(stored, id).map((p) => p.id)
+		expect(ids(8)).toEqual([2, 4, 8])
+		for (const id of [null, 4, 1, -1, 0, 100]) expect(ids(id)).toEqual([2, 4, 3])
+		expect(stations(stored.slice(1), 8).map((p) => p.id)).toEqual([2, 4, 3])
+		expect(stored.map((p) => p.id)).toEqual([8, 2, 4, 3, 1, -1])
+	})
 	it('keeps auto static on constrained devices, honours explicit quality and caps pixel cost', () => {
 		expect(qualityLevel('auto', 380, { connection: { saveData: true } }, false)).toBe('static')
 		expect(qualityLevel('auto', 1200, {}, true)).toBe('static')

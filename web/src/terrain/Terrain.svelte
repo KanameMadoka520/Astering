@@ -4,7 +4,7 @@
 	import { stationCode, stations } from './stops'
 	import { observeDisplay, qualityLevel, type Display } from './schedule'
 	import { surveySites } from './sites'
-	import type { TerrainProps, Schedule, Detail } from './types'
+	import type { TerrainProps, Schedule } from './types'
 	import Plate from './Plate.svelte'
 	import coast from '../workspace/relief/coast-1152.webp'
 	import snow from '../workspace/relief/snow-1152.webp'
@@ -15,7 +15,7 @@
 
 	let props: TerrainProps & { preview?: boolean } = $props()
 	let zh = $derived(props.lang === 'zh-CN')
-	let accessible = $derived(stations(props.projects))
+	let accessible = $derived(stations(props.projects, props.selectedId))
 	let chosen = $state<number>()
 	let active = $derived(
 		accessible.length && props.selectedId !== null
@@ -28,8 +28,8 @@
 	let title = $derived(zh ? '项目地图' : 'Project map')
 	let subtitle = $derived(
 		zh
-			? '收藏优先，按最近更新显示最多三个项目。'
-			: 'Up to three projects, favourites first, then recent updates.',
+			? '最多显示三个项目，保留选中项，其他位置优先显示收藏和最近更新的项目。'
+			: 'Up to three projects, including your selection. Favourites and recent updates come first.',
 	)
 	let sceneName = $derived(
 		zh
@@ -47,13 +47,17 @@
 	let height = $derived(display?.height ?? 0)
 	let pin = $state.raw<[number, number][]>([])
 	let table = $state(false)
-	let explicit = $state<Detail>()
-	let expanded = $state(false)
+	let projection = $state<'3d' | 'eco' | 'static'>()
 	let automatic = $derived(
 		display ? qualityLevel(props.quality, width, display.device, display.reduced) : 'static',
 	)
-	let level = $derived(
-		props.quality === 'static' || (props.preview && !expanded) ? 'static' : (explicit ?? automatic),
+	let level = $derived.by(() => {
+		if (props.quality === 'static' || projection === 'static' || (props.preview && !projection))
+			return 'static'
+		return projection === 'eco' ? 'eco' : automatic
+	})
+	let canToggle = $derived(
+		props.quality !== 'static' && (props.preview || !!projection || level === 'static' || failed),
 	)
 	let drawing = $derived(
 		display?.visible &&
@@ -123,8 +127,7 @@
 		const scene = props.scene
 		const mode = props.preview ? 'preview' : props.quality
 		if (scene && mode) {
-			expanded = false
-			explicit = undefined
+			projection = undefined
 			failed = false
 			overhead = false
 		}
@@ -200,13 +203,9 @@
 		if (props.onselect) select(next)
 	}
 	function toggle3d() {
-		if (drawing && !ready) {
-			expanded = false
-			explicit = undefined
-			return
-		}
-		expanded = !ready
-		explicit = expanded && (automatic === 'static' || failed) ? 'eco' : undefined
+		// Keep an explicit switch to static when the next network or display signal arrives.
+		if (drawing || ready) projection = 'static'
+		else projection = automatic === 'static' || failed ? 'eco' : '3d'
 		failed = false
 	}
 	async function directory(open: boolean) {
@@ -301,7 +300,7 @@
 					<RotateCcw size={16} />
 				</button>
 			{/if}
-			{#if props.preview || (props.quality !== 'static' && (level === 'static' || failed))}
+			{#if canToggle}
 				<button class="key dimension" aria-label={toggle} title={toggle} onclick={toggle3d}>
 					<Boxes size={17} /><span aria-hidden="true">{ready || drawing ? '2D' : '3D'}</span>
 				</button>

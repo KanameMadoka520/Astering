@@ -427,6 +427,13 @@
 						{const target = $derived(projectURL(p, session.user.settings) + '?task=' + task.id)}
 						<a href={target} onclick={(e) => link(e, target)}>{task.title} <ArrowUpRight size={14} /></a>
 					{/each}
+					{#if !compact && !session.guest && p.id && p.id > 0 && !p.is_archived}
+						{const station = $derived('/?station=' + p.id + '&view=current')}
+						<a class="station-link" href={station} onclick={(e) => link(e, station, p.id)}>
+							{zh ? '在工作台查看全部待办' : 'View open tasks in workspace'}
+							<ArrowUpRight size={14} />
+						</a>
+					{/if}
 				{:else}<p>{zh ? '正在读取任务…' : 'Loading tasks…'}</p>{/if}
 			</div>
 		{/if}
@@ -821,6 +828,11 @@
 	.preview a {
 		display: block;
 		padding: 9px 0;
+	}
+	.preview .station-link {
+		border-block-start: 1px solid var(--line);
+		font-weight: 600;
+		min-height: 44px;
 	}
 	@container library (max-width:440px) {
 		.record {

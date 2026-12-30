@@ -121,7 +121,7 @@
 	])
 	let preference = $state(defaultAgenda(agendaKey))
 	let current = $derived(selection(nav.url.searchParams, preference))
-	let originalChoices = $derived(stations(projects))
+	let originalChoices = $derived(stations(projects, current.project))
 	let focused = $derived(originalChoices.find((p) => p.id === current.project))
 	// The shell passes active, real projects. Observe its existing catalog
 	// without starting another fetch to resolve a saved filter.
@@ -153,7 +153,9 @@
 				)
 			: projects,
 	)
-	let choices = $derived(shownProjects === projects ? originalChoices : stations(shownProjects))
+	let choices = $derived(
+		shownProjects === projects ? originalChoices : stations(shownProjects, current.project),
+	)
 	let destination = $derived(
 		current.project
 			? choices.find((p) => p.id === current.project)
@@ -879,8 +881,8 @@
 	</p>
 	<p>
 		{zh
-			? '地图显示最多三个未归档项目。收藏优先，同组按最近更新时间排列。选择站点可查看项目待办。'
-			: 'The map shows up to three active projects, favorites first, then recent updates. Select a station to see open tasks.'}
+			? '地图最多显示三个未归档项目。选择站点可查看项目待办。收藏或更新时间变化后，已选项目仍会留在地图上。'
+			: 'Select a station to see its open tasks. The map shows up to three active projects and keeps your selection when favourites or recent updates change.'}
 	</p>
 	<button class="action solid" onclick={() => options?.close()}>
 		{localize('task.attributes.done', zh ? '完成' : 'Done')}

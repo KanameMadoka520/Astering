@@ -82,7 +82,13 @@ async function journey(person, records, width, weak) {
 		const connection = Object.assign(new EventTarget(), { effectiveType: '2g', saveData: true })
 		Object.defineProperty(navigator, 'connection', { configurable: true, value: connection })
 	})
-	await visit(page, '/?view=current&scope=all', station(page, records[0]))
+	const folded = width === 320
+	const expand = button(page, 'Show project map')
+	await visit(page, '/?view=current&scope=all', folded ? expand : station(page, records[0]))
+	if (folded) {
+		await expect(map(page)).toHaveCount(0)
+		await expand.tap()
+	}
 	await expect(map(page)).toHaveAttribute('data-terrain', 'static')
 	await expect(map(page).locator('.flag[aria-pressed=true]')).toHaveCount(1)
 	await expect(primary(page)).toHaveCount(1)
@@ -134,9 +140,10 @@ async function journey(person, records, width, weak) {
 	await expect(page.getByRole('heading', { level: 1, name: target.title, exact: true })).toBeVisible()
 	await page.goBack()
 	await expect(page).toHaveURL(new RegExp('[?&]station=' + target.id + '(&|$)'))
-	await expect(station(page, target)).toHaveAttribute('aria-pressed', 'true')
 	await expect(summary(page)).toHaveText(target.task.title)
 	await expect(primary(page)).toBeFocused()
+	if (folded) await expand.tap()
+	await expect(station(page, target)).toHaveAttribute('aria-pressed', 'true')
 	await shot(page, width + '-return')
 	const list = button(map(page), width === 390 ? '项目列表' : 'Project list')
 	if (touch) await list.tap()
@@ -158,6 +165,50 @@ async function journey(person, records, width, weak) {
 	await expect(list).toBeFocused()
 	await expect(station(page, target)).toHaveAttribute('aria-pressed', 'true')
 	await context.close()
+}
+
+async function retainedStation(owner, records) {
+	const title = baseTitle + ' · South'
+	const { id } = await owner.json('/projects', { title, identifier: 'COAST-S' })
+	const path = '/projects/' + id
+	const task = await owner.json(path + '/tasks', { title: 'Calibration ledger · South' })
+	const target = { title, id, task, path, code: 'COAST-S' }
+	for (const width of [390, 1366]) {
+		const { page, context } = await actor('reader', { width })
+		currentPage = page
+		await visit(page, '/?view=current&scope=all', station(page, records[0]))
+		await expect(station(page, target)).toHaveCount(0)
+		await visit(page, '/?station=' + id + '&view=current', map(page))
+		await expect(station(page, target)).toHaveAttribute('aria-pressed', 'true')
+		await expect(map(page).locator('.flag')).toHaveCount(3)
+		await expect(summary(page)).toHaveText(task.title)
+		await expect(primary(page)).toHaveAttribute('href', new RegExp('^' + path + '(/|$)'))
+		await expect(primary(page).locator('.station-code')).toHaveText(target.code)
+		await page.reload()
+		await expect(summary(page)).toHaveText(task.title)
+		await expect(station(page, target)).toHaveAttribute('aria-pressed', 'true')
+		await shot(page, width + '-retained-station')
+		await button(map(page), 'Project list').click()
+		await expect(map(page).locator('.directory .select[aria-pressed=true]')).toContainText(title)
+		await button(map(page), 'Back to map').click()
+		const other = await map(page).locator('.flag[aria-pressed=false]').first().getAttribute('title')
+		const next = records.find((p) => p.title === other)
+		assert(next, 'A favourite project was expected next to the retained station')
+		await choose(page, next, width === 390)
+		await expect(station(page, target)).toHaveCount(0)
+		const preview = button(page, 'Preview ' + title)
+		await visit(page, '/projects', preview)
+		await preview.click()
+		const locate = page.getByRole('link', { name: 'View open tasks in workspace', exact: true })
+		await expect(locate).toHaveAttribute('href', '/?station=' + id + '&view=current')
+		if (width === 390) await locate.tap()
+		else await locate.press('Enter')
+		await expect(station(page, target)).toHaveAttribute('aria-pressed', 'true')
+		await expect(summary(page)).toHaveText(task.title)
+		await page.goBack()
+		await expect(preview).toBeVisible()
+		await context.close()
+	}
 }
 
 async function withdraw(owner, member, records) {
@@ -244,6 +295,7 @@ await witness(async () => {
 		const member = await actor('editor', { width: 390 })
 		currentPage = member.page
 		await withdraw(owner, member, records)
+		if (!observe) await retainedStation(owner, records)
 		await owner.context.close()
 		console.log(observe ? 'Original station flow captured' : 'Station identity verified')
 	} catch (error) {

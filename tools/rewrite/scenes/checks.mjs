@@ -672,7 +672,90 @@ async function verify() {
 	if (ENGINE !== 'chromium') await recovery()
 }
 
+async function automaticTerrain() {
+	const p = await open({ connection: '2g', en: true })
+	try {
+		const terrain = map(p)
+		const enable = btn(terrain, 'Enable 3D')
+		const cancel = btn(terrain, 'Cancel loading 3D')
+		const flatten = btn(terrain, 'Use static map')
+		await expect(terrain).toHaveAttribute('data-terrain', 'static')
+		await noEngine(p)
+
+		const engine = base + '/assets/engine-*.js'
+		const hold = Promise.withResolvers()
+		await p.route(
+			engine,
+			async (route) => {
+				await hold.promise
+				await route.continue()
+			},
+			{ times: 1 },
+		)
+		const requested = p.waitForRequest(engine)
+		const response = p.waitForResponse(engine)
+		void requested.catch(() => {})
+		void response.catch(() => {})
+		try {
+			await enable.press('Enter')
+			await requested
+			await expect(terrain).toHaveAttribute('data-terrain', 'loading')
+			await expect(cancel).toBeFocused()
+			await cancel.press('Enter')
+			await expect(terrain).toHaveAttribute('data-terrain', 'static')
+			await expect(enable).toBeFocused()
+		} finally {
+			hold.resolve()
+		}
+		// After the canceled import has resolved, the old attempt still owns no graphics work.
+		const module = await response
+		assert.ok(module.ok())
+		await p.evaluate(async (url) => {
+			await import(url)
+		}, module.url())
+		const afterCancel = await read(p)
+		assert.equal(afterCancel.contexts, 0)
+		assert.equal(afterCancel.workers, 0)
+		assert.equal(afterCancel.draws, 0)
+
+		await enable.press('Enter')
+		await expect(live(p)).toBeVisible()
+		await expect(flatten).toBeFocused()
+		await setHidden(p, true)
+		await expect(terrain.locator('canvas')).toHaveCount(0)
+		await setHidden(p, false)
+		await expect(live(p)).toBeVisible()
+		await flatten.press('Enter')
+		await expect(terrain).toHaveAttribute('data-terrain', 'static')
+		await expect(enable).toBeFocused()
+		await network(p, '4g')
+		await setHidden(p, true)
+		await setHidden(p, false)
+		await expect(terrain).toHaveAttribute('data-terrain', 'static')
+		await expect(terrain.locator('canvas')).toHaveCount(0)
+		const qualityKey = 'astering.ui.terrain.' + id + '.quality'
+		assert.equal(await p.evaluate((key) => localStorage.getItem(key), qualityKey), 'auto')
+
+		await btn(p, 'Map settings').click()
+		const settings = p.getByRole('dialog', { name: 'Map settings' })
+		const quality = settings.getByLabel('Quality')
+		await quality.selectOption('static')
+		await expect(terrain.locator('.dimension')).toHaveCount(0)
+		await quality.selectOption('auto')
+		await btn(settings, 'Done').click()
+		await expect(live(p)).toBeVisible()
+		await network(p, '2g')
+		await expect(terrain).toHaveAttribute('data-terrain', 'static')
+		await network(p, '4g')
+		await expect(live(p)).toBeVisible()
+		console.log('Auto terrain cancellation, static return, visibility and quality selection passed')
+	} finally {
+		await p.close()
+	}
+}
+
 async function recovery() {
+	if (ENGINE === 'chromium') await automaticTerrain()
 	for (const seed of [{ quality: 'static' }, { connection: '2g' }, { reduced: true }]) {
 		const p = await open(seed)
 		await expect(map(p)).toHaveAttribute('data-terrain', 'static')
