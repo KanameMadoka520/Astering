@@ -67,3 +67,30 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/webview_compat.py pw342aqa "$run
 ```
 
 [真机准备与操作](ANDROID-DEVICE.md) · [浏览器脚本](../../web/tests/webview-compat.mjs)
+
+## 2026 年 12 月 30 日　横屏编辑和另一设备退出
+
+归档提交 `81f68bdb73dd`，私有构建清单 `4693d4dd388134321df26fbee208b137c84f08b2b5a25dc4de91585543d2e0d1`。解出的 `pw353arelease` 配合 `opt351` 在一次性 HTTPS 站点完成 `mobile-353r-check`。13 组命令均退出 0。下列原生消息由测试桥发出，账号、会话和笔记操作经真实 Rust 服务和临时 PostgreSQL 库。E037 与 E146 保留[安卓真机](ANDROID-DEVICE.md)待验状态。
+
+### 短屏与旋转
+
+`mobile-352p-check` 原本也全部通过。目视发现 844 × 390 编辑区点按后，提示「点按顶部的保存」，按钮却在屏外。原检查只关注输入框焦点和横向溢出。补测 `account-flow-native-352pre-layout390`、`account-flow-native-352pre-layout844` 均复现。旧布局在低高度时把正文和转录操作区的起始高度都设成了 260 像素。现允许正文随视口缩短，并保留转录操作需要的高度。
+
+- [重新检查布局](../../web/tests/android-layout.mjs)时，分别取控件上缘、中心、下缘的命中元素，检测祖先滚动或固定栏遮挡。该检查不会先调用会把控件自动滚进视口的点击方法。
+- `account-flow-native-353r-layout390` 先输入中英文，选择一段英文，再保持焦点转到 844 × 390。确认同一选区后用中文和字母替换，点击保存，再从 API 核对正文。转回竖屏仍是同一个编辑元素。重新加载文档并在 568 × 320、667 × 375 和 390 × 844 下点按检查正文及保存按钮。直接横屏和 320 像素宽入口分别见 `layout844` 与 `layout320`。主栏与内容区 32 次测量的间隔均为 0。
+- 横屏个人设置检查显示名称和新邮箱输入框。项目复制对话框打开时即可见默认权限和额外空间提示。勾选共享后实际加载用户、团队和链接统计，确认位置下拉框高度无变化。滚动查看共享说明，再撤销勾选并关闭对话框，本项未创建副本。
+
+### 登录状态和重试
+
+- [从本人的另一设备退出](../../web/tests/android-device-signout.mjs)使用两个独立浏览器环境和同一个合成账号。`353a-own-signout` 初次检查把会话标签和设备名称写错，未到撤销步骤。修正后分别在 `account-flow-native-353r-signout390` 与 `signout1440` 通过。管理端正常选择设备并确认，收到 204，自己的登录继续可用。被撤销端在下次刷新列表时收到 401，模拟桥转交的真实续期请求也返回 401，登录表单替换旧内容，桥仅收到一次清理指令。此时再递送之前的通知，旧收件箱不会打开。没有测量未发请求时的主动失效延迟。
+- `account-flow-native-353r-settings390` 和 `settings1440` 复查客户端设置、返回、前台要求与通知。在 390 宽还核对换号、不同主题、未发送的草稿和焦点恢复。
+- 三个引擎各执行 `webview-compat-353r-note-retry-*` 和 `webview-compat-353r-both-*`，分别覆盖真实 HTTP 503 后的手动重试，以及原生支持与模拟缺少 `AbortSignal.any` 两种条件。保留另一页未发送草稿，换号后不提供给新账号。核对跨标签退出中断在途读取，旧深链在新账号下返回 404。
+
+在已设置实验室和 Playwright 依赖的独立工作区执行。每次使用新的证据名，示例仅列两个入口。
+
+```bash
+export ASTERING_TEST_PROFILE=opt351
+run=account-flow-native-$(date +%Y%m%d%H%M%S)
+flock "$L/interactive.lock" tools/rewrite/lab run python3 -Bu tools/rewrite/account_flow_devices.py pw353arelease "$run-layout" 390 --version candidate --native --layout --isolated
+flock "$L/interactive.lock" tools/rewrite/lab run python3 -Bu tools/rewrite/account_flow_devices.py pw353arelease "$run-signout" 390 --version candidate --native --race --isolated
+```
