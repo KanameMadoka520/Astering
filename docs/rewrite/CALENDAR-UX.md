@@ -157,3 +157,13 @@ tools/rewrite/lab run flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 pytho
 ```
 
 本轮采用本机 Chromium 桌面及模拟触屏视口、独立 `.81` 和 gate224 合成库。工具栏改前的 `calendar-toolbar-b.log` 记录 2048 中文下拉框初始无选中项，修复后初始显示「全部可访问项目」。320 英文正确使用单数 `1 task`、`1 event`。首屏检查包含减少动态效果时的空闲动画、长项目名与文档横向边界。初次浏览器启动曾有 `ERR_NETWORK_CHANGED`，旧版的连续注册和登录轮次也曾触及 429。成功摘要与失败运行各自保留。历史 500 条用例只规定 1440 桌面视口并已验。实体 Android 和生产提醒配送仍未复验。
+
+## 从任务链接回到同一天 · 2026 年 12 月 30 日
+
+从没有查询参数的日历打开任务或新建安排时，把当前实际使用的日期和视图写入同一条详情历史记录，已有筛选条件不变。收件设备关闭任务后仍能看到分享时的日历，即使跨日或设备宽度变化。发起设备直接关闭时仍返回原有地址、滚动位置与键盘焦点。只含任务编号的旧链接继续使用收件设备默认值。
+
+[真实分享流程](../../web/tests/calendar-agenda-task-share.mjs)在 pw356base 的 Chromium 与 WebKit 都确认缺少日期。pw356cal 在两个引擎均通过，覆盖 1440 周视图与 390 议程双向分享、次日打开、前进后退、放弃后退以保留未存描述、新建仅写一次。WebKit 键盘用例在触发前显式聚焦目标，另一个现有叠加议程回归也通过。
+
+```sh
+tools/rewrite/lab run python3 -Bu tools/rewrite/calendar_agenda.py pw356cal calendar-sharing-recheck webkit --task-share
+```

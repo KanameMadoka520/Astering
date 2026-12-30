@@ -117,7 +117,7 @@
 		scope: string
 		scroll?: { viewport: HTMLElement; top: number }
 	}
-	let calendarScope = $derived(zone + '\0' + link(nav.url, { task: null }))
+	let calendarScope = $derived(zone + '\0' + link(nav.url, { task: null }, opts))
 	let day = $state('')
 	let dayScope = $state('')
 	let dayTrigger: ReturnPoint | undefined
@@ -231,6 +231,12 @@
 	let rtl = $derived(direction(messages.active) === 'rtl')
 	let Previous = $derived(rtl ? ChevronRight : ChevronLeft)
 	let Next = $derived(rtl ? ChevronLeft : ChevronRight)
+	function selectTask(id: number) {
+		nav.select(id, false, {
+			date: opts.date,
+			view: opts.view,
+		})
+	}
 	let display = $derived<Display>({
 		lang,
 		rtl,
@@ -243,7 +249,7 @@
 		choose,
 		inspect: (id, trigger) => {
 			const point = trigger ? returnPoint(trigger) : undefined
-			nav.select(id)
+			selectTask(id)
 			if (nav.current.task === id) inspectTrigger = point
 		},
 		create: (slot) => {
@@ -727,11 +733,11 @@
 		{session}
 		{lang}
 		{projects}
-		{nav}
 		{zone}
 		project={opts.project}
 		slot={draft}
 		onclose={closeSchedule}
+		onopen={selectTask}
 	/>
 {/if}
 {#if nav.current.task}<Inspect {session} {lang} {projects} {nav} />{/if}

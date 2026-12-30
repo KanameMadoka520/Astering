@@ -4,8 +4,9 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chromium, expect, firefox, webkit } from '@playwright/test'
 import { calendarTaskReturn } from './calendar-agenda-task-return.mjs'
+import { calendarTaskShare } from './calendar-agenda-task-share.mjs'
 
-const { origin, password, output, record, taskReturn } = JSON.parse(readFileSync(0, 'utf8'))
+const { origin, password, output, record, taskReturn, taskShare } = JSON.parse(readFileSync(0, 'utf8'))
 const engine = process.env.ENGINE
 assert.match(origin, /^http:\/\/127\.0\.0\.1:[1-9]\d+$/)
 assert(!process.env.DATABASE_URL)
@@ -315,6 +316,8 @@ async function changedClock(project) {
 try {
 	if (taskReturn)
 		reports.push(await calendarTaskReturn({ browser, engine, login, origin, screenshot, watch }))
+	else if (taskShare)
+		reports.push(...(await calendarTaskShare({ browser, engine, login, origin, screenshot, watch })))
 	else {
 		const project = await seed()
 		for (const [width, height, language, scale] of [

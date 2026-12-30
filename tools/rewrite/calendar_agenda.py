@@ -21,6 +21,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--record", action="store_true", help="save before-state findings without requiring the repair")
     mode.add_argument("--task-return", action="store_true", help="run the mobile task return regression")
+    mode.add_argument("--task-share", action="store_true", help="open a calendar task link across devices and dates")
     mode.add_argument("--access-change", action="store_true", help="revoke access during a visit to a calendar and a public schedule")
     args = parser.parse_args()
     verify_lab()
@@ -38,11 +39,12 @@ def main():
             "output": str(output),
             "record": args.record,
             "taskReturn": args.task_return,
+            "taskShare": args.task_share,
         })
         return browser_test(
             origin, test, cwd=ROOT / "web",
             env=browser_env(lab, args.engine), isolated=True, payload=payload,
-            timeout=100 if args.task_return or args.access_change else 220,
+            timeout=100 if args.task_return or args.task_share or args.access_change else 220,
         )
 
 

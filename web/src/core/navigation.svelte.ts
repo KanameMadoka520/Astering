@@ -202,15 +202,17 @@ export class Navigation {
 		history[replace ? 'replaceState' : 'pushState']({ ...this.marker, asteringIndex: this.index }, '', url)
 		this.url = url
 	}
-	select = (id: number | null, replace = false) => {
+	select = (id: number | null, replace = false, query?: Readonly<Record<string, string>>) => {
 		if (!replace && !id && history.state?.asteringDrawer) {
 			history.back()
 			return
 		}
 		const url = new URL(location.href)
 		if (id !== this.current.task && /^#comment-[1-9]\d*$/.test(url.hash)) url.hash = ''
-		if (id) url.searchParams.set('task', String(id))
-		else url.searchParams.delete('task')
+		if (id) {
+			if (query) for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value)
+			url.searchParams.set('task', String(id))
+		} else url.searchParams.delete('task')
 		if (url.href === this.url.href || !this.mayLeave()) return
 		const replacing = replace || !!this.current.task
 		if (!replacing) this.index++
