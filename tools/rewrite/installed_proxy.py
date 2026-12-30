@@ -174,6 +174,7 @@ class ProxyTrial(Rehearsal):
                 assert code == 304 and not empty and "immutable" in fields.get("cache-control", ""), (
                     code, len(empty), fields.get("cache-control"),
                 )
+        self.verify_modules(record)
         dictionaries = {}
         for name, metadata in record["files"].items():
             path = name.removeprefix("site/")
@@ -200,6 +201,26 @@ class ProxyTrial(Rehearsal):
             missing_paths_status=404, release=self.bundle.revision, language_bytes=dictionaries,
             archive_sha256=self.bundle.digest), indent=2) + "\n")
         print("TLS CA validation, packaged index, history fallback and exact identity/gzip/Brotli plus 304 passed", flush=True)
+
+    def verify_modules(self, record):
+        # A healthy index alone cannot prove that a lazy route can load.
+        files = record["files"]
+        tested = {"identity": 0, "gzip": 0, "br": 0}
+        for name in sorted(files):
+            if not name.startswith("site/assets/") or not name.endswith((".js", ".css")):
+                continue
+            formats = {"text/css"} if name.endswith(".css") else {"text/javascript", "application/javascript"}
+            for encoding, suffix in (("identity", ""), ("gzip", ".gz"), ("br", ".br")):
+                if name + suffix not in files:
+                    continue
+                code, fields, body = self.curl(name.removeprefix("site"), headers=[("Accept-Encoding", encoding)])
+                assert code == 200 and fields["content-type"].split(";")[0] in formats, (name, code)
+                assert "set-cookie" not in fields and "immutable" in fields["cache-control"], name
+                assert fields.get("content-encoding", "identity") == encoding, (name, encoding)
+                assert sha256(body).hexdigest() == files[name + suffix]["sha256"], (name, encoding)
+                tested[encoding] += 1
+        assert all(tested.values())
+        print("PASS all installed JS and CSS over HTTPS", json.dumps(tested, sort_keys=True), flush=True)
 
     def certificates(self):
         certificate(self.work, self.work, "ca", "Isolated installation CA",

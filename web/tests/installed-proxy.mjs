@@ -107,6 +107,73 @@ async function actor(user, path) {
 	return { context, page, socket, eventStreams, request, json }
 }
 
+// No request interception here. Interception turns off the HTTP cache and
+// would conceal a stale module on a second visit to the installed application.
+async function mobileReader(user) {
+	const context = await browser.newContext({
+		baseURL: base, locale: 'en-US', isMobile: true, hasTouch: true,
+		viewport: { width: 320, height: 844 }, serviceWorkers: 'allow',
+	})
+	const page = await context.newPage()
+	const modulePath = /^\/assets\/Conversations-[\w-]+\.(?:js|css)$/
+	const failures = []
+	const modules = []
+	context.on('request', (request) => {
+		const url = new URL(request.url())
+		if (!['data:', 'blob:'].includes(url.protocol) && url.origin !== base) failures.push('external')
+	})
+	page.on('pageerror', (error) => failures.push(error.name))
+	page.on('response', (response) => {
+		const path = new URL(response.url()).pathname
+		if (modulePath.test(path)) modules.push({ path, code: response.status(), worker: response.fromServiceWorker() })
+	})
+	const field = page.locator('#main-content .ar-composer textarea')
+	try {
+		const response = await page.goto('/ai')
+		assert.equal(response.status(), 200)
+		await page.locator('input[autocomplete=username]').fill(user.username)
+		await page.locator('#password').fill(user.password)
+		const accepted = posted(page, '/login')
+		await page.locator('button[type=submit]').click()
+		assert.equal((await accepted).status(), 200)
+		await expect(field).toBeVisible()
+		await page.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: 14_000 })
+		const cold = [...new Set(modules.map(({ path }) => path))].sort()
+		assert.ok(cold.some((path) => path.endsWith('.js')) && cold.some((path) => path.endsWith('.css')))
+		assert.ok(modules.every(({ code }) => code === 200))
+		// If registration completed after the first page loaded, prime with
+		// one real navigation before measuring the next document.
+		for (const width of [390, 320]) {
+			modules.length = 0
+			await page.setViewportSize({ width, height: 844 })
+			const fresh = await page.goto('/ai')
+			assert.ok(fresh.status() === 200 && !fresh.fromServiceWorker())
+			await expect(field).toBeVisible()
+			await expect(page.locator('[data-module-issue]')).toHaveCount(0)
+			assert.deepEqual([...new Set(modules.map(({ path }) => path))].sort(), cold)
+			assert.ok(modules.every(({ code, worker }) => code === 200 && worker))
+			await page.waitForFunction(async (paths) => {
+				const hits = await Promise.all(paths.map((path) => caches.match(path)))
+				return hits.every((hit) => hit?.ok)
+			}, cold, { timeout: 10_000 })
+		}
+		const cached = await page.evaluate(async () => {
+			const stores = await Promise.all((await caches.keys()).map((key) => caches.open(key)))
+			return (await Promise.all(stores.map((store) => store.keys()))).flat()
+				.map(({ url }) => new URL(url).pathname)
+		})
+		assert.ok(cached.length > 0 && cached.every((path) => path.startsWith('/assets/')))
+		assert.deepEqual(failures, [])
+		await page.screenshot({ path: join(evidence, 'mobile-reader-warm.png') })
+		await writeFile(join(evidence, 'mobile-reader.json'), JSON.stringify({
+			widths: [320, 390, 320], protectedCacheEntries: 0, cachedAssets: cached.length, modules: cold,
+		}, null, 2) + '\n')
+		console.log('PASS mobile /ai cold and warm visits, real worker and static-only caches')
+	} finally {
+		await context.close()
+	}
+}
+
 try {
 	const owner = await actor(users[0], '/projects')
 	const info = await owner.json('/info', 200)
@@ -211,6 +278,7 @@ try {
 	).toBeVisible()
 	await expect.poll(async () => (await owner.json(chatPath, 200)).turns[0].status).toBe('completed')
 	await page.screenshot({ path: join(evidence, 'stream-complete.png') })
+	await mobileReader(users[1])
 	assert.deepEqual(problems, [])
 	await writeFile(
 		join(evidence, 'browser.json'),
