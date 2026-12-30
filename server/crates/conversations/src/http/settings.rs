@@ -96,12 +96,30 @@ struct Profile {
     name: String,
     options: Options,
 }
+const DEFAULT_CHAT_PROFILE: &str = "full";
+
 impl Preferences {
+    // Older clients left this empty when no default was selected. Resolve it
+    // without modifying the encrypted record or advancing its revision.
+    fn with_default(mut self) -> Self {
+        if self.default_profile.is_empty() {
+            self.default_profile = DEFAULT_CHAT_PROFILE.into();
+        }
+        self
+    }
+
     fn validate(&self) -> Result<()> {
         if self.revision < 0 || self.revision >= 9_007_199_254_740_991 || self.profiles.len() > 20 {
             return Err(Error::InvalidPage);
         }
-        let mut ids = BTreeSet::from(["", "ask", "plan", "assist", "batch"]);
+        let mut ids = BTreeSet::from([
+            DEFAULT_CHAT_PROFILE,
+            "chat",
+            "ask",
+            "plan",
+            "assist",
+            "batch",
+        ]);
         for p in &self.profiles {
             if !p.id.starts_with("custom-")
                 || p.id.len() > 80
@@ -338,10 +356,12 @@ fn shared(g: &Grant, c: &Value) -> Value {
 }
 
 fn preferences_of(v: &Value) -> Result<Preferences> {
-    if v["preferences"].is_null() {
-        return Ok(Preferences::default());
-    }
-    Ok(serde_json::from_value(v["preferences"].clone())?)
+    let prefs: Preferences = if v["preferences"].is_null() {
+        Preferences::default()
+    } else {
+        serde_json::from_value(v["preferences"].clone())?
+    };
+    Ok(prefs.with_default())
 }
 
 impl crate::Directory {
@@ -889,7 +909,7 @@ async fn save_preferences(
             options.get("mode").is_none() || options.get("approval").is_none()
         })
     });
-    let Ok(mut prefs) = serde_json::from_value::<Preferences>(submitted) else {
+    let Ok(prefs) = serde_json::from_value::<Preferences>(submitted) else {
         return api.invalid();
     };
     if missing_policy {
@@ -898,6 +918,7 @@ async fn save_preferences(
             "Missing scenario permissions",
         );
     }
+    let mut prefs = prefs.with_default();
     if prefs.validate().is_err() {
         return api.invalid();
     }
@@ -928,5 +949,30 @@ async fn save_preferences(
     {
         Ok(data) => api.success("AssistantPreferences", data),
         Err(e) => api.error(e),
+    }
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+
+    #[test]
+    fn builtins_and_legacy_defaults_are_consistent() {
+        assert_eq!(preferences_of(&json!({})).unwrap().default_profile, "full");
+        for id in ["", "full", "chat", "ask", "plan", "assist", "batch"] {
+            let raw = json!({"preferences":{"revision":7,"default_profile":id,"profiles":[]}});
+            let value = preferences_of(&raw).unwrap();
+            value.validate().unwrap();
+            assert_eq!(value.revision, 7);
+            assert_eq!(
+                value.default_profile,
+                if id.is_empty() { "full" } else { id }
+            );
+            assert_eq!(raw["preferences"]["default_profile"], id);
+        }
+        for id in ["other", "custom-missing"] {
+            let raw = json!({"preferences":{"default_profile":id}});
+            assert!(preferences_of(&raw).unwrap().validate().is_err());
+        }
     }
 }
