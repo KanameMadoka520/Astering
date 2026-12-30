@@ -16,14 +16,15 @@ import {
 
 const expect = baseExpect.configure({ timeout: 12_000 })
 const width = engine === 'webkit' ? 390 : 1440
-const context = await browser.newContext({
+const contextOptions = {
 	baseURL: base,
 	locale: 'en',
 	viewport: { width, height: 900 },
 	isMobile: width < 500,
 	hasTouch: width < 500,
 	serviceWorkers: 'block',
-})
+}
+const context = await browser.newContext(contextOptions)
 const page = await context.newPage()
 const errors = []
 const button = (parent, name) => parent.getByRole('button', { name, exact: true })
@@ -145,6 +146,81 @@ try {
 		engine,
 		width,
 	)
+
+	const welcomeContext = await browser.newContext(contextOptions)
+	const welcomePage = await welcomeContext.newPage()
+	try {
+		const welcomeUser = users[1]
+		const fixtureModel = 'welcome-focus-fixture'
+		await sameOrigin(welcomeContext, errors)
+		await english(welcomePage, welcomeUser.uid)
+		welcomePage.on('pageerror', (error) => errors.push(error.name))
+		const welcomeHeaders = await login(welcomeContext, welcomeUser)
+		const settings = await welcomeContext.request.post(api + '/ai/settings', {
+			headers: welcomeHeaders,
+			data: {
+				assistant: '',
+				connections: [
+					{
+						id: fixtureModel,
+						name: 'Isolated welcome model',
+						kind: 'chat',
+						protocol: 'openai-chat',
+						base_url: 'https://127.0.0.1:1/v1',
+						model: fixtureModel,
+					},
+				],
+			},
+		})
+		assert.equal(settings.status(), 200, 'save a synthetic connection without making it the default')
+		await welcomePage.goto('/ai')
+		const signIn = welcomePage.locator('input[autocomplete=username]')
+		const composer = welcomePage.locator('.ar-composer textarea')
+		await signIn.or(composer).first().waitFor()
+		if (await signIn.isVisible()) {
+			await signIn.fill(welcomeUser.username)
+			await welcomePage.locator('#password').fill(welcomeUser.password)
+			await welcomePage.locator('button[type=submit]').click()
+		}
+		const welcomeTrigger = button(welcomePage.locator('.ar-welcome'), 'Choose a model')
+		const dialog = welcomePage.getByRole('dialog', { name: 'Profile and model', exact: true })
+		const close = button(dialog, 'Close')
+		const modelSelector = dialog.getByRole('combobox', { name: 'Model', exact: true })
+		await expect(welcomeTrigger, 'welcome has connections and requires an explicit model').toBeVisible()
+		await expect(
+			welcomePage.locator('dialog.ar-config:not(.ar-operation) select'),
+			'welcome model controls are unmounted before first open',
+		).toHaveCount(0)
+
+		if (width < 500) await welcomeTrigger.tap()
+		else await welcomeTrigger.click()
+		await expect(modelSelector, 'first welcome open presents the model selector').toHaveValue('')
+		await expect(close, 'first welcome open focuses the native dialog close button').toBeFocused()
+		await welcomePage.keyboard.press('Escape')
+		await expect(dialog, 'welcome configuration closes with Escape').toBeHidden()
+		await expect(
+			welcomeTrigger,
+			'closing after a welcome click or tap restores that exact button',
+		).toBeFocused()
+		console.log('PASS welcome model trigger retains focus when closed without choosing', engine)
+
+		await welcomeTrigger.press('Enter')
+		await modelSelector.selectOption(fixtureModel)
+		await expect(welcomeTrigger, 'explicitly selecting a model removes the welcome trigger').toHaveCount(0)
+		await button(dialog, 'Done').press('Enter')
+		await expect(dialog, 'welcome configuration closes after the explicit selection').toBeHidden()
+		await expect(
+			welcomePage.locator('.ar-profile:focus, .ar-composer textarea:focus'),
+			'closing after the welcome button disappears moves focus to the available profile button or composer',
+		).toHaveCount(1)
+		assert.deepEqual(errors, [])
+		console.log('PASS welcome model selection restores keyboard focus after replacing its trigger', engine)
+	} catch (error) {
+		await welcomePage.screenshot({ path: join(evidence, 'welcome-focus-failure.png') }).catch(() => {})
+		throw error
+	} finally {
+		await welcomeContext.close()
+	}
 } catch (error) {
 	await page.screenshot({ path: join(evidence, 'profile-model-failure.png') }).catch(() => {})
 	throw error

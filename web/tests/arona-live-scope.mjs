@@ -262,6 +262,23 @@ try {
 	await expect(reduced).toContainText('Workspace tools and web search are disabled.')
 	assert.equal((await last()).result.configuration.approval, 'unattended')
 	assert.equal((await call(prefs)).default_profile, 'ask')
+	const recoverProfile = reduced.getByRole('button', { name: 'Choose a profile', exact: true })
+	const closeProfile = model.getByRole('button', { name: 'Close', exact: true })
+	const profileSelector = model.getByRole('combobox', { name: 'Profile', exact: true })
+	stages.push('keyboard first open from the narrowed-profile warning')
+	await expect(
+		page.locator('dialog.ar-config:not(.ar-operation) select'),
+		'restricted config starts unmounted',
+	).toHaveCount(0)
+	await recoverProfile.press('Enter')
+	await expect(profileSelector, 'first keyboard open mounts the profile controls').toBeVisible()
+	await expect(closeProfile, 'first keyboard open focuses the native dialog close button').toBeFocused()
+	await page.keyboard.press('Escape')
+	await expect(model, 'Escape closes the restricted configuration').toBeHidden()
+	await expect(
+		recoverProfile,
+		'Escape restores focus while the warning button is still present',
+	).toBeFocused()
 	await reduced.getByRole('button', { name: 'Choose a profile' }).click()
 	await expect(model.getByRole('combobox', { name: 'Profile', exact: true })).toHaveValue('')
 	await expect(model.locator('[data-mcp-pick],[data-delegate],[data-search-mode]')).toHaveCount(0)
@@ -270,6 +287,20 @@ try {
 	const afterReload = await completed('reload')
 	assert.deepEqual(afterReload.result.configuration.tool_modules, closed)
 	assert.equal(afterReload.result.configuration.search_mode, 'off')
+
+	stages.push('close after explicit recovery removes the original trigger')
+	await recoverProfile.press('Enter')
+	await profileSelector.selectOption(restrictedProfile.id)
+	await expect(
+		reduced,
+		'explicitly selecting a safe profile removes the warning and its trigger',
+	).toHaveCount(0)
+	await model.getByRole('button', { name: 'Done', exact: true }).press('Enter')
+	await expect(model, 'Done closes the configuration after recovery').toBeHidden()
+	await expect(
+		page.locator('.ar-profile:focus, .ar-composer textarea:focus'),
+		'closing after the warning button disappears moves focus to the available profile button or composer',
+	).toHaveCount(1)
 
 	await choose(stable)
 	await expect(await config()).toHaveValue('ask')

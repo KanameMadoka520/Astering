@@ -91,7 +91,8 @@
 	let configReady = $state(false)
 	let managerButton = $state<HTMLButtonElement>()
 	let external = $state<ReturnType<typeof McpPicker>>()
-	let configTrigger: HTMLElement | undefined
+	let configTrigger: HTMLButtonElement | undefined
+	let profileButton = $state<HTMLButtonElement>()
 	let stored = $state<ChatProfile | null>()
 	$effect(() => {
 		let active = true
@@ -490,9 +491,8 @@
 		box.style.height = 'auto'
 		box.style.height = box.scrollHeight + 2 + 'px'
 	}
-	function openConfiguration(trigger?: HTMLElement) {
-		const active = document.activeElement
-		configTrigger = trigger ?? (active instanceof HTMLElement ? active : undefined)
+	function openConfiguration(trigger: HTMLButtonElement) {
+		configTrigger = trigger
 		// Native focus placement needs the controls before showModal. Keep the
 		// picker mounted on subsequent opens so the user's selection survives.
 		if (!configReady) flushSync(() => (configReady = true))
@@ -502,7 +502,11 @@
 		if (manager || dialog?.open) return
 		const trigger = configTrigger
 		configTrigger = undefined
-		if (alive && !session.signal.aborted && trigger?.isConnected) trigger.focus({ preventScroll: true })
+		if (!alive || session.signal.aborted || !visible || lock || !trigger) return
+		// Choosing a model or a safe profile can remove the welcome/warning button.
+		const target = trigger.isConnected && !trigger.disabled ? trigger : profileButton
+		if (target?.isConnected && !target.disabled) target.focus({ preventScroll: true })
+		else focusComposer()
 	}
 	function closeManager() {
 		manager = false
@@ -788,7 +792,7 @@
 		drafting={!!draft.text || !!chat.draft_attachments?.length}
 		enabled={!!list.length}
 		configured={!!model}
-		configure={() => openConfiguration()}
+		configure={openConfiguration}
 		loaded={services.isSuccess}
 		{choose}
 		settings={() => nav.go('/user/settings/ai')}
@@ -1150,6 +1154,7 @@
 					{:else}
 						<button
 							class="ar-profile"
+							bind:this={profileButton}
 							disabled={lock}
 							onclick={(event) => openConfiguration(event.currentTarget)}
 							aria-label={zh ? '选择模板和模型' : 'Choose profile and model'}

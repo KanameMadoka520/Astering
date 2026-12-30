@@ -20,7 +20,7 @@
 		drafting: boolean
 		enabled: boolean
 		configured: boolean
-		configure: () => void
+		configure: (trigger: HTMLButtonElement) => void
 		loaded: boolean
 		choose: (value: Start) => void
 		settings: () => void
@@ -77,7 +77,7 @@
 				<Settings2 size={17} />{zh ? '设置模型与语音' : 'Set up AI and speech'}
 			</button>
 		{:else if loaded && !configured}
-			<button class="action solid" disabled={busy} onclick={configure}>
+			<button class="action solid" disabled={busy} onclick={(event) => configure(event.currentTarget)}>
 				<Settings2 size={17} />{zh ? '选择模型' : 'Choose a model'}
 			</button>
 		{:else if !drafting}
