@@ -15,6 +15,45 @@ function calendarPosition(page, date, view) {
 	return page.locator(`.calendar-content.${view === 'week' ? 'timed' : 'agenda'} ${selected}`)
 }
 
+// Cover the brief inert interval that WebKit can leave after a native modal.
+// Exercise these cases after the ordinary close, Back and Forward checks.
+async function delayedFocus(page, event, root, move) {
+	await event.focus()
+	await event.press('Enter')
+	await expect(drawer(page).getByRole('heading', { name: title, exact: true })).toBeVisible()
+	const probe = await event.evaluateHandle((target, move) => {
+		const other = document.querySelector('.calendar-content [data-day][aria-pressed=true]')
+		if (!(other instanceof HTMLButtonElement)) throw new Error('No selected day')
+		const originalFocus = target.focus.bind(target)
+		const state = { attempts: 0 }
+		target.focus = (options) => {
+			if (++state.attempts > 1) return originalFocus(options)
+			target.blur()
+			if (move) requestAnimationFrame(() => other.focus({ preventScroll: true }))
+		}
+		return {
+			attempts: () => state.attempts,
+			remove() {
+				delete target.focus
+			},
+		}
+	}, move)
+	try {
+		await button(drawer(page), 'Close').click()
+		await expect(page).toHaveURL(root)
+		await expect(drawer(page)).toHaveCount(0)
+		await expect(move ? calendarPosition(page, date, 'agenda') : event).toBeFocused()
+		await page.evaluate(
+			() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+		)
+		await expect(move ? calendarPosition(page, date, 'agenda') : event).toBeFocused()
+		assert.equal(await probe.evaluate((p) => p.attempts()), move ? 1 : 2)
+	} finally {
+		await probe.evaluate((p) => p.remove())
+		await probe.dispose()
+	}
+}
+
 export async function calendarTaskShare({ browser, engine, login, origin, screenshot, watch }) {
 	const root = origin + '/calendar'
 	async function device(width, day) {
@@ -73,6 +112,7 @@ export async function calendarTaskShare({ browser, engine, login, origin, screen
 			await expect(event).toBeFocused()
 			assert.equal(copied.searchParams.get('date'), date)
 			assert.equal(copied.searchParams.get('view'), view)
+			await screenshot(page, width + '-share-focus')
 			await page.goForward()
 			await expect(page).toHaveURL(opened)
 			await expect(drawer(page).getByRole('heading', { name: title, exact: true })).toBeVisible()
@@ -106,6 +146,7 @@ export async function calendarTaskShare({ browser, engine, login, origin, screen
 			await target.goto(opened)
 			await expect(drawer(target).getByRole('heading', { name: title, exact: true })).toBeVisible()
 			const received = await historyLength(target)
+			await screenshot(target, otherWidth + '-share-received')
 			await button(drawer(target), 'Close').click()
 			copied.searchParams.delete('task')
 			await expect(target).toHaveURL(copied.href)
@@ -135,6 +176,11 @@ export async function calendarTaskShare({ browser, engine, login, origin, screen
 				await button(drawer(page), 'Close').click()
 				await expect(page).toHaveURL(root)
 				assert.deepEqual(source.calls.writes, ['POST'])
+			}
+			if (width === 390) {
+				await delayedFocus(page, event, root, false)
+				await delayedFocus(page, event, root, true)
+				assert.deepEqual(source.calls.writes, [])
 			}
 			reports.push({ width, otherWidth, date, nextDate, view })
 		} catch (error) {

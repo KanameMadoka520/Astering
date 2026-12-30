@@ -136,14 +136,13 @@
 		const owner = session
 		await tick()
 		const { trigger, previous, scope, scroll } = point
-		if (
-			owner !== session ||
-			owner.signal.aborted ||
-			nav.current.task ||
-			scope !== calendarScope ||
-			!trigger.isConnected
-		)
-			return
+		const current = () =>
+			owner === session &&
+			!owner.signal.aborted &&
+			!nav.current.task &&
+			scope === calendarScope &&
+			trigger.isConnected
+		if (!current()) return
 		const active = document.activeElement
 		const dialog = trigger.closest('dialog[open]')
 		// A resumed agenda can open with its close button focused.
@@ -156,8 +155,17 @@
 			active !== resumed
 		)
 			return
-		trigger.focus({ preventScroll: true })
-		if (scroll?.viewport.isConnected) scroll.viewport.scrollTop = scroll.top
+		function restore() {
+			trigger.focus({ preventScroll: true })
+			if (scroll?.viewport.isConnected) scroll.viewport.scrollTop = scroll.top
+		}
+		restore()
+		// WebKit can leave the page inert until the next frame after a modal closes.
+		// Only retry a missed focus, never take it back from another control.
+		if (document.activeElement === document.body)
+			requestAnimationFrame(() => {
+				if (document.activeElement === document.body && current()) restore()
+			})
 	}
 	function showDay(date: string, group?: CalendarSegment[], trigger?: HTMLButtonElement) {
 		if (trigger) dayTrigger = returnPoint(trigger)
