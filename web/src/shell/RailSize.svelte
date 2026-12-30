@@ -27,11 +27,19 @@
 		width = Math.min(preferred, max)
 		if (!visible) drag = undefined
 	})
+	$effect(() => {
+		const next = Number(frontend(session.user.settings).sidebar_width)
+		if (Number.isInteger(next) && next >= min && next <= 500 && next !== saved &&
+			!untrack(() => drag || failed) && !saving && !timer) {
+			preferred = saved = next
+		}
+	})
 	onDestroy(() => clearTimeout(timer))
 
 	// Serialize changes so a slower response cannot overwrite a later drag.
 	async function persist() {
 		clearTimeout(timer)
+		timer = undefined
 		queued = preferred
 		if (saving) return
 		saving = true

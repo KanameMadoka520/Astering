@@ -18,6 +18,7 @@
 	} from '@lucide/svelte'
 	import { direction } from '../i18n/locales'
 	import { messages } from '../i18n/messages.svelte'
+	import type { Display } from './preferences'
 	import type { BoardProps } from './types'
 	import { BoardModel } from './model.svelte'
 	import { BoardDrag } from './drag.svelte'
@@ -49,6 +50,25 @@
 		if (!writable(props)) untrack(() => board.clearTaskCreations())
 	})
 	const drag = new BoardDrag(board)
+	let incoming = $state.raw<Display>()
+	$effect(() => {
+		const next = incoming
+		if (
+			!next ||
+			drag.moving ||
+			drag.landing ||
+			board.quick !== null ||
+			board.tool?.kind === 'lane' ||
+			board.pending.size ||
+			board.drafts.size ||
+			board.titleEditors.size ||
+			props.selection ||
+			board.focus !== null
+		)
+			return
+		if (!props.session?.signal.aborted) board.display = next
+		incoming = undefined
+	})
 	let t = $derived(board.t)
 	let rtl = $derived(direction(messages.active) === 'rtl')
 	let root = $state<HTMLElement>()
@@ -86,6 +106,7 @@
 		const timer = setInterval(() => {
 			if (!document.hidden) board.now = Date.now()
 		}, 60000)
+		const stop = board.preferences.watch((value) => (incoming = value))
 		const controller = new AbortController()
 		const { signal } = controller
 		prepareBoard(
@@ -108,7 +129,8 @@
 		window.addEventListener(
 			'storage',
 			(event) => {
-				if (event.key === board.key || event.key === null) board.display = board.preferences.load()
+				if ((!props.session || props.session.guest) && (event.key === board.key || event.key === null))
+					board.display = board.preferences.load()
 			},
 			{ signal },
 		)
@@ -123,6 +145,7 @@
 			clearInterval(timer)
 			cancelAnimationFrame(frame)
 			clearTimeout(settleTimer)
+			stop()
 			controller.abort()
 			drag.dispose()
 			board.dispose()

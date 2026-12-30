@@ -1,34 +1,44 @@
-import { describe, it, expect } from 'vitest'
+import { afterEach, describe, it, expect, vi } from 'vitest'
 import { axis, zoned, geometry, EMPTY } from './schedule'
-import { headerSort, initial, parse, taskParams, viewPath, preferences } from './filters'
+import { headerSort, initial, parse, taskParams, viewPath, viewDisplay } from './filters'
 import { between, listOrder } from './order'
 import { hierarchy, groupRows } from '../board/hierarchy'
 import { connections, plot } from './relations'
 import { localParents, pageTasks, parentInfo, projectLabel } from './tree'
 import { movedPosition } from './layouts'
 
+import type { Session } from '../core/session'
+import { cloudValue, saveCloud } from '../core/cloudPreferences'
+import { projectViewPreference, rememberProjectView } from './memory'
+
+const owner = (id: number, guest = false) =>
+	({ user: { id }, signal: new AbortController().signal, guest: guest ? 1 : undefined }) as Session
+
+afterEach(() => {
+	vi.unstubAllGlobals()
+})
+
 describe('Project views', () => {
 	it('keeps list order separate from table, grouping and explicit legacy links', () => {
-		const map = new Map<string, string>()
-		const store = () => ({
-			getItem: (key: string) => map.get(key) ?? null,
-			setItem: (key: string, value: string) => map.set(key, value),
-		})
-		const pref = preferences(store, 1, 7)
-		pref.saveListOrder('due_date', 'asc')
-		pref.save(['title'], 'priority', 'desc')
-		pref.saveGrouping(false)
-		const saved = preferences(store, 1, 7)
+		const account = owner(1)
+		const pref = viewDisplay(account, 3, 7)
+		pref.save({ listOrder: { field: 'due_date', order: 'asc' } })
+		pref.save({ columns: ['title'], sort: [{ field: 'priority', order: 'desc' }] })
+		pref.save({ grouped: false })
+		const saved = viewDisplay(account, 3, 7).load()
 		const view = { project_id: 3 }
 		const list = initial('list', '2026-03-16', view, saved)
 		expect(saved.grouped).toBe(false)
 		expect(list).toMatchObject({ field: 'due_date', order: 'asc' })
 		expect(initial('table', '2026-03-16', view, saved)).toMatchObject({ field: 'priority', order: 'desc' })
 		expect(initial('list', '2026-03-16', { project_id: -3 }, saved).field).toBe('position')
-		expect(preferences(store, 2, 7).listOrder).toBeUndefined()
-		expect(preferences(store, 1, 6).listOrder).toBeUndefined()
+		expect(viewDisplay(owner(2), 3, 7).load().listOrder).toBeUndefined()
+		expect(viewDisplay(account, 3, 6).load().listOrder).toBeUndefined()
 		const shared = (query: string) => parse(new URLSearchParams(query), list)
 		expect(shared('sort=title:desc')).toMatchObject({ field: 'title', order: 'desc' })
+		expect(viewPath(3, 7, 'list', { ...list, q: 'sample' }, { includeSort: false })).toBe(
+			'/projects/3/7?q=sample',
+		)
 		expect(shared('sort=priority:desc&sort_by=title')).toMatchObject({ field: 'title', order: 'asc' })
 		expect(shared('sort=position:desc')).toMatchObject({ field: 'position', order: 'asc' })
 		for (const bad of ['__proto__:asc', 'priority:x', 'title:desc:asc'])
@@ -89,17 +99,14 @@ describe('Project views', () => {
 		expect(taskParams('list', values, 'GMT').expand).not.toContain('subtasks')
 		expect(taskParams('table', values, 'GMT', true).expand).not.toContain('subtasks')
 		expect(taskParams('gantt', values, 'GMT').expand).toContain('subtasks')
-		const map = new Map<string, string>()
-		const store = () => ({
-			getItem: (k: string) => map.get(k) ?? null,
-			setItem: (k: string, v: string) => map.set(k, v),
-		})
-		const pref = preferences(store, 1, 7)
-		expect(pref.grouped).toBe(true)
-		pref.saveGrouping(false)
-		expect(preferences(store, 1, 7).grouped).toBe(false)
-		expect(preferences(store, 2, 7).grouped).toBe(true)
-		expect(preferences(store, 1, 8).grouped).toBe(true)
+		const account = owner(1)
+		const pref = viewDisplay(account, 3, 7)
+		expect(pref.load().grouped).toBe(true)
+		pref.save({ grouped: false })
+		expect(viewDisplay(account, 3, 7).load().grouped).toBe(false)
+		expect(viewDisplay(owner(2), 3, 7).load().grouped).toBe(true)
+		expect(viewDisplay(account, 4, 7).load().grouped).toBe(true)
+		expect(viewDisplay(account, 3, 8).load().grouped).toBe(true)
 	})
 	it('keeps one occurrence per page with the local branch and every visible parent', () => {
 		const first = { id: 1, title: 'Root A' },
@@ -162,27 +169,63 @@ describe('Project views', () => {
 		})
 		expect(taskParams('list', params, 'GMT').filter).toBe('done = false')
 	})
-	it('preserves legacy table columns while isolating new choices by account', () => {
-		const state = new Map([['tableViewColumns', '{"priority":true,"title":true}']])
-		const storage = () => ({
-			getItem: (k: string) => state.get(k) ?? null,
-			setItem: (k: string, v: string) => state.set(k, v),
+	it('migrates only owned view settings and updates display fields independently', () => {
+		const state = new Map([
+			['tableViewColumns', '{"priority":true}'],
+			['astering-table:v1:1:7', '{"columns":["title"],"sort":{"priority":"desc","title":"asc"}}'],
+			['astering-list:v1:1:9', 'false'],
+		])
+		vi.stubGlobal('localStorage', { getItem: (key: string) => state.get(key) ?? null })
+		const account = owner(1)
+		const prefs = viewDisplay(account, 3, 7)
+		expect(prefs.load()).toMatchObject({
+			columns: ['title'],
+			field: 'priority',
+			order: 'desc',
+			more: [{ field: 'title', order: 'asc' }],
 		})
-		const pref = preferences(storage, 1, 7)
-		expect(pref.columns).toEqual(['title', 'priority'])
-		pref.save(['index'], 'title', 'asc')
-		expect(preferences(storage, 1, 7)).toMatchObject({ columns: ['index'], field: 'title' })
-		expect(preferences(storage, 2, 7).columns).toEqual(['title', 'priority'])
-		expect(
-			preferences(
-				() => {
-					throw Error('Storage disabled')
-				},
-				2,
-				7,
-			).columns,
-		).toContain('title')
+		expect(viewDisplay(account, 3, 9).load().grouped).toBe(false)
+		expect(viewDisplay(owner(2), 3, 7).load()).toMatchObject({
+			columns: ['index', 'done', 'title', 'labels', 'assignees', 'dueDate'],
+		})
+		const seen = vi.fn()
+		const stop = prefs.watch(seen)
+		expect(seen).not.toHaveBeenCalled()
+		saveCloud(account, 'project.view-display', { '3:7': { ganttZoom: 3 } })
+		prefs.save({ columns: ['index'] })
+		expect(seen).toHaveBeenLastCalledWith(expect.objectContaining({ columns: ['index'], ganttZoom: 3 }))
+		stop()
+		expect(viewDisplay(account, 3, 7).load()).toMatchObject({ columns: ['index'], field: 'priority' })
 	})
+
+	it('limits cloud view records and verifies that the remembered view is still authorized', () => {
+		const account = owner(3)
+		for (let project = 1; project <= 45; project++) {
+			viewDisplay(account, project, 1).save({ combineColumns: true })
+			rememberProjectView(account, { id: project, views: [{ id: 1 }] }, 1)
+		}
+		expect(Object.keys(cloudValue(account, 'project.view-display') as object)).toHaveLength(40)
+		expect(Object.keys(cloudValue(account, 'project.views') as object)).toHaveLength(32)
+		expect(projectViewPreference(account, { id: 45, views: [{ id: 1 }] })?.id).toBe(1)
+		expect(projectViewPreference(account, { id: 45, views: [{ id: 4 }] })).toBeUndefined()
+		expect(projectViewPreference(owner(4), { id: 45, views: [{ id: 1 }] })).toBeUndefined()
+	})
+
+	it('uses account visibility for undated Gantt tasks while explicit links retain precedence', () => {
+		const defaults = initial(
+			'gantt',
+			'2026-03-16',
+			{},
+			{ field: 'index', order: 'desc', showTasksWithoutDates: true },
+		)
+		expect(parse(new URLSearchParams(), defaults).showTasksWithoutDates).toBe(true)
+		const explicit = parse(new URLSearchParams('showTasksWithoutDates=false'), defaults)
+		expect(explicit.showTasksWithoutDates).toBe(false)
+		expect(viewPath(7, 9, 'gantt', explicit, { explicitUntimed: true })).toContain(
+			'showTasksWithoutDates=false',
+		)
+	})
+
 	it('guards manual page boundary ordering and avoids duplicate positions', () => {
 		const tasks = [
 			{ id: 1, position: 30 },

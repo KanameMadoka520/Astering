@@ -1,11 +1,11 @@
 import * as api from '@sdk/sdk.gen'
 import type { AssistantPreferences, Settings } from '@sdk/types.gen'
 import type { Session } from '../core/session'
-import { settings } from './api'
+import { settingsKey } from './modelQuery'
 
 export async function readPreferences(session: Session, signal: AbortSignal) {
 	const { data } = await api.tcyAiPreferences({ client: session.client, signal })
-	await reconcile(session, data)
+	reconcile(session, data)
 	return data
 }
 
@@ -16,17 +16,28 @@ export async function persist(session: Session, prefs: AssistantPreferences, sig
 		body: { revision, default_profile, profiles },
 		signal,
 	})
-	await reconcile(session, data)
+	reconcile(session, data)
 	return data
 }
 
-async function reconcile(session: Session, data: AssistantPreferences) {
-	const queryKey = settings(session).queryKey
-	await session.cache.cancelQueries({ queryKey })
+function reconcile(session: Session, data: AssistantPreferences) {
 	session.check()
-	// An editor can finish reading or saving after another panel updated the cache.
-	// Keep the newest preferences and any unrelated settings.
-	session.cache.setQueryData<Settings>(queryKey, (old) =>
-		old && (old.preferences?.revision ?? 0) <= (data.revision ?? 0) ? { ...old, preferences: data } : old,
-	)
+	const cache = session.cache
+	const apply = () => {
+		cache.setQueryData<Settings>(settingsKey, (old) =>
+			old && (old.preferences?.revision ?? -1) < (data.revision ?? 0)
+				? { ...old, preferences: data }
+				: undefined,
+		)
+	}
+	const query = cache.getQueryCache().find({ queryKey: settingsKey })
+	if (query?.state.data === undefined && query?.promise) {
+		// Avoid publishing a partial model directory while the first read is pending.
+		void query.promise.then(
+			() => {
+				if (!session.signal.aborted && cache.getQueryCache().get(query.queryHash) === query) apply()
+			},
+			() => undefined,
+		)
+	} else apply()
 }

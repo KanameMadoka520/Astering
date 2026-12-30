@@ -1,20 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Project } from '@sdk/types.gen'
+import type { Session } from '../core/session'
+import { cloudValue, saveCloud } from '../core/cloudPreferences'
+import { displayPreference } from '../core/displayPreference'
 
-import {
-	catalogPlace,
-	catalogRows,
-	catalogStats,
-	readProjectStatus,
-	saveCatalog,
-	writeProjectStatus,
-} from './catalog'
+import { catalogPlace, catalogRows, catalogStats, projectStatuses, saveCatalog } from './catalog'
 const rows: Project[] = [
 	{ id: 4, title: '南部测绘', identifier: 'SUN-17', is_favorite: true },
 	{ id: 15, title: 'Archive', is_archived: true, is_favorite: true },
 	{ id: 41, title: 'North Survey', identifier: 'MOTION' },
 ]
-const state = { id: 4, text: '测绘', compact: false, pinned: true, status: 'active', recent: true } as const
+const state = { id: 4, text: '测绘', compact: false, pinned: true } as const
 function session(guest = false) {
 	return { signal: new AbortController().signal, guest: guest ? 1 : undefined }
 }
@@ -54,27 +50,36 @@ describe('Project index', () => {
 		expect(catalogRows(all, 'archived', false, 'audit')).toEqual([both])
 		expect(catalogRows(all, 'active', false, 'Closed')).toEqual([])
 	})
-	it('keeps status per account and falls back when storage fails', () => {
-		const storage = new Map<string, string>()
-		vi.stubGlobal('localStorage', {
-			getItem: (key: string) => storage.get(key),
-			setItem: (key: string, value: string) => storage.set(key, value),
-		})
-		writeProjectStatus('all', 4)
-		expect(readProjectStatus(4)).toBe('all')
-		expect(readProjectStatus(15)).toBe('active')
-		expect(readProjectStatus()).toBe('active')
-		vi.stubGlobal('localStorage', {
-			getItem: () => {
-				throw new Error('restricted')
-			},
-			setItem: () => {
-				throw new Error('restricted')
-			},
-		})
-		expect(readProjectStatus(4)).toBe('active')
-		expect(() => writeProjectStatus('completed', 4)).not.toThrow()
+	it('loads cloud settings before defaults and migrates only explicitly saved account choices', () => {
+		const storage = new Map([
+			['astering.ui.person.4.projectStatus', 'archived'],
+			['astering.ui.projectStatus', 'completed'],
+		])
+		vi.stubGlobal('localStorage', { getItem: (key: string) => storage.get(key) })
+		const owner = { ...session(), user: { id: 4 } } as Session
+		const other = { ...session(), user: { id: 5 } } as Session
+		const guest = { ...session(true), user: { id: 4 } } as Session
+		const pref = (account: Session) =>
+			displayPreference(
+				account,
+				'catalog.status',
+				projectStatuses,
+				'active',
+				'person.' + account.user.id + '.projectStatus',
+			)
+		expect(pref(owner).load()).toBe('archived')
+		expect(pref(other).load()).toBe('active')
+		expect(cloudValue(other, 'catalog.status')).toBeUndefined()
+		expect(pref(guest).load()).toBe('active')
+		saveCloud(owner, 'catalog.status', 'completed')
+		expect(pref(owner).load()).toBe('completed')
+		const update = vi.fn()
+		const stop = pref(owner).watch(update)
+		saveCloud(owner, 'catalog.status', 'all')
+		expect(update).toHaveBeenCalledWith('all')
+		stop()
 	})
+
 	it('keeps queries and IDs out of the history marker, does not transfer across sessions or scenes', () => {
 		memory()
 		const user = session()

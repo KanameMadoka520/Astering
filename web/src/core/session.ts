@@ -14,6 +14,7 @@ import { bindDevice, type NoteCommand } from '../native/bridge'
 import { fromStore, writable } from 'svelte/store'
 import { SiteConnection } from './siteConnection'
 import { createClient } from '@sdk/client'
+import { refreshCloud } from './cloudPreferences'
 import * as api from '@sdk/sdk.gen'
 import type { UserInfoBody, LoginWritable } from '@sdk/types.gen'
 import { QueryClient } from '@tanstack/svelte-query'
@@ -418,6 +419,7 @@ export class Session {
 						changed: () => {
 							this.changes.current++
 						},
+						preferences: () => refreshCloud(this),
 						checkDirectory: () => {
 							this.directoryChecks.current++
 						},

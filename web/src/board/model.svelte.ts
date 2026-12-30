@@ -34,7 +34,7 @@ import {
 	type Lane,
 } from './hierarchy'
 import { translator, type Label } from './i18n'
-import { preferences, storageKey, type Display } from './preferences'
+import { boardPreferences, storageKey, type Display } from './preferences'
 import { laneCreation } from './laneCreation.svelte'
 import type { BoardProps, Task } from './types'
 
@@ -43,7 +43,7 @@ type Tool =
 	| { kind: 'lane'; lane?: number }
 	| { kind: 'move'; lane: number; task: number }
 
-export type Layout = 'rail' | 'ledger'
+export type Layout = Display['layout']
 export type Jump = { lane: number; task?: number; editor?: boolean; focus?: boolean; instant?: boolean; target?: 'family' }
 
 type TaskCreation = {
@@ -74,10 +74,11 @@ export class BoardModel {
 		return this.getProps()
 	}
 	readonly key: string
-	readonly preferences: ReturnType<typeof preferences>
+	readonly preferences: ReturnType<typeof boardPreferences>
 	readonly columnCreation: ReturnType<typeof laneCreation>
 	display!: Display
-	layout = $state<Layout>('rail')
+	private layoutOverride = $state<Layout>()
+	layout = $derived(this.layoutOverride ?? this.display.layout)
 	filters = $state(defaults())
 	focus = $state<number | null>(null)
 	focusLane?: number
@@ -90,6 +91,7 @@ export class BoardModel {
 	quick = $state<number | null>(null)
 	jump = $state.raw<Jump | null>(null)
 	lastCard = $state.raw<Place | null>(null)
+	readonly titleEditors = new SvelteSet<symbol>()
 	readonly quickDrafts = new SvelteMap<number, string>()
 	readonly taskCreations = new SvelteMap<number, TaskCreation>()
 	readonly drafts = new SvelteMap<number, { title: string; before: string }>()
@@ -105,9 +107,9 @@ export class BoardModel {
 		const props = getProps()
 		this.columnCreation = laneCreation(props)
 		this.key = storageKey(props)
-		this.preferences = preferences(this.key, props.project.id + ':' + props.view.id)
+		this.preferences = boardPreferences(props.session, this.key, props.project.id + ':' + props.view.id)
 		this.display = $state.raw(this.preferences.load())
-		if (new URLSearchParams(location.search).get('layout') === 'ledger') this.layout = 'ledger'
+		if (new URLSearchParams(location.search).get('layout') === 'ledger') this.layoutOverride = 'ledger'
 	}
 
 	t = $derived(translator(this.props.lang))
@@ -198,6 +200,7 @@ export class BoardModel {
 
 	change(patch: Partial<Display>) {
 		if (patch.mode === 'cards') this.focus = null
+		if (patch.layout) this.layoutOverride = undefined
 		this.display = this.preferences.save(patch)
 	}
 

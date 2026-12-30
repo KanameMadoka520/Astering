@@ -63,9 +63,31 @@ export function time(input: string, now: number, zone: string, week: number): st
 	if (!stamp || match[1]) return stamp
 	return new Date(Date.parse(stamp) + (now % 60000)).toISOString()
 }
-export function criteria(params: URLSearchParams, now: number, zone: string, week: number) {
-	const a = params.get('from') || 'now',
-		b = params.get('to') || 'now+7d'
+export type UpcomingPreferences = {
+	preset?: (typeof presets)[number][0]
+	showNulls?: boolean
+	showOverdue?: boolean
+}
+export function upcomingPreferences(value: unknown): UpcomingPreferences {
+	if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+	const fields = value as UpcomingPreferences
+	return {
+		preset: presets.find((p) => p[0] === fields.preset)?.[0],
+		showNulls: typeof fields.showNulls === 'boolean' ? fields.showNulls : undefined,
+		showOverdue: typeof fields.showOverdue === 'boolean' ? fields.showOverdue : undefined,
+	}
+}
+export function criteria(
+	params: URLSearchParams,
+	now: number,
+	zone: string,
+	week: number,
+	saved: UpcomingPreferences = {},
+) {
+	const preset =
+		params.has('from') || params.has('to') ? undefined : presets.find((p) => p[0] === saved.preset)
+	const a = params.get('from') || preset?.[3] || 'now',
+		b = params.get('to') || preset?.[4] || 'now+7d'
 	const from = time(a, now, zone, week),
 		to = time(b, now, zone, week)
 	const labels = [
@@ -88,8 +110,10 @@ export function criteria(params: URLSearchParams, now: number, zone: string, wee
 		zone,
 		labels,
 		page: valid(num) ? num : 1,
-		showNulls: params.get('showNulls') === 'true',
-		showOverdue: params.get('showOverdue') === 'true',
+		showNulls: params.has('showNulls') ? params.get('showNulls') === 'true' : (saved.showNulls ?? false),
+		showOverdue: params.has('showOverdue')
+			? params.get('showOverdue') === 'true'
+			: (saved.showOverdue ?? false),
 	}
 }
 export type Criteria = ReturnType<typeof criteria>

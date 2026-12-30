@@ -9,6 +9,7 @@
 	import { Failure, type Session } from '../core/session'
 	import {
 		preferences,
+		syncVoice,
 		persist,
 		key,
 		profileKey,
@@ -17,6 +18,14 @@
 		dictationSource,
 		type Pause,
 	} from './preferences'
+	import {
+		profileReference,
+		sourceReference,
+		saveVoice,
+		readVoice,
+		watchVoice,
+		type VoiceSettings,
+	} from './portable'
 	import { parseCommand, unclearOpening } from './language/parse'
 	import { readAloud, stopReading, holdMicrophone, microphoneInUse, replyReading } from '../native/playback'
 	import { getNativeAndroidClientInfo } from '../native/bridge'
@@ -66,7 +75,11 @@
 		check?: Promise<NavigationCapabilities | undefined>
 		onclose: () => void
 	} = $props()
-	const pref = untrack(() => preferences(session, !!ondictate))
+	const pref = untrack(() => {
+		syncVoice(session, !!ondictate)
+		return preferences(session, !!ondictate)
+	})
+	let suggested = $state(pref.synced?.profile)
 	const life = new AbortController()
 	const signal = untrack(() => AbortSignal.any([session.signal, life.signal]))
 	const commands = new Navigator()
@@ -85,6 +98,7 @@
 	let book = $state.raw<VoiceAliasBook>()
 	let recognizers = $state.raw<Recognizer[]>([]),
 		profiles = $state.raw<VoiceChoice[]>([])
+	let suggestion = $derived(suggested && profiles.find((row) => profileReference(row) === suggested))
 	let mode = $state<Mode>(pref.mode),
 		narrate = $state(pref.narrate)
 	let rememberSpeech = $state(pref.rememberSpeech)
@@ -272,7 +286,7 @@
 		stoppedByUser = true
 		capture?.stop()
 	}
-	function save() {
+	function save(field?: keyof VoiceSettings) {
 		typingAgain = false
 		if (profile !== pref.profile) previewProfile = undefined
 		pref.previewProfile = previewProfile
@@ -290,13 +304,82 @@
 		pref.review = review
 		pref.auto = auto
 		if (!ondictate) persist(session, pref, current, selected)
+		if (!field) return
+		let patch: VoiceSettings
+		if (field === 'profile') {
+			suggested = selected ? profileReference(selected) : ''
+			if (suggested === undefined) return
+			patch = { profile: suggested }
+		} else if (field === 'source') {
+			pref.confirmedSource = source
+			const follow = ondictate ? !pref.dictationOverride : !current?.engine && !rememberSpeech
+			const ref = follow ? 'default' : current && sourceReference(current)
+			if (!ref) return
+			patch = { source: ref }
+		} else patch = { [field]: pref[field] }
+		saveVoice(session, !!ondictate, patch)
+		pref.synced = readVoice(session, !!ondictate)
 	}
+
+	let pendingSync = $state(false)
+	$effect(() => watchVoice(session, !!ondictate, () => (pendingSync = true)))
+	$effect(() => {
+		if (!pendingSync || busy || reviewing || loading || refreshing || signal.aborted) return
+		pendingSync = false
+		untrack(() => {
+			const changes = syncVoice(session, !!ondictate)
+			mode = pref.mode
+			auto = pref.auto
+			delay = pref.delay
+			review = pref.review
+			if (!changes.sourceChanged && !changes.profileChanged) return
+			if (changes.profileChanged) {
+				suggested = pref.synced?.profile
+				previewProfile = undefined
+				profile = ''
+				commands.clear()
+			}
+			if (changes.sourceChanged) {
+				source = ''
+				sourceChanged = false
+				rememberSpeech = pref.rememberSpeech
+			}
+			show = true
+			small = false
+			void load()
+		})
+	})
 	let received = $state(untrack(() => session.connectionChanges))
 	let beforeFirstLink = $state(untrack(() => !session.realtime))
 	let refreshing = $state(false)
 	let deferred = $state(false)
 	let activation = untrack(() => check)
 	let capabilities: NavigationCapabilities | undefined
+	$effect(() => {
+		const expiry = profiles.reduce((earliest, row) => {
+			const time = row.expires_at ? Date.parse(row.expires_at) : Infinity
+			return Math.min(earliest, Number.isNaN(time) ? 0 : time)
+		}, Infinity)
+		if (!Number.isFinite(expiry)) return
+		let timer: ReturnType<typeof setTimeout>
+		function removeExpired() {
+			const remaining = expiry - Date.now()
+			if (remaining > 0) {
+				timer = setTimeout(removeExpired, Math.min(remaining, 2147483647))
+				return
+			}
+			const active = selected
+			profiles = profiles.filter((row) => !row.expires_at || Date.parse(row.expires_at) > Date.now())
+			if (active && !selected) {
+				show = true
+				small = false
+				operation?.abort()
+				resetPreview()
+			}
+		}
+		untrack(removeExpired)
+		return () => clearTimeout(timer)
+	})
 	$effect(() => {
 		const expiresAt = current?.expiresAt ?? 0
 		sourceExpired = false
@@ -416,7 +499,7 @@
 		source = choice ? key(choice) : ''
 		sourceChanged = false
 		problem = ''
-		save()
+		save('source')
 	}
 	function destination(row: Recognizer): Recognizer {
 		return ondictate && !pref.dictationOverride && row.version && key(row) === accountDefault
@@ -466,6 +549,7 @@
 		const switching = !!nav?.preparingPage
 		const active = capture
 		const changedConnection =
+			missingProfile ||
 			(!armed && (!!source || sourceChanged)) ||
 			(received !== session.connectionChanges && ((!current?.engine && !current?.version) || !!profile))
 		if (!active) {
@@ -728,7 +812,8 @@
 			void tidy?.finish()
 		} catch (e) {
 			if (active.aborted) return
-			const issue = e instanceof AudioIssue ? e.kind : e instanceof Failure && e.status === 409 ? 'connection' : 'failed'
+			const issue =
+				e instanceof AudioIssue ? e.kind : e instanceof Failure && e.status === 409 ? 'connection' : 'failed'
 			if (issue === 'connection') {
 				sourceChanged = true
 				show = true
@@ -819,6 +904,7 @@
 			(profile && !selected)
 		)
 			return
+		pref.confirmedSource = source
 		show = false
 		small = false
 		foldedByUser = false
@@ -1100,8 +1186,20 @@
 			} else if (promptOnly) {
 				await tick()
 				if (!signal.aborted && !document.hidden) commandBox?.focus({ preventScroll: true })
-			} else if (held?.active && ondictate) start(held)
-			else if (!ondictate && auto && current?.engine && !profile && !document.hidden && !show && !text)
+			} else if (held?.active && ondictate) {
+				if (pendingSync || (pref.dictationOverride && !current?.engine && pref.confirmedSource !== source))
+					show = true
+				else start(held)
+			} else if (
+				!ondictate &&
+				!pendingSync &&
+				auto &&
+				current?.engine &&
+				!profile &&
+				!document.hidden &&
+				!show &&
+				!text
+			)
 				start()
 		})
 	})
@@ -1189,7 +1287,9 @@
 				<p role="alert">
 					{zh ? '未能读取可用连接。' : 'Could not load connections.'}
 				</p>
-				<button class="action" onclick={() => void load()}>{localize('sharing.retry', zh ? '重试' : 'Retry')}</button>
+				<button class="action" onclick={() => void load()}>
+					{localize('sharing.retry', zh ? '重试' : 'Retry')}
+				</button>
 			</div>
 		{/if}
 		{#if capture || working}
@@ -1317,7 +1417,7 @@
 							data-basic-voice
 							onclick={() => {
 								profile = ''
-								save()
+								save('profile')
 								commandBox?.focus()
 							}}
 						>
@@ -1417,7 +1517,7 @@
 								if (ondictate) pref.dictationOverride = true
 								rememberSpeech = false
 								problem = ''
-								save()
+								save('source')
 							}}
 						>
 							{#if !current || sourceChanged}<option value={sourceChanged ? '' : source}>
@@ -1449,15 +1549,15 @@
 								disabled={refreshing}
 								onchange={(e) => {
 									rememberSpeech = e.currentTarget.checked
-									save()
+									save('source')
 								}}
 							/>
-							{zh ? '在此设备上记住这个连接' : 'Remember this connection on this device'}
+							{localize('preferenceSync.rememberSpeech', zh ? '为此账号记住这个连接' : 'Remember this connection for this account')}
 						</label>
 						<small>
-							{zh
-								? '仅对你的账号生效。每次打开仍需手动录音。更换连接后需重新勾选。'
-								: 'Only for your account. Recording still starts manually. Switching connections clears this choice.'}
+							{localize('preferenceSync.rememberHelp', zh
+								? '在网页和手机上同步。每次仍需手动录音。更换连接后需重新勾选。'
+								: 'Syncs across web and mobile. Recording still starts manually. Switching connections clears this choice.')}
 						</small>
 					{:else if !ondictate && !current && recognizers.length}
 						<small role="status">
@@ -1471,6 +1571,11 @@
 						</small>
 					{/if}
 					{#if ondictate && armed && current}
+						<small>
+							{localize('preferenceSync.recognition', zh
+								? '识别方式按账号同步。切换连接后，请先确认收音目标。'
+								: 'Recognition syncs across devices. Check the destination before recording.')}
+						</small>
 						<small class="v-hold-hint">
 							{zh
 								? '也可以在输入框长按麦克风说话。松开输入，上滑取消。'
@@ -1534,7 +1639,7 @@
 								checked={review}
 								onchange={(e) => {
 									review = e.currentTarget.checked
-									save()
+									save('review')
 								}}
 								data-review-first
 							/>
@@ -1553,7 +1658,7 @@
 									onchange={(e) => {
 										const v = Number(e.currentTarget.value)
 										delay = v === 0.5 || v === 0.8 || v === 1.2 ? v : 'adaptive'
-										save()
+										save('delay')
 									}}
 									data-delay
 								>
@@ -1590,7 +1695,7 @@
 								value={profile}
 								onchange={(e) => {
 									profile = e.currentTarget.value
-									save()
+									save('profile')
 								}}
 							>
 								<option value="">{zh ? '基础识别 · 不调用大模型' : 'Basic · no language model'}</option>
@@ -1611,6 +1716,25 @@
 								? '优先识别明确口令。选择模板后，复杂指令及本次面板最近 4 条成功指令可发给该模型。只查找和翻页。'
 								: 'Exact commands run first. A selected model may receive a complex command and up to four previous successful instructions from this panel. Navigation only.'}
 						</small>
+						{#if !profile && suggested}
+							{#if suggestion}
+								<button
+									class="action"
+									onclick={() => {
+										if (!suggestion) return
+										profile = profileKey(suggestion)
+										save('profile')
+									}}
+								>
+									{localize('preferenceSync.enableProfile', zh ? '在此设备启用账号所选模板' : 'Enable your account profile on this device')}
+									· {suggestion.name || suggestion.model}
+								</button>
+							{:else if !refreshing && !deferred}
+								<small role="status">
+									{localize('preferenceSync.missingProfile', zh ? '账号所选模板已变更或不可用。' : 'Your saved profile changed or is unavailable.')}
+								</small>
+							{/if}
+						{/if}
 						{#if canAnticipate}
 							<label class="v-check">
 								<input
@@ -1659,7 +1783,7 @@
 							aria-pressed={mode === choice}
 							onclick={() => {
 								mode = choice as Mode
-								save()
+								save('mode')
 							}}
 						>
 							{(zh ? ['说完识别', '手动停止', '连续收音'] : ['Automatic', 'Manual stop', 'Continuous'])[i]}

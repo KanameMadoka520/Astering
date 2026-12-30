@@ -99,6 +99,12 @@
 	)
 	let error = $derived(board.errors.get(key))
 	let editing = $state(false)
+	const editor = Symbol()
+	$effect(() => {
+		if (!editing) return
+		board.titleEditors.add(editor)
+		return () => { board.titleEditors.delete(editor) }
+	})
 	let openButton = $state<HTMLButtonElement>()
 	let comments = $derived(task.comment_count ?? task.comments?.length ?? 0)
 	let reminders = $derived(task.reminders?.length ?? 0)

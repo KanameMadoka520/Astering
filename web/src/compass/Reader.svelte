@@ -2,7 +2,8 @@
 	import { localize } from '../i18n/messages.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { openView } from '../core/viewLoader'
-	import { untrack, onDestroy, tick } from 'svelte'
+	import { untrack, onDestroy, tick, onMount } from 'svelte'
+	import { cloudValue, saveCloud, seedCloud, watchCloud } from '../core/cloudPreferences'
 	import {
 		PenLine,
 		Pin,
@@ -37,7 +38,6 @@
 		parseCompassReadingPrefs,
 		compassReadingPrefsKey,
 		readCompassJson,
-		writeCompassStorage,
 		COMPASS_READING_FONTS,
 		COMPASS_READING_SIZES,
 	} from './storage'
@@ -60,7 +60,16 @@
 	let localDraft = $state(untrack(() => !!readDraft()))
 	let zh = $derived(lang === 'zh-CN'),
 		row = $derived(item!)
-	let prefs = $state(untrack(() => parseCompassReadingPrefs(readCompassJson(localCompassKey(session, key)))))
+	const readingKey = 'compass.reading'
+	let prefs = $state(untrack(() => {
+		if (cloudValue(session, readingKey) === undefined) {
+			const stored = readCompassJson(localCompassKey(session, key))
+			if (stored) seedCloud(session, readingKey, parseCompassReadingPrefs(stored))
+		}
+		return parseCompassReadingPrefs(cloudValue(session, readingKey))
+	}))
+	onMount(() => watchCloud(session, readingKey, (value) => (prefs = parseCompassReadingPrefs(value))))
+	let originalPrefs = untrack(() => ({ ...prefs }))
 	let pendingPrefs = $state(untrack(() => ({ ...prefs })))
 	let status = $derived(row.state),
 		trash = $derived(status === 'trashed')
@@ -156,6 +165,7 @@
 		void restoreFocus(contentsTrigger)
 	}
 	function openPreferences() {
+		originalPrefs = { ...prefs }
 		pendingPrefs = { ...prefs }
 		settings = true
 	}
@@ -164,8 +174,12 @@
 		void restoreFocus(preferencesTrigger)
 	}
 	function savePreferences() {
-		prefs = { ...pendingPrefs }
-		writeCompassStorage(key, JSON.stringify(prefs))
+		const changes = {
+			...(pendingPrefs.font !== originalPrefs.font && { font: pendingPrefs.font }),
+			...(pendingPrefs.size !== originalPrefs.size && { size: pendingPrefs.size }),
+		}
+		prefs = { ...prefs, ...changes }
+		if (Object.keys(changes).length) saveCloud(session, readingKey, changes)
 		closePreferences()
 	}
 	async function restoreFocus(trigger: HTMLButtonElement | undefined) {

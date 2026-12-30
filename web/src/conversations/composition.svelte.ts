@@ -27,12 +27,20 @@ class Composition {
 	preset = $state('')
 	profileRevision = $state<number>()
 	connection = $state('')
+	initialConnection = $state('')
 	applied = $state.raw<AssistantProfile>()
 	nextGroup = $state<boolean>()
 	grant = $state.raw<ChildGrant>()
 	remotes = $state<string[]>([])
 	remoteStamps = $state.raw<Revisions>([])
 	nextSearch = $state<AssistantOptions['search_mode']>()
+	bindSelection(id: string, revision: number, connection: string) {
+		if (!this.preset) {
+			this.preset = id
+			this.profileRevision = revision
+		}
+		if (!this.initialConnection) this.initialConnection = connection
+	}
 	get empty() {
 		return (
 			!this.text &&

@@ -37,6 +37,7 @@
 		roles,
 		revokeOnly,
 		save,
+		settings,
 		savedFallbackKeys,
 		writable,
 		type ConnectionForm,
@@ -60,12 +61,10 @@
 	let zh = $derived(lang === 'zh-CN')
 	let snapshot = $state.raw<Revision>()
 	let incoming = $state.raw<NonNullable<Revision['data']['shared_connections']>>()
-	function directoryRevision(s: Session) {
-		return s.connectionCatalogueChecks + s.connectionChanges
-	}
-	let applied = untrack(() => directoryRevision(session))
 	let tab = $derived(nav.url.searchParams.get('tab'))
 	let mcp = $derived(tab === 'mcp')
+	let observing = $derived(!!snapshot && !mcp)
+	const directory = createQuery(() => ({ ...settings(session), enabled: observing }))
 	let kind = $derived<Kind>(tab === 'transcription' ? 'transcription' : 'chat')
 	function chooseTab(value: Kind | 'mcp' | 'sharing') {
 		if ((value === 'chat' ? null : value) === tab) return
@@ -212,33 +211,23 @@
 		busy = false
 		snapshot = undefined
 		incoming = undefined
-		applied = untrack(() => directoryRevision(s))
 		untrack(closePage)
 		untrack(() => {
 			if (!s.signal.aborted) reload()
 		})
 	})
 	$effect(() => {
-		const owner = session
-		const revision = directoryRevision(owner)
-		if (revision === applied || busy || testing || removing || sharing || mcp) return
+		const next = directory.data
+		if (!observing || !next?.settingsVersion || busy || testing || removing || sharing || session.signal.aborted)
+			return
 		if (editor) {
-			// Update the incoming list while retaining the write revision and the open draft.
-			let active = true
-			void fetchSettings(owner).then(
-				({ data }) => {
-					if (active && !owner.signal.aborted) incoming = data.shared_connections ?? []
-				},
-				() => {
-					// Keep the full refresh pending until the editor closes.
-				},
-			)
-			return () => {
-				active = false
-			}
+			// A background check can revoke a share but must not advance the editor's write revision.
+			incoming = next.shared_connections ?? []
+			return
 		}
-		applied = revision
-		untrack(reload)
+		const { settingsVersion: revision, ...data } = next
+		snapshot = { data, revision }
+		incoming = undefined
 	})
 	function update(role: Role, id: string) {
 		if (!snapshot || busy) return

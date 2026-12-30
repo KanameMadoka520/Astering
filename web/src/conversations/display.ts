@@ -1,6 +1,7 @@
 import { writable, type Readable } from 'svelte/store'
 import type { RunResult, ModelStep, Action } from '@sdk/types.gen'
 import type { Session } from '../core/session'
+import { cloudValue, saveCloud, seedCloud, watchCloud } from '../core/cloudPreferences'
 
 // Preserve .81's field names, but expandReasoning only shows public request metrics.
 export const defaults = Object.freeze({
@@ -19,77 +20,69 @@ export function displayKey(url: string, user: number) {
 	return 'arona-display:v1:' + JSON.stringify([url, 1, user])
 }
 
+function fields(value: unknown): Partial<Display> {
+	const result: Partial<Display> = {}
+	if (!value || typeof value !== 'object' || Array.isArray(value)) return result
+	for (const key of Object.keys(defaults) as Option[]) {
+		const item = (value as Record<string, unknown>)[key]
+		if (typeof item === 'boolean') result[key] = item
+	}
+	return result
+}
+
 export function parseDisplay(raw: string | null): Display {
-	const out: Display = { ...defaults }
-	if (raw)
+	try {
+		return { ...defaults, ...fields(JSON.parse(raw ?? 'null')) }
+	} catch {
+		return { ...defaults }
+	}
+}
+
+function legacyDisplay(id: number) {
+	for (const url of ['/api/v2', location.origin + '/api/v2']) {
 		try {
-			const value = JSON.parse(raw)
-			for (const key of Object.keys(defaults) as Option[]) {
-				if (typeof value?.[key] === 'boolean') out[key] = value[key]
-			}
+			const raw = localStorage.getItem(displayKey(url, id))
+			if (!raw) continue
+			const saved = fields(JSON.parse(raw))
+			if (Object.keys(saved).length) return saved
 		} catch {
-			/* malformed device preference */
+			/* Private windows may disallow storage. */
 		}
-	return out
+	}
 }
 
 const settings = new WeakMap<Session, Board>()
+const cloudKey = 'arona.display'
 
 export function display(session: Session): Board {
 	const previous = settings.get(session)
 	if (previous) return previous
 	const id = session.user?.id
-	const keys =
-		!session.guest && id && Number.isSafeInteger(id) && id > 0
-			? [displayKey('/api/v2', id), displayKey(location.origin + '/api/v2', id)]
-			: []
-	function read() {
-		for (const key of keys) {
-			try {
-				const raw = localStorage.getItem(key)
-				if (raw !== null) return parseDisplay(raw)
-			} catch {
-				/* private windows may disallow storage */
-			}
-		}
-		return { ...defaults }
+	const enabled = !session.signal.aborted && !session.guest && id && Number.isSafeInteger(id) && id > 0
+	if (enabled && cloudValue(session, cloudKey) === undefined) {
+		const saved = legacyDisplay(id)
+		if (saved) seedCloud(session, cloudKey, saved)
 	}
-	const store = writable<Display>(read())
+	const store = writable<Display>({ ...defaults, ...fields(enabled && cloudValue(session, cloudKey)) })
+	if (enabled) {
+		const stop = watchCloud(session, cloudKey, (value) => store.set({ ...defaults, ...fields(value) }))
+		session.signal.addEventListener('abort', stop, { once: true })
+	}
 	const result: Board = {
 		subscribe: store.subscribe,
 		set(field, value) {
 			if (session.signal.aborted) return
-			store.update((state) => {
-				const next = { ...state, [field]: value }
-				if (keys[0])
-					try {
-						localStorage.setItem(keys[0], JSON.stringify(next))
-					} catch {
-						/* in-memory only */
-					}
-				return next
-			})
+			if (enabled) saveCloud(session, cloudKey, { [field]: value })
+			else store.update((state) => ({ ...state, [field]: value }))
 		},
 		reset() {
 			if (session.signal.aborted) return
-			for (const key of keys)
-				try {
-					localStorage.removeItem(key)
-				} catch {
-					/* in-memory only */
-				}
-			store.set({ ...defaults })
+			// Persist the reset so another device cannot reseed old local choices.
+			if (enabled) saveCloud(session, cloudKey, { ...defaults })
+			else store.set({ ...defaults })
 		},
 	}
 	settings.set(session, result)
-	if (keys.length)
-		window.addEventListener(
-			'storage',
-			(event) => {
-				if (event.key === null || keys.includes(event.key)) store.set(read())
-			},
-			{ signal: session.signal },
-		)
 	return result
 }
 

@@ -101,7 +101,7 @@ export function draftChanges(base: Form, draft: Form) {
 	if (Object.keys(frontend).length) changed.frontend_settings = frontend
 	return changed
 }
-function reconcileFields<T extends object>(before: T, attempted: T, current: T) {
+function reconcileFields<T extends object>(before: T, attempted: T, current: T, keepDraft: boolean) {
 	const form = { ...current }
 	let conflict = false
 	for (const key of Object.keys(attempted) as (keyof T)[]) {
@@ -109,17 +109,17 @@ function reconcileFields<T extends object>(before: T, attempted: T, current: T) 
 		const draft = JSON.stringify(attempted[key])
 		const latest = JSON.stringify(current[key])
 		if (draft === previous || draft === latest) continue
-		if (latest === previous) form[key] = attempted[key]
-		else conflict = true
+		if (latest !== previous) conflict = true
+		if (latest === previous || keepDraft) form[key] = attempted[key]
 	}
 	return { form, conflict }
 }
-export function reconcileSettings(before: Form, attempted: Form, current: Form) {
+export function reconcileSettings(before: Form, attempted: Form, current: Form, keepDraft = false) {
 	const { frontend_settings: previousPreferences, ...previousAccount } = before
 	const { frontend_settings: pendingPreferences, ...pendingAccount } = attempted
 	const { frontend_settings: currentPreferences, ...currentAccount } = current
-	const account = reconcileFields(previousAccount, pendingAccount, currentAccount)
-	const frontend = reconcileFields(previousPreferences, pendingPreferences, currentPreferences)
+	const account = reconcileFields(previousAccount, pendingAccount, currentAccount, keepDraft)
+	const frontend = reconcileFields(previousPreferences, pendingPreferences, currentPreferences, keepDraft)
 	return {
 		form: { ...account.form, frontend_settings: frontend.form },
 		conflict: account.conflict || frontend.conflict,

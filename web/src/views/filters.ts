@@ -1,3 +1,5 @@
+import { cloudValue, saveCloud, seedCloud, watchCloud } from '../core/cloudPreferences'
+import type { Session } from '../core/session'
 import type { ProjectView } from '../board/types'
 import type { ProjectViewTasksListData } from '@sdk/types.gen'
 import { dateShift, isDay } from './schedule'
@@ -85,81 +87,13 @@ export function forcedStatus(view: ProjectView) {
 	const clause = view.filter?.filter?.trim()
 	return clause === 'done = true' ? 'done' : clause === 'done = false' ? 'open' : undefined
 }
-export function preferences(storage: () => Pick<Storage, 'getItem' | 'setItem'>, user: number, view: number) {
-	const key = 'astering-table:v1:' + user + ':' + view
-	const list = 'astering-list:v1:' + user + ':' + view
-	const read = (name: string) => {
-		try {
-			return JSON.parse(storage().getItem(name) ?? 'null')
-		} catch {
-			return null
-		}
-	}
-	const current = read(key)
-	const legacy = read('tableViewColumns')
-	const visible = Array.isArray(current?.columns)
-		? columnKeys.filter((k) => current.columns.includes(k))
-		: legacy && typeof legacy === 'object' && columnKeys.some((k) => typeof legacy[k] === 'boolean')
-			? columnKeys.filter((k) => legacy[k])
-			: defaultColumns
-	const sort = current?.sort ?? read('tableViewSortBy')
-	const listKey = 'astering-list-order:v1:' + user + ':' + view
-	const stored = read(listKey)
-	const listOrder: Pair | undefined =
-		typeof stored?.field === 'string' &&
-		Object.hasOwn(fields, stored.field) &&
-		(stored.order === 'asc' || (stored.order === 'desc' && stored.field !== 'position'))
-			? { field: stored.field, order: stored.order }
-			: undefined
-	function save(columns: Column[], field: Field, order: Order, more: Pair[] = []) {
-		try {
-			storage().setItem(
-				key,
-				JSON.stringify({
-					columns,
-					sort: Object.fromEntries(ordered({ field, order, more }).map((p) => [p.field, p.order])),
-				}),
-			)
-		} catch {
-			/* Current tab still retains user choices. */
-		}
-	}
-	const [main, ...more] = Object.entries(sort ?? {}).flatMap<Pair>(([key, value]) =>
-		Object.hasOwn(fields, key) && (value === 'asc' || value === 'desc')
-			? [{ field: key as Field, order: value }]
-			: [],
-	)
-	return {
-		columns: visible.length ? visible : defaultColumns,
-		grouped: read(list) !== false,
-		listOrder,
-		saveListOrder(field: Field, order: Order) {
-			try {
-				storage().setItem(listKey, JSON.stringify({ field, order }))
-			} catch {
-				/* The URL still reflects this tab's explicit choice. */
-			}
-		},
-		saveGrouping(enabled: boolean) {
-			try {
-				storage().setItem(list, JSON.stringify(enabled))
-			} catch {
-				/* The page still keeps this display mode. */
-			}
-		},
-		field: main?.field ?? 'index',
-		order: main?.order ?? 'desc',
-		more,
-		save,
-	}
-}
 export const direction = (f: Field): Order =>
 	['updated', 'index', 'created', 'priority', 'percent_done', 'done_at'].includes(f) ? 'desc' : 'asc'
 export function initial(
 	kind: Kind,
 	today: string,
 	view: ProjectView,
-	table: Pair & { more?: Pair[]; listOrder?: Pair },
+	table: Pair & { more?: Pair[]; listOrder?: Pair; showTasksWithoutDates?: boolean },
 ): Params {
 	const saved: Pair[] =
 		(view.project_id ?? 0) < -1 && kind !== 'gantt'
@@ -187,7 +121,7 @@ export function initial(
 		includeNulls: false,
 		dateFrom: dateShift(today, -15),
 		dateTo: dateShift(today, 55),
-		showTasksWithoutDates: false,
+		showTasksWithoutDates: kind === 'gantt' && table.showTasksWithoutDates === true,
 	}
 }
 export function parse(params: URLSearchParams, defaults: Params): Params {
@@ -221,29 +155,41 @@ export function parse(params: URLSearchParams, defaults: Params): Params {
 		out.dateFrom = from
 		out.dateTo = to
 	}
-	out.showTasksWithoutDates = params.get('showTasksWithoutDates') === 'true'
+	if (params.has('showTasksWithoutDates'))
+		out.showTasksWithoutDates = params.get('showTasksWithoutDates') === 'true'
 	return out
 }
-export function viewPath(project: number, view: number, kind: Kind, params: Params) {
+type ViewLinkOptions = { explicitUntimed?: boolean; includeSort?: boolean }
+export function viewPath(
+	project: number,
+	view: number,
+	kind: Kind,
+	params: Params,
+	{ explicitUntimed, includeSort = true }: ViewLinkOptions = {},
+) {
 	const query = new URLSearchParams()
 	if (params.page > 1) query.set('page', String(params.page))
 	if (kind === 'gantt') {
 		if (params.q) query.set('q', params.q)
 		query.set('dateFrom', params.dateFrom)
 		query.set('dateTo', params.dateTo)
-		if (params.showTasksWithoutDates) query.set('showTasksWithoutDates', 'true')
+		if (params.showTasksWithoutDates || explicitUntimed)
+			query.set('showTasksWithoutDates', String(params.showTasksWithoutDates))
 	} else {
 		writeRule(query, params)
 		if (params.status !== 'all') query.set('status', params.status)
-		query.set('sort_by', params.field)
-		query.set('order_by', params.order)
-		if (kind === 'table' || project < -1)
-			for (const extra of params.more ?? []) {
-				query.append('sort_by', extra.field)
-				query.append('order_by', extra.order)
-			}
+		if (includeSort) {
+			query.set('sort_by', params.field)
+			query.set('order_by', params.order)
+			if (kind === 'table' || project < -1)
+				for (const extra of params.more ?? []) {
+					query.append('sort_by', extra.field)
+					query.append('order_by', extra.order)
+				}
+		}
 	}
-	return '/projects/' + project + '/' + view + '?' + query
+	const path = '/projects/' + project + '/' + view
+	return query.size ? path + '?' + query : path
 }
 /** .81 combines view-level filters with the query. Sorting always happens before pagination. */
 export function taskParams(
@@ -294,5 +240,116 @@ export function taskParams(
 				: ['comment_count', 'is_unread'],
 		filter: filter || undefined,
 		filter_include_nulls: params.includeNulls || undefined,
+	}
+}
+
+export type DisplayFields = {
+	columns?: Column[]
+	grouped?: boolean
+	listOrder?: Pair
+	sort?: Pair[]
+	combineColumns?: boolean
+	ganttZoom?: number
+	ganttArrows?: boolean
+	showTasksWithoutDates?: boolean
+}
+type DisplayEntry = DisplayFields & { used: number }
+
+function sortPairs(value: unknown): Pair[] {
+	if (!Array.isArray(value)) return []
+	const seen = new Set<Field>()
+	return value.slice(0, fieldKeys.length).flatMap((pair) => {
+		const field = pair?.field as Field
+		const order = pair?.order as Order
+		if (!fieldKeys.includes(field) || (order !== 'asc' && order !== 'desc') || seen.has(field)) return []
+		seen.add(field)
+		return [{ field, order }]
+	})
+}
+
+function ownedViewDefaults(user: number, view: number): DisplayFields {
+	const read = (key: string) => {
+		try {
+			return JSON.parse(localStorage.getItem(key + ':v1:' + user + ':' + view) ?? 'null')
+		} catch {
+			return null
+		}
+	}
+	const table = read('astering-table')
+	const order = sortPairs([read('astering-list-order')])[0]
+	const grouped = read('astering-list')
+	const sorts = sortPairs(Object.entries(table?.sort ?? {}).map(([field, order]) => ({ field, order })))
+	return {
+		...(Array.isArray(table?.columns)
+			? { columns: columnKeys.filter((key) => table.columns.includes(key)) }
+			: {}),
+		...(sorts.length ? { sort: sorts } : {}),
+		...(typeof grouped === 'boolean' ? { grouped } : {}),
+		...(order && !(order.field === 'position' && order.order === 'desc') ? { listOrder: order } : {}),
+	}
+}
+
+export function viewDisplay(session: Session, project: number, view: number) {
+	const cloudKey = 'project.view-display'
+	const id = project + ':' + view
+	const values = (value: unknown) =>
+		value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, DisplayEntry>) : {}
+	const current = () => values(cloudValue(session, cloudKey))
+	const cloud = !session.guest && !session.signal.aborted
+	const prior = current()
+	const legacy =
+		cloud && session.user.id && !Object.hasOwn(prior, id) && Object.keys(prior).length < 40
+			? ownedViewDefaults(session.user.id, view)
+			: undefined
+	if (legacy && Object.keys(legacy).length) seedCloud(session, cloudKey, { [id]: { ...legacy, used: 0 } })
+	let local: DisplayFields = {}
+
+	function load(value = cloud ? current()[id] : local) {
+		const visible = Array.isArray(value?.columns)
+			? columnKeys.filter((key) => value.columns?.includes(key))
+			: []
+		const [main, ...more] = sortPairs(value?.sort)
+		const listOrder = sortPairs([value?.listOrder])[0]
+		return {
+			columns: visible.length ? visible : defaultColumns,
+			field: main?.field ?? ('index' as const),
+			order: main?.order ?? ('desc' as const),
+			more,
+			grouped: value?.grouped !== false,
+			listOrder: listOrder?.field === 'position' && listOrder.order === 'desc' ? undefined : listOrder,
+			combineColumns: value?.combineColumns === true,
+			ganttZoom: [0, 1, 2, 3].find((level) => level === value?.ganttZoom) ?? 1,
+			ganttArrows: value?.ganttArrows !== false,
+			showTasksWithoutDates: value?.showTasksWithoutDates === true,
+		}
+	}
+
+	return {
+		load,
+		watch(onChange: (value: ReturnType<typeof load>) => void) {
+			let previous = JSON.stringify(load())
+			return watchCloud(session, cloudKey, (value) => {
+				const next = load(values(value)[id] ?? {})
+				const encoded = JSON.stringify(next)
+				if (previous === encoded) return
+				previous = encoded
+				onChange(next)
+			})
+		},
+		save(fields: DisplayFields) {
+			if (session.signal.aborted) return load()
+			if (!cloud) {
+				local = { ...local, ...fields }
+				return load()
+			}
+			const patch: Record<string, (DisplayFields & { used: number }) | null> = {
+				[id]: { ...fields, used: Date.now() },
+			}
+			const other = Object.entries(current()).filter(([key]) => key !== id)
+			other.sort(([, a], [, b]) => (b?.used ?? 0) - (a?.used ?? 0))
+			for (const [key] of other.slice(39)) patch[key] = null
+			saveCloud(session, cloudKey, patch)
+			return load()
+		},
 	}
 }

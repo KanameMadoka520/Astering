@@ -19,6 +19,7 @@
 		formats,
 	} from './model'
 	import { accountTheme } from './preferred'
+	import CloudSync from './CloudSync.svelte'
 	import { isLocale, labelLanguage, languages, locales } from '../i18n/locales'
 	import { localize, messages } from '../i18n/messages.svelte'
 	import { zones, writeSettings, readSettings, message } from './service'
@@ -52,6 +53,22 @@
 		saved = $state(false),
 		receipt = $state<'saved' | 'uncertain'>()
 	let needsRefresh = $derived(!!receipt)
+	let seen = untrack(() => initial)
+	$effect(() => {
+		if (initial === seen || busy || needsRefresh) return
+		seen = initial
+		untrack(() => {
+			const fresh = normalize(seen, messages.choice, accountTheme({ settings: seen }, theme))
+			if (!Object.keys(draftChanges(base, fresh)).length) return
+			const update = reconcileSettings(base, $state.snapshot(draft), fresh, true)
+			base = fresh
+			draft = structuredClone(update.form)
+			saved = false
+			if (update.conflict) issue = localize('preferenceSync.editConflict', zh
+				? '另一台设备也改了同一项，已保留你在这里的编辑。请核对后保存，或重置为云端版本。'
+				: 'Another device changed the same setting. Review your edits before saving or reset to the synced version.')
+		})
+	})
 	let labels = $derived([
 		zh ? '首个视图' : 'First view',
 		localize('project.list.title', zh ? '列表' : 'List'),
@@ -201,6 +218,7 @@
 </script>
 
 <div class="account-general">
+	<CloudSync {session} {zh} />
 	<fieldset disabled={busy || needsRefresh}>
 		<section>
 			<h3>{zh ? '个人资料' : 'Profile'}</h3>

@@ -1,6 +1,7 @@
 import { patchUserSettingsRead, userSettingsRead } from '@sdk/sdk.gen'
-import type { JsonPatchOp } from '@sdk/types.gen'
+import type { JsonPatchOp, LiveNoteConnection } from '@sdk/types.gen'
 import type { Session } from '../core/session'
+import { speechReference } from '../speech/binding'
 import { zoneFor } from '../history/dates'
 
 export const key = ['notes', 'preferences'] as const
@@ -50,4 +51,23 @@ export async function persist(session: Session, patch: Partial<Preferences>, sig
 		...(old ?? normalize(session.user.settings?.frontend_settings, session.user.settings?.timezone)),
 		...patch,
 	}))
+}
+
+type LiveSource = Pick<LiveNoteConnection, 'id' | 'default' | 'shared_by'> & { connection_version?: string }
+export type RecordingSource = { id: string; version?: string; saved?: unknown }
+
+// Only a first visit with no saved choice may use a default. During capture
+// the original selection remains the reference for detecting revocation.
+export function recordingSource(
+	list: LiveSource[] | undefined,
+	saved: unknown,
+	previous: RecordingSource | undefined,
+	active: boolean,
+): RecordingSource | undefined {
+	if (active || !list || (previous && previous.saved === saved)) return previous
+	const row =
+		saved === undefined
+			? list.find((c) => c.default) || list.find((c) => !c.shared_by)
+			: list.find((c) => speechReference(c.id, c.connection_version) === saved)
+	return { id: row?.id ?? '', version: row?.connection_version, saved }
 }

@@ -7,6 +7,7 @@ import {
 	taskDates,
 	accountTheme,
 	visualKey,
+	legacyAppearance,
 	recentIds,
 	rememberProject,
 	recentProjects,
@@ -83,6 +84,24 @@ describe('Preference consumers', () => {
 		expect(visualKey(identity, 'theme')).not.toBe(visualKey({ id: 1 }, 'theme'))
 		expect(accountTheme(identity)).toBe('stars')
 		expect(accountTheme({ id: 2 })).toBe('auto')
+	})
+	it('imports only account-specific theme and language when their cloud fields are empty', () => {
+		const legacy: Record<string, string> = {
+			'astering.ui.person.1.lang.auto': 'zh-CN',
+			'astering.ui.person.1.theme.auto': 'stars',
+			'astering.ui.person.1.theme.light': 'dark',
+			'astering.ui.lang': 'en',
+		}
+		vi.stubGlobal('localStorage', { getItem: (key: string) => legacy[key] ?? null })
+		try {
+			expect(legacyAppearance({ id: 1 })).toEqual({ language: 'zh-CN', frontend_settings: { color_schema: 'starlight' } })
+			expect(legacyAppearance({ id: 2 })).toEqual({})
+			expect(legacyAppearance({ id: 1, settings: { language: 'en', frontend_settings: { color_schema: 'light' } } })).toEqual({})
+			vi.stubGlobal('localStorage', { getItem: () => { throw Error() } })
+			expect(legacyAppearance({ id: 1 })).toEqual({})
+		} finally {
+			vi.unstubAllGlobals()
+		}
 	})
 	it('never restores hidden projects or labels from local storage', () => {
 		expect(recentIds([NaN, 4, 0, '30', 1, 3, 7, 2, 8, 9], 2)).toEqual([2, 4, 1, 3, 7, 8])

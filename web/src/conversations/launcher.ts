@@ -113,15 +113,24 @@ export function reserveLauncher(bar: HTMLElement) {
 		if (gap) root.setProperty('--ar-footer', Math.ceil(gap + 10) + 'px')
 		else root.removeProperty('--ar-footer')
 	}
+	// Keep root style writes outside ResizeObserver's delivery loop. A narrow
+	// settings footer may wrap as editing and sync messages change.
+	let frame = 0
 	const observer = new ResizeObserver(([entry]) => {
 		if (!entry || !bar.isConnected) return
-		reservations.set(bar, entry.borderBoxSize?.[0]?.blockSize ?? bar.offsetHeight)
-		revise()
+		const height = Math.ceil(entry.borderBoxSize?.[0]?.blockSize ?? bar.offsetHeight)
+		if (reservations.get(bar) === height) return
+		reservations.set(bar, height)
+		if (!frame)
+			frame = requestAnimationFrame(() => {
+				frame = 0
+				if (bar.isConnected) revise()
+			})
 	})
 	observer.observe(bar)
 	return () => {
 		observer.disconnect()
-		reservations.delete(bar)
-		revise()
+		cancelAnimationFrame(frame)
+		if (reservations.delete(bar)) revise()
 	}
 }

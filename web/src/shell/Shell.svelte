@@ -69,10 +69,11 @@
 	import { projectIndex, taskQuery } from '../core/projects'
 	import { defaultsFor, defaultView, rememberProject } from '../settings/preferred'
 	import { locationOf, recordVisit, type Station } from '../search/stations'
-	import { projectViewPreference, rememberProjectView } from '../views/memory'
+	import { projectViewPreference, projectViewCloudKey, rememberProjectView } from '../views/memory'
+	import { cloudValue, saveCloud, watchCloud, syncStatus, refreshCloud } from '../core/cloudPreferences'
 	import AccountAvatar from '../settings/AccountAvatar.svelte'
 	import { projectURL, type Navigation } from '../core/navigation.svelte'
-	import { readPreference, writePreference, type Theme } from './prefs'
+	import { readPreference, type Theme } from './prefs'
 	import { navigationKeys, navigationPrefix } from './navigationKeys'
 	import { localTaskDrafts, clearTaskDrafts } from '../tasks/drafts'
 	import { countDeviceDrafts, clearDeviceDrafts } from '../compass/storage'
@@ -175,12 +176,22 @@
 			? { project: -1, user: session.user.id, sources: new Map(records.map((p) => [p.id!, p])) }
 			: undefined,
 	)
+	let preferredViewEpoch = $state(0)
+	onMount(() => watchCloud(session, projectViewCloudKey, () => preferredViewEpoch++))
+	function rememberedView() {
+		void preferredViewEpoch
+		return projectViewPreference(session, project)
+	}
 	let view = $derived(
 		route.view
 			? project?.views?.find((v) => v.id === route.view)
-			: ((route.name === 'project' ? projectViewPreference(session, project) : undefined) ??
+			: ((route.name === 'project' ? rememberedView() : undefined) ??
 					defaultView(project, session.user.settings)),
 	)
+	// A canonical URL or a background refresh is not a new view selection.
+	// Keep the current screen in place when another device switches view.
+	let visited: URL | undefined
+	let implicit: URL | undefined
 	$effect(() => {
 		if (
 			route.name !== 'project' ||
@@ -194,10 +205,14 @@
 			projects.isError
 		)
 			return
+		const url = nav.url
+		if (visited === url) return
+		visited = url
 		if (route.view === null) {
-			const { search, hash } = nav.url
+			const { search, hash } = url
 			nav.go('/projects/' + project.id + '/' + view.id + search + hash, true)
-		} else if (routeTask === null) {
+			implicit = nav.url
+		} else if (routeTask === null && url !== implicit) {
 			rememberProjectView(session, project, view.id)
 		}
 	})
@@ -243,8 +258,15 @@
 		}
 	})
 	let zh = $derived(lang === 'zh-CN')
-	let online = $derived(session.site.online),
-		expanded = $state(readPreference('rail', ['open', 'closed'], 'closed') === 'open')
+	let online = $derived(session.site.online)
+	const cloud = untrack(() => syncStatus(session))
+	let expanded = $state(untrack(() => {
+		const value = cloudValue(session, 'rail.expanded')
+		return typeof value === 'boolean' ? value : readPreference('rail', ['open', 'closed'], 'closed') === 'open'
+	}))
+	onMount(() => watchCloud(session, 'rail.expanded', (value) => {
+		if (typeof value === 'boolean') expanded = value
+	}))
 	let masked = $state(false)
 	let notificationsOpen = $state(false)
 	let handledInboxRequests = 0
@@ -550,10 +572,13 @@
 		})
 	}
 	const guideKey = untrack(() => progressKey(location.origin + '/api/v2', session.user.id!))
-	let welcome = $state(untrack(() => !session.guest && !loadProgress(guideKey).welcomed))
+	let welcome = $state(untrack(() => !session.guest && !loadProgress(guideKey, session).welcomed))
+	onMount(() => watchCloud(session, 'guide.progress', () => {
+		if (loadProgress(guideKey, session).welcomed) welcome = false
+	}))
 	function hideWelcome() {
 		welcome = false
-		saveProgress(guideKey, loadProgress(guideKey).completed)
+		saveProgress(guideKey, loadProgress(guideKey, session).completed, session)
 	}
 	let opener: HTMLElement | undefined
 	function closePopup() {
@@ -694,9 +719,22 @@
 	}
 	function toggle() {
 		expanded = !expanded
-		writePreference('rail', expanded ? 'open' : 'closed')
+		saveCloud(session, 'rail.expanded', expanded)
 	}
 </script>
+
+{#if $cloud.pending && ($cloud.phase === 'error' || $cloud.phase === 'offline') && !masked}
+	<div class="sync-retry" role="status">
+		{#if $cloud.phase === 'offline'}
+			{localize('preferenceSync.pendingHere', zh ? '偏好暂存于当前页面，联网后同步。' : 'Preferences are pending in this tab until you reconnect.')}
+		{:else}
+			{localize('preferenceSync.uncertain', zh ? '偏好同步未确认' : 'Preferences not confirmed')}
+			<button class="action" onclick={() => refreshCloud(session, true)}>
+				{localize('preferenceSync.retry', zh ? '重试同步' : 'Retry sync')}
+			</button>
+		{/if}
+	</div>
+{/if}
 
 <svelte:window
 	onkeydowncapture={navigateByKey}
@@ -1673,7 +1711,7 @@
 				{zh ? '正在打开指南，点击取消' : 'Opening guide · Cancel'}
 			</button>
 		{:then module}
-			<module.default {zh} {nav} {menu} storageKey={guideKey} close={closePopup} />
+			<module.default {zh} {nav} {menu} {session} storageKey={guideKey} close={closePopup} />
 		{:catch}
 			<button class="action" onclick={closePopup}>
 				{zh ? '指南加载失败，关闭' : 'Could not load guide · Close'}
@@ -1687,6 +1725,25 @@
 {/snippet}
 
 <style>
+	.sync-retry {
+		position: fixed;
+		bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+		inset-inline-start: 50%;
+		transform: translateX(-50%);
+		width: max-content;
+		max-width: calc(100vw - 24px);
+		display: flex;
+		gap: 12px;
+		align-items: center;
+		padding: 10px 14px;
+		font-size: 13px;
+		border: 1px solid var(--ink);
+		border-inline-start: 4px solid var(--accent, #f8d748);
+		background: var(--paper, Canvas);
+		color: var(--ink);
+		z-index: 81;
+	}
+	.sync-retry button { flex-shrink: 0 }
 	.arona-nav-portrait {
 		flex: none;
 		border-radius: 50%;

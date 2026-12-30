@@ -3,7 +3,7 @@
 	import DisplaySettings from './DisplaySettings.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { ArrowRight, Plus, RotateCw, SlidersHorizontal, Star, Trash2, X } from '@lucide/svelte'
-	import { onDestroy, onMount, tick } from 'svelte'
+	import { onDestroy, onMount, tick, untrack } from 'svelte'
 	import type { AssistantPreferences, AssistantOptions, AssistantProfile } from '@sdk/types.gen'
 	import { Failure, type Session } from '../core/session'
 	import type { Navigation } from '../core/navigation.svelte'
@@ -56,6 +56,16 @@
 	let scenarios = $derived(templateList(prefs ?? {}, zh))
 	let custom = $derived(selected.startsWith('custom-') && scenarios.some((x) => x.id === selected))
 	let valid = $derived(normalize(draft, automation))
+	$effect(() => {
+		const latest = services.data?.preferences
+		if (!prefs || !latest || busy || retry || (latest.revision ?? 0) <= (prefs.revision ?? 0)) return
+		if (edited || changed || removing) {
+			retry = true
+			return
+		}
+		prefs = latest
+		untrack(() => choose(find(selected)))
+	})
 	let current = $derived(prefs?.default_profile || 'ask')
 	let writer = $derived(draft.options.mode === 'write')
 	let list = $derived(models(services.data))
@@ -524,7 +534,13 @@
 		{/if}
 	</div>
 	<footer>
-		{#if error}<p role="alert">{error}</p>{:else if status}<p role="status">{status}</p>
+		{#if error}<p role="alert">{error}</p>
+		{:else if retry && prefs}<p role="alert">
+				{localize('preferenceSync.modelConflict', zh
+					? '另一台设备更新了模板。已保留当前编辑，请先复制需要的内容，再重新读取。'
+					: 'Scenarios changed on another device. Your edits are still here. Copy what you need before reloading.')}
+			</p>
+		{:else if status}<p role="status">{status}</p>
 		{:else if !valid}<p role="alert">
 				{zh ? '请检查参数范围和项目选择。' : 'Check limits and selected projects.'}
 			</p>

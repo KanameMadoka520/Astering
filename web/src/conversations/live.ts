@@ -1,3 +1,4 @@
+import type { ChatProfile } from '../core/chatProfiles'
 import { applyConversationPatch, isStreamRecord, streamRevision } from './patch'
 import type { Conversation, ChatTurn, AssistantOptions, AssistantProfile, Settings } from '@sdk/types.gen'
 
@@ -153,6 +154,32 @@ export function canRestoreProfile(
 	return (Object.keys(requested) as (keyof typeof requested)[]).every(
 		(key) => !requested[key] || baseline[key],
 	)
+}
+
+export function profileRestricted(
+	candidate: AssistantProfile | undefined,
+	account: AssistantProfile | undefined,
+	stored: ChatProfile | null | undefined,
+	active: { preset: string; profileRevision?: number },
+	revision: number,
+	hasHistory: boolean,
+) {
+	if (!candidate) return true
+	if (active.preset) return active.profileRevision !== undefined && active.profileRevision !== revision
+	if (stored === false) return true
+	if (stored) return stored.revision !== revision || !canRestoreProfile(candidate.options, account?.options)
+	// A new account default is not evidence that tools were enabled in a prior conversation.
+	return hasHistory && !canRestoreProfile(candidate.options, undefined)
+}
+
+export function selectedModel(
+	list: ReturnType<typeof models>,
+	manual?: string,
+	bound?: string,
+	account?: string,
+) {
+	const id = manual || bound || account
+	return list.find((item) => item.id === id)
 }
 
 export function chatOnly(zh: boolean): AssistantProfile {

@@ -30,7 +30,7 @@
 	import { zoneFor } from '../history/dates'
 	import { dueTime } from '../board/cards'
 	import type { Session } from '../core/session'
-	import { readPreference, writePreference } from '../shell/prefs'
+	import { displayPreference } from '../core/displayPreference'
 	import Issue from '../shell/Issue.svelte'
 	import Gauge from '../instruments/Gauge.svelte'
 	import type { Monitor } from '../instruments/monitor.svelte'
@@ -41,7 +41,6 @@
 	import {
 		agenda,
 		calendar,
-		defaultAgenda,
 		rememberAgendaDetail,
 		rememberLink,
 		returnPoint,
@@ -81,22 +80,41 @@
 	const agendaKey = untrack(() => 'person.' + session.user.id + '.agenda')
 	const sites = ['coast', 'snow', 'red'] as const
 	const levels = ['preview', 'auto', 'fine', 'standard', 'eco', 'static'] as const
-	let scene = $state<Site>(readPreference(key + 'site', sites, 'coast'))
-	let quality = $state<Quality | 'preview'>(readPreference(key + 'quality', levels, 'preview'))
+	const sitePref = untrack(() =>
+		displayPreference(session, 'workspace.terrain', sites, 'coast', key + 'site'),
+	)
+	const qualityPref = untrack(() =>
+		displayPreference(session, 'workspace.quality', levels, 'preview', key + 'quality'),
+	)
+	const regularPref = untrack(() =>
+		displayPreference(session, 'workspace.map', ['folded', 'open'] as const, 'open', key + 'map'),
+	)
+	const compactPref = untrack(() =>
+		displayPreference(session, 'workspace.map-mobile', ['folded', 'open'] as const, 'folded'),
+	)
+	const agendaPref = untrack(() =>
+		displayPreference(session, 'workspace.agenda', views, 'current', agendaKey),
+	)
+	let scene = $state<Site>(sitePref.load())
+	let quality = $state<Quality | 'preview'>(qualityPref.load())
+	let mapDisplay = $state(regularPref.load())
+	let mobileMapDisplay = $state(compactPref.load())
+	$effect(() => sitePref.watch((value) => (scene = value)))
+	$effect(() => qualityPref.watch((value) => (quality = value)))
+	$effect(() => regularPref.watch((value) => (mapDisplay = value)))
+	$effect(() => compactPref.watch((value) => (mobileMapDisplay = value)))
 	const shortViewport = window.matchMedia('(max-width: 430px) and (max-height: 700px)')
 	const mapId = $props.id()
 	let compact = $state(shortViewport.matches)
-	let compactOpen = $state(false)
-	let regularOpen = $state(readPreference(key + 'map', ['folded', 'open'], 'open') === 'open')
+	let compactOpen = $derived(mobileMapDisplay === 'open')
+	let regularOpen = $derived(mapDisplay === 'open')
 	let mapOpen = $derived(compact ? compactOpen : regularOpen)
 	let mapButton = $state<HTMLButtonElement>()
 	let mapPanel = $state<HTMLDivElement>()
 	function toggleMap() {
-		if (compact) compactOpen = !compactOpen
-		else {
-			regularOpen = !regularOpen
-			writePreference(key + 'map', regularOpen ? 'open' : 'folded')
-		}
+		const next = mapOpen ? 'folded' : 'open'
+		if (compact) mobileMapDisplay = compactPref.save(next)
+		else mapDisplay = regularPref.save(next)
 	}
 	let siteLabels = $derived(
 		zh ? ['海岸高架', '雪线观测', '赤沙阵列'] : ['Coastal viaduct', 'Snow observatory', 'Sand array'],
@@ -119,7 +137,8 @@
 		localize('input.datepicker.today', zh ? '今天' : 'Today'),
 		localize('workspace.groups.overdue', zh ? '已逾期' : 'Overdue'),
 	])
-	let preference = $state(defaultAgenda(agendaKey))
+	let preference = $state(agendaPref.load())
+	$effect(() => agendaPref.watch((value) => (preference = value)))
 	let current = $derived(selection(nav.url.searchParams, preference))
 	let originalChoices = $derived(stations(projects, current.project))
 	let focused = $derived(originalChoices.find((p) => p.id === current.project))
@@ -293,13 +312,11 @@
 		change({ station: project.id, page: undefined })
 	}
 	function setView(next: AgendaView) {
-		preference = next
-		writePreference(agendaKey, next)
+		preference = agendaPref.save(next)
 		change({ view: next, scope: undefined, page: undefined })
 	}
 	async function showCaptured() {
-		preference = 'current'
-		writePreference(agendaKey, 'current')
+		preference = agendaPref.save('current')
 		change({ view: 'current', scope: 'all', station: undefined, labels: undefined, page: undefined })
 		await tick()
 		capturedLink?.focus()
@@ -444,12 +461,6 @@
 	$effect(() => {
 		if (data && !request.isPlaceholderData && !request.isFetching && !request.isError && current.page > pages)
 			change({ page: pages === 1 ? undefined : pages })
-	})
-	$effect(() => {
-		writePreference(key + 'site', scene)
-	})
-	$effect(() => {
-		writePreference(key + 'quality', quality)
 	})
 	onMount(() => {
 		const resize = () => {
@@ -864,13 +875,16 @@
 	</header>
 	<label>
 		{zh ? '场景' : 'Scene'}
-		<select bind:value={scene}>
+		<select value={scene} onchange={(e) => (scene = sitePref.save(e.currentTarget.value as Site))}>
 			{#each sites as value, i}<option {value}>{siteLabels[i]}</option>{/each}
 		</select>
 	</label>
 	<label>
 		{zh ? '画质' : 'Quality'}
-		<select bind:value={quality}>
+		<select
+			value={quality}
+			onchange={(e) => (quality = qualityPref.save(e.currentTarget.value as Quality | 'preview'))}
+		>
 			{#each levels as value, i}<option {value}>{levelLabels[i]}</option>{/each}
 		</select>
 	</label>

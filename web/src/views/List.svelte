@@ -40,8 +40,16 @@
 		session,
 		grouped,
 		pages,
-	}: { board: BoardModel; tasks: Card[]; params: Params; session: Session; grouped: boolean; pages: number } =
-		$props()
+		onEdit,
+	}: {
+		board: BoardModel
+		tasks: Card[]
+		params: Params
+		session: Session
+		grouped: boolean
+		pages: number
+		onEdit: (busy: boolean) => void
+	} = $props()
 	const listId = $props.id()
 	let t = $derived(board.t)
 	let zh = $derived(board.props.lang === 'zh-CN')
@@ -54,7 +62,7 @@
 	let sources = $derived(
 		new Map(projects.data?.flatMap((project) => (project.id ? [[project.id, project] as const] : []))),
 	)
-	let folded = $state.raw(new Set<string>())
+	let folded = $derived(new Set(board.display.collapsed))
 	let display = $derived(grouped ? localParents(tasks, board.index) : board.index.display)
 	let rows = $derived(
 		grouped ? groupRows(tasks, board.index, display, folded, vid).rows : tasks.map(plainRow),
@@ -79,6 +87,7 @@
 		board.write && !grouped && !params.q && !params.expression && params.field === 'position',
 	)
 	let busy = $derived(board.pending.has('position'))
+	$effect(() => onEdit(moving !== undefined || editing !== undefined || busy))
 	let error = $derived(board.errors.get('position'))
 	let grip = $state<{ index: number; target: number; top: number; left: number; width: number; y: number }>()
 	let start:
@@ -103,7 +112,7 @@
 		const next = new Set(folded)
 		if (next.has(key)) next.delete(key)
 		else next.add(key)
-		folded = next
+		board.change({ collapsed: [...next] })
 	}
 	async function move(task: Card, to: number) {
 		const index = tasks.findIndex((t) => t.id === task.id)

@@ -9,9 +9,7 @@
 		catalogRows,
 		catalogStats,
 		projectStatuses,
-		readProjectStatus,
 		sectionSize,
-		writeProjectStatus,
 		type ProjectStatus,
 	} from './catalog'
 
@@ -20,7 +18,7 @@
 	import { safeColor } from '../board/cards'
 	import { allowPreparation } from '../board/prepare'
 	import { localKey, recentProjects } from '../settings/preferred'
-	import { readPreference, writePreference } from '../shell/prefs'
+	import { displayPreference } from '../core/displayPreference'
 	import { projectURL, type Navigation } from '../core/navigation.svelte'
 	import type { Lang, Project } from '../board/types'
 	import { createQuery } from '@tanstack/svelte-query'
@@ -48,17 +46,17 @@
 	const key = $props.id()
 	const restore = untrack(() => catalogPlace(session, projects, compact, virtualProjects))
 	const favorites = untrack(() => favoriteActions(session))
-	const layoutKey = untrack(() =>
-		compact || session.guest ? undefined : localKey(session.user, 'projectLayout'),
-	)
 	const layouts = ['details', 'cards'] as const
 	type Layout = (typeof layouts)[number]
-	let layout = $state(untrack(() => (layoutKey ? readPreference(layoutKey, layouts, 'details') : 'details')))
+	const layoutPref = untrack(() =>
+		displayPreference(session, 'catalog.layout', layouts, 'details', localKey(session.user, 'projectLayout')),
+	)
+	let layout = $state(layoutPref.load())
+	$effect(() => layoutPref.watch((value) => (layout = value)))
 	const cards = $derived(!compact && layout === 'cards')
 	function selectLayout(next: Layout) {
 		if (layout === next) return
-		layout = next
-		if (layoutKey && !session.signal.aborted) writePreference(layoutKey, next)
+		layout = layoutPref.save(next)
 	}
 	const visibleCovers = new SvelteSet<number>()
 	const automaticCovers = allowPreparation(
@@ -86,9 +84,19 @@
 		}
 	}
 	const virtualPageSize = 6
+	const statusPref = untrack(() =>
+		displayPreference(
+			session,
+			'catalog.status',
+			projectStatuses,
+			'active',
+			'person.' + session.user.id + '.projectStatus',
+		),
+	)
+	let pendingStatus = $state<ProjectStatus>()
 	let text = $state(restore?.text ?? ''),
 		pinned = $state(restore?.pinned ?? false),
-		status = $state(restore?.status ?? untrack(() => readProjectStatus(session.user.id))),
+		status = $state(statusPref.load()),
 		preview = $state<number | null>(null)
 	let zh = $derived(lang === 'zh-CN')
 	let starred = $derived(zh ? '收藏任务' : 'Starred tasks')
@@ -117,19 +125,29 @@
 	let page = $state(0),
 		frame = 0
 	let latest = $derived(compact && !session.guest ? recentProjects(session.user, projects) : [])
-	const recentKey = untrack(() => (compact && !session.guest ? localKey(session.user, 'recent') : undefined))
-	let recentChoice = $state(
-		untrack(() => {
-			if (restore?.recent !== undefined || !recentKey) return restore?.recent
-			const choice = readPreference(recentKey + '.mode', ['recent', 'index', 'auto'], 'auto')
-			return choice === 'auto' ? undefined : choice === 'recent'
-		}),
-	)
+	const recentPref = untrack(() => {
+		const legacy = localKey(session.user, 'recent')
+		return displayPreference(
+			session,
+			'catalog.summary',
+			['recent', 'index', 'auto'] as const,
+			'auto',
+			legacy && legacy + '.mode',
+		)
+	})
+	let recentMode = $state(recentPref.load())
+	let recentChoice = $derived(recentMode === 'auto' ? undefined : recentMode === 'recent')
 	let recent = $derived(recentChoice !== false && latest.length > 0)
+	$effect(() => recentPref.watch((value) => (recentMode = value)))
+	$effect(() => statusPref.watch((value) => (pendingStatus = value)))
+	$effect(() => {
+		const next = pendingStatus
+		if (next === undefined || editing) return
+		status = next
+		pendingStatus = undefined
+	})
 	function toggleRecent() {
-		recentChoice = !recent
-		if (recentKey && !session.signal.aborted)
-			writePreference(recentKey + '.mode', recentChoice ? 'recent' : 'index')
+		recentMode = recentPref.save(recent ? 'index' : 'recent')
 	}
 	let rows = $derived(
 		compact
@@ -247,19 +265,16 @@
 			saveCatalog(session, {
 				id,
 				text,
-				status,
 				pinned,
 				compact,
-				recent: recentChoice,
 				virtualPage: virtualPosition,
 			})
 		nav.go(url)
 	}
 	function selectStatus(next: ProjectStatus) {
-		status = next
+		status = statusPref.save(next)
 		preview = null
 		virtualPage = 0
-		if (!session.guest && !session.signal.aborted) writeProjectStatus(next, session.user.id)
 	}
 	function clearFilters() {
 		text = ''
@@ -332,7 +347,7 @@
 						</button>
 					{/each}
 				</div>
-				{#if layoutKey}
+				{#if !compact && !session.guest}
 					<div
 						class="layout-options"
 						role="group"
@@ -504,7 +519,7 @@
 				</div>
 				{#if open}
 					<div class="preview">
-					{#if (!cards || !automaticCovers) && hasImage(p) && !session.guest}
+						{#if (!cards || !automaticCovers) && hasImage(p) && !session.guest}
 							<div class="cover">
 								{#await openView('backdrops/Picture', () => import('../backdrops/Picture.svelte')) then picture}
 									<picture.default {session} project={p} alt={zh ? '项目背景' : 'Project background'} />

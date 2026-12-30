@@ -44,23 +44,55 @@ export const labels = {
 	agenda: ['议程', 'Agenda'],
 } as const
 const valid = (number: number) => Number.isSafeInteger(number) && number > 0
+export type DisplayPreferences = {
+	view?: CalendarView
+	days?: 3 | 7 | 14
+	lunar?: boolean
+	fold?: boolean
+	hideDone?: boolean
+	important?: boolean
+	compact?: boolean
+	zoom?: number
+}
+
+export function displayPreferences(value: unknown): DisplayPreferences {
+	if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+	const fields = value as DisplayPreferences
+	return {
+		view: Object.hasOwn(labels, fields.view ?? '') ? fields.view : undefined,
+		days: fields.days === 3 || fields.days === 7 || fields.days === 14 ? fields.days : undefined,
+		lunar: typeof fields.lunar === 'boolean' ? fields.lunar : undefined,
+		fold: typeof fields.fold === 'boolean' ? fields.fold : undefined,
+		hideDone: typeof fields.hideDone === 'boolean' ? fields.hideDone : undefined,
+		important: typeof fields.important === 'boolean' ? fields.important : undefined,
+		compact: typeof fields.compact === 'boolean' ? fields.compact : undefined,
+		zoom:
+			typeof fields.zoom === 'number' && Number.isFinite(fields.zoom)
+				? Math.min(250, Math.max(25, fields.zoom))
+				: undefined,
+	}
+}
+
 export function options(
 	params: URLSearchParams,
 	today: string,
 	initial: CalendarView,
 	week: number,
 	lang: Lang,
+	saved: DisplayPreferences = {},
 ) {
-	const project = Number(params.get('project')),
-		zoom = Number(params.get('zoom') || 100)
+	const project = Number(params.get('project'))
+	const zoom = Number(params.get('zoom') || saved.zoom || 100)
+	const scope = new URLSearchParams(params)
+	if (!scope.has('days') && saved.days) scope.set('days', String(saved.days))
 	return {
-		...position(params, today, initial, week),
+		...position(scope, today, saved.view ?? initial, week),
 		project: valid(project) ? project : undefined,
-		lunar: params.get('lunar') ? params.get('lunar') === '1' : lang === 'zh-CN',
-		fold: params.get('fold') === 'week',
-		hideDone: params.get('done') !== 'all',
-		important: params.get('important') === '1',
-		compact: params.get('density') === 'compact',
+		lunar: params.has('lunar') ? params.get('lunar') === '1' : (saved.lunar ?? lang === 'zh-CN'),
+		fold: params.has('fold') ? params.get('fold') === 'week' : (saved.fold ?? false),
+		hideDone: params.has('done') ? params.get('done') !== 'all' : (saved.hideDone ?? true),
+		important: params.has('important') ? params.get('important') === '1' : (saved.important ?? false),
+		compact: params.has('density') ? params.get('density') === 'compact' : (saved.compact ?? false),
 		zoom: Number.isFinite(zoom) ? Math.max(25, Math.min(250, zoom)) : 100,
 	}
 }

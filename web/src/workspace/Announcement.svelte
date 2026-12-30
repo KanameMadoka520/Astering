@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { cloudValue, saveCloud, seedCloud, watchCloud } from '../core/cloudPreferences'
 	import { openView } from '../core/viewLoader'
 	import { tick, untrack } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
@@ -33,18 +34,52 @@
 	let editorVersion = $state(0)
 	let path = $derived({ project: project.id! })
 	let key = $derived(['announcement', project.id])
-	const preference = untrack(() =>
-		session.guest ? '' : 'astering.ui.person.' + session.user.id + '.announcement.' + project.id,
-	)
+	// Remember only the revision whose display was collapsed.
+	const preferenceKey = 'catalog.announcement-folds'
+	const projectId = untrack(() => String(project.id))
+	const revisionNumber = (value: unknown) =>
+		typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : 0
+	type Fold = { revision: number; used: number }
+	function folds(value = cloudValue(session, preferenceKey)) {
+		return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, Fold>) : {}
+	}
 	let folded = $state(
 		untrack(() => {
-			try {
-				return preference ? Number(localStorage.getItem(preference)) : 0
-			} catch {
-				return 0
+			const choices = folds()
+			if (
+				!session.guest &&
+				!session.signal.aborted &&
+				!Object.hasOwn(choices, projectId) &&
+				Object.keys(choices).length < 40
+			) {
+				try {
+					const legacy = revisionNumber(
+						Number(
+							localStorage.getItem('astering.ui.person.' + session.user.id + '.announcement.' + projectId),
+						),
+					)
+					if (legacy) seedCloud(session, preferenceKey, { [projectId]: { revision: legacy, used: 0 } })
+				} catch {
+					// Old browser storage may be unavailable.
+				}
 			}
+			return revisionNumber(folds()[projectId]?.revision)
 		}),
 	)
+	let incoming = $state<number>()
+	$effect(() =>
+		watchCloud(
+			session,
+			preferenceKey,
+			(value) => (incoming = revisionNumber(folds(value)[projectId]?.revision)),
+		),
+	)
+	$effect(() => {
+		const next = incoming
+		if (next === undefined || opened || editing) return
+		folded = next
+		incoming = undefined
+	})
 	const announcement = createQuery(() => ({
 		queryKey: key,
 		staleTime: 15000,
@@ -60,14 +95,13 @@
 	let collapsed = $derived(!!doc?.revision && doc.revision === folded)
 	let ownRevision = $derived(!session.guest && !!doc?.updated_by_id && doc.updated_by_id === session.user.id)
 	function toggle() {
-		folded = collapsed ? 0 : (doc?.revision ?? 0)
-		if (!preference) return
-		try {
-			if (folded) localStorage.setItem(preference, String(folded))
-			else localStorage.removeItem(preference)
-		} catch {
-			// The displayed preference can remain in this session.
-		}
+		if (session.signal.aborted) return
+		folded = collapsed ? 0 : revisionNumber(doc?.revision)
+		const patch: Record<string, Fold | null> = { [projectId]: { revision: folded, used: Date.now() } }
+		const others = Object.entries(folds()).filter(([id]) => id !== projectId)
+		others.sort(([, a], [, b]) => (b?.used ?? 0) - (a?.used ?? 0))
+		for (const [id] of others.slice(39)) patch[id] = null
+		saveCloud(session, preferenceKey, patch)
 	}
 	function open(startEditing = false) {
 		if ((startEditing || !shown) && canEdit) edit()
@@ -249,11 +283,15 @@
 >
 	<header>
 		<h2><Megaphone size={19} />{label}</h2>
-		<button class="icon-key" aria-label={localize('misc.close', zh ? '关闭' : 'Close')} onclick={close}><X size={20} /></button>
+		<button class="icon-key" aria-label={localize('misc.close', zh ? '关闭' : 'Close')} onclick={close}>
+			<X size={20} />
+		</button>
 	</header>
 	{#if announcement.isError}
 		<p>{zh ? '暂时无法读取公告。' : 'Could not load this announcement.'}</p>
-		<button class="action" onclick={() => announcement.refetch()}>{localize('sharing.retry', zh ? '重试' : 'Retry')}</button>
+		<button class="action" onclick={() => announcement.refetch()}>
+			{localize('sharing.retry', zh ? '重试' : 'Retry')}
+		</button>
 	{:else if editing}
 		<label>
 			{zh ? '标题' : 'Title'}<input
@@ -352,7 +390,9 @@
 	{:else if canEdit}
 		<footer>
 			{#if editing}
-				<button class="action" disabled={busy} onclick={close}>{localize('misc.cancel', zh ? '取消' : 'Cancel')}</button>
+				<button class="action" disabled={busy} onclick={close}>
+					{localize('misc.cancel', zh ? '取消' : 'Cancel')}
+				</button>
 				<button
 					class="action primary"
 					disabled={busy || conflict || !dirty || (!shown && !title.trim() && !content)}

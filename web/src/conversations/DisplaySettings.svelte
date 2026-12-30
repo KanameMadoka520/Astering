@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { untrack } from 'svelte'
 	import type { Session } from '../core/session'
 	import { display, type Option } from './display'
@@ -12,7 +13,7 @@
 </script>
 
 <details data-display class="ar-display-settings">
-	<summary>{zh ? '回复显示 · 仅此设备' : 'Reply display · This device'}</summary>
+	<summary>{localize('preferenceSync.reply', zh ? '回复显示 · 随账号同步' : 'Reply display · Synced across devices')}</summary>
 	{#each items as item}
 		<label class="ap-check">
 			<input

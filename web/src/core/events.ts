@@ -9,6 +9,8 @@ import type { SiteConnection } from './siteConnection'
 const notifications = 'notification.created'
 const connections = 'ai.connections.changed'
 const projectAccess = 'project.access.changed'
+const userPreferences = 'user.preferences.changed'
+const modelPreferences = 'ai.preferences.changed'
 const initialEvents = [notifications, connections]
 const connectionQueries = [
 	['arona', 'settings'],
@@ -26,12 +28,13 @@ type Listen = {
 	online: (value: boolean) => void
 	changed: () => void
 	checkDirectory: () => void
+	preferences?: () => void
 }
 type Packet =
 	| { kind: 'ready'; subscribed: boolean; watchesProjects: boolean }
 	| { kind: 'rejected' }
 	| { kind: 'notifications'; id: number; task?: number; comments?: true; projects?: true }
-	| { kind: 'connections' | 'timers' | 'project-access' }
+	| { kind: 'connections' | 'timers' | 'project-access' | 'model-preferences' | 'preferences' }
 const id = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0
 export function packet(raw: unknown, user: number): Packet | undefined {
 	if (typeof raw !== 'string' || raw.length > 262144 || !id(user)) return
@@ -64,6 +67,10 @@ export function packet(raw: unknown, user: number): Packet | undefined {
 		return notice
 	}
 	if (body.event === connections && data.user_id === user) return { kind: 'connections' }
+	if (data.user_id === user && Object.keys(data).length === 1) {
+		if (body.event === userPreferences) return { kind: 'preferences' }
+		if (body.event === modelPreferences) return { kind: 'model-preferences' }
+	}
 	if (body.event === projectAccess && data.user_id === user && Object.keys(data).length === 1)
 		return { kind: 'project-access' }
 	if (timers.includes(body.event) && data.user_id === user && id(data.id)) return { kind: 'timers' }
@@ -81,6 +88,7 @@ export function observeChanges({
 	online,
 	changed,
 	checkDirectory,
+	preferences,
 	site,
 }: Listen) {
 	if (
@@ -209,8 +217,13 @@ export function observeChanges({
 		const auth = { action: 'auth', token: token() }
 		// .81 ignores optional fields. Earlier 3.0 servers reject unknown
 		// names inside initial_events, so negotiate access hints separately.
-		if (!send(authorized ? auth : { ...auth, initial_events: initialEvents, watch_project_access: true }))
-			return
+		const subscription = {
+			...auth,
+			initial_events: initialEvents,
+			watch_project_access: true,
+			...(preferences ? { watch_preferences: true } : {}),
+		}
+		if (!send(authorized ? auth : subscription)) return
 		waiting = true
 		clearTimeout(timeout)
 		timeout = window.setTimeout(() => fail(), 12000)
@@ -243,6 +256,8 @@ export function observeChanges({
 				nextProbe = 0
 				attempts = 0
 				online(true)
+				// Cover the gap between the login snapshot and the first subscription.
+				preferences?.()
 				// Don't overlap the first lazy GET. After a gap all active
 				// affected queries must reconcile; no writes are replayed.
 				if (gap || cache.getQueriesData({ queryKey: ['notifications'] }).some(([, data]) => !!data))
@@ -292,6 +307,8 @@ export function observeChanges({
 				if (value.comments) refresh({ queryKey: ['comments', value.task], type: 'active' })
 			}
 		} else if (value.kind === 'connections') refreshConnections('changed')
+		else if (value.kind === 'preferences') preferences?.()
+		else if (value.kind === 'model-preferences') refreshConnections('check')
 		else if (value.kind === 'project-access') refreshAccess()
 		else if (value.kind === 'timers' && tracking) refresh({ queryKey: ['time-entries'] })
 	}

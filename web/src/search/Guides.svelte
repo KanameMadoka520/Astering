@@ -3,6 +3,8 @@
 	import { CircleHelp, ArrowLeft, ArrowRight, Check, Compass, Globe2, MessageSquare, X } from '@lucide/svelte'
 	import { onMount, tick, untrack } from 'svelte'
 	import type { Navigation } from '../core/navigation.svelte'
+	import type { Session } from '../core/session'
+	import { watchCloud } from '../core/cloudPreferences'
 	import { navigationKeys, navigationPrefix } from '../shell/navigationKeys'
 	import { guides, position, titles } from './guides'
 	import { loadProgress, saveProgress, topics, type Topic } from './progress'
@@ -10,17 +12,22 @@
 		zh,
 		nav,
 		storageKey,
+		session,
 		menu,
 		close,
 	}: {
 		zh: boolean
 		nav: Navigation
 		storageKey: string
+		session: Session
 		menu: HTMLDialogElement | undefined
 		close: () => void
 	} = $props()
 	const icons = { basics: Compass, ai: MessageSquare, showcase: Globe2 }
-	let completed = $state(untrack(() => loadProgress(storageKey).completed))
+	let completed = $state(untrack(() => loadProgress(storageKey, session).completed))
+	onMount(() => watchCloud(session, 'guide.progress', () => {
+		completed = loadProgress(storageKey, session).completed
+	}))
 	let topic = $state<Topic>(),
 		index = $state(0),
 		mobile = $state(matchMedia('(max-width:840px)').matches)
@@ -40,7 +47,7 @@
 		const update = () => (mobile = media.matches)
 		media.addEventListener('change', update)
 		dialog.addEventListener('keydown', onKey)
-		saveProgress(storageKey, completed)
+		saveProgress(storageKey, completed, session)
 		const rail = document.getElementById('rail')
 		const before = rail?.scrollTop ?? 0
 		return () => {
@@ -107,7 +114,7 @@
 			return
 		}
 		if (!completed.includes(topic)) completed.push(topic)
-		saveProgress(storageKey, completed)
+		saveProgress(storageKey, completed, session)
 		pick()
 	}
 	$effect(() => {

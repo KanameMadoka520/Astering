@@ -3,6 +3,8 @@ import type { VoiceAlias, VoiceChoice } from '@sdk/types.gen'
 import { route, type Navigation } from '../core/navigation.svelte'
 import { Failure, type Session } from '../core/session'
 import { profileKey } from './preferences'
+import type { BoundProfile } from './portable'
+import { speechDirectoryHeaders } from '../core/liveSpeech'
 import { conversational, IntentPreview, type PreviewHint } from './preview'
 import { assistantRequest, sensitiveSpeech } from './language/draft'
 import { calendarDateAt, resolveCalendarWallTime } from '../calendar/calendar'
@@ -202,11 +204,13 @@ export class Navigator {
 	private async interpret(
 		session: Session,
 		signal: AbortSignal,
-		profile: VoiceChoice,
+		profile: BoundProfile,
 		text: string,
 		surface?: Surface,
 	) {
+		const version = profile.connection_version
 		const { data } = await navigationInterpret({
+			headers: version ? { 'X-Astering-Voice-Binding': version } : undefined,
 			client: session.client,
 			signal,
 			body: {
@@ -582,7 +586,11 @@ export class Navigator {
 				try {
 					const [answer] = await Promise.all([
 						prediction,
-						voiceControlOptions({ client: session.client, signal: scoped }).then(({ data }) => {
+						voiceControlOptions({
+							client: session.client,
+							signal: scoped,
+							headers: speechDirectoryHeaders,
+						}).then(({ data }) => {
 							if (!data.profiles?.some((row) => profileKey(row) === profileKey(profile)))
 								throw new Failure(503, 0, 'navigation_unavailable')
 						}),

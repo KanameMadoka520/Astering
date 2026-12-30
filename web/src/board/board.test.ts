@@ -1,3 +1,5 @@
+import type { Session } from '../core/session'
+import { cloudValue, saveCloud } from '../core/cloudPreferences'
 import { viewIdentity } from '../core/viewIdentity'
 import { mayChangeRole, viewChanged, roleTarget } from './laneRole'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -12,7 +14,7 @@ import {
 	filterCards,
 } from './cards'
 import { focusScope, groupedProgress, groupRows, hierarchy, trail, type Card } from './hierarchy'
-import { clearBoardPreferences, preferences, storageKey } from './preferences'
+import { boardPreferences, clearBoardPreferences, preferences, storageKey } from './preferences'
 import type { BoardProps } from './types'
 
 const child = (id: number, ...parents: number[]): Card => ({
@@ -152,6 +154,29 @@ describe('move and filter semantics', () => {
 			2, 3, 1,
 		])
 		expect(cards.map((c) => c.id)).toEqual([1, 2, 3])
+	})
+})
+
+describe('account view preferences', () => {
+	it('uses the cloud before owned browser storage and preserves other fields on width changes', () => {
+		const controller = new AbortController()
+		const account = { user: { id: 8 }, signal: controller.signal } as Session
+		const other = { user: { id: 12 }, signal: new AbortController().signal } as Session
+		const key = storageKey({ userId: 8 })
+		const display = boardPreferences(account, key, '7:3')
+		const update = vi.fn()
+		const stop = display.watch(update)
+		saveCloud(account, 'board.display', { '7:3': { mode: 'groups', layout: 'ledger', showParents: false } })
+		expect(display.load()).toMatchObject({ mode: 'groups', layout: 'ledger', showParents: false })
+		display.save({ width: 402 })
+		expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ width: 402, showParents: false }))
+		expect(cloudValue(account, 'board.display')).toMatchObject({ '7:3': { width: 402, showParents: false } })
+		expect(boardPreferences(account, key, '7:4').load().width).toBe(316)
+		expect(boardPreferences(other, storageKey({ userId: 12 }), '7:3').load().width).toBe(316)
+		expect(boardPreferences(account, key + ':schedule', '7:0', true).load().shortcuts).toBe(false)
+		controller.abort()
+		expect(display.save({ width: 399 }).width).toBe(316)
+		stop()
 	})
 })
 

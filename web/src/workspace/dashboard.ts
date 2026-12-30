@@ -3,23 +3,11 @@ import { projectTasksList, tasksList } from '@sdk/sdk.gen'
 import { queryOptions } from '@tanstack/svelte-query'
 import type { Lang } from '../board/types'
 import { formats, frontend, taskDates } from '../settings/preferred'
-import { readPreference } from '../shell/prefs'
 import { Failure, type Session } from '../core/session'
 import type { Navigation } from '../core/navigation.svelte'
 
 export const views = ['current', 'today', 'overdue'] as const
 export type AgendaView = (typeof views)[number]
-
-export function defaultAgenda(key: string) {
-	let previous: AgendaView = 'current'
-	try {
-		const legacy = localStorage.getItem('workspaceTaskView')
-		previous = views.find((v) => v === legacy) ?? previous
-	} catch {
-		/* Browser storage can be disabled. */
-	}
-	return readPreference(key, views, previous)
-}
 
 export function selection(params: URLSearchParams, standard: AgendaView) {
 	const number = (raw: string | null) => {

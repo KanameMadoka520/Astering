@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { openView } from './core/viewLoader'
-	import { onMount, tick } from 'svelte'
+	import { onMount, tick, untrack } from 'svelte'
 	import { accountChanges, loginNotice, type LoginNotice } from './core/accountChanges'
 	import { quickEntryHost } from './quick/host'
 	import { forgetDevice } from './native/bridge'
@@ -21,7 +21,8 @@
 	import { isConversationId } from './conversations/identifier'
 	import Shell from './shell/Shell.svelte'
 	import Brand from './shell/Brand.svelte'
-	import { visualKey, accountTheme } from './settings/preferred'
+	import { accountTheme, frontend, legacyAppearance } from './settings/preferred'
+	import { saveAppearance, startCloud } from './core/cloudPreferences'
 	import { browserLanguage, readPreference, startupTheme, writePreference, type Theme } from './shell/prefs'
 
 	let session = $state.raw<Session>()
@@ -69,13 +70,8 @@
 		const device = deviceLanguage()
 		const fallback = isLocale(accountLang) ? accountLang : device
 		const appearances = ['auto', 'stars', 'dark', 'light'] as const
-		const l = visualKey(account, 'lang')
-		const t = visualKey(account, 'theme')
-		const next = l ? readPreference(l, locales, fallback) : device
-		if (next !== messages.choice) void messages.select(next)
-		theme = t
-			? readPreference(t, appearances, accountTheme(account))
-			: readPreference('theme', appearances, 'auto')
+		if (fallback !== messages.choice) void messages.select(fallback)
+		theme = account ? accountTheme(account) : readPreference('theme', appearances, 'auto')
 	}
 	function reset() {
 		notice = undefined
@@ -199,6 +195,7 @@
 		if (entry?.kind === 'remove')
 			nav.go('/user/settings/deletion#accountDeletionConfirm=' + entry.token, true)
 		if (entry?.kind !== 'authorize') entry = undefined
+		startCloud(next, next.guest ? {} : legacyAppearance(next.user))
 		next.connectDevice(nav.go)
 		offline = false
 		displayFor(next)
@@ -230,12 +227,26 @@
 	function language(next: Locale) {
 		if (!isLocale(next)) return
 		void messages.select(next)
-		writePreference(visualKey(session?.user, 'lang') ?? 'lang', next)
+		if (session && !session.guest) saveAppearance(session, { language: next })
+		else writePreference('lang', next)
 	}
 	function appearance(value: Theme) {
 		theme = value
-		writePreference(visualKey(session?.user, 'theme') ?? 'theme', theme)
+		if (session && !session.guest)
+			saveAppearance(session, { frontend_settings: { color_schema: theme === 'stars' ? 'starlight' : theme } })
+		else writePreference('theme', theme)
 	}
+	let accountLanguage = $derived(session?.user.settings?.language)
+	let accountScheme = $derived(frontend(session?.user.settings).color_schema)
+	$effect(() => {
+		const current = session
+		if (!current || current.guest) return
+		// Track only the two display fields. Other settings changes must not
+		// revert a menu choice while the merge request is still in flight.
+		void accountLanguage
+		void accountScheme
+		untrack(() => displayFor(current))
+	})
 	$effect(() => {
 		document.documentElement.lang = labelLanguage(messages.active)
 		document.documentElement.dir = direction(messages.active)

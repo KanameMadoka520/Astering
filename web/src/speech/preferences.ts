@@ -1,9 +1,20 @@
 import type { Session } from '../core/session'
 import type { VoiceChoice } from '@sdk/types.gen'
 import type { Mode, Recognizer } from './record'
+import {
+	migrateVoice,
+	seedVoice,
+	profileReference,
+	readVoice,
+	sourceReference,
+	type BoundProfile,
+	type VoiceSettings,
+} from './portable'
 
 export type Pause = 'adaptive' | 0.5 | 0.8 | 1.2
 type Local = {
+	synced?: VoiceSettings
+	confirmedSource?: string
 	mode: Mode
 	source?: string
 	dictationOverride?: boolean
@@ -50,7 +61,7 @@ export function preferences(session: Session, dictation: boolean): Local {
 	if (dictation) return (values.dictation ??= defaults())
 	if (values.command) return values.command
 	const data = read(session)
-	return (values.command = {
+	values.command = {
 		rememberSpeech: !!id(data.preferredSpeech) && data.preferredSpeech === data.speechID,
 		mode: data.mode === 'manual' || data.mode === 'continuous' ? data.mode : 'once',
 		delay:
@@ -60,7 +71,9 @@ export function preferences(session: Session, dictation: boolean): Local {
 		narrate: data.announce === true,
 		review: data.reviewFirst === true,
 		auto: data.autoStart === true,
-	})
+	}
+	migrateVoice(session, data, values.command.delay)
+	return values.command
 }
 
 // Pinned ids may be resolved once on login. During this session the full
@@ -68,12 +81,56 @@ export function preferences(session: Session, dictation: boolean): Local {
 export const key = (v: Recognizer) =>
 	v.engine
 		? 'site/' + v.engine
-		: JSON.stringify(v.version ? [v.id, v.model, v.rate, v.stream, v.version] : [v.id, v.model, v.rate, v.stream])
-export const profileKey = (v: VoiceChoice) => JSON.stringify([v.id, v.connection_id, v.model])
+		: JSON.stringify(
+				v.version ? [v.id, v.model, v.rate, v.stream, v.version] : [v.id, v.model, v.rate, v.stream],
+			)
+export const profileKey = (v: BoundProfile) =>
+	JSON.stringify([v.id, v.connection_id, v.model, ...(v.connection_version ? [v.connection_version] : [])])
+
+// Apply changed fields only. An unrelated remote edit must not erase a
+// temporary choice or authorize a different interpretation model.
+export function syncVoice(session: Session, dictation: boolean) {
+	const pref = preferences(session, dictation)
+	const previous = pref.synced
+	const next = readVoice(session, dictation)
+	const sourceChanged = next.source !== previous?.source
+	const profileChanged = !dictation && next.profile !== previous?.profile
+	// A synchronized switch to continuous mode must not extend an existing
+	// device's hands-free consent to a longer recording.
+	if (next.mode && next.mode !== pref.mode) {
+		pref.auto = false
+		pref.mode = next.mode
+	}
+	if (!dictation && next.delay) pref.delay = next.delay
+	if (!dictation && next.review !== undefined) pref.review = next.review
+	if (sourceChanged) {
+		pref.source = undefined
+		pref.confirmedSource = undefined
+		pref.dictationOverride = false
+		pref.rememberSpeech = !!next.source && next.source !== 'default' && !next.source.startsWith('site/')
+	}
+	if (profileChanged) {
+		pref.profile = undefined
+		pref.previewProfile = undefined
+	}
+	pref.synced = next
+	return { sourceChanged, profileChanged }
+}
+
+export function resolveSource(ref: string, items: Recognizer[]) {
+	const row = items.find(
+		(item) => sourceReference(item) === ref && (!item.expiresAt || item.expiresAt > Date.now()),
+	)
+	return row ? key(row) : 'missing'
+}
 
 export function dictationSource(pref: Local, items: Recognizer[], defaultId?: string) {
 	const previous = pref.source
 	if (pref.dictationOverride) return previous ?? ''
+	if (pref.synced?.source !== undefined && pref.synced.source !== 'default') {
+		pref.dictationOverride = true
+		return resolveSource(pref.synced.source, items)
+	}
 	const selected = defaultId && items.find((item) => item.id === defaultId)
 	if (selected) return key(selected)
 	if (previous === undefined) return items.some((item) => item.engine === 'balanced') ? 'site/balanced' : ''
@@ -87,26 +144,68 @@ export function dictationSource(pref: Local, items: Recognizer[], defaultId?: st
  * The site engine and basic commands don't require the provider directory. */
 export function pinnedProvider(session: Session) {
 	const pref = preferences(session, false)
+	if (pref.synced?.profile || (pref.synced?.source && pref.synced.source.startsWith('['))) return true
 	if (pref.source !== undefined || pref.profile !== undefined)
 		return !!pref.profile || (!!pref.source && !pref.source.startsWith('site/'))
 	const d = read(session)
 	return d.assistant === true || !!id(d.preferredSpeech)
 }
 
-export function restoreChoice(session: Session, items: Recognizer[], profiles: VoiceChoice[]) {
+export function restoreChoice(session: Session, items: Recognizer[], profiles: BoundProfile[]) {
 	const d = read(session)
+	const pref = preferences(session, false)
+	const synced = pref.synced
 	const speech = id(d.preferredSpeech)
 	const site = d.siteEngine === 'clear' ? 'clear' : 'balanced'
 	const row = speech
-		? items.find((v) => !v.engine && speech === id(d.speechID) && v.id === speech)
+		? items.find(
+				(v) =>
+					!v.engine &&
+					speech === id(d.speechID) &&
+					v.id === speech &&
+					(v.expiresAt === undefined || v.expiresAt > Date.now()),
+			)
 		: items.find((v) => v.engine === site)
 	const pinned = !!speech || d.siteEngine === 'clear' || d.siteEngine === 'balanced'
 	const profile = profiles.find(
-		(p) => p.id === id(d.profileID) && !!id(d.profileConnection) && p.connection_id === d.profileConnection,
+		(p) =>
+			d.profileID === id(d.profileID) &&
+			p.id === d.profileID &&
+			!!id(d.profileConnection) &&
+			p.connection_id === d.profileConnection &&
+			(!p.expires_at || Date.parse(p.expires_at) > Date.now()),
 	)
+	const reference = profile && profileReference(profile)
+	const localProfile =
+		profile && (!d.profileBinding || d.profileBinding === reference) ? profileKey(profile) : 'missing'
+	// Older devices recorded the explicitly enabled profile and connection,
+	// without a version. Keep that consent only for the same resolved choice.
+	const authorized =
+		synced?.profile === undefined || (synced.profile && (d.profileBinding ?? reference) === synced.profile)
+	// Upgrade an explicit .81 choice only after the permission-filtered
+	// directory resolves it. Never migrate an id without its target version.
+	if (synced) {
+		const patch: VoiceSettings = {}
+		if (synced.source === undefined && row?.version && speech) patch.source = sourceReference(row)
+		if (d.assistant === true && authorized && reference && localProfile !== 'missing') {
+			if (!d.profileBinding) write(session, { ...d, profileBinding: reference })
+			if (synced.profile === undefined) patch.profile = reference
+		}
+		seedVoice(session, patch)
+		pref.synced = { ...synced, ...patch }
+	}
 	return {
-		source: row ? key(row) : pinned ? 'missing' : undefined,
-		profile: d.assistant === true ? (profile ? profileKey(profile) : 'missing') : '',
+		source:
+			synced?.source === undefined
+				? row
+					? key(row)
+					: pinned
+						? 'missing'
+						: undefined
+				: synced.source === 'default'
+					? undefined
+					: resolveSource(synced.source, items),
+		profile: d.assistant === true && authorized ? localProfile : '',
 	}
 }
 
@@ -127,20 +226,23 @@ export function persist(session: Session, choice: Local, current?: Recognizer, p
 		data.assistant = !!profile
 		data.profileID = profile?.id ?? ''
 		data.profileConnection = profile?.connection_id ?? ''
+		data.profileBinding = profile && profileReference(profile)
 	}
+	write(session, {
+		...data,
+		mode: choice.mode === 'once' ? 'single' : choice.mode,
+		pause: choice.delay,
+		fixedPause: choice.delay !== 'adaptive',
+		reviewFirst: choice.review,
+		autoStart: choice.auto,
+		announce: choice.narrate,
+	})
+}
+
+function write(session: Session, data: Record<string, unknown>) {
+	if (session.signal.aborted || session.guest) return
 	try {
-		localStorage.setItem(
-			storageKey(session),
-			JSON.stringify({
-				...data,
-				mode: choice.mode === 'once' ? 'single' : choice.mode,
-				pause: choice.delay,
-				fixedPause: choice.delay !== 'adaptive',
-				reviewFirst: choice.review,
-				autoStart: choice.auto,
-				announce: choice.narrate,
-			}),
-		)
+		localStorage.setItem(storageKey(session), JSON.stringify(data))
 	} catch {
 		/* The active session still owns the in-memory preference. */
 	}

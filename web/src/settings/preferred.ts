@@ -59,8 +59,7 @@ export function accountTheme(user: UserInfoBody | undefined, device?: Theme): Th
 		? currentTheme(value)
 		: (device ?? 'auto')
 }
-// Remember a temporary display override only while the matching account value
-// still applies. A later change on another device wins over this local choice.
+// Previous clients keyed device overrides by the corresponding account setting.
 export function visualKey(user: UserInfoBody | undefined, kind: 'theme' | 'lang') {
 	const key = localKey(user, kind)
 	if (!key) return
@@ -69,6 +68,28 @@ export function visualKey(user: UserInfoBody | undefined, kind: 'theme' | 'lang'
 		kind === 'theme' ? accountTheme(user) : isLocale(language) ? language : 'auto'
 	return key + '.' + saved
 }
+// Only explicit choices for this account are eligible. The server checks
+// the two fields again under its row lock, even on a concurrent first login.
+export function legacyAppearance(user: UserInfoBody) {
+	const patch: { language?: string; frontend_settings?: { color_schema: string } } = {}
+	const language = visualKey(user, 'lang')
+	const theme = visualKey(user, 'theme')
+	try {
+		if (language && !user.settings?.language) {
+			const stored = localStorage.getItem('astering.ui.' + language)
+			if (isLocale(stored)) patch.language = stored
+		}
+		if (theme && frontend(user.settings).color_schema == null) {
+			const stored = localStorage.getItem('astering.ui.' + theme)
+			if (stored && themes.some((t) => t === stored))
+				patch.frontend_settings = { color_schema: stored === 'stars' ? 'starlight' : stored }
+		}
+	} catch {
+		// Browser storage is optional.
+	}
+	return patch
+}
+
 export function defaultView(p?: Project, settings?: UserGeneralSettings) {
 	const requested = frontend(settings).default_view
 	const kind = views.find((view) => view === requested) ?? 'kanban'

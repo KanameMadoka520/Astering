@@ -1,6 +1,7 @@
 <script lang="ts">
+	import { cloudValue, saveCloud, watchCloud } from '../core/cloudPreferences'
 	import { onNextPeriod } from '../tasks/periods'
-	import { onMount, tick } from 'svelte'
+	import { onMount, tick, untrack } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import {
 		ArrowUpRight,
@@ -19,7 +20,15 @@
 	import { boardSource } from '../core/projects'
 	import { Failure } from '../core/session'
 	import { boardView } from '../core/navigation.svelte'
-	import { criteria, grouped, presets, time, upcoming } from './upcoming'
+	import {
+		criteria,
+		grouped,
+		presets,
+		time,
+		upcoming,
+		upcomingPreferences,
+		type UpcomingPreferences,
+	} from './upcoming'
 	import { addCalendarDays, calendarDateAt, calendarDateLabel, calendarTimeLabel } from './calendar'
 	import { link, fullDay, periodLabel, type Context, type Patch } from './model'
 	import Inspect from './Inspect.svelte'
@@ -32,7 +41,10 @@
 	let week = $derived(session.user.settings?.week_start ?? 0)
 	let now = $state(Date.now())
 	let today = $derived(localDate(zone, now))
-	let options = $derived(criteria(nav.url.searchParams, now, zone, week))
+	const cloudKey = 'calendar.upcoming'
+	let saved = $state.raw(untrack(() => upcomingPreferences(cloudValue(session, cloudKey))))
+	let incoming = $state.raw<UpcomingPreferences>()
+	let options = $derived(criteria(nav.url.searchParams, now, zone, week, saved))
 	const request = createQuery(() => upcoming(session, options))
 	let items = $derived(request.data?.items ?? [])
 	let groups = $derived(grouped(items, zone, today))
@@ -44,6 +56,12 @@
 	let notice = $state('')
 	let body = $state<HTMLElement>()
 	let pending = $state<number>()
+	$effect(() => {
+		const next = incoming
+		if (!next || picking || pending || nav.current.task) return
+		if (!session.signal.aborted) saved = next
+		incoming = undefined
+	})
 	let nextDay = $derived(addCalendarDays(today, 1))
 	let ready = $derived(!request.isFetching && !request.isError && options.valid)
 	const readable = (date?: string) => calendarDateAt(date, zone)
@@ -80,8 +98,16 @@
 		if (at) params.set('at', at)
 		nav.go('/calendar?' + params)
 	}
-	function change(patch: Patch) {
-		nav.go(link(nav.url, { page: null, ...patch }), true)
+	function change(patch: Patch, preference?: UpcomingPreferences) {
+		if (session.signal.aborted) return
+		const from = nav.url.href
+		const to = link(nav.url, { page: null, ...patch })
+		nav.go(to, true)
+		if (new URL(to, from).href !== from && nav.url.href === from) return
+		if (preference) {
+			saved = { ...saved, ...preference }
+			saveCloud(session, cloudKey, preference)
+		}
 		if (body) body.scrollTop = 0
 	}
 	function custom() {
@@ -91,7 +117,7 @@
 	}
 	function select(value: string) {
 		const pair = presets.find((v) => v[0] === value)
-		if (pair) change({ from: pair[3], to: pair[4] })
+		if (pair) change({ from: pair[3], to: pair[4] }, { preset: pair[0] })
 		else custom()
 	}
 	function apply() {
@@ -155,8 +181,12 @@
 		if (ready && request.data && options.page > pages) change({ page: pages })
 	})
 	onMount(() => {
+		const stop = watchCloud(session, cloudKey, (value) => (incoming = upcomingPreferences(value)))
 		const timer = setInterval(() => (now = Date.now()), 60000)
-		return () => clearInterval(timer)
+		return () => {
+			stop()
+			clearInterval(timer)
+		}
 	})
 	$effect(() => onNextPeriod([items], () => void request.refetch()))
 </script>
@@ -193,14 +223,19 @@
 					<input
 						type="checkbox"
 						checked={options.showOverdue}
-						onchange={(e) => change({ showOverdue: String(e.currentTarget.checked) })}
+						onchange={(e) =>
+							change(
+								{ showOverdue: String(e.currentTarget.checked) },
+								{ showOverdue: e.currentTarget.checked },
+							)}
 					/>{zh ? '包括更早的任务' : 'Include earlier tasks'}
 				</label>
 				<label>
 					<input
 						type="checkbox"
 						checked={options.showNulls}
-						onchange={(e) => change({ showNulls: String(e.currentTarget.checked) })}
+						onchange={(e) =>
+							change({ showNulls: String(e.currentTarget.checked) }, { showNulls: e.currentTarget.checked })}
 					/>{zh ? '包括无截止日期' : 'Include undated'}
 				</label>
 				{#each options.labels as label}<button

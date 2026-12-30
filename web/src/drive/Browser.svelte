@@ -3,7 +3,7 @@
 	import { localize } from '../i18n/messages.svelte'
 	import Deferred from '../shell/Deferred.svelte'
 	import { openView } from '../core/viewLoader'
-	import { onDestroy, onMount, tick } from 'svelte'
+	import { onDestroy, onMount, tick, untrack } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import {
 		ArrowUpFromLine,
@@ -32,7 +32,8 @@
 	import type { Session } from '../core/session'
 	import type { Navigation } from '../core/navigation.svelte'
 	import type { Lang } from '../board/types'
-	import { readPreference, writePreference } from '../shell/prefs'
+	import { readPreference } from '../shell/prefs'
+	import { displayPreference } from '../core/displayPreference'
 	import { zoneFor } from '../history/dates'
 	import { directoryQuery, invalidateDrive } from './service'
 	import {
@@ -107,7 +108,12 @@
 	let fileInput = $state<HTMLInputElement>()
 	let drag = $state(false)
 	let depth = 0
-	let layout = $state(readPreference('drive-layout', ['grid', 'list'] as const, 'grid'))
+	const layoutPreference = untrack(() =>
+		displayPreference(session, 'drive.layout', ['grid', 'list'] as const,
+			readPreference('drive-layout', ['grid', 'list'] as const, 'grid')),
+	)
+	let layout = $state(layoutPreference.load())
+	onMount(() => layoutPreference.watch((value) => (layout = value)))
 	const hold = holdToSelect()
 	onDestroy(hold.cancel)
 	onMount(() => previews(session).mount())
@@ -270,8 +276,7 @@
 		if (!composing) timer = setTimeout(() => change({ search: q }), 240)
 	}
 	function style(value: 'grid' | 'list') {
-		layout = value
-		writePreference('drive-layout', value)
+		layout = layoutPreference.save(value)
 	}
 	function toggle() {
 		manage = !manage

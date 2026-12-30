@@ -49,10 +49,11 @@
 		forcedStatus,
 		initial,
 		parse,
-		preferences,
+		viewDisplay,
 		direction,
 		taskParams,
 		viewPath,
+		type DisplayFields,
 		type Field,
 		type Params,
 		type Column,
@@ -99,10 +100,14 @@
 	let today = $derived(localDate(zone, time))
 	let zh = $derived(lang === 'zh-CN')
 	let privacyTrigger = $state<HTMLButtonElement>()
-	const prefs = untrack(() => preferences(() => localStorage, session.user.id!, vid))
-	let visible = $state.raw(prefs.columns)
-	let combineColumns = $state(false)
-	let defaults = $derived(initial(kind, today, view, prefs))
+	const prefs = untrack(() => viewDisplay(session, pid, vid))
+	let displayPrefs = $state.raw(prefs.load())
+	let incomingPrefs = $state.raw<ReturnType<typeof prefs.load>>()
+	let incomingBoard = $state.raw<typeof board.display>()
+	let editingView = $state(false)
+	let visible = $derived(displayPrefs.columns)
+	let combineColumns = $derived(displayPrefs.combineColumns)
+	let defaults = $derived(initial(kind, today, view, displayPrefs))
 	// Opening the drawer changes ?task=. Keep the result set and scroll position stable.
 	let listing = $derived.by(() => {
 		const values = new URLSearchParams(nav.url.searchParams)
@@ -111,13 +116,12 @@
 	})
 	let params = $derived(parse(new URLSearchParams(listing), defaults))
 	let fixed = $derived(forcedStatus(view))
-	let grouped = $state(kind === 'list' && pid !== -1 && prefs.grouped)
+	let grouped = $derived(kind === 'list' && pid !== -1 && displayPrefs.grouped)
 	let query = $derived(taskParams(kind, params, zone, grouped))
 	let expanded = $derived(kind === 'gantt' || grouped)
 	function toggleGroups() {
 		if (!nav.mayLeave()) return
-		grouped = !grouped
-		prefs.saveGrouping(grouped)
+		displayPrefs = prefs.save({ grouped: !grouped })
 		if (params.page !== 1) change({ page: 1 })
 	}
 	const itemQuery = createQuery(() => {
@@ -239,9 +243,16 @@
 	function changeView(next: ProjectView) {
 		if (next.id !== vid) nav.go(lastView(session, pid, next.id!))
 	}
+	function linkOptions(delta: Partial<Params> = {}) {
+		const search = nav.url.searchParams
+		return {
+			explicitUntimed: 'showTasksWithoutDates' in delta || search.has('showTasksWithoutDates'),
+			includeSort: 'field' in delta || search.has('sort_by') || search.has('sort'),
+		}
+	}
 	function change(delta: Partial<Params>) {
 		clearTimeout(pending)
-		nav.go(viewPath(pid, vid, kind, { ...params, page: 1, ...delta }), true)
+		nav.go(viewPath(pid, vid, kind, { ...params, page: 1, ...delta }, linkOptions(delta)), true)
 	}
 	function goPage(page: number) {
 		clearTimeout(pending)
@@ -254,18 +265,18 @@
 					? 'desc'
 					: 'asc'
 				: direction(field)
-		if (kind === 'table') prefs.save(visible, field, order)
-		if (kind === 'list' && pid > 0 && !session.guest) prefs.saveListOrder(field, order)
+		if (kind === 'table') displayPrefs = prefs.save({ sort: [{ field, order }] })
+		if (kind === 'list' && pid > 0 && !session.guest)
+			displayPrefs = prefs.save({ listOrder: { field, order } })
 		change({ field, order, more: [] })
 	}
 	function sortTable(field: Field, append: boolean) {
 		const next = headerSort(params, field, append || combineColumns)
-		prefs.save(visible, next.field, next.order, next.more)
+		displayPrefs = prefs.save({ sort: [{ field: next.field, order: next.order }, ...next.more] })
 		change(next)
 	}
-	function setColumns(next: Column[]) {
-		visible = next
-		prefs.save(visible, params.field, params.order, params.more)
+	function saveDisplay(patch: DisplayFields) {
+		displayPrefs = prefs.save(patch)
 	}
 	function queue() {
 		clearTimeout(pending)
@@ -300,6 +311,7 @@
 			windowError = true
 			return
 		}
+		if (untimed !== params.showTasksWithoutDates) saveDisplay({ showTasksWithoutDates: untimed })
 		change({ dateFrom: from, dateTo: to, showTasksWithoutDates: untimed })
 		panel = undefined
 	}
@@ -486,7 +498,7 @@
 		}
 	}
 	$effect(() => {
-		if (valid && itemQuery.data) remember(session, pid, vid, kind, params)
+		if (valid && itemQuery.data) remember(session, pid, vid, kind, params, linkOptions())
 	})
 	$effect(() => {
 		if (valid && itemQuery.data && params.page > pages) change({ page: pages })
@@ -506,7 +518,31 @@
 	$effect(() => {
 		if (!canWrite && panel === 'create' && (!review || kind !== 'list')) panel = undefined
 	})
+	$effect(() => {
+		const next = incomingPrefs
+		if (
+			!next ||
+			draft ||
+			review ||
+			lockedCreation ||
+			editingView ||
+			board.drafts.size ||
+			nav.current.task ||
+			panel === 'schedule'
+		)
+			return
+		if (!session.signal.aborted) displayPrefs = next
+		incomingPrefs = undefined
+	})
+	$effect(() => {
+		const next = incomingBoard
+		if (!next || editingView || board.drafts.size || nav.current.task) return
+		if (!session.signal.aborted) board.display = next
+		incomingBoard = undefined
+	})
 	onMount(() => {
+		const stop = prefs.watch((value) => (incomingPrefs = value))
+		const stopBoard = board.preferences.watch((value) => (incomingBoard = value))
 		const timer = setInterval(() => {
 			if (!document.hidden) {
 				time = Date.now()
@@ -515,6 +551,8 @@
 		}, 60000)
 		window.addEventListener('keydown', hotkeys)
 		return () => {
+			stop()
+			stopBoard()
 			clearInterval(timer)
 			clearTimeout(pending)
 			window.removeEventListener('keydown', hotkeys)
@@ -794,9 +832,30 @@
 			{:else if kind === 'table'}
 				<Table {board} {tasks} {visible} {params} {combineColumns} onsort={sortTable} />
 			{:else if kind === 'gantt'}
-				<Gantt bind:this={reader} {board} {tasks} {params} {clock} {today} onwindow={change} />
+				<Gantt
+					bind:this={reader}
+					{board}
+					{tasks}
+					{params}
+					{clock}
+					{today}
+					zoomLevel={displayPrefs.ganttZoom}
+					arrows={displayPrefs.ganttArrows}
+					onDisplay={saveDisplay}
+					onEdit={(busy) => (editingView = busy)}
+					onwindow={change}
+				/>
 			{:else}
-				<List bind:this={reader} {board} {tasks} {params} {grouped} {session} {pages} />
+				<List
+					bind:this={reader}
+					{board}
+					{tasks}
+					{params}
+					{grouped}
+					{session}
+					{pages}
+					onEdit={(busy) => (editingView = busy)}
+				/>
 			{/if}
 		</div>
 		<footer>
@@ -979,16 +1038,22 @@
 								checked={visible.includes(col)}
 								disabled={visible.length === 1 && visible[0] === col}
 								onchange={(e) =>
-									setColumns(e.currentTarget.checked ? [...visible, col] : visible.filter((c) => c !== col))}
+									saveDisplay({
+										columns: e.currentTarget.checked ? [...visible, col] : visible.filter((c) => c !== col),
+									})}
 							/>{columnLabel(col, lang)}
 						</label>
 					{/each}
 				</div>
 				<label class="check">
-					<input type="checkbox" bind:checked={combineColumns} />
+					<input
+						type="checkbox"
+						checked={combineColumns}
+						onchange={(e) => (displayPrefs = prefs.save({ combineColumns: e.currentTarget.checked }))}
+					/>
 					{zh ? '组合列排序' : 'Combine column sorting'}
 				</label>
-				<button class="ba-control ba-solid" onclick={() => setColumns(defaultColumns)}>
+				<button class="ba-control ba-solid" onclick={() => saveDisplay({ columns: defaultColumns })}>
 					{zh ? '恢复默认' : 'Reset columns'}
 				</button>
 			</Drawer>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { onDestroy, onMount, tick, untrack } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import {
@@ -13,12 +14,14 @@
 		Crosshair,
 		ListChecks,
 	} from '@lucide/svelte'
+	import { cloudValue, saveCloud, watchCloud } from '../core/cloudPreferences'
 	import { zoneFor, localDate } from '../history/dates'
 	import { direction } from '../i18n/locales'
 	import { messages } from '../i18n/messages.svelte'
 	import { calendarSegments, clampCalendarDate, type CalendarView, type CalendarSegment } from './calendar'
 	import {
 		labels,
+		displayPreferences,
 		views,
 		options,
 		link,
@@ -26,6 +29,7 @@
 		fullDay,
 		type Context,
 		type Display,
+		type DisplayPreferences,
 		type Patch,
 		type Slot,
 	} from './model'
@@ -42,13 +46,17 @@
 	import './navigation.css'
 	let { session, nav, lang, projects }: Context = $props()
 	const initial = defaultView()
+	const preferencesKey = 'calendar.display'
+	let saved = $state.raw(untrack(() => displayPreferences(cloudValue(session, preferencesKey))))
+	let incoming = $state.raw<DisplayPreferences>()
+	let editingTimeScale = $state(false)
 	let mobile = $state(initial === 'agenda')
 	let zh = $derived(lang === 'zh-CN')
 	let zone = $derived(zoneFor(session.user.settings?.timezone))
 	let week = $derived(session.user.settings?.week_start ?? 0)
 	let now = $state(Date.now())
 	let today = $derived(localDate(zone, now))
-	let opts = $derived(options(nav.url.searchParams, today, initial, week, lang))
+	let opts = $derived(options(nav.url.searchParams, today, initial, week, lang, saved))
 	let timed = $derived(opts.view === 'week' || opts.view === 'day')
 	let month = $derived(opts.view === 'month')
 	let width = $state(0)
@@ -182,6 +190,12 @@
 	}
 	let draft = $state.raw<Slot>()
 	let scheduleTrigger: HTMLElement | undefined
+	$effect(() => {
+		const next = incoming
+		if (!next || draft || day || nav.current.task || editingTimeScale) return
+		if (!session.signal.aborted) saved = next
+		incoming = undefined
+	})
 	let inspectTrigger: ReturnPoint | undefined
 	let content = $state<HTMLElement>()
 	let heading = $state<HTMLHeadingElement>()
@@ -301,25 +315,35 @@
 	}
 	function selectView(selected: string) {
 		if (selected === '3' || selected === '14' || selected === 'week') {
-			patch({ view: 'week', days: selected === 'week' ? 7 : selected, date: opts.selected, selected: null })
+			const days = selected === 'week' ? 7 : selected === '3' ? 3 : 14
+			patch({ view: 'week', days, date: opts.selected, selected: null }, { view: 'week', days })
 			expanded = advanced = false
 		} else view(selected as CalendarView)
 	}
 	onMount(() => {
+		const stop = watchCloud(session, preferencesKey, (value) => (incoming = displayPreferences(value)))
 		const media = matchMedia('(max-width:768px)')
 		const resize = () => (mobile = media.matches)
 		media.addEventListener('change', resize)
 		const timer = setInterval(() => (now = Date.now()), 30000)
 		return () => {
+			stop()
 			media.removeEventListener('change', resize)
 			clearInterval(timer)
 		}
 	})
-	function patch(change: Patch) {
-		nav.go(link(nav.url, change, opts), true)
+	function patch(change: Patch, preference?: DisplayPreferences) {
+		if (session.signal.aborted) return
+		const from = nav.url.href
+		const to = link(nav.url, change, opts)
+		nav.go(to, true)
+		// A refused navigation must not alter a display choice remotely.
+		if (!preference || (new URL(to, from).href !== from && nav.url.href === from)) return
+		saved = { ...saved, ...preference }
+		saveCloud(session, preferencesKey, preference)
 	}
 	function view(value: CalendarView) {
-		patch({ date: opts.selected, view: value, selected: null })
+		patch({ date: opts.selected, view: value, selected: null }, { view: value })
 		expanded = false
 		advanced = false
 	}
@@ -346,7 +370,9 @@
 	}
 	const visible = (d: string) => d && clampCalendarDate(d)
 	function applyZoom(value: number) {
-		if (Number.isFinite(value)) patch({ zoom: Math.min(250, Math.max(25, value)) })
+		if (!Number.isFinite(value)) return
+		const zoom = Math.min(250, Math.max(25, value))
+		patch({ zoom }, { zoom })
 	}
 	function keyboard(e: KeyboardEvent) {
 		if (
@@ -415,7 +441,8 @@
 			type="checkbox"
 			data-calendar-filter="done"
 			checked={opts.hideDone}
-			onchange={(e) => patch({ done: e.currentTarget.checked ? null : 'all' })}
+			onchange={(e) =>
+				patch({ done: e.currentTarget.checked ? null : 'all' }, { hideDone: e.currentTarget.checked })}
 		/>{zh ? '隐藏已完成' : 'Hide done'}
 	</label>
 	<label>
@@ -423,7 +450,8 @@
 			type="checkbox"
 			data-calendar-filter="important"
 			checked={opts.important}
-			onchange={(e) => patch({ important: e.currentTarget.checked ? 1 : null })}
+			onchange={(e) =>
+				patch({ important: e.currentTarget.checked ? 1 : null }, { important: e.currentTarget.checked })}
 		/>{zh ? '高优先级' : 'High priority'}
 	</label>
 {/snippet}
@@ -538,6 +566,10 @@
 							aria-label={zh ? '时间轴缩放' : 'Time scale'}
 							aria-valuetext={opts.zoom + '%'}
 							oninput={(e) => applyZoom(Number(e.currentTarget.value))}
+							onpointerdown={() => (editingTimeScale = true)}
+							onpointerup={() => (editingTimeScale = false)}
+							onpointercancel={() => (editingTimeScale = false)}
+							onblur={() => (editingTimeScale = false)}
 						/>
 						<button
 							class="digits reset"
@@ -614,7 +646,7 @@
 					<button
 						class="action unfold"
 						aria-expanded={!opts.fold}
-						onclick={() => patch({ fold: opts.fold ? null : 'week' })}
+						onclick={() => patch({ fold: opts.fold ? null : 'week' }, { fold: !opts.fold })}
 					>
 						{#if opts.fold}<ChevronDown size={16} />{zh ? '展开整月' : 'Show month'}{:else}<ChevronUp
 								size={16}
@@ -673,21 +705,30 @@
 				<input
 					type="checkbox"
 					checked={opts.lunar}
-					onchange={(e) => patch({ lunar: e.currentTarget.checked ? 1 : 0 })}
+					onchange={(e) =>
+						patch({ lunar: e.currentTarget.checked ? 1 : 0 }, { lunar: e.currentTarget.checked })}
 				/>{zh ? '显示农历日期' : 'Show lunar dates'}
 			</label>
 			<label class="check">
 				<input
 					type="checkbox"
 					checked={opts.compact}
-					onchange={(e) => patch({ density: e.currentTarget.checked ? 'compact' : null })}
+					onchange={(e) =>
+						patch(
+							{ density: e.currentTarget.checked ? 'compact' : null },
+							{ compact: e.currentTarget.checked },
+						)}
 				/>{zh ? '紧凑排版' : 'Compact layout'}
 			</label>
 			{#if opts.view === 'week'}
 				<label class="field">
 					{zh ? '时间轴天数' : 'Timeline days'}<select
 						value={opts.days}
-						onchange={(e) => patch({ days: e.currentTarget.value, date: opts.selected, selected: null })}
+						onchange={(e) => {
+							const value = Number(e.currentTarget.value)
+							const days = value === 3 || value === 14 ? value : 7
+							patch({ days, date: opts.selected, selected: null }, { days })
+						}}
 					>
 						{#each [3, 7, 14] as d}<option value={d}>{d} {zh ? '天' : 'days'}</option>{/each}
 					</select>
@@ -702,6 +743,10 @@
 						step="5"
 						value={opts.zoom}
 						oninput={(e) => applyZoom(Number(e.currentTarget.value))}
+						onpointerdown={() => (editingTimeScale = true)}
+						onpointerup={() => (editingTimeScale = false)}
+						onpointercancel={() => (editingTimeScale = false)}
+						onblur={() => (editingTimeScale = false)}
 					/>
 				</label>
 				<button class="action frame" onclick={() => applyZoom(100)}>
@@ -709,9 +754,9 @@
 				</button>
 			{/if}
 			<p class="hint">
-				{zh
-					? '时间和筛选条件保存在当前链接中。按 T 回到今天，M、W、D、A 切换视图，N 新建。'
-					: 'This link retains dates and filters. T jumps to today, M/W/D/A switch views, N schedules an event.'}
+				{localize('preferenceSync.calendar', zh
+					? '显示偏好随账号同步。当前链接仍保留已选的时间和筛选条件。按 T 回到今天，M、W、D、A 切换视图，N 新建。'
+					: 'Display preferences sync with your account. This link retains selected dates and filters. T jumps to today, M/W/D/A switch views, N schedules an event.')}
 			</p>
 		</div>
 		{#snippet footer()}<button class="action solid" onclick={() => (showOptions = false)}>

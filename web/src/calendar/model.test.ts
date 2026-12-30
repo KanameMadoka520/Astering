@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { draft, prepare } from './draft'
 import { calendarSegments } from './calendar'
-import { eventTime, horizontalDayStep, link, monthKey, occupied, options } from './model'
-import { criteria, time, presets, grouped } from './upcoming'
+import { displayPreferences, eventTime, horizontalDayStep, link, monthKey, occupied, options } from './model'
+import { criteria, time, presets, grouped, upcomingPreferences } from './upcoming'
 
 describe('Calendar navigation and display', () => {
 	it('ignores malformed links and keeps a deep-linked slot until the selected day changes', () => {
@@ -27,6 +27,45 @@ describe('Calendar navigation and display', () => {
 			project: undefined,
 			at: '',
 			zoom: 100,
+		})
+	})
+	it('uses account display defaults without overriding shared dates and options', () => {
+		const saved = displayPreferences({
+			view: 'week',
+			days: 14,
+			lunar: false,
+			fold: true,
+			hideDone: false,
+			compact: true,
+			zoom: 515,
+			project: 12,
+			selected: '2026-02-28',
+		})
+		const read = (query = '') =>
+			options(new URLSearchParams(query), '2026-04-04', 'agenda', 1, 'zh-CN', saved)
+		expect(read()).toMatchObject({
+			view: 'week',
+			days: 14,
+			lunar: false,
+			fold: true,
+			hideDone: false,
+			compact: true,
+			zoom: 250,
+		})
+		expect(read().project).toBeUndefined()
+		expect(read().selected).toBe('2026-04-04')
+		expect(read('view=day&lunar=1&days=3&density=normal&zoom=125&done=hide')).toMatchObject({
+			view: 'day',
+			lunar: true,
+			days: 3,
+			compact: false,
+			zoom: 125,
+			hideDone: true,
+		})
+		expect(displayPreferences({ zoom: '90', view: 'bad', days: 99 })).toMatchObject({
+			zoom: undefined,
+			view: undefined,
+			days: undefined,
 		})
 	})
 	it.each([
@@ -130,6 +169,22 @@ describe('Upcoming dates and filters', () => {
 		expect(time('now/w', now, zone, 1)).toBe('2026-03-02T05:00:00.000Z')
 		expect(time('now/w', now, zone, 0)).toBe('2026-03-01T05:00:00.000Z')
 		expect(time('now/d+2d', now, zone, 0)).toBe('2026-03-09T04:00:00.000Z')
+	})
+	it('remembers a named range and display options without syncing custom dates or labels', () => {
+		const saved = upcomingPreferences({
+			preset: 'next30Days',
+			showNulls: true,
+			showOverdue: true,
+			labels: [34],
+		})
+		const read = (query = '') => criteria(new URLSearchParams(query), now, zone, 1, saved)
+		expect(read()).toMatchObject({ preset: 'next30Days', showNulls: true, showOverdue: true, labels: [] })
+		expect(read('from=2026-03-08&to=2026-03-10&showNulls=false&labels=34')).toMatchObject({
+			preset: 'custom',
+			showNulls: false,
+			showOverdue: true,
+			labels: [34],
+		})
 	})
 	it('keeps a relative window when its end lands in a skipped local hour', () => {
 		const before = Date.parse('2026-03-01T07:30:12.005Z')

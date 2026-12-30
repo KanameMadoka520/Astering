@@ -38,7 +38,7 @@ class Device {
 	}
 }
 
-function fixture(tracking = false) {
+function fixture(tracking = false, preferences?: () => void) {
 	vi.useFakeTimers()
 	Device.sockets = []
 	const document = Object.assign(new EventTarget(), { hidden: false })
@@ -69,6 +69,7 @@ function fixture(tracking = false) {
 		online,
 		changed,
 		checkDirectory,
+		preferences,
 		token: () => 'v' + ++generation,
 	})
 	return { stop, online, changed, checkDirectory, rotate, labels, document, window, nav, cache }
@@ -133,6 +134,28 @@ it('忽略畸形、过大、跨用户和未支持的帧', () => {
 })
 
 const initial = ['notification.created', 'ai.connections.changed']
+
+it('偏好通知仅接受本账号的更新信号，重新加载时不打断录音', async () => {
+	const refresh = vi.fn()
+	const f = fixture(false, refresh)
+	const ws = first()
+	expect(ws.messages[0]).toMatchObject({ watch_preferences: true })
+	ws.notify({ ...ok, subscribed: [...initial, 'user.preferences.changed', 'ai.preferences.changed'] })
+	expect(refresh).toHaveBeenCalledTimes(1)
+	const models = watch(f, ['arona', 'settings'])
+	for (const event of ['user.preferences.changed', 'ai.preferences.changed']) {
+		for (const data of [{ user_id: 43 }, { user_id: '42' }, { user_id: 42, data: 'ignored' }, {}])
+			expect(packet(JSON.stringify({ event, data }), 42)).toBeUndefined()
+		ws.notify({ event, data: { user_id: 42 } })
+	}
+	expect(refresh).toHaveBeenCalledTimes(2)
+	await vi.advanceTimersByTimeAsync(1800)
+	expect(f.changed).not.toHaveBeenCalled()
+	expect(f.checkDirectory).toHaveBeenCalledOnce()
+	expect(models.queryFn).toHaveBeenCalledOnce()
+	f.stop.abort()
+	models.release()
+})
 
 it.each([42, 43])('首帧确认时只复查有共享项目的已读目录（所有人 %i）', async (owner) => {
 	const f = fixture()

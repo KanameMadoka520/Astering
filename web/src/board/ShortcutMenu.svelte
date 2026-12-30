@@ -5,7 +5,7 @@
 	import { command, buttonFor, copyTask, type Property } from './shortcut'
 	import type { Card } from './hierarchy'
 	import type { BoardModel } from './model.svelte'
-	import { preferences } from './preferences'
+	import { boardPreferences } from './preferences'
 
 	let {
 		board,
@@ -30,9 +30,12 @@
 	let zh = $derived(board.props.lang === 'zh-CN')
 	// Calendar and Upcoming use the owning project's board data. Their opt-in has its own scope.
 	const scheduled = untrack(() =>
-		returnToProject ? preferences(board.key + ':schedule', `${board.props.project.id}:0`) : undefined,
+		returnToProject
+			? boardPreferences(board.props.session, board.key + ':schedule', `${board.props.project.id}:0`, true)
+			: undefined,
 	)
 	let scheduleEnabled = $state(scheduled?.load().shortcuts ?? false)
+	$effect(() => scheduled?.watch((value) => (scheduleEnabled = value.shortcuts)))
 	let enabled = $derived(scheduled ? scheduleEnabled : board.display.shortcuts)
 	let label = $derived(zh ? '任务快捷键' : 'Task shortcuts')
 	let boardScope = $derived(!scheduled && board.props.view.view_kind === 'kanban')

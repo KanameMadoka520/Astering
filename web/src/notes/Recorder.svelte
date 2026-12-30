@@ -5,7 +5,14 @@
 	import { ChevronDown, Mic, Square, SlidersHorizontal } from '@lucide/svelte'
 	import { liveSpeechQuery } from '../core/liveSpeech'
 	import { elapsed, type Context, type Receipt } from './model'
-	import { normalize, persist, preferenceQuery, type Preferences } from './preferences'
+	import {
+		normalize,
+		persist,
+		preferenceQuery,
+		recordingSource,
+		type RecordingSource,
+		type Preferences,
+	} from './preferences'
 	import { capture, type UnconfirmedCaption } from './capture.svelte'
 	import { deviceCapture } from '../native/capture.svelte'
 	import Offline from '../native/Offline.svelte'
@@ -15,7 +22,8 @@
 	import CaptionRecovery from './CaptionRecovery.svelte'
 	import { CAPTION_DRAFT_LIMIT, confirmCaption, rememberCaption } from './captions'
 	import { size } from '../drive/model'
-	import { readPreference, writePreference } from '../shell/prefs'
+	import { cloudValue, saveCloud, watchCloud } from '../core/cloudPreferences'
+	import { speechReference } from '../speech/binding'
 	import { qualityLevel } from '../terrain/schedule'
 	let {
 		session,
@@ -69,7 +77,13 @@
 	})
 	// undefined is first load. An explicitly empty selection (including a
 	// revoked grant) must never be replaced by a different default provider.
-	let picked = $state<{ id: string; version?: string }>()
+	const sourceKey = 'notes.speech'
+	const languageKey = 'notes.language'
+	let savedSource = $state.raw(cloudValue(account, sourceKey))
+	let savedLanguage = $state.raw(cloudValue(account, languageKey))
+	let picked = $state.raw<RecordingSource>()
+	$effect(() => watchCloud(account, sourceKey, (value) => (savedSource = value)))
+	$effect(() => watchCloud(account, languageKey, (value) => (savedLanguage = value)))
 	let expired = $state(false)
 	let selection = $derived(
 		expired
@@ -86,10 +100,11 @@
 		]),
 	])
 	$effect(() => {
-		const list = connections.data
-		if (!list || picked !== undefined) return
-		const first = list.find((c) => c.default) || list.find((c) => !c.shared_by)
-		picked = first ? { id: first.id, version: first.connection_version } : { id: '' }
+		if (active) return
+		language = savedLanguage === 'zh-CN' || savedLanguage === 'en' ? savedLanguage : lang
+	})
+	$effect(() => {
+		picked = recordingSource(connections.data, savedSource, picked, active)
 	})
 	$effect(() => {
 		const row = connections.data?.find((c) => c.id === picked?.id && c.connection_version === picked?.version)
@@ -153,7 +168,7 @@
 	let lostAccess = $derived(['authentication', 'connection', 'permission_changed'].includes(meter.error))
 	$effect(() => {
 		if (!lostAccess || local) return
-		picked = { id: '' }
+		picked = { id: '', saved: untrack(() => picked?.saved) }
 		// The separate account change event can arrive late or be offline.
 		// Recheck immediately, sharing any read already in flight.
 		untrack(() => void connections.refetch({ cancelRefetch: false }))
@@ -164,7 +179,9 @@
 	let open = $state(false)
 	const displayPreference = 'notes.instrument'
 	const displayModes = ['auto', 'fine', 'eco', 'static'] as const
-	let mode = $state(readPreference(displayPreference, displayModes, 'auto'))
+	const meterMode = (value: unknown) => displayModes.find((m) => m === value) ?? 'auto'
+	let mode = $state(meterMode(cloudValue(account, displayPreference)))
+	$effect(() => watchCloud(account, displayPreference, (value) => (mode = meterMode(value))))
 	const media = matchMedia('(prefers-reduced-motion: reduce)')
 	let reduced = $state(media.matches)
 	let automatic = $state(qualityLevel('auto', innerWidth, navigator, media.matches))
@@ -266,7 +283,14 @@
 		target?.focus({ preventScroll: true })
 	}
 	$effect(() => {
-		if (active && !local && !device?.extra.restored && !connections.isFetching && !connections.isError && !selection)
+		if (
+			active &&
+			!local &&
+			!device?.extra.restored &&
+			!connections.isFetching &&
+			!connections.isError &&
+			!selection
+		)
 			rec.revoke()
 	})
 	$effect(() => {
@@ -454,9 +478,7 @@
 			onclick={toggle}
 		>
 			{#if active}<Square size={14} fill="currentColor" />{meter.state === 'permission'
-					? localize('misc.cancel', zh
-						? '取消'
-						: 'Cancel')
+					? localize('misc.cancel', zh ? '取消' : 'Cancel')
 					: zh
 						? '结束'
 						: 'Stop'}{:else}<Mic size={16} />{zh ? '开始听写' : 'Dictate'}{/if}
@@ -635,8 +657,10 @@
 							disabled={active || connections.isPending}
 							onchange={(e) => {
 								const row = connections.data?.find((item) => item.id === e.currentTarget.value)
-								picked = row ? { id: row.id, version: row.connection_version } : { id: '' }
+								picked = { id: row?.id ?? '', version: row?.connection_version, saved: savedSource }
 								if (row && lostAccess) meter.error = ''
+								const ref = row ? speechReference(row.id, row.connection_version) : ''
+								if (ref !== undefined) saveCloud(account, sourceKey, ref)
 							}}
 						>
 							<option value="">{zh ? '请选择' : 'Choose'}</option>
@@ -645,6 +669,13 @@
 								</option>{/each}
 						</select>
 					</label>
+					{#if !selection && !active && savedSource && !connections.isPending}
+						<small role="status">
+							{localize('preferenceSync.missingVoice', zh
+								? '保存的语音连接已变更或不可用，请重新选择。'
+								: 'Your saved speech connection changed or is unavailable. Choose again.')}
+						</small>
+					{/if}
 					{#if !selection && !active}<button
 							class="action frame"
 							onclick={() => nav.go('/user/settings/ai?tab=transcription')}
@@ -661,7 +692,11 @@
 						: 'Audio goes to your chosen provider. Only confirmed text is saved here. Browsers and devices may pause recording in the background.'}
 				</p>
 				<label class="field">
-					{zh ? '识别语言' : 'Language'}<select bind:value={language} disabled={active}>
+					{zh ? '识别语言' : 'Language'}<select
+						bind:value={language}
+						disabled={active}
+						onchange={(e) => saveCloud(account, languageKey, e.currentTarget.value)}
+					>
 						<option value="zh-CN">中文</option><option value="en">English</option>
 					</select>
 				</label>
@@ -687,7 +722,10 @@
 			{/each}
 			<label class="field">
 				{zh ? '仪表效果' : 'Meter display'}
-				<select bind:value={mode} onchange={() => writePreference(displayPreference, mode)}>
+				<select
+					bind:value={mode}
+					onchange={(e) => saveCloud(account, displayPreference, e.currentTarget.value)}
+				>
 					<option value="auto">{zh ? '自动' : 'Auto'}</option>
 					<option value="fine">{zh ? '精细' : 'Detailed'}</option>
 					<option value="eco">{zh ? '节能' : 'Economy'}</option>

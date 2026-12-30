@@ -2,7 +2,8 @@
 	import { localize } from '../i18n/messages.svelte'
 	import { openView } from '../core/viewLoader'
 	import { createQuery } from '@tanstack/svelte-query'
-	import { tick, onDestroy, untrack } from 'svelte'
+	import { tick, onDestroy, untrack, onMount } from 'svelte'
+	import { cloudValue, saveCloud, seedCloud, watchCloud } from '../core/cloudPreferences'
 	import { SvelteSet } from 'svelte/reactivity'
 	import type { CompassTopic } from '@sdk/types.gen'
 	import {
@@ -50,7 +51,6 @@
 		identity,
 		compassStorageKey,
 		readCompassStorage,
-		writeCompassStorage,
 		localCompassKey,
 	} from './storage'
 	import { compassDraftKey, loadCompassDraft } from './drafts'
@@ -75,10 +75,18 @@
 		return !!loadCompassDraft(localCompassKey(session, draftKey), sid, 0)
 	}
 	let localDraft = $state(untrack(readDraft))
-	let gallery = $state(readCompassStorage(displayKey) !== 'lines')
+	const shelf = 'compass.shelf.' + sid
+	let gallery = $state(untrack(() => {
+		if (cloudValue(session, shelf) === undefined) {
+			const stored = readCompassStorage(localCompassKey(session, displayKey))
+			if (stored === 'gallery' || stored === 'lines') seedCloud(session, shelf, stored)
+		}
+		return cloudValue(session, shelf) !== 'lines'
+	}))
+	onMount(() => watchCloud(session, shelf, (value) => (gallery = value !== 'lines')))
 	function layout(value: boolean) {
 		gallery = value
-		writeCompassStorage(displayKey, value ? 'gallery' : 'lines')
+		saveCloud(session, shelf, value ? 'gallery' : 'lines')
 	}
 	let access = $derived(can(space.max_permission))
 	let zone = $derived(zoneFor(session.user.settings?.timezone))

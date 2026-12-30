@@ -55,39 +55,14 @@ export function catalogRows(
 	)
 }
 
-function statusKey(user: number) {
-	return 'astering.ui.person.' + user + '.projectStatus'
-}
-
-export function readProjectStatus(user?: number): ProjectStatus {
-	if (!user) return 'active'
-	try {
-		const value = localStorage.getItem(statusKey(user))
-		return projectStatuses.find((status) => status === value) ?? 'active'
-	} catch {
-		return 'active'
-	}
-}
-
-export function writeProjectStatus(status: ProjectStatus, user?: number) {
-	if (!user) return
-	try {
-		localStorage.setItem(statusKey(user), status)
-	} catch {
-		/* Status still changes in this view when storage is denied. */
-	}
-}
-
 // This page's query can contain personal details. Keep it only in this tab's
 // live session, never in the URL or history.state. The inert marker identifies
 // this exact history entry, even after the forward stack was replaced.
 type Place = {
 	id: number
 	text: string
-	status: ProjectStatus
 	pinned: boolean
 	compact: boolean
-	recent?: boolean
 	virtualPage?: number
 }
 const visits = new WeakMap<Lifetime, Map<string, Place>>()

@@ -8,7 +8,7 @@
 	import LensPlate from './LensPlate.svelte'
 	import type { LensLocation } from './positions'
 	import { COMPASS_KINDS } from './constants'
-	import { readPreference } from '../shell/prefs'
+	import { displayPreference } from '../core/displayPreference'
 	import { observeDisplay, qualityLevel, type Display } from '../terrain/schedule'
 	import type { Orrery } from './orrery'
 	let {
@@ -39,17 +39,18 @@
 	let host: HTMLDivElement
 	let stage = $state<HTMLDivElement>(),
 		control = $state.raw<Orrery | undefined>()
-	const mode = untrack(() =>
-		readPreference(
-			'terrain.' + session.user.id + '.quality',
+	const quality = untrack(() =>
+		displayPreference(
+			session, 'workspace.quality',
 			['preview', 'auto', 'fine', 'standard', 'eco', 'static'] as const,
-			'preview',
+			'preview', 'terrain.' + session.user.id + '.quality',
 		),
 	)
+	let mode = $state(quality.load())
 	const prior = untrack(() => (resume?.quality === mode ? resume : undefined))
 	let ready = $state(false),
 		open = $state(!!prior?.view.open),
-		flat = $state(prior?.flat ?? mode === 'preview')
+		flat = $state(prior?.flat ?? quality.load() === 'preview')
 	let display = $state.raw<Display>()
 	let explicit = $state(!!prior?.explicit)
 	let failed = $state(false)
@@ -86,6 +87,11 @@
 	$effect(() => {
 		control?.select(vector)
 	})
+	onMount(() => quality.watch((value) => {
+		mode = value
+		explicit = false
+		flat = value === 'preview'
+	}))
 	onMount(() => observeDisplay(host, (next) => (display = next)))
 	$effect(() => {
 		const scene = stage

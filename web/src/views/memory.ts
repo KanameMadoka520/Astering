@@ -1,3 +1,4 @@
+import { cloudValue, saveCloud, seedCloud } from '../core/cloudPreferences'
 import type { Session } from '../core/session'
 import type { Project } from '@sdk/types.gen'
 import type { Kind, Params } from './filters'
@@ -6,8 +7,15 @@ import { viewPath } from './filters'
 // Only remember tab filters while using this signed-in session. Never persist search terms.
 const routes = new WeakMap<Session, Map<string, string>>()
 const key = (project: number, view: number) => '/projects/' + project + '/' + view
-export function remember(session: Session, pid: number, vid: number, kind: Kind, params: Params) {
-	rememberPath(session, pid, vid, viewPath(pid, vid, kind, params))
+export function remember(
+	session: Session,
+	pid: number,
+	vid: number,
+	kind: Kind,
+	params: Params,
+	options: Parameters<typeof viewPath>[4],
+) {
+	rememberPath(session, pid, vid, viewPath(pid, vid, kind, params, options))
 }
 export function rememberPath(session: Session, pid: number, vid: number, path: string) {
 	let memory = routes.get(session)
@@ -27,64 +35,56 @@ export function lastView(session: Session, pid: number, vid: number) {
 	return routes.get(session)?.get(id) ?? id
 }
 
-const projectViews = new WeakMap<Session, Map<number, number>>()
-const storageUnavailable = new WeakSet<Session>()
+export const projectViewCloudKey = 'project.views'
 const positiveId = (value: unknown): value is number =>
 	typeof value === 'number' && Number.isSafeInteger(value) && value > 0
 
-function projectViewAddress(session: Session) {
+type Choice = { id: number; used: number }
+
+function projectViewIds(session: Session) {
 	const user = session.user?.id
-	return !session.guest && !session.signal.aborted && positiveId(user)
-		? 'astering.ui.person.' + user + '.project-views'
-		: undefined
-}
-
-function projectViewIds(session: Session, address: string) {
-	if (storageUnavailable.has(session)) return projectViews.get(session) ?? new Map<number, number>()
-	try {
-		const stored = localStorage.getItem(address)
-		const rows: unknown = stored && stored.length <= 4096 ? JSON.parse(stored) : []
-		const ids = new Map<number, number>()
-		if (Array.isArray(rows)) {
-			for (const pair of rows.slice(-32)) {
-				if (Array.isArray(pair) && pair.length === 2 && positiveId(pair[0]) && positiveId(pair[1]))
-					ids.set(pair[0], pair[1])
+	if (session.guest || session.signal.aborted || !positiveId(user)) return {}
+	if (cloudValue(session, projectViewCloudKey) === undefined) {
+		try {
+			const stored = localStorage.getItem('astering.ui.person.' + user + '.project-views')
+			const rows: unknown = stored && stored.length <= 4096 ? JSON.parse(stored) : []
+			const legacy: Record<string, Choice> = {}
+			if (Array.isArray(rows)) {
+				for (const [index, pair] of rows.slice(-32).entries()) {
+					if (Array.isArray(pair) && pair.length === 2 && positiveId(pair[0]) && positiveId(pair[1]))
+						legacy[pair[0]] = { id: pair[1], used: index }
+				}
 			}
+			if (Object.keys(legacy).length) seedCloud(session, projectViewCloudKey, legacy)
+		} catch {
+			// Old browser storage may be unavailable or malformed.
 		}
-		return ids
-	} catch {
-		return projectViews.get(session) ?? new Map<number, number>()
 	}
+	const value = cloudValue(session, projectViewCloudKey)
+	return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, Choice>) : {}
 }
 
-// Persist only the selected view ID. The current authorized project must
-// still contain that view. Search, filters and fragments stay out of storage.
+// Only the selected view ID is stored. The authorized project must still contain it.
 export function projectViewPreference(session: Session, project?: Project) {
-	const address = projectViewAddress(session)
-	if (!address || !positiveId(project?.id)) return
-	const id = projectViewIds(session, address).get(project.id)
-	return id === undefined ? undefined : project.views?.find((view) => view.id === id)
+	if (!positiveId(project?.id)) return
+	const id = projectViewIds(session)[project.id]?.id
+	return project.views?.find((view) => view.id === id)
 }
 
 export function rememberProjectView(session: Session, project: Project, viewId: number) {
-	const address = projectViewAddress(session)
 	if (
-		!address ||
+		session.guest ||
+		session.signal.aborted ||
 		!positiveId(project.id) ||
 		!positiveId(viewId) ||
 		!project.views?.some((view) => view.id === viewId)
 	)
 		return
-	const choices = projectViewIds(session, address)
-	if (choices.get(project.id) === viewId && Array.from(choices.keys()).at(-1) === project.id) return
-	choices.delete(project.id)
-	choices.set(project.id, viewId)
-	if (choices.size > 32) choices.delete(choices.keys().next().value!)
-	projectViews.set(session, choices)
-	try {
-		localStorage.setItem(address, JSON.stringify([...choices]))
-		storageUnavailable.delete(session)
-	} catch {
-		storageUnavailable.add(session)
-	}
+	const choices = projectViewIds(session)
+	if (choices[project.id]?.id === viewId) return
+	const patch: Record<string, Choice | null> = { [project.id]: { id: viewId, used: Date.now() } }
+	const other = Object.entries(choices).filter(([id]) => id !== String(project.id))
+	other.sort(([, a], [, b]) => (b?.used ?? 0) - (a?.used ?? 0))
+	for (const [id] of other.slice(31)) patch[id] = null
+	saveCloud(session, projectViewCloudKey, patch)
 }

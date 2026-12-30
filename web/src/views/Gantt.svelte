@@ -28,7 +28,7 @@
 		type DateKey,
 	} from './schedule'
 	import { connections, plot } from './relations'
-	import type { Params } from './filters'
+	import type { DisplayFields, Params } from './filters'
 	import ScheduleEdit from './ScheduleEdit.svelte'
 	let {
 		board,
@@ -37,6 +37,10 @@
 		params,
 		today,
 		onwindow,
+		zoomLevel,
+		arrows,
+		onDisplay,
+		onEdit,
 	}: {
 		board: BoardModel
 		tasks: Card[]
@@ -44,10 +48,14 @@
 		params: Params
 		today: string
 		onwindow: (next: Partial<Params>) => void
+		zoomLevel: number
+		arrows: boolean
+		onDisplay: (patch: DisplayFields) => void
+		onEdit: (busy: boolean) => void
 	} = $props()
 	let zh = $derived(board.props.lang === 'zh-CN')
 	let t = $derived(board.t)
-	let folded = $state.raw(new Set<string>())
+	let folded = $derived(new Set(board.display.collapsed))
 	let display = $derived(localParents(tasks, board.index))
 	let tree = $derived(groupRows(tasks, board.index, display, folded, board.props.view.id!))
 	let rows = $derived(plot(tree.rows, clock, params.dateFrom, params.dateTo))
@@ -70,7 +78,7 @@
 	}
 
 	let chart = $derived(axis(params.dateFrom, params.dateTo))
-	let zoom = $state(1)
+	let zoom = $derived(zoomLevel)
 	const scales = [12, 24, 44, 76]
 	let size = $derived(Math.max(width - sidebar - 2, chart.columns.length * scales[zoom]))
 	let months = $derived(monthBands(params.dateFrom, chart.length, size))
@@ -90,7 +98,6 @@
 		}),
 	)
 	let todayAt = $derived((dayNo(today) - dayNo(params.dateFrom) + 0.5) / chart.length)
-	let arrows = $state(true)
 	let paths = $derived(
 		arrows && !board.mask ? connections(rows, tasks, { ...board.index, display }, size, height) : [],
 	)
@@ -105,6 +112,7 @@
 	let selected = $state<number>()
 	let slide = $state.raw<{ task: Card; offset: number; mode: DateKey | 'all' }>()
 	let saving = $state.raw<{ task: Card; patch: Partial<Card> }>()
+	$effect(() => onEdit(!!(active || slide || saving)))
 	const shifted = $derived(slide ? clock.slide(slide.task, slide.offset, slide.mode) : undefined)
 	const activeDates = $derived.by(() => {
 		const movement = slide && shifted ? { task: slide.task, patch: shifted } : saving
@@ -129,13 +137,13 @@
 		const next = new Set(folded)
 		if (next.has(k)) next.delete(k)
 		else next.add(k)
-		folded = next
+		board.change({ collapsed: [...next] })
 	}
 	async function adjust(n: number) {
 		if (!area) return
 		const middle = (width - sidebar) / 2
 		const center = (area.scrollLeft + middle) / size
-		zoom = n
+		onDisplay({ ganttZoom: n })
 		await tick()
 		if (area) area.scrollLeft = size * center - middle
 	}
@@ -355,7 +363,7 @@
 		aria-pressed={arrows}
 		title={zh ? '显示依赖连线' : 'Dependency arrows'}
 		aria-label={zh ? '显示依赖连线' : 'Dependency arrows'}
-		onclick={() => (arrows = !arrows)}
+		onclick={() => onDisplay({ ganttArrows: !arrows })}
 	>
 		<GitBranch size={16} />
 	</button>

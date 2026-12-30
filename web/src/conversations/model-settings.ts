@@ -159,10 +159,16 @@ export function explain(err: unknown, zh: boolean) {
 }
 
 const account = (s: Session) => ({ client: s.client, signal: s.signal })
-function verified(s: Session, { data, response }: { data: Settings; response: Response }): Revision {
+async function verified(
+	s: Session,
+	{ data, response }: { data: Settings; response: Response },
+): Promise<Revision> {
 	s.check()
 	const revision = response.headers.get('x-astering-settings-version')
 	if (!revision) throw new Failure(409)
+	// An older in-flight directory read must not undo the model choice just saved.
+	await s.cache.cancelQueries({ queryKey: settingsKey }, { revert: false })
+	s.check()
 	s.cache.setQueryData(settingsKey, versioned(data, response))
 	return { data, revision }
 }

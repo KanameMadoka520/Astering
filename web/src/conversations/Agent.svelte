@@ -35,6 +35,8 @@
 		models,
 		profiles,
 		selectedProfile,
+		profileRestricted,
+		selectedModel,
 		unsupported,
 	} from './live'
 	import { saveChatProfile, savedChatProfile, type ChatProfile } from '../core/chatProfiles'
@@ -83,7 +85,10 @@
 		drive: () => void
 		create: () => void
 	} = $props()
-	const services = createQuery(() => settings(session))
+	const services = createQuery(() => ({
+		...settings(session),
+		refetchOnMount: totalTurns === 0 ? ('always' as const) : true,
+	}))
 	let id = $derived(chat.id!)
 	let list = $derived(models(services.data))
 	let choices = $derived(profiles(services.data, zh))
@@ -111,14 +116,7 @@
 		selectedProfile(choices, requested, services.data?.preferences?.default_profile, draft.applied),
 	)
 	let restricted = $derived(
-		!!services.data &&
-			(!candidate ||
-				(draft.preset
-					? draft.profileRevision !== undefined && draft.profileRevision !== revision
-					: stored === false ||
-						(!!stored &&
-							(stored.revision !== revision ||
-								!canRestoreProfile(candidate.options, accountProfile?.options))))),
+		!!services.data && profileRestricted(candidate, accountProfile, stored, draft, revision, totalTurns > 0),
 	)
 	let profile = $derived(restricted ? chatOnly(zh) : candidate)
 	let options = $derived(chatOptions(profile?.options, restricted ? [] : draft.remotes))
@@ -129,8 +127,26 @@
 	let policy = $derived(restricted ? 'off' : (draft.nextSearch ?? options.search_mode ?? 'auto'))
 	let model = $derived(
 		profile &&
-			list.find((m) => m.id === (draft.connection || options.connection_id || services.data?.assistant)),
+			selectedModel(
+				list,
+				draft.connection || draft.initialConnection,
+				options.connection_id,
+				services.data?.assistant,
+			),
 	)
+	// Keep the initial selection in the in-memory composer across promotion to a real chat.
+	// Never infer a live grant from a restored tab or an older conversation.
+	$effect(() => {
+		if (
+			!totalTurns &&
+			!services.isFetching &&
+			stored === null &&
+			(draft.text || chat.draft_attachments?.length) &&
+			model &&
+			profile?.id
+		)
+			draft.bindSelection(profile.id, revision, model.id)
+	})
 	let stamps = $derived(precondition(services.data, restricted ? [] : draft.remoteStamps))
 	let last = $derived(chat.turns?.at(-1))
 	let running = $derived(last?.status === 'running' ? last.id : undefined)
@@ -535,6 +551,7 @@
 		draft.grant = undefined
 		draft.nextSearch = undefined
 		draft.connection = ''
+		draft.initialConnection = ''
 		void rememberProfile(session, id, item, temporary ? undefined : version)
 	}
 	function rememberProfile(owner: Session, chatId: string, item: AssistantProfile, version?: number) {
@@ -685,6 +702,7 @@
 			}
 			return
 		}
+		if (!totalTurns && profile?.id) draft.bindSelection(profile.id, revision, model!.id)
 		const body = {
 			...options,
 			...context,

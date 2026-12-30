@@ -152,7 +152,7 @@
 	}
 	function changeLayout(value: Layout) {
 		const active = board.active?.id
-		board.layout = value
+		board.change({ layout: value })
 		if (active !== undefined) board.jump = { lane: active }
 	}
 	function toggleField(field: keyof Pick<Display, (typeof fields)[number]>) {
