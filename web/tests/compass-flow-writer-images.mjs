@@ -380,9 +380,14 @@ export async function imageRecovery(owner, { actor, button, entry, decoded, expe
 		if (++imageReads <= 2) return route.fulfill(absent)
 		return route.continue()
 	})
-	await visit(member.page, shared.path + '/edit')
 	const memberPhotos = member.page.locator('.ProseMirror .cs-photo')
-	await memberPhotos.last().scrollIntoViewIfNeeded()
+	try {
+		await visit(member.page, shared.path + '/edit')
+		await memberPhotos.last().scrollIntoViewIfNeeded()
+	} catch (error) {
+		await shot(member.page, 'member-editor-failure').catch(() => {})
+		throw error
+	}
 	await expect(member.page.getByText('Image unavailable', { exact: true })).toHaveCount(2)
 	await owner.request(roster + '/reader', undefined, 'DELETE', [200, 204])
 	const [denied] = await Promise.all([

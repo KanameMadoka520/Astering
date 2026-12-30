@@ -15,6 +15,7 @@ import tempfile
 from threading import Thread
 from urllib.parse import urlsplit
 
+from browser_loopback import browser_test
 from preview import preview_root
 from restore import ROOT, candidate_binary, database, dump, old, restore, verify_lab
 from traffic_http import candidate, config
@@ -106,6 +107,11 @@ def flow(version, args, evidence, lab):
                            COMPASS_HISTORY_TRANSITION=args.history_transition)
                 if rollback:
                     env["RECEIPT_LEGACY_ORIGIN"] = rollback
+                # The second account opens the editor with its own cold module graph.
+                # Lab container lifecycle events must not change its network mid-import.
+                if version == "candidate" and args.suite in {"writer-image-replacement", "writer-image-recovery"}:
+                    return browser_test(origin, "tests/compass-flow.mjs", cwd=ROOT / "web", env=env,
+                                        isolated=True, timeout=300)
                 return subprocess.run(["node", "tests/compass-flow.mjs"], cwd=ROOT / "web", env=env,
                                       timeout=300).returncode
 
