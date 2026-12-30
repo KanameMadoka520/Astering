@@ -57,6 +57,8 @@ INSERT INTO astering_task_creations(actor_id,request_id,project_id,submission)
  SELECT min(id),'926c4fe3-7808-4213-a5a2-fd60bd2a3d92',1,decode(repeat('4e',32),'hex') FROM users;
 INSERT INTO astering_wellness_settings(user_id,preference)
  SELECT min(id),'private_probe_x' FROM users;
+INSERT INTO astering_wellness_operations(owner_id,operation_id)
+ SELECT min(id),'f642f262-b630-4a56-99dc-0a6ea3cb93b2' FROM users;
 """
 
 HOLDS = set(
@@ -66,6 +68,7 @@ mail_waiting mail_in_flight_or_unknown overdue_pending overdue_processed
 warnings_waiting warnings_in_flight_or_unknown warnings_finished
 sign_in_replay_windows cleanup_confirmations note_creations compass_creations task_creations compass_audiences
 wellness_entries wellness_photos wellness_settings wellness_shares wellness_comments
+wellness_sleep wellness_reviews wellness_operations
 """.split()
 )
 
@@ -84,6 +87,8 @@ def check(db, folder):
         assert "private_probe_x" not in result.stdout + result.stderr
         if error:
             assert result.returncode > 0 and not result.stdout.strip(), (action, result.returncode)
+            if action == "rollback-additions":
+                assert "Rollback refused: Wellness user data still exists" in result.stderr
             return
         assert result.returncode == 0, (action, result.stderr[-220:])
         if action != "activity":
@@ -126,14 +131,14 @@ def check(db, folder):
     )
     cli("up")
     current = cli()
-    assert current["schema_revision"] >= 14
+    assert current["schema_revision"] >= 15
     assert set(current["rollback_holds"]) == HOLDS
     sql(db, ADDITIONS)
     before = manifest(db, folder)
     live = cli()
     assert live["work"] == report["work"]
     empty_holds = {"compass_audiences", "wellness_entries", "wellness_photos",
-                   "wellness_shares", "wellness_comments"}
+                   "wellness_shares", "wellness_comments", "wellness_sleep", "wellness_reviews"}
     assert live["rollback_holds"] == {k: int(k not in empty_holds) for k in HOLDS}, live["rollback_holds"]
     cli("rollback-additions", error=True)
     assert manifest(db, folder) == before

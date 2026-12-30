@@ -104,7 +104,7 @@ async fn execute(db: &mut PgConnection, s: impl sqlx::SqlSafeStr) -> Check<()> {
     sqlx::raw_sql(s).execute(db).await.map_err(|e| {
         if let Some(err) = e.as_database_error() {
             tracing::error!(sqlstate=?err.code(),"Schema statement rejected");
-            if err.code().as_deref() == Some("AW014") {
+            if matches!(err.code().as_deref(), Some("AW014" | "AW015")) {
                 return "Rollback refused: Wellness user data still exists";
             }
         }

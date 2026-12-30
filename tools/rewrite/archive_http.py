@@ -87,6 +87,8 @@ def compass_audience(db):
 
 WELLNESS_TABLES = ('entries', 'photos', 'settings', 'shares', 'comments')
 WELLNESS_SEQUENCES = ('entries_id_seq', 'comments_id_seq')
+REST_TABLES = ('sleep', 'reviews', 'operations')
+REST_SEQUENCES = ('sleep_id_seq', 'reviews_id_seq')
 
 
 def wellness(db):
@@ -112,6 +114,14 @@ def wellness(db):
         INSERT INTO astering_wellness_comments(entry_id,initiator_id,client_id,kind,body,entry_revision)
         SELECT entry.id,viewer.id,'622d1c86-89a8-4581-9fd6-35ae1e475cd3','text','Archive fixture',1
         FROM entry CROSS JOIN viewer;
+        INSERT INTO astering_wellness_sleep(owner_id,client_id,kind,start_at,end_at,timezone,local_day,quality,description)
+        SELECT min(id),'50921602-a1f5-4e8d-a60c-20fadc9116ff','night','2026-03-14 23:30+08',
+               '2026-03-15 07:30+08','Asia/Shanghai','2026-03-15',4,'Overnight fixture' FROM users;
+        INSERT INTO astering_wellness_reviews(owner_id,client_id,period,date_from,date_until,model,source_digest,facts,report)
+        SELECT min(id),'4f6595ff-cc1e-4e34-a6fd-ca66b25e78f1','day','2026-03-15','2026-03-15',
+               'local-fixture',repeat('1',64),'{"meals":1}','{"title":"复盘"}' FROM users;
+        INSERT INTO astering_wellness_operations(owner_id,operation_id)
+        SELECT owner_id,client_id FROM astering_wellness_reviews;
     """)
 
 
@@ -119,17 +129,18 @@ def previous_revision(source, root, revision):
     # 7 predates receipt tables, 10 and 11 have identical data inventories
     # but different triggers. Keep all shared entries byte-for-byte identical.
     current = json.loads(source.read('MANIFEST.json'))
-    assert current['revision'] == 14
-    assert revision in (7, 10, 11, 12, 13)
+    assert current['revision'] == 15
+    assert revision in (7, 10, 11, 12, 13, 14)
     tables = {'cleanup_receipts': 8, 'note_creations': 9, 'compass_creations': 10,
               'task_creations': 12, 'compass_audiences': 13,
-              **{f'wellness_{name}': 14 for name in WELLNESS_TABLES}}
+              **{f'wellness_{name}': 14 for name in WELLNESS_TABLES},
+              **{f'wellness_{name}': 15 for name in REST_TABLES}}
     for relation, since in tables.items():
         part = f'records/astering_{relation}.copy'
         assert source.read(part)
         if revision < since:
             del current['entries'][part]
-    for name in WELLNESS_SEQUENCES:
+    for name in REST_SEQUENCES + (WELLNESS_SEQUENCES if revision < 14 else ()):
         del current['sequences'][f'astering_wellness_{name}']
     current['revision'] = revision
     path = root/f'v{revision}.zip'
@@ -150,7 +161,7 @@ def previous_revision(source, root, revision):
         cli(older_db, files, 'dump', '-p', str(root), '-f', 'partial', fail=True)
         assert not (root/'partial.zip').exists()
         cli(older_db, files, 'migrate', 'up')
-        assert out(*psql, older_db, '-c', count) == '14'
+        assert out(*psql, older_db, '-c', count) == '15'
         assert out(*psql, older_db, '-c', watch) == 't'
         for relation, since in tables.items():
             exists = f'SELECT EXISTS(SELECT FROM public.astering_{relation})'
@@ -211,6 +222,7 @@ def exercise():
             previous_revision(source, root, 11)
             previous_revision(source, root, 12)
             previous_revision(source, root, 13)
+            previous_revision(source, root, 14)
             for attack in ['../out','files/../../out','records/tasks.copy','files/.records/archive/sample']:
                 bad=root/'bad.zip'
                 with zipfile.ZipFile(bad,'w',compression=zipfile.ZIP_DEFLATED) as z:
@@ -231,6 +243,10 @@ def exercise():
         print('Native table and sequence data match except install timestamps. Files identical.',flush=True)
         with new(c,fc) as base:
             check(base,[one,two])
+        for relation in REST_TABLES:
+            cli(c,fc,'migrate','rollback-additions',fail=True)
+            assert out(*psql, c, '-c', f'SELECT count(*) FROM astering_wellness_{relation}') == '1'
+            out(*psql, c, '-c', f'DELETE FROM astering_wellness_{relation}')
         cli(c,fc,'migrate','rollback-additions',fail=True)
         assert out(*psql, c, '-c', 'SELECT count(*) FROM astering_compass_audiences') == '1'
         out(*psql, c, '-c', 'DELETE FROM astering_compass_audiences')
