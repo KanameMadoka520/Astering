@@ -4,12 +4,21 @@ import { appendFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chromium, expect as baseExpect } from '@playwright/test'
 
-const { origin, maps, credentials, evidence, note, chat, rounds, traceHops } = JSON.parse(
-	readFileSync(0, 'utf8'),
-)
+const {
+	origin,
+	maps,
+	credentials,
+	evidence,
+	note,
+	chat,
+	rounds,
+	traceHops,
+	throttleWidth = 390,
+} = JSON.parse(readFileSync(0, 'utf8'))
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/)
 assert.match(evidence, /\/assistive-perf-[a-z0-9-]+$/)
 assert.ok([2, 20].includes(rounds))
+assert.ok([390, 1366].includes(throttleWidth))
 assert.ok(!process.env.DATABASE_URL)
 const browser = await chromium.launch({
 	executablePath: process.env.BROWSER_PATH,
@@ -248,6 +257,7 @@ function contextOptions(width) {
 
 async function journey(width) {
 	const mobile = width === 390
+	const cpuSlowdown = width === throttleWidth ? 4 : 1
 	const context = await browser.newContext(contextOptions(width))
 	const page = await context.newPage()
 	const cdp = await context.newCDPSession(page)
@@ -350,7 +360,7 @@ async function journey(width) {
 		const openedDocument = await page.evaluate(() => window.assistiveDocument)
 		const openedDocuments = documents
 		watch = true
-		if (mobile) await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 })
+		if (cpuSlowdown > 1) await cdp.send('Emulation.setCPUThrottlingRate', { rate: cpuSlowdown })
 		await phase(`${width}-warmup-start`)
 		for (const label of paces.slice(1)) await sample(label, 'warmup', 0)
 		for (const label of paces) await sample(label, 'warmup', 1)
@@ -433,7 +443,7 @@ async function journey(width) {
 			await phase(`${width}-actions-end`)
 		}
 		await page.emulateMedia({ reducedMotion: 'reduce' })
-		if (mobile) await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 })
+		if (cpuSlowdown > 1) await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 })
 		assert.equal(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches), true)
 		await phase(`${width}-reduced-start`)
 		const motionFrames = {}
@@ -485,6 +495,7 @@ async function journey(width) {
 			JSON.stringify(
 				{
 					width,
+					cpuSlowdown,
 					browser: browser.version(),
 					documentsDuringJourney: documents - openedDocuments,
 					subscribed,

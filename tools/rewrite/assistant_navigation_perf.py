@@ -55,7 +55,7 @@ def verify_no_runs(files, api, token):
     return dict(plans=0, ledgers=ledgers)
 
 
-def journey(lab, web, evidence, rounds, maps, trace_hops):
+def journey(lab, web, evidence, rounds, maps, trace_hops, throttle_width):
     settings = dict(
         WEB_ROOT=str(web),
         SERVICE_ENABLEREGISTRATION="true",
@@ -95,6 +95,7 @@ def journey(lab, web, evidence, rounds, maps, trace_hops):
                         chat=CHAT,
                         rounds=rounds,
                         traceHops=trace_hops,
+                        throttleWidth=throttle_width,
                     )
                 ),
             )
@@ -116,6 +117,13 @@ def main():
     parser.add_argument("--bundle", default="pw298m")
     parser.add_argument("--app-sha256")
     parser.add_argument("--manifest-sha256")
+    parser.add_argument(
+        "--throttle-width",
+        type=int,
+        choices=(390, 1366),
+        default=390,
+        help="apply 4x Chromium CPU slowdown only at this width, without changing touch or layout",
+    )
     parser.add_argument(
         "--trace-hops", action="store_true", help="trace each ordered pair of warm routes without querying layout"
     )
@@ -155,11 +163,16 @@ def main():
     )
     if args.trace_hops:
         build["trace_hops"] = True
+    if args.throttle_width != 390:
+        # Keep the original receipt format for the standard mobile slowdown.
+        build["throttle_width"] = args.throttle_width
     (evidence / "build.json").write_text(json.dumps(build, indent=2) + "\n")
     status = 1
     try:
         record(evidence, "fixture-start")
-        status = journey(lab, web, evidence, 2 if args.smoke else 20, maps, args.trace_hops)
+        status = journey(
+            lab, web, evidence, 2 if args.smoke else 20, maps, args.trace_hops, args.throttle_width
+        )
         record(evidence, "fixture-cleanup-complete")
     finally:
         (evidence / "checks.exit").write_text(f"{status}\n")

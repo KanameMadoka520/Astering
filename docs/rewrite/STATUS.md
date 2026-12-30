@@ -1,5 +1,14 @@
 # Astering 3.0 交接
 
+**2026 年 12 月 30 日 10:12　自用候选已交付，保留真机待验**　运行提交 `fbfa0d57b233`，主包内含截至 `cb0be03bc` 的源码差异。后续只补充隔离测试、证据与交接，不改变运行包。按使用者决定取消长时负载，已停止的记录不作通过依据。不要按原执行书的时长重新启动。
+
+- `pack355`、`publish355`、`ship355` 及交付后复查均通过。应用主包 `Astering-3-private-kit-fbfa0d57b233.zip` 共 306 项，103,864,093 字节，SHA-256 为 `a0382f7f9dede2805daf3e9d5f290f297ae56a698d8e7ec510663b43b6586023`。解压按「开始使用.md」和[中文指南](OPERATOR-GUIDE.zh-CN.md)用专用空库验证本机启动。源码恢复后 6,609 个文件和符号链接与交付的源码树一致。[操作要点和范围](CANDIDATE-355.zh-CN.md) · [素材清单](ARTWORK.md)
+- `rollback355final` 使用随包服务的二进制，命令为 `ASTERING_TEST_PROFILE=opt354 tools/rewrite/lab run python3 -Bu tools/rewrite/rehearsal/rollback.py`。从 .81 写入、升级、再次写入、停写复制、退回 .81 写入第三组，再回到 3.0。第二次复制核对 137 个表及序列、3 个文件。三批合成项目、任务、附件、网盘内容、私人笔记和转录分段均可读回，其他账号的读取被拒绝。还核对升级后创建的版本与工时。见[回退边界](ROLLBACK.md)。
+- `arona-board-video-355final` 使用 `opt354` 和 `pw355arelease`，未加 `--smoke`。受控模型请求经真实工具和权限执行。三个视口均确认批准后先更新卡片、草稿不丢、滚动位置保持、撤权后拒写。补充包 `Astering-3-closeout-fbfa0d57b233.zip` 共 42 项，含 `index.html`、三段本版 WebM、字幕、24 张截图、计时及回退证据。解压后执行 `python3 verify.py /path/to/Astering-3-private-kit-fbfa0d57b233.zip`。另行提供的单文件 HTML 与该页相同。旧版 25 段录像另存于主包 `action-review.zip`。
+- WebKit 的独立测试环境缺少 WebM 插件时强制加载视频会导致渲染器退出。离线回放在未报告支持时仅呈现截图。窄屏跳转录像时曾出现播放位置回到旧章节，改为按所选章节重新读取内嵌视频。最终 `check-final355j` 覆盖 Chromium、Firefox 和带独立插件的 WebKit 各三个宽度，确认定位后实际继续播放。另有 `check-still355j` 核对无解码器的 WebKit。所有播放检查均断开外部网络。
+- [交叉性能测试](ASSISTIVE-PERF.md)实测两种宽度与两档 CPU 共 400 次操作、80 次独立跟踪。原速组均无长任务，四倍降速时两种宽度均有长任务。普通交互每帧忙碌约 10 毫秒的目标仍未完全达到。补充包内原来的 200 次和 40 次数据已包含在交叉数据中，不要重复相加。
+- E037、E146 按用户决定等[真机](ANDROID-DEVICE.md)再验。正式切换另需核对最新备份及恢复、真实源站和代理、单一写入进程和调度、外发与通知对账及现场回退点。线上仍为 .81。头像依用户决定保留自用，公开再分发还需复核头像和依赖。不要以自用包启动通过取代现场验收。
+
 **2026 年 12 月 30 日 09:48　工作台、看板与阿罗娜回归**　已验证的自用运行包对应 `fbfa0d57b233`，后续浏览器用例修订 `eea85465c`。详见[实测与限制](CANDIDATE-355.zh-CN.md)、[万卡阅读](BOARD-DETAIL.md)、[常用操作](ASSISTIVE-PERF.md)和[模拟移动端](ANDROID-BROWSER-PARITY.md)。
 
 - `pw355c-web`、`dist355a`、`stage-355a`、`prepare355` 核对代码与包内字节，`witness354optb` 158/158、`verify-witness354optb` 369 项、`probe-sdk354-finalb` 九组通过。后端来自相同 Rust 源码树的离线编译，见 `dist354a`。数据库和归档见 `release354-engines`、`release354-support`，实际启动、回退和独立试用数据转移见 `verified355-trials`。
