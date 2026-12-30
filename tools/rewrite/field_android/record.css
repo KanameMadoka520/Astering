@@ -1,0 +1,88 @@
+:root {
+  color-scheme: light;
+  color: #15292d;
+  background: #edf2f1;
+  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  --muted: #435b60;
+  --border: #bfcdcc;
+  --paper: #fff;
+  --accent: #145651;
+  --warn: #7b430e;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; }
+[hidden] { display: none !important; }
+#editor { max-width: 62rem; margin-inline: auto; padding: 2rem clamp(1rem, 3vw, 2rem) 3rem; }
+.top { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: .75rem 1.5rem; }
+h1 { margin: 0; font-size: clamp(1.65rem, 5vw, 2.45rem); line-height: 1.16; }
+.language { display: grid; grid-template-columns: auto auto; align-items: center; gap: .6rem; color: var(--muted); }
+.intro { margin: .85rem 0 1.15rem; color: var(--muted); max-width: 52rem; }
+.candidate {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: .75rem 1rem;
+  background: #e1ece9;
+  padding: .8rem 1rem;
+  border: 1px solid #bccfca;
+  border-radius: .6rem;
+  margin: 0 0 1.2rem;
+}
+.candidate dt { font-weight: 650; color: #244843; }
+dd { margin: .16rem 0 0; overflow-wrap: anywhere; }
+.candidate dd { font: .85rem/1.45 ui-monospace, "SFMono-Regular", Consolas, monospace; }
+.toolbar { display: flex; flex-wrap: wrap; gap: .55rem; margin-bottom: 1.15rem; }
+button, input, select, textarea { font: inherit; max-width: 100%; color: inherit; }
+button, select { min-height: 2.55rem; }
+button { padding: .38rem .9rem; cursor: pointer; font-weight: 620; background: var(--paper); }
+button, input, select, textarea { border-radius: .38rem; border: 1px solid #819693; }
+button:hover { background: #e3eeeb; }
+button.primary { color: #fff; background: var(--accent); border-color: var(--accent); }
+button.primary:hover { background: #0c403c; }
+:focus-visible { outline: 3px solid #22736c; outline-offset: 2px; }
+#message { margin: -.25rem 0 1rem; padding: .6rem .8rem; border-left: .22rem solid var(--accent); background: #e3eeeb; }
+#message[data-error="true"] { color: #7e270e; background: #faece3; border-color: #9c4123; }
+fieldset { min-width: 0; margin: 0 0 1.25rem; padding: .8rem 1rem 1rem; border: 1px solid var(--border); border-radius: .65rem; background: var(--paper); }
+legend { padding-inline: .35rem; font-size: 1.05rem; font-weight: 680; }
+.fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .7rem .85rem; }
+.fields label, .check label { display: grid; align-content: start; gap: .22rem; min-width: 0; }
+.full { grid-column: 1 / -1; }
+.label { font-size: .9rem; font-weight: 620; }
+input:not([type=file]), textarea, select { width: 100%; padding: .42rem .5rem; background: #fff; }
+input:not([type=file]) { min-height: 2.55rem; }
+textarea { min-height: 3.9rem; resize: vertical; }
+.checks { display: grid; gap: 0; }
+.check + .check { border-top: 1px solid #d5dfdd; padding-top: .9rem; }
+.check { padding: .1rem 0 .9rem; }
+.check:last-child { padding-bottom: 0; }
+.check h2 { font-size: 1rem; margin: 0 0 .32rem; }
+.check details { margin: 0 0 .64rem; color: var(--muted); font-size: .92rem; }
+.check summary { width: fit-content; cursor: pointer; }
+.check details p { margin: .3rem 0 .55rem; max-width: 68ch; }
+.check-inputs { display: grid; grid-template-columns: minmax(7.5rem, .39fr) minmax(0, 1fr); gap: .5rem .85rem; }
+.hint { color: var(--warn); font-size: .89rem; margin: .35rem 0 0; }
+#print-record { display: none; }
+
+@media (max-width: 48rem) {
+  .fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 33rem) {
+  #editor { padding-top: 1.2rem; }
+  .fields { grid-template-columns: 1fr; }
+  fieldset { padding-inline: .75rem; }
+}
+@media (max-width: 23rem) {
+  .check-inputs { grid-template-columns: 1fr; }
+}
+@media print {
+  :root { color: #000; background: #fff; font-size: 10pt; }
+  #editor { display: none; }
+  #print-record { display: block; }
+  #print-record h1 { font-size: 17pt; }
+  #print-record h2 { font-size: 12pt; margin-top: 1rem; break-after: avoid; }
+  #print-record dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .4rem 1rem; margin: .45rem 0; }
+  #print-record dt { font-weight: 700; }
+  #print-record dd { white-space: pre-wrap; }
+  #print-record section { break-inside: avoid; border-top: 1px solid #ccc; padding-block: .35rem; }
+  #print-record h3 { margin: 0 0 .3rem; font-size: 10.5pt; }
+}
