@@ -16,11 +16,16 @@ function attribution(nodes, maps, base) {
 		if (functionName === '(idle)') engine.set(id, 'Idle')
 		if (functionName === '(garbage collector)') engine.set(id, 'GC')
 		if (!url.startsWith(base + '/assets/')) continue
-		const path =
-			maps.get(url.slice(base.length + 8))?.findEntry(lineNumber, columnNumber).originalSource ?? ''
+		const entry = maps.get(url.slice(base.length + 8))?.findEntry(lineNumber, columnNumber)
+		const path = entry?.originalSource ?? ''
 		const module = /(?:^|\/)src\/([\w./-]+\.(?:svelte|ts))$/.exec(path)
 		if (path.includes('/node_modules/')) engine.set(id, 'Dependencies')
-		else if (module) sources.set(id, module[1])
+		else if (module) {
+			// A mapped function entry is a sampling attribution, not an
+			// assertion that one statement forced the browser to lay out.
+			const start = Number.isInteger(entry.originalLine) ? entry.originalLine + 1 : 0
+			sources.set(id, { file: module[1], start })
+		}
 	}
 	assert.ok(sources.size > 0, 'No application locations matched the supplied maps')
 	const cache = new Map()
@@ -32,7 +37,7 @@ function attribution(nodes, maps, base) {
 			while (caller !== undefined && !sources.has(caller)) caller = parents.get(caller)
 			if (caller !== undefined) source = sources.get(caller)
 		}
-		cache.set(id, source ?? 'Browser')
+		cache.set(id, typeof source === 'object' ? source : { file: source ?? 'Browser', start: 0 })
 		return cache.get(id)
 	}
 }
@@ -61,6 +66,7 @@ export async function startProfile(cdp, base, dir) {
 		const source = attribution(profile.nodes, maps, base)
 		let at = profile.startTime / 1000 - before.NavigationStart * 1000
 		const counts = new Map()
+		const entries = new Map()
 		let index = 0,
 			matched = 0
 		for (const [i, sample] of profile.samples.entries()) {
@@ -72,10 +78,16 @@ export async function startProfile(cdp, base, dir) {
 			const ms = Math.min(at, row.at + row.ms) - Math.max(begin, row.at)
 			if (ms <= 0) continue
 			matched += ms
-			const name = source(sample)
+			const { file: name, start } = source(sample)
 			if (!counts.has(row.path)) counts.set(row.path, new Map())
 			const group = counts.get(row.path)
 			group.set(name, (group.get(name) ?? 0) + ms)
+			if (start > 0) {
+				if (!entries.has(row.path)) entries.set(row.path, new Map())
+				const calls = entries.get(row.path)
+				const site = name + ':' + start
+				calls.set(site, (calls.get(site) ?? 0) + ms)
+			}
 		}
 		assert.ok(matched > rows.reduce((sum, row) => sum + row.ms, 0) * 0.9)
 		const mean = (v, n) => Math.round((v * 10) / n) / 10
@@ -89,15 +101,21 @@ export async function startProfile(cdp, base, dir) {
 				'RecalcStyleCount',
 			].map((k) => [k, mean((after[k] - before[k]) * (k.endsWith('Duration') ? 1000 : 1), rows.length)]),
 		)
-		const paths = Object.fromEntries(
-			[...counts].map(([path, total]) => {
-				const n = rows.filter((row) => row.path === path).length
-				return [
-					path,
-					Object.fromEntries([...total].sort((a, b) => b[1] - a[1]).map(([k, v]) => [k, mean(v, n)])),
-				]
-			}),
-		)
-		return { wholeLoop, paths }
+		const averages = (byPath, limit) =>
+			Object.fromEntries(
+				[...byPath].map(([path, total]) => {
+					const n = rows.filter((row) => row.path === path).length
+					return [
+						path,
+						Object.fromEntries(
+							[...total]
+								.sort((a, b) => b[1] - a[1])
+								.slice(0, limit)
+								.map(([k, v]) => [k, mean(v, n)]),
+						),
+					]
+				}),
+			)
+		return { wholeLoop, paths: averages(counts), entries: averages(entries, 24) }
 	}
 }
