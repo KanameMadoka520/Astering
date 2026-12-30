@@ -20,7 +20,7 @@ Astering is a self-hosted project and knowledge manager based on Vikunja. Develo
 - Astering 3.0 开发明确允许重排全站，包括所有看板布局。保留操作能力、数据语义、权限、分组、偏好、深链接、移动端、自定义背景、暗色、星辰主题、打印和减少动态效果。旧栈的 `has-daylight` 仅用于对照。设计与现网的边界见[重构进度](docs/rewrite/STATUS.md)。
 - 3.0 的独立后端位于 `server/`，执行 `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`。数据库用参数绑定，身份、权限与对象归属在服务端复核。Svelte 5 位于 `web/`，复用生成 SDK，经查询模块接入，执行 `pnpm typecheck`、`pnpm test`、`pnpm build` 和浏览器验收。Go 服务与 Vue 的 Mage 测试命令仅适用于旧版归档。禁止用旧服务代理替代 Rust 业务实现。
 
-- 产品名称为 **Astering**，3.x 服务与网页使用语义化版本（当前源码 `v3.2.0`），Android 保持 `aster` 递增兼容版本（当前 `3.1.0-aster.83`），源码仓库为 `KanameMadoka520/Astering`。开篇保留“基于 Vikunja 改造而来”及真实上游版权；历史产物与配置兼容规则见[品牌迁移](docs/brand-migration.md)，不因更名重置数据或凭据。
+- 产品名称为 **Astering**，3.x 服务与网页使用语义化版本（当前源码 `v3.3.0`），Android 保持 `aster` 递增兼容版本（当前 `3.1.0-aster.83`），源码仓库为 `KanameMadoka520/Astering`。开篇保留“基于 Vikunja 改造而来”及真实上游版权；历史产物与配置兼容规则见[品牌迁移](docs/brand-migration.md)，不因更名重置数据或凭据。
 - 品牌名称下的副标题为 **Aster的AI集成工业系统**；英文为 **Aster’s AI-integrated industrial system**。维护共用 [Brand.svelte](web/src/shell/Brand.svelte) 与品牌副标题，保留登录、页头和手机导航的适配。
 - 品牌图形以 `web/src/art/astering.svg` 为准，使用炭黑斜切底板和信号黄四角星。Android 桌面与启动图标沿用母版，系统主题图标使用单色四角星。明暗版本、小图标、制作来源和离线生成规则见[品牌素材](docs/brand-identity.md)。
 - 提交使用中文 Conventional Commits，例如 `fix(cache): 修复私人图片重验证`；作者为 `KanameMadoka520 <90090108+KanameMadoka520@users.noreply.github.com>`，不添加 `Co-Authored-By`。详见 [Git 约定](.agents/docs/git-workflow.md)。

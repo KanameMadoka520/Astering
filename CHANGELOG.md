@@ -5,7 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-All releases can be found on https://code.vikunja.io/vikunja/releases.
+[Astering releases](https://github.com/KanameMadoka520/Astering/releases) include local builds and checksums.
+
+## [3.3.0](docs/release-3.3.0.md) - 2026-12-30
+
+- Sync saved account preferences across browsers and Android. Preserve unsaved form edits during an update from another device.
+- Apply the saved Arona default model and scenario to new conversations. Check the recipient’s active grant when using a shared model.
+- Refresh voice choices without changing the destination of an in-progress recording. Keep microphone consent on each device.
+
+## [3.2.0](docs/release-3.2.0.md) - 2026-12-30
+
+- Added sleep logs, private reviews and support for HEIC photos in chat and Wellness.
+
+## [3.1.0](docs/release-3.1.0.md)
+
+- Added the Wellness journal, opt-in sharing and animated images.
+
+## [3.0.0](docs/release-3.0.0.md)
+
+- Moved the application to Rust and Svelte.
+
+Earlier changes below describe the [upstream Vikunja releases](https://github.com/go-vikunja/vikunja/releases).
 
 ## [2.7.1] - 2026-10-20
 

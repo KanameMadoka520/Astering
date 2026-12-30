@@ -86,13 +86,17 @@ flowchart LR
 
 **持久数据。** PostgreSQL 保存账户、项目和任务、文件索引与引用、私人笔记和转录等记录。配置的文件存储保存附件和网盘原件，网盘支持本机文件系统和显式配置的 S3 兼容存储。私人对话记录沿用文件根目录内的加密布局，历史索引可以重建。网盘原件归属、页面中的引用、任务附件权限分别管理。恢复要把数据库、文件和隐藏目录、远端对象（如配置）以及对应的稳定 `service.secret` 纳入同一个可核对的恢复计划。[网盘和附件](../server/crates/app/src/drive/README.md) · [加密会话目录](../server/crates/conversations/src/storage.rs) · [笔记数据](../server/crates/app/src/notes/README.md) · [归档入口](../server/crates/app/src/archive.rs)
 
+## 同一账号的偏好同步
+
+网页和 Android 共用[偏好同步层](preference-sync.md)。外观及通用设置继续使用账号设置接口。展示偏好由 `frontend_settings.astering_cloud_v1` 按字段合并。模型目录和模板由服务端分别校验版本，密钥不进入展示偏好。已有的 WebSocket 通过 `watch_preferences` 订阅本人设置变化，设备用自己的登录会话重新取值。录音过程保留原始连接。自动开麦、自动播报和临时工具授权只在原设备或会话生效。
+
 ## Android 与网站
 
 Android 在 WebView 内打开用户手动确认的 HTTPS 站点。网页在同源顶层且满足标准 `/api/v2` 条件时探测 `AsteringNative`。原生侧只允许已选择的精确来源和主框架调用。桥接通过能力握手提供客户端设置、录音、语音播放和通知入口，并按当前站点、账号、会话和操作代次处理异步回调。[原生桥入口](../android/app/src/main/java/space/tcymc/astering/MainActivity.java) · [Svelte 桥接](../web/src/native/bridge.ts) · [原生会话](../android/app/src/main/java/space/tcymc/astering/NativeSession.java)
 
 - 在线笔记听写由原生前台录音服务连接 `/api/v2/notes/live`。本机识别把待同步文字按站点和账号加密暂存，向 `/api/v2/notes/{id}/segments/import` 补传并等待服务端确认。[录音服务](../android/app/src/main/java/space/tcymc/astering/RecordingService.java) · [文字待同步队列](../android/app/src/main/java/space/tcymc/astering/TranscriptOutbox.java)
 - 系统通知通过独立的只读设备授权、后台任务和通知快照工作。到点提醒由系统按已同步的数据处理。[通知同步](../android/app/src/main/java/space/tcymc/astering/NotificationSyncWorker.java) · [服务端设备通知](../server/crates/app/src/client_notifications.rs) · [桥接端点与验证](rewrite/ANDROID.md)
-- 3.0.0 是此次服务端和网页的版本。配套 [Android 客户端](../android/README.md) 为 `3.0.0-aster.82`，沿用独立递增的版本码 82。APK 独立发布于 GitHub Release，客户端更新走正式 Release 的校验和系统安装流程。[Android 版本配置](../android/app/build.gradle) · [客户端更新](../android/app/src/main/java/space/tcymc/astering/AndroidUpdater.java) · [设备测试边界](rewrite/ANDROID-DEVICE.md)
+- 服务端和网页当前版本为 3.3.0。配套 [Android 客户端](../android/README.md) 为 `3.1.0-aster.83`，独立版本码为 83。APK 独立发布于 GitHub Release，客户端更新走正式 Release 的校验和系统安装流程。[Android 版本配置](../android/app/build.gradle) · [客户端更新](../android/app/src/main/java/space/tcymc/astering/AndroidUpdater.java) · [设备测试边界](rewrite/ANDROID-DEVICE.md)
 
 ## 自托管与升级边界
 

@@ -5,11 +5,11 @@
   </picture>
 </p>
 
-<h1 align="center">Astering 3.1</h1>
+<h1 align="center">Astering 3.3</h1>
 <p align="center"><b>Self-hosted projects, schedules and field notes with an optional AI assistant</b></p>
 <p align="center">
   <a href="README.md">简体中文</a> ·
-  <a href="https://github.com/KanameMadoka520/Astering/releases/tag/v3.2.0">Release</a> ·
+  <a href="https://github.com/KanameMadoka520/Astering/releases/tag/v3.3.0">Release</a> ·
   <a href="deploy/standalone/README.md">Install</a> ·
   <a href="docs/rewrite/OPERATOR-GUIDE.en.md">Operator guide</a> ·
   <a href="docs/architecture-3.md">Architecture</a> ·
@@ -19,6 +19,12 @@
 Astering grew out of [Vikunja](https://github.com/go-vikunja/vikunja). It helps individuals and small teams keep the original notes behind a project alongside the tasks, decisions and files that came out of them. Record a site visit, turn the transcript into an action list, then follow each item through to review. You can work without a model or give Arona access to specific tools and projects.
 
 ![The workbench combines the next task, a project index and an interactive coastal landscape](docs/screenshots/3.0/workbench.png)
+
+## Use your preferences across devices
+
+Choose a default scenario in Arona on your desktop and open a fresh chat on your phone. The same account uses the saved model and tool scope. Board density, table columns, calendar settings and Compass reading preferences follow you too.
+
+Visit **Settings → General → Preference sync** to check for changes. Drafts and device permissions stay local. [See the sync guide](docs/preference-sync.md#english).
 
 ## A journal for meals, water and sleep
 
@@ -30,22 +36,22 @@ Ask Arona to comment using your own model and preferences. Compare days, weeks, 
 | --- | --- |
 | [![Monthly review and hydration chart](docs/screenshots/3.2/review.png)](docs/screenshots/3.2/review.png) | [![Sleep trends by wake date](docs/screenshots/3.2/sleep.png)](docs/screenshots/3.2/sleep.png) |
 
-Screenshots use synthetic data. Use the packages below or [build the current source](docs/build-3.md). Back up your instance and run the [database migration](docs/wellness.md#english) before upgrading.
+Screenshots use synthetic data. Use the packages below or [build the current source](docs/build-3.md). Verify the backup and [upgrade path](docs/release-3.3.0.md#english) before switching versions.
 
-## Install 3.2.0
+## Install 3.3.0
 
 | Target | Downloads and instructions |
 | --- | --- |
-| New Docker installation on Linux amd64 | [Docker image](https://github.com/KanameMadoka520/Astering/releases/download/v3.2.0/astering-v3.2.0-linux-amd64.docker.tar.gz) · [Compose kit](https://github.com/KanameMadoka520/Astering/releases/download/v3.2.0/astering-v3.2.0-compose.tar.gz) · [Setup](deploy/standalone/README.md) |
-| Native Linux amd64 | [Binary and web client](https://github.com/KanameMadoka520/Astering/releases/download/v3.2.0/astering-v3.2.0-linux-amd64.tar.gz) · [Operator guide](docs/rewrite/OPERATOR-GUIDE.en.md) |
-| Android 8.0+ on ARM64 | [Signed APK](https://github.com/KanameMadoka520/Astering/releases/download/v3.2.0/astering-v3.1.0-aster.83-android.apk) · [Android sources](android/) |
-| Source and checksums | [Source snapshot](https://github.com/KanameMadoka520/Astering/releases/download/v3.2.0/astering-v3.2.0-source.tar.gz) · [SHA256SUMS](https://github.com/KanameMadoka520/Astering/releases/download/v3.2.0/SHA256SUMS) · [Release notes](docs/release-3.2.0.md) |
+| New Docker installation on Linux amd64 | [Docker image](https://github.com/KanameMadoka520/Astering/releases/download/v3.3.0/astering-v3.3.0-linux-amd64.docker.tar.gz) · [Compose kit](https://github.com/KanameMadoka520/Astering/releases/download/v3.3.0/astering-v3.3.0-compose.tar.gz) · [Setup](deploy/standalone/README.md) |
+| Native Linux amd64 | [Binary and web client](https://github.com/KanameMadoka520/Astering/releases/download/v3.3.0/astering-v3.3.0-linux-amd64.tar.gz) · [Operator guide](docs/rewrite/OPERATOR-GUIDE.en.md) |
+| Android 8.0+ on ARM64 | [Signed APK](https://github.com/KanameMadoka520/Astering/releases/download/v3.3.0/astering-v3.1.0-aster.83-android.apk) · [Android sources](android/) |
+| Source and checksums | [Source snapshot](https://github.com/KanameMadoka520/Astering/releases/download/v3.3.0/astering-v3.3.0-source.tar.gz) · [SHA256SUMS](https://github.com/KanameMadoka520/Astering/releases/download/v3.3.0/SHA256SUMS) · [Release notes](docs/release-3.3.0.md) |
 
 **New installation.** Verify the two Docker archives and load the local image. Follow the [Compose instructions](deploy/standalone/README.md) to create a private configuration, provision PostgreSQL and create the first user. The app binds to `127.0.0.1:13458`. Registration and outbound jobs are disabled in this configuration. Set up [HTTPS](docs/rewrite/REVERSE-PROXY.en.md) before remote access.
 
 **Existing installation.** Rehearse on an isolated copy and verify a restorable backup of the database, files, service secret and configuration before switching. The native database is PostgreSQL. Read the [operator guide](docs/rewrite/OPERATOR-GUIDE.en.md) before migrating from `2.7.1-aster.81`. Run `migrate init` only on an empty database. Once users have resumed writing, preserve the latest data through any rollback.
 
-**Android.** Version `3.1.0-aster.83` uses the same package identity and signing certificate as the preceding release. The app icon now matches the black and yellow star on the website. Enter your own HTTPS URL on first launch. Existing users can check for updates in client settings. Save recordings and drafts before installing the upgrade. Offline speech models can be downloaded separately.
+**Android.** The signed `3.1.0-aster.83` APK is unchanged. Connect to your upgraded server to use preference sync. The app icon now matches the black and yellow star on the website. Enter your own HTTPS URL on first launch. Existing users can check for updates in client settings. Save recordings and drafts before installing the upgrade. Offline speech models can be downloaded separately.
 
 ## Working with Astering
 

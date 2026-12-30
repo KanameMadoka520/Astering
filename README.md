@@ -5,11 +5,11 @@
   </picture>
 </p>
 
-<h1 align="center">Astering 3.1</h1>
+<h1 align="center">Astering 3.3</h1>
 <p align="center"><b>Aster的AI集成工业系统</b><br>记录行动，让一路走来的点滴渐成星群。</p>
 <p align="center">
   <a href="README.en.md">English</a> ·
-  <a href="https://github.com/KanameMadoka520/Astering/releases/tag/v3.2.0">下载 3.2.0</a> ·
+  <a href="https://github.com/KanameMadoka520/Astering/releases/tag/v3.3.0">下载 3.3.0</a> ·
   <a href="deploy/standalone/README.md">安装</a> ·
   <a href="docs/upgrade-3.md">升级</a> ·
   <a href="docs/architecture-3.md">技术架构</a> ·
@@ -21,6 +21,12 @@ Astering 是面向个人和小团队的自托管项目管理与记录系统，�
 
 ![工作台将今日待办和项目索引放在可交互的海岸地形旁](docs/screenshots/3.0/workbench.png)
 
+## 换设备，沿用同一套偏好
+
+在电脑上进入阿罗娜的「场景与偏好」，把常用的模型和操作范围设为默认。用同一账号在手机打开新对话，即可直接使用。看板紧凑度、表格列、日历和星图阅读设置也会同步。
+
+在「设置 → 通用设置 → 偏好云同步」查看同步状态。服务器只在同一账号的设备之间同步已保存的偏好。麦克风和通知需分别授权，未提交的草稿留在当前设备。[同步范围和冲突处理](docs/preference-sync.md)
+
 ## 饮食、饮水和睡眠，随手记下就能回顾
 
 在 [休养生息](docs/wellness.md) 手动记餐、喝水或睡眠，也可以选「让阿罗娜帮我记」，发一张手机照片，加一句「午饭，另喝水 350 毫升」。核对后，一次确认分别记下这顿饭和这杯水。照片支持 HEIC 和 HEIF 静图，单张可达 30 MiB。
@@ -31,23 +37,23 @@ Astering 是面向个人和小团队的自托管项目管理与记录系统，�
 | --- | --- |
 | [![逐日查看记录，选择参与复盘的指标](docs/screenshots/3.2/review.png)](docs/screenshots/3.2/review.png) | [![按醒来日期查看睡眠时间和趋势](docs/screenshots/3.2/sleep.png)](docs/screenshots/3.2/sleep.png) |
 
-截图使用模拟记录。可使用下方发行包或[从源码构建](docs/build-3.md)。已有站点请按[升级说明](docs/release-3.2.0.md)完成备份和数据库迁移。
+截图使用模拟记录。可使用下方发行包或[从源码构建](docs/build-3.md)。已有站点请按[升级说明](docs/release-3.3.0.md)核验备份和数据库状态。
 
-## 获取 3.2.0
+## 获取 3.3.0
 
 | 我要做什么 | 入口 |
 | --- | --- |
-| 在新服务器部署 | [Linux amd64 Docker 镜像](https://github.com/KanameMadoka520/Astering/releases/download/v3.2.0/astering-v3.2.0-linux-amd64.docker.tar.gz) · [Compose 新装包](https://github.com/KanameMadoka520/Astering/releases/download/v3.2.0/astering-v3.2.0-compose.tar.gz) · [逐步安装](deploy/standalone/README.md) |
-| 在 Linux 直接运行 | [Rust 可执行文件与完整网页](https://github.com/KanameMadoka520/Astering/releases/download/v3.2.0/astering-v3.2.0-linux-amd64.tar.gz) · [安装与 systemd](docs/rewrite/PRIVATE-INSTALL.md) |
+| 在新服务器部署 | [Linux amd64 Docker 镜像](https://github.com/KanameMadoka520/Astering/releases/download/v3.3.0/astering-v3.3.0-linux-amd64.docker.tar.gz) · [Compose 新装包](https://github.com/KanameMadoka520/Astering/releases/download/v3.3.0/astering-v3.3.0-compose.tar.gz) · [逐步安装](deploy/standalone/README.md) |
+| 在 Linux 直接运行 | [Rust 可执行文件与完整网页](https://github.com/KanameMadoka520/Astering/releases/download/v3.3.0/astering-v3.3.0-linux-amd64.tar.gz) · [安装与 systemd](docs/rewrite/PRIVATE-INSTALL.md) |
 | 从 2.7.1-aster.81 迁移 | [升级、备份和回退](docs/upgrade-3.md) · [存储转换](docs/rewrite/SOURCE-TRANSFER.md) |
-| 在 Android 上使用 | [下载签名 APK](https://github.com/KanameMadoka520/Astering/releases/download/v3.2.0/astering-v3.1.0-aster.83-android.apk) · [连接站点、录音和通知](docs/android-client.md) |
-| 阅读和复现这一版 | [源码快照](https://github.com/KanameMadoka520/Astering/releases/download/v3.2.0/astering-v3.2.0-source.tar.gz) · [文件校验值](https://github.com/KanameMadoka520/Astering/releases/download/v3.2.0/SHA256SUMS) · [版本说明](docs/release-3.2.0.md) |
+| 在 Android 上使用 | [下载签名 APK](https://github.com/KanameMadoka520/Astering/releases/download/v3.3.0/astering-v3.1.0-aster.83-android.apk) · [连接站点、录音和通知](docs/android-client.md) |
+| 阅读和复现这一版 | [源码快照](https://github.com/KanameMadoka520/Astering/releases/download/v3.3.0/astering-v3.3.0-source.tar.gz) · [文件校验值](https://github.com/KanameMadoka520/Astering/releases/download/v3.3.0/SHA256SUMS) · [版本说明](docs/release-3.3.0.md) |
 
 **首次安装**使用 PostgreSQL 和独立文件卷。按[安装指南](deploy/standalone/README.md)校验并载入镜像，初始化空库，创建第一个账户。默认只在本机 `127.0.0.1:13458` 提供服务，注册和外发任务关闭。正式访问请配置自己的 [HTTPS 域名](docs/rewrite/REVERSE-PROXY.zh-CN.md)。
 
 **已有数据**请先在隔离副本演练。保留数据库、文件树、加密配置、原服务密钥和权限映射。旧站升级走 `migrate up`，`migrate init` 只适用于确认为空的新库。恢复写入后回退必须包含新写入。
 
-**Android 8.0+ · ARM64**　客户端版本为 `3.1.0-aster.83`。桌面和启动图标已更新为黑底黄星。第一次打开时手动填写服务器 HTTPS 地址。旧版可用头像菜单中的客户端设置检查更新，也可以安装上面的同签名 APK。正在录音时先保存再升级。可选本地识别模型在应用内另行下载。
+**Android 8.0+ · ARM64**　客户端版本为 `3.1.0-aster.83`。已安装该版的用户连接升级后的站点即可同步偏好，无需重装。桌面和启动图标已更新为黑底黄星。第一次打开时手动填写服务器 HTTPS 地址。旧版可用头像菜单中的客户端设置检查更新，也可以安装上面的同签名 APK。正在录音时先保存再升级。可选本地识别模型在应用内另行下载。
 
 ## 从一段现场记录到一份完成的项目
 
