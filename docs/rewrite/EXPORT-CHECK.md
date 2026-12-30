@@ -6,8 +6,8 @@
 
 在该失败落盘前约 0.47 秒，合成实验库的 PostgreSQL 记录了死锁。两个事务分别卡在读取任务并加行锁和更新项目时间。在全新的独立副本中，连续新建项目、任务、评论并上传同一个合成 PNG，第 3 次上传耗时 1.007 秒后返回 500。脱敏后的死锁语句与首次记录相同。
 
-- .81 的[评论提交](../../pkg/models/task_comments.go)触发[异步监听器](../../pkg/models/listeners.go)。`HandleTaskUpdateLastUpdated` 在同一个事务内先更新任务，再更新项目。
-- [上传附件](../../pkg/models/task_attachment.go)时，.81 的[任务写入锁](../../pkg/models/task_mutation_locks.go)先锁项目及视图，再锁任务。评论的 HTTP 响应不能证明异步监听器已经提交。
+- .81 的[评论提交](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/pkg/models/task_comments.go)触发[异步监听器](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/pkg/models/listeners.go)。`HandleTaskUpdateLastUpdated` 在同一个事务内先更新任务，再更新项目。
+- [上传附件](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/pkg/models/task_attachment.go)时，.81 的[任务写入锁](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/pkg/models/task_mutation_locks.go)先锁项目及视图，再锁任务。评论的 HTTP 响应不能证明异步监听器已经提交。
 - [导出脚本](../../tools/rewrite/export_http.py)仅在自己新建的临时数据库中，读取合成任务和项目在评论前的 `xmin`。提交评论后，等两行同时出现同一新事务的版本，再上传一次附件。只读查询的轮询间隔为 50 毫秒，10 秒未完成即失败。时间戳在同一秒中可能相同，因此直接检查两行的事务版本。
 
 此次修改隔开了测试准备步骤的并发窗口。.81 自身的锁顺序未改，实际并发写入仍可能触发死锁。脚本没有重试评论或上传，对 201、压缩包、文件字节、权限、密码和降级读取的断言保持有效。

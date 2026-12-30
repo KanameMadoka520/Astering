@@ -91,7 +91,7 @@ async function seed(request) {
 	const views = (await json(projectPath, 'GET', 200)).views
 	const view = views.find((item) => item.view_kind === 'kanban')
 	assert.ok(view)
-	const image = readFileSync(new URL('../../frontend/tests/fixtures/image-blue.png', import.meta.url))
+	const image = readFileSync(new URL('./fixtures/image-blue.png', import.meta.url))
 	const cards = []
 	for (const title of ['Survey start', 'Survey adjacent']) {
 		const task = await json(projectPath + '/tasks', 'POST', 201, { data: { title } })

@@ -5,9 +5,10 @@ import { resolve } from 'node:path'
 
 const { origin, evidence } = JSON.parse(readFileSync(0, 'utf-8'))
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/)
-const old = resolve('../frontend/src/i18n')
+const old = resolve('../compat/v81/frontend/src/i18n/index.ts.txt')
+const dictionaries = resolve('../assets/i18n/lang')
 const codes = Array.from(
-	readFileSync(resolve(old, 'index.ts'), 'utf8')
+	readFileSync(old, 'utf8')
 		.split('export const SUPPORTED_LOCALES = {')[1]
 		.split('} as const')[0]
 		.matchAll(/'([^']+)': '([^']+)'/g),
@@ -49,7 +50,7 @@ async function verify(page, code, snapshot = false) {
 	await expect(html).toHaveAttribute('lang', code === 'de-swiss' ? 'de-CH' : code)
 	await expect(html).toHaveAttribute('dir', direction)
 	await expect(select(page)).toHaveValue(code)
-	const dict = JSON.parse(readFileSync(resolve(old, 'lang', code + '.json'), 'utf8'))
+	const dict = JSON.parse(readFileSync(resolve(dictionaries, code + '.json'), 'utf8'))
 	const text =
 		code === 'zh-CN'
 			? '登录'

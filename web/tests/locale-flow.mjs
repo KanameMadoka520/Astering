@@ -20,7 +20,7 @@ const localeCodes =
 const deviceLocale = 'de-DE'
 const savedLocale = 'it-IT'
 const fallback = { switch: /^(Remember and switch|记住此账号并切换|記住此帳號並切換)$/ }
-const userDirectory = new URL('../../frontend/src/i18n/lang/', import.meta.url)
+const userDirectory = new URL('../../assets/i18n/lang/', import.meta.url)
 const catalogs = Object.fromEntries(
 	await Promise.all(
 		[deviceLocale, savedLocale, ...users.map((user) => user.language)].map(async (code) => [

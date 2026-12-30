@@ -141,7 +141,7 @@ export function application(version: string): Plugin {
 				this.emitFile({
 					type: 'asset',
 					fileName,
-					source: readFileSync(new URL('../../frontend/public/' + fileName, import.meta.url)),
+					source: readFileSync(new URL('../../assets/public/' + fileName, import.meta.url)),
 				})
 			}
 		},

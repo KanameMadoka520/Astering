@@ -1,6 +1,6 @@
 # Linux 发行包的组件与署名
 
-> **3.0.0 公开发行版**使用[项目原创头像](../../frontend/src/assets/arona/README.md)，并随包提供[第三方补充声明和出处](../license-evidence-3.md)。下文的旧图片及开发包摘要仅对应各自的历史演练。正式下载见 [Releases](https://github.com/KanameMadoka520/Astering/releases/tag/v3.0.0)。
+> **3.0.0 公开发行版**使用[项目原创头像](../../assets/arona/README.md)，并随包提供[第三方补充声明和出处](../license-evidence-3.md)。下文的旧图片及开发包摘要仅对应各自的历史演练。正式下载见 [Releases](https://github.com/KanameMadoka520/Astering/releases/tag/v3.0.0)。
 
 发行包在 `site/credits/` 保留已有的单独署名，并生成 `COMPONENTS.json` 和 `THIRD-PARTY-NOTICES.txt`。后者按全文 SHA-256 合并重复字节。组件清单记录锁文件或本地上游来源、版本、作用范围、已知匹配的交付路径和署名引用。每条署名引用指向同目录的原始文件，或合并文件中以 SHA-256 标记的小节。没有取得的版本和许可全文显式列在 `issues`。Rust 工具链有标准库版权文档时，另按原字节随包提供 `RUST-STD-COPYRIGHT.html.txt`，通过纯文本读取。
 

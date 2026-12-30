@@ -24,7 +24,7 @@ START = "/migration/planka/migrate"
 
 
 def inputs(token):
-    root = ROOT / "pkg/modules/migration/planka/testdata"
+    root = ROOT / "compat/v81/pkg/modules/migration/planka/testdata"
 
     def chunk(name, data):
         return (

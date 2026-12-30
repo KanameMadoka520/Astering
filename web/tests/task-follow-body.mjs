@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
-const jpeg = readFileSync(new URL('../../frontend/tests/fixtures/image.jpg', import.meta.url))
+const jpeg = readFileSync(new URL('./fixtures/image.jpg', import.meta.url))
 const checklist = `
 <h1>Field observations</h1><p>First line of the saved notes</p>
 <ul data-type="taskList">

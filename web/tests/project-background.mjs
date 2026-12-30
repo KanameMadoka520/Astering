@@ -21,7 +21,7 @@ const first = { name: 'first.jpg', mimeType: 'image/jpeg', buffer: await fixture
 const second = { name: 'second.png', mimeType: 'image/png', buffer: await fixture('image-blue.png') }
 
 function fixture(name) {
-	return readFile(new URL('../../frontend/tests/fixtures/' + name, import.meta.url))
+	return readFile(new URL('./fixtures/' + name, import.meta.url))
 }
 const digest = (data) => createHash('sha256').update(data).digest('hex')
 

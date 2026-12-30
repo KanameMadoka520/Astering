@@ -39,22 +39,22 @@ impl Server {
         let input: &[u8] = match path {
             "/api/users/me" => br#"{"item":{"id":"1"}}"#,
             "/api/projects" => include_bytes!(
-                "../../../../../../../pkg/modules/migration/planka/testdata/projects.json"
+                "../../../../../../../compat/v81/pkg/modules/migration/planka/testdata/projects.json"
             ),
             "/api/boards/10" => include_bytes!(
-                "../../../../../../../pkg/modules/migration/planka/testdata/board_10.json"
+                "../../../../../../../compat/v81/pkg/modules/migration/planka/testdata/board_10.json"
             ),
             "/api/boards/11" => include_bytes!(
-                "../../../../../../../pkg/modules/migration/planka/testdata/board_11.json"
+                "../../../../../../../compat/v81/pkg/modules/migration/planka/testdata/board_11.json"
             ),
             "/api/boards/20" => include_bytes!(
-                "../../../../../../../pkg/modules/migration/planka/testdata/board_20.json"
+                "../../../../../../../compat/v81/pkg/modules/migration/planka/testdata/board_20.json"
             ),
             "/api/lists/1003/cards" if url.query().is_none() => include_bytes!(
-                "../../../../../../../pkg/modules/migration/planka/testdata/list_1003_cards.json"
+                "../../../../../../../compat/v81/pkg/modules/migration/planka/testdata/list_1003_cards.json"
             ),
             "/api/cards/2000/comments" if url.query().is_none() => include_bytes!(
-                "../../../../../../../pkg/modules/migration/planka/testdata/card_2000_comments.json"
+                "../../../../../../../compat/v81/pkg/modules/migration/planka/testdata/card_2000_comments.json"
             ),
             "/api/lists/1003/cards" => {
                 assert!(url.query().unwrap().contains("2100"));

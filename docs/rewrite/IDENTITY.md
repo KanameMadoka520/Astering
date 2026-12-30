@@ -121,7 +121,7 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/oidc_browser.py account85
 
 3. 网页登记后直接请求二维码。只有本人主动点选“查看密钥”才重新请求有效草稿以显示文字，图片失败时也可手动录入。切到后台、切换展现方式或离开页面会清除先前的展示，迟到的密钥或图片响应不会重新出现。准备 Playwright 和本地 Web 构建后，运行 `tools/rewrite/lab run python3 -Bu tools/rewrite/qr_browser.py`。可在脚本后指定实验室静态包目录名。Chromium、Firefox、WebKit 在 gate47 通过二维码 503 回退、延迟响应、前后台切换及 320、390、1366 像素的内容宽度核验。测试不记录密钥，也不截取该页面图像。
 
-**切换与回滚注意事项**　.81 的[会话检查](../../pkg/modules/auth/auth.go)会缓存通过认证的 SID，[有效期 30 秒](../../pkg/user/session_auth_cache.go)。并行联调时已观察到，Rust 刚撤销的会话在已缓存的旧进程仍可读取用户资料。Rust 每次重新验证，无此窗口。切换时必须停掉旧 HTTP 实例和后台工作进程。回滚前如旧进程曾使用共享缓存，应从最后一个旧实例完全停止起等满 30 秒，核对旧登录拒绝和刷新拒绝后再恢复旧端流量。不要清空其他应用的 Redis 数据。启用 0007 时，还需独立满足上文动态码回退条件。
+**切换与回滚注意事项**　.81 的[会话检查](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/pkg/modules/auth/auth.go)会缓存通过认证的 SID，[有效期 30 秒](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/pkg/user/session_auth_cache.go)。并行联调时已观察到，Rust 刚撤销的会话在已缓存的旧进程仍可读取用户资料。Rust 每次重新验证，无此窗口。切换时必须停掉旧 HTTP 实例和后台工作进程。回滚前如旧进程曾使用共享缓存，应从最后一个旧实例完全停止起等满 30 秒，核对旧登录拒绝和刷新拒绝后再恢复旧端流量。不要清空其他应用的 Redis 数据。启用 0007 时，还需独立满足上文动态码回退条件。
 
 ## HTTPS 多账号回归
 
@@ -166,7 +166,7 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/oidc_browser.py account85
 | `bot.status.changed` | 持有人成功更改机器人状态，附新旧状态码。修改名字或重复提交同一状态不产生此事件。 |
 | `user.data_export.requested` | 本人重新验证后获得导出名额、账号锁和一致性快照时记录。不含工作目录、导出内容、链接、下载凭据。 |
 
-动作名称、账号与资源编号遵循 [旧版监听器](../../pkg/models/listeners.go)。采用固定字段投影，舍弃 IP、User-Agent 和请求追踪字段，不记录邮件、用户名、设备名、路径、原始凭据、摘要、参数和响应正文。此处的 `success` 仅对应具体事件，不代表后续操作或后台任务成功。队列出错不回退已提交的用户操作。
+动作名称、账号与资源编号遵循 [旧版监听器](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/pkg/models/listeners.go)。采用固定字段投影，舍弃 IP、User-Agent 和请求追踪字段，不记录邮件、用户名、设备名、路径、原始凭据、摘要、参数和响应正文。此处的 `success` 仅对应具体事件，不代表后续操作或后台任务成功。队列出错不回退已提交的用户操作。
 
 [隔离回归](../../tools/rewrite/credential_audit.py)从合成 .81 数据恢复到临时目录与独立 PostgreSQL 库，通过延迟约束让会话和令牌的增删在提交时失败，核对原数据与权限完好。另覆盖 MCP 批量成功与拒绝、后续请求立即撤权、安装令牌轮换回滚和本地审计写盘。仅已经提交的相应操作可留下成功记录。关闭审计的对照见[账户入口](ENTRY-CHECKS.md)。
 

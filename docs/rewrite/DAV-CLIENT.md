@@ -35,7 +35,7 @@ python-caldav 的高层保存接口不主动附带 If-Match，失败时还可能
 
 ## 文本、XML 和命令行读取
 
-旧版 [XML 请求样本](../../pkg/caldavtests/propfind_bodies.go)与[客户端流程测试](../../pkg/caldavtests/client_compat_test.go)用于核对字段及顺序。此次由 python-caldav 直接发出请求，未运行 DAVx⁵、Thunderbird 或 Tasks.org 本体。对照使用同一个已授权项目，集合中只有一个 VTODO。
+旧版 [XML 请求样本](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/pkg/caldavtests/propfind_bodies.go)与[客户端流程测试](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/pkg/caldavtests/client_compat_test.go)用于核对字段及顺序。此次由 python-caldav 直接发出请求，未运行 DAVx⁵、Thunderbird 或 Tasks.org 本体。对照使用同一个已授权项目，集合中只有一个 VTODO。
 
 | 场景 | .81 | Rust |
 | --- | --- | --- |

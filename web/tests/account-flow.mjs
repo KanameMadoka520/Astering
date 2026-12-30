@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { chromium, firefox, webkit, expect as baseExpect } from '@playwright/test'
+import { generate } from 'otplib'
 
 const {
 	LAB_ORIGIN: origin,
@@ -646,7 +646,6 @@ async function barkForm(owner) {
 }
 
 async function factor(owner) {
-	const { generate } = createRequire(new URL('../../frontend/package.json', import.meta.url))('otplib')
 	const { page } = owner
 	const part = settings('totp')
 	const pass = legacy ? page.locator('#totpEnrollPassword') : field(page, 'Current password')

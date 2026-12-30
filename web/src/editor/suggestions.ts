@@ -1,5 +1,5 @@
 import type { Editor } from '@tiptap/core'
-import source from '../../../frontend/public/emojis.json?url'
+import source from '../../../assets/public/emojis.json?url'
 
 type SymbolEntry = { emoji: string; shortcodes: string[]; annotation: string; tags?: string[] }
 type Glyph = { glyph: string; key: string; search: string }

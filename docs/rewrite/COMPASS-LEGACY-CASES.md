@@ -4,7 +4,7 @@
 
 ## 书库 · W041–043
 
-旧断言见[书库测试](../../frontend/tests/e2e/compass/library.spec.ts)。
+旧断言见[书库测试](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/compass/library.spec.ts)。
 
 | 键      | 旧步骤                                                     | 已有实证                                                                                                              | 尾项                          |
 | ------- | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | ----------------------------- |
@@ -39,7 +39,7 @@ flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run \
 
 ## 阅读 · W046–047 与历史入口
 
-旧断言见[阅读测试](../../frontend/tests/e2e/compass/reader.spec.ts)。
+旧断言见[阅读测试](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/compass/reader.spec.ts)。
 
 | 键      | 旧步骤                                               | 已有实证                                                                                                         | 尾项                                                |
 | ------- | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
@@ -68,7 +68,7 @@ flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run \
 
 ## 写作台 · W045、W047
 
-旧断言见[根路径操作](../../frontend/tests/e2e/compass/compass-core-root.spec.ts)和[编辑器测试](../../frontend/tests/e2e/compass/editor.spec.ts)。
+旧断言见[根路径操作](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/compass/compass-core-root.spec.ts)和[编辑器测试](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/compass/editor.spec.ts)。
 
 | 键      | 旧步骤                                                     | 已有实证                                                                                           | 尾项                             |
 | ------- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | -------------------------------- |
@@ -121,7 +121,7 @@ flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 tools/rewrite/lab run \
 
 ## 跨页面画面与设置 · W042、W044
 
-旧断言见[画面测试](../../frontend/tests/e2e/compass/compass-visual-root.spec.ts)和[设置测试](../../frontend/tests/e2e/compass/settings.spec.ts)。
+旧断言见[画面测试](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/compass/compass-visual-root.spec.ts)和[设置测试](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/compass/settings.spec.ts)。
 
 | 键      | 旧步骤                                                                                      | 已有实证                                                                       | 尾项                         |
 | ------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ | ---------------------------- |

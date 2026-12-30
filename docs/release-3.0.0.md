@@ -8,7 +8,7 @@
 - 网页由 Svelte 5 与 TypeScript 实现。工作台提供地形和列表入口，看板切换卡片和父子分组，日历按时间展开日程。笔记、星图、网盘、项目时间线与历史保存点沿用已有业务边界。
 - 阿罗娜的会话、模型传输、工具授权和后台执行在服务端分层处理。保留语音听写、站内语音控制、共享连接、MCP 和自动化。在线服务需另行配置。
 - Android 客户端使用 `3.0.0-aster.82`。录音连接续期会核对原先选择的语音配置，保留手动连接服务器、可选离线识别和原生通知。旧版更新器通过[兼容发布](https://github.com/KanameMadoka520/Astering/releases/tag/v3.0.0-aster.82)发现同一签名 APK。
-- 公开发行版采用[原创助手头像](../frontend/src/assets/arona/README.md)，保留上游版权、字体、图形与组件来源。在 `site/credits/COMPONENTS.json` 可核对打包依赖、对应文件和待核实的来源。详见[补充声明](license-evidence-3.md)。
+- 公开发行版采用[原创助手头像](../assets/arona/README.md)，保留上游版权、字体、图形与组件来源。在 `site/credits/COMPONENTS.json` 可核对打包依赖、对应文件和待核实的来源。详见[补充声明](license-evidence-3.md)。
 
 ## 下载内容
 

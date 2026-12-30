@@ -372,7 +372,7 @@ async function paper(width, zh) {
 	)
 	await shot('night-chat')
 
-	const bytes = await readFile(new URL('../../frontend/tests/fixtures/image-blue.png', import.meta.url))
+	const bytes = await readFile(new URL('./fixtures/image-blue.png', import.meta.url))
 	const photo = { name: 'NORTH-sky.png', mimeType: 'image/png', buffer: bytes }
 	const bg = await context.request.put(base + '/api/v2' + path + '/backgrounds/upload', {
 		headers,

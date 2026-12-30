@@ -238,7 +238,7 @@ def ldap_guard(db):
 def ldap_case(db, work, binary, evidence):
     files = work / "files"
     # Reuse the repository's small migration-test JPEG on the temporary LDAP server.
-    jpeg = (ROOT / "pkg/modules/migration/testimage.jpg").read_bytes()
+    jpeg = (ROOT / "compat/v81/pkg/modules/migration/testimage.jpg").read_bytes()
     assert jpeg.startswith(b"\xff\xd8") and len(jpeg) < 4096
     with directory(work, photo=jpeg) as (fixture_flags, credentials):
         flags = fixture_flags | {"AUTH_LDAP_CA_PEM": (work / "ca.crt").read_text()}

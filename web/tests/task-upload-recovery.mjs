@@ -33,7 +33,7 @@ const remote = []
 const picture = {
 	name: 'uncertain-task-image.png',
 	mimeType: 'image/png',
-	buffer: await readFile(new URL('../../frontend/tests/fixtures/image-blue.png', import.meta.url)),
+	buffer: await readFile(new URL('./fixtures/image-blue.png', import.meta.url)),
 }
 const note = {
 	name: 'another-task-file.txt',
@@ -602,7 +602,7 @@ async function attachmentPdf(width) {
 	const original = {
 		name: 'task-document.pdf',
 		mimeType: 'application/pdf',
-		buffer: await readFile(new URL('../../frontend/tests/fixtures/test.pdf', import.meta.url)),
+		buffer: await readFile(new URL('./fixtures/test.pdf', import.meta.url)),
 	}
 	try {
 		const project = await send('/projects', 'POST', { title: 'Task PDF preview project' }, 201)
@@ -931,7 +931,7 @@ async function pasteTaskImage(width) {
 		await expect(edit).toContainText('H2O and x2')
 		assert.equal(uploads.length, 0)
 		console.log(version, width, 'pasting formatted text retains subscript and superscript PASS')
-		const pasted = await readFile(new URL('../../frontend/tests/fixtures/image.jpg', import.meta.url))
+		const pasted = await readFile(new URL('./fixtures/image.jpg', import.meta.url))
 		async function pasteFile() {
 			await edit.focus()
 			await edit.press('Control+End')

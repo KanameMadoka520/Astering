@@ -1,6 +1,6 @@
 # 项目甘特、列表和表格
 
-本轮以 .81 项目视图的浏览器用例为基线，分别起 Go 旧站和 gate138 Rust 候选。每组使用回环站点、独立的合成库、独立文件目录和合成账户。浏览器实测为 Chromium 1440 及 390 像素，触摸手势由 CDP 送入浏览器。服务端日期、顺序及权限经实际接口回读。人为控制的故障在下文单列。[旧版甘特](../../frontend/tests/e2e/project/project-view-gantt.spec.ts) · [旧版列表](../../frontend/tests/e2e/project/project-view-list.spec.ts) · [旧版表格](../../frontend/tests/e2e/project/project-view-table.spec.ts)
+本轮以 .81 项目视图的浏览器用例为基线，分别起 Go 旧站和 gate138 Rust 候选。每组使用回环站点、独立的合成库、独立文件目录和合成账户。浏览器实测为 Chromium 1440 及 390 像素，触摸手势由 CDP 送入浏览器。服务端日期、顺序及权限经实际接口回读。人为控制的故障在下文单列。[旧版甘特](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/project/project-view-gantt.spec.ts) · [旧版列表](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/project/project-view-list.spec.ts) · [旧版表格](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/project/project-view-table.spec.ts)
 
 ## 甘特图
 
@@ -93,7 +93,7 @@ W065 的 `project-views-order-before1` 使用实际 .81 与 gate169，1440 Chrom
 
 `project-view-return-settings-before1` 的 .81 通过。在已有裸地址回落逻辑的候选，从表格进项目信息再进编辑，点取消仍错误地回账号默认看板。修复后 `project-view-return-settings-final2` 双版退出 0。在 1440 和 390 明确打开看板、表格，再各自从裸入口回到原视图；经设置取消也回到原表格。任务深链、另一账号、已删除视图和存储受限断言一并复跑。`project-view-return-build2` 的构建、22 项视图及路由单测通过，Svelte 报告零错误零警告。Vitest 读取旧版生成代码时仍报告独立源副本缺少旧 Vue tsconfig。[设置返回](../../web/src/workspace/ProjectEntry.svelte) · [浏览器操作](../../web/tests/project-entry-recovery.mjs)
 
-| [旧 E090 用例](../../frontend/tests/e2e/project/project.spec.ts) | 双版证据 |
+| [旧 E090 用例](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/project/project.spec.ts) | 双版证据 |
 | --- | --- |
 | 第 18 行新建，第 32 行记住上次视图 | `project-entry-after2`、`project-view-return-settings-final2` |
 | 第 49 行各入口同步改名，第 81 行删除，第 101、112、132 行直开编辑保存、取消和留稿，第 145 行直开删除取消 | `project-lifecycle-c9`，桌面和触屏均持续核对原项目与兄弟项目。候选保存后以实际数据回读替代旧通知文案断言。 |
@@ -109,11 +109,11 @@ W065 的 `project-views-order-before1` 使用实际 .81 与 gate169，1440 Chrom
 
 候选桌面打开侧栏时没有额外读取单个筛选。Enter 收藏仅一次 PATCH，焦点保留，刷新和返回项目目录后验证持久状态。打开筛选显示当前项；截图隐私模式卸载整段个人筛选，退出时恢复。实际取消收藏返回 200，浏览器代理随后丢弃回执。再次触发没有新的 PATCH，主动刷新才从服务端显示已取消。另一账户直接读取返回 403；实际删除筛选后，收藏操作的前置读取发现 404，即清除入口，未再写入。
 
-候选 320 像素模拟触屏只陈列六条，关闭并重新打开移动导航保持第二页，星标按钮高 44 像素。收藏后跳至新位置，并实际回读。随后在同一文档中记住并切换到另一账户，新账户的中文导航没有前一账户的筛选。桌面及移动截图保存在 `project-views-filter-rail-final3`。构建的 Svelte 检查为零错误零警告，18 项筛选单测见 `project-views-filter-rail-unit1`。移动触屏未用真机。[侧栏筛选](../../web/src/filters/FilterRail.svelte) · [旧版侧栏用例](../../frontend/tests/e2e/project/saved-filter-favorite.spec.ts)
+候选 320 像素模拟触屏只陈列六条，关闭并重新打开移动导航保持第二页，星标按钮高 44 像素。收藏后跳至新位置，并实际回读。随后在同一文档中记住并切换到另一账户，新账户的中文导航没有前一账户的筛选。桌面及移动截图保存在 `project-views-filter-rail-final3`。构建的 Svelte 检查为零错误零警告，18 项筛选单测见 `project-views-filter-rail-unit1`。移动触屏未用真机。[侧栏筛选](../../web/src/filters/FilterRail.svelte) · [旧版侧栏用例](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/project/saved-filter-favorite.spec.ts)
 
 ## 个人筛选的父子任务
 
-`project-views-saved-hierarchy2` 双版均退出 0。使用真实关系和筛选读入列表，1440 只匹配父任务时，未匹配的子任务显示在父项下且只有一行。320 只匹配子项时，该子项作为一条顶层记录，未匹配的父项不可见。两组刷新后都保留断言，另一账号直接读取私人筛选返回 403。测试显式打开列表视图，避免候选使用账号偏好的其他视图。已授权子项能否显示私有父项名称另由候选层级脚本验证。[旧版个人筛选父子用例](../../frontend/tests/e2e/project/saved-filter-subtasks.spec.ts) · [跨项目父子关系](../../web/tests/ui-parity-hierarchy.mjs)
+`project-views-saved-hierarchy2` 双版均退出 0。使用真实关系和筛选读入列表，1440 只匹配父任务时，未匹配的子任务显示在父项下且只有一行。320 只匹配子项时，该子项作为一条顶层记录，未匹配的父项不可见。两组刷新后都保留断言，另一账号直接读取私人筛选返回 403。测试显式打开列表视图，避免候选使用账号偏好的其他视图。已授权子项能否显示私有父项名称另由候选层级脚本验证。[旧版个人筛选父子用例](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/project/saved-filter-subtasks.spec.ts) · [跨项目父子关系](../../web/tests/ui-parity-hierarchy.mjs)
 
 ## 收藏、个人看板与源项目的更新
 
@@ -123,7 +123,7 @@ W065 的 `project-views-order-before1` 使用实际 .81 与 gate169，1440 Chrom
 
 收藏仍只有列表、甘特图、表格三个内建入口。兼容读取已存手动栏目的前提是全部栏目均可归属当前登录用户。未归属、混合作者、他人视图、无栏目、规则看板和非用户身份均不开放。即使任务排过位置，仍须同时满足本人收藏和来源项目可读。测试覆盖另一用户收藏同一任务、取消收藏、撤销共享后残余映射、分页统计和拒绝写入。
 
-[旧版伪看板缓存用例](../../frontend/tests/e2e/project/task-cache-pseudo-boards.spec.ts) · [候选缓存与第二页](../../web/tests/ui-parity-projection.mjs)
+[旧版伪看板缓存用例](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/project/task-cache-pseudo-boards.spec.ts) · [候选缓存与第二页](../../web/tests/ui-parity-projection.mjs)
 
 ## 复验方式
 
@@ -177,7 +177,7 @@ tools/rewrite/lab run flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 pytho
 
 ## E167 · 360 像素的导航与四种项目视图
 
-按[旧测试第 98 行](../../frontend/tests/e2e/user/settings/tcy-mobile.spec.ts#L98)在 360 × 800 模拟触屏重跑实际 .81 与 gate245。`project-views-mobile-pages-b.exit=0`，Chromium 双版均通过。从首页触摸实际导航按钮，打开站点抽屉，从中进入阿罗娜，保留原文档并显示输入框。然后访问项目目录及同一真实项目的列表、甘特、表格和看板，四种视图都找到同一已保存任务。独立任务链接中核对确切标题，打开通用设置后再次访问相同任务，独立读取确认标题保持。两个浏览器路径均无业务写入。合成项目和任务由各自临时库的 API 建立。
+按[旧测试第 98 行](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/user/settings/tcy-mobile.spec.ts#L98)在 360 × 800 模拟触屏重跑实际 .81 与 gate245。`project-views-mobile-pages-b.exit=0`，Chromium 双版均通过。从首页触摸实际导航按钮，打开站点抽屉，从中进入阿罗娜，保留原文档并显示输入框。然后访问项目目录及同一真实项目的列表、甘特、表格和看板，四种视图都找到同一已保存任务。独立任务链接中核对确切标题，打开通用设置后再次访问相同任务，独立读取确认标题保持。两个浏览器路径均无业务写入。合成项目和任务由各自临时库的 API 建立。
 
 两版首页、打开的导航、阿罗娜、项目目录、四种视图、独立任务及通用设置这十个页面或状态的外层滚动宽度均为 360 像素。候选甘特及表格可在各自区域内横滚。截图分别位于 `project-views-mobile-pages-b/{legacy,candidate}/mobile-pages-*-360.png`。A 轮首次使用不同界面的英文标题定位，分别在旧版的账户语言和候选的助手标题结构失败，B 轮按真实抽屉链接及输入区切换验证。此例不涉及系统菜单、安装或实体设备。
 

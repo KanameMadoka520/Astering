@@ -58,8 +58,8 @@ Please check out the contribution guidelines on [the website](https://vikunja.io
 ## License
 
 Most of this repository is licensed under [AGPL‑3.0‑or‑later](LICENSE).
-The contents of [`desktop/`](desktop/) are licensed under
-[GPL‑3.0‑or‑later](desktop/LICENSE).
+The contents of [`desktop/`](https://github.com/KanameMadoka520/Astering/tree/v2.7.1-aster.81/desktop) are licensed under
+[GPL‑3.0‑or‑later](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/desktop/LICENSE).
 
 ### Unsplash Images
 

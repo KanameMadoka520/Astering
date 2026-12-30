@@ -41,14 +41,14 @@
 
 ## 迁移差异与保留条件
 
-- 旧端[本人改密](../../pkg/models/user_settings.go)删除登录会话。双向测试额外放置一条合成的旧重设令牌，旧端改密后剩余 1 条，Rust 的[改密事务](../../server/crates/identity/src/credentials.rs)剩余 0 条。保留 Rust 更严格的撤销，已修改密码的用户若仍需要重设须重新申请。此检查核对的是持久化记录数量，没有将数据库中的合成标识当作可用凭据。
+- 旧端[本人改密](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/pkg/models/user_settings.go)删除登录会话。双向测试额外放置一条合成的旧重设令牌，旧端改密后剩余 1 条，Rust 的[改密事务](../../server/crates/identity/src/credentials.rs)剩余 0 条。保留 Rust 更严格的撤销，已修改密码的用户若仍需要重设须重新申请。此检查核对的是持久化记录数量，没有将数据库中的合成标识当作可用凭据。
 - 旧进程可短时缓存已验证的 SID。测到撤销立即反映在共享数据库、设备列表和刷新操作，不推断旧进程对已热身 JWT 同样零延时拒绝。切换前停止旧进程并排空缓存，回退还需满足 [TOTP 迁移约束](IDENTITY.md)。
 - 设备和因素脚本仅为同一轮集中创建合成登录而调高临时匿名与刷新速率上限。限速单独由[请求预算测试](../../tools/rewrite/traffic_http.py)验证。真实跨节点部署还需检查代理信任边界与二次认证预算，双因素集群需按 [跨进程复验](../../server/crates/identity/tests/replay.py)验证共享状态与降级保护。
 - Android WebView、分区 Cookie、系统验证器扫码、正式代理、真实提供商、多人邮件收件与长稳运行仍须按部署条件单独验证。合成环境不会向真实收件人发信。
 
 ## 密码复核与账号锁定
 
-沿用 [.81 的本人复核上限](../../pkg/user/reauth.go)。已登录的本地账号改密、换邮箱、登记或变更 TOTP、申请或取消注销、申请或下载个人导出时，按账号共用 15 分钟 10 次额度。v1 和 v2、不同会话、不同 IP 均不能另领额度。达到上限后返回 HTTP 429、业务码 1041 和 `Retry-After`，账号仍可登录。登录入口用独立的来源限额。
+沿用 [.81 的本人复核上限](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/pkg/user/reauth.go)。已登录的本地账号改密、换邮箱、登记或变更 TOTP、申请或取消注销、申请或下载个人导出时，按账号共用 15 分钟 10 次额度。v1 和 v2、不同会话、不同 IP 均不能另领额度。达到上限后返回 HTTP 429、业务码 1041 和 `Retry-After`，账号仍可登录。登录入口用独立的来源限额。
 
 [复核流程](../../server/crates/identity/src/credentials.rs)在 bcrypt 前预占一次，密码和动态码合并校验只占一次。错误密码 1011、无效动态码 1017 保留该次计数。成功、已使用的动态码 1039、数据库错误等归还本次预占，不重置此前累计的失败。请求在校验中中断可能留下预占，最迟随该窗口过期。变更前再次核对已加锁的密码摘要和会话。
 
@@ -72,7 +72,7 @@
 
 ## 时区差异与保留规则
 
-[旧版时区接口](../../pkg/routes/api/v2/user_settings.go)使用独立目录，[保存设置](../../pkg/user/user.go)则调用 Go 的 `time.LoadLocation`。旧端展示和允许写入的名称有差异。Rust 在 v1、v2 共用 [PostgreSQL 目录](../../server/crates/identity/src/profile/preferences.rs)，排除 `posix/`、`right/`、`localtime`、`posixrules`。目录在首次读取时加载，每个进程复用，更新数据库时区数据后应重启候选进程复验。
+[旧版时区接口](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/pkg/routes/api/v2/user_settings.go)使用独立目录，[保存设置](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/pkg/user/user.go)则调用 Go 的 `time.LoadLocation`。旧端展示和允许写入的名称有差异。Rust 在 v1、v2 共用 [PostgreSQL 目录](../../server/crates/identity/src/profile/preferences.rs)，排除 `posix/`、`right/`、`localtime`、`posixrules`。目录在首次读取时加载，每个进程复用，更新数据库时区数据后应重启候选进程复验。
 
 [时区测试](../../tools/rewrite/identity_timezones.py)使用内部 .81 镜像、隔离 PostgreSQL 和 `gate60`。本轮旧端列出 597 个名称，Rust 列出 598 个，交集 595 个。PostgreSQL 对 Rust 返回的每个名称都能转换 2026 年 1 月和 7 月两个时间点。此项检查覆盖数据库转换能力，未逐项验证端侧运行库和所有历史时段的偏移量。
 

@@ -58,7 +58,7 @@ tools/rewrite/lab run flock "$L/interactive.lock" nice -n15 python3 -Bu tools/re
 
 同一 `relations` 用例在 `board-unlink-relations2` 双版 1440／390 补齐跨视图组合。列表中实际标记孙项完成，独立读取确认中间任务仍未完成。看板及表格的子项摘要均展开该孙项且地址不变。表格重载后仍显示同一完成数。只可访问现有项目的账号在使用实际被拒的第三父项关联时看不到私有名称。两版各附 `hierarchy-board-{1440,390}.png` 和 `hierarchy-table-{1440,390}.png`，均退出 0。
 
-旧 [任务层级用例](../../frontend/tests/e2e/task/hierarchy.spec.ts)要求从打开的看板详情解除父子关系，关闭后背景看板立即清掉层级标记，并在冷重载后保持。`board-unlink-original1` 的旧候选在点开卡内子任务摘要后误开详情。该轮 `.81` 使用的旧按钮测试定位器不存在，换用实际可访问按钮名称后通过。
+旧 [任务层级用例](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/task/hierarchy.spec.ts)要求从打开的看板详情解除父子关系，关闭后背景看板立即清掉层级标记，并在冷重载后保持。`board-unlink-original1` 的旧候选在点开卡内子任务摘要后误开详情。该轮 `.81` 使用的旧按钮测试定位器不存在，换用实际可访问按钮名称后通过。
 
 `board-unlink-final1` 在隔离 `.81` 和 gate194 的 Chromium 1440／390 均退出 0。点开表格、看板内的原生子任务摘要可以看见子项。桌面 Ctrl 点击展开控件只切换摘要，Enter 正常打开。390 实际模拟触屏点击候选摘要的图标子元素，仍停在原看板地址。取消解除时两条关系记录和网络写入均未改变，确认后仅有一次 `DELETE` 204。Escape 回同一文档和原看板地址，候选保留原卡节点并复原标题焦点。看板立即清除这一对子项标记，冷重载及对应表格同样无旧摘要。两条原任务、任务所属项目、未完成状态和另一对无关任务的双向关系均由独立接口读回确认。
 
@@ -145,19 +145,19 @@ tools/rewrite/lab run flock "$L/interactive.lock" nice -n15 python3 -Bu tools/re
 
 | 旧用例 | 已实测或已实现的行为 | 剩余差异和验证 |
 | --- | --- | --- |
-| [E085 隐藏父级提示与折叠中搜索](../../frontend/tests/e2e/project/project-view-kanban-hierarchy.spec.ts#L116) | `board-parents-after1` 双版关闭提示后卡片变矮、关系仍在、重载后保持。`board-long-groups5` 双版复验搜索时临时展开已收起的分组，未匹配上级只显示为参考，退出搜索恢复折叠。 | 候选从显示设置进入父级提示开关。列表的多个直属上级和来源授权另有 `board-hierarchy-relations-final3`。 |
-| [E085 多列长层级](../../frontend/tests/e2e/project/project-view-kanban-hierarchy.spec.ts#L138) | `board-long-groups5` 双版验证四列、28 个直属子项、跨分页折叠、父链、两张互为上级的历史记录、实际完成和移动、聚焦范围、排除数量及多层 Escape。 | 候选从移动对话框选择目标，旧版用原生选择器。候选按可见范围挂载卡片，验收并用显示位置、可访问列表项总数及独立服务端读取。 |
-| [E085 重叠规则列和来源授权](../../frontend/tests/e2e/project/project-view-kanban-hierarchy.spec.ts#L263) | `board-hierarchy-columns-base2` 已双版验证匹配卡同时在两列、无手动移动、完成后精确移除一处，以及混合来源权限和真实撤权。 | 候选完成后即时重算，.81 在后续读取更新。已测范围为 1440 规则列和 390 个人筛选。 |
-| [E085 长中文标题](../../frontend/tests/e2e/project/project-view-kanban-hierarchy.spec.ts#L327) | `board-long-groups5` 双版验证 390 共有长前缀的两个子标题及上级名称、三个约 44 像素的触点、聚焦标题和整板无横向溢出。候选另有 320 的 200% 网页字与只读卡片布局。 | 本组为 Chromium 模拟触屏，未接实体设备。 |
-| [E086 语音导航](../../frontend/tests/e2e/project/project-view-kanban-mobile.spec.ts#L56) | `board-voice-final2` 双版验证两个宽度的正式文字指令、首尾边界、单栏翻页和零业务写入。 | 麦克风、识别服务和实体设备不属于该看板测试。 |
-| [E086 窄屏选栏、录入和阅读](../../frontend/tests/e2e/project/project-view-kanban-mobile.spec.ts#L111) | `board-mobile-distance-final{390,320}` 使用双版模拟触屏，验证长标题、至少 43.5 像素的触点、折叠的第六栏随跳转及实际移动重新打开，用可见按钮只创建一条任务，两项均重载保留。候选实际直接拖放另有 `board-touch-repeat3`，满栏和取消不写。 | 旧版用原生选择器，候选通过栏导航和移动对话框。 |
-| [E086 桌面移动和读者导航](../../frontend/tests/e2e/project/project-view-kanban-mobile.spec.ts#L210) | `board-parity-flows9` 候选以键盘移到目的栏并回焦，实际链接达详情。`board-mobile-distance-finalreadonly` 双版 390 以真实成员导航六栏并保留长标题，无移动、设置或新增控件，独立删除请求拒绝。 | 实体设备未测。 |
-| [E086 读取和建栏恢复](../../frontend/tests/e2e/project/project-view-kanban-mobile.spec.ts#L252) | `board-parity-flows7` 已覆盖开板和翻页 503、保留先前卡片、键盘重试聚焦并回读。`board-lanes-after2` 实际慢建栏时关闭再进抽屉保留输入，只写一次，实际已写无回执时需核对。`board-lifecycle7` 合跑分页和第六栏目切换。 | 旧版通过导航去新建栏，候选通过抽屉进入，见下述实证。 |
-| [E086 删栏后授权刷新](../../frontend/tests/e2e/project/project-view-kanban-mobile.spec.ts#L333) | `board-lifecycle7` 390 双版实际删第六栏，随后一次 GET 返回受控 403。清空旧卡后手动重试，显示剩余五栏及实际移回默认栏的任务。重载无已删栏目。 | 真成员撤权另外见 `board-lanes-after4`，本例限制为删除后刷新一次返回受控 403。 |
-| [E087 建栏、限额、改名和删除](../../frontend/tests/e2e/project/project-view-kanban.spec.ts#L122) | `board-lifecycle7` 1440 和 390 双版连续实际建第六栏、配置容量 3、改名、重载再删并验证原任务编号与目标栏。 | 候选编辑栏目抽屉代替旧内联标题和下拉。 |
-| [E087 完成及移到另一项目](../../frontend/tests/e2e/project/project-view-kanban.spec.ts#L275) | `board-card-click-after2` 双版点卡打开以及 Ctrl 点击实际完成，卡片移至完成栏，独立接口和重载均保留。用普通源看板复跑 `board-cross-project-final1`，1440 与 390 每版每宽一次移动，源五栏清原卡且其他五张不动，目标按原编号显示并保持收藏和完成状态，真实重载均正确。 | 旧版返回键回源看板，候选在确认和成功回执后返回。收藏列表另有[独立对照](PROJECT-VIEWS.md)。 |
-| [E087 筛选、搜索与删任务](../../frontend/tests/e2e/project/project-view-kanban.spec.ts#L407) | `board-priority-query-final2` 双版 1440、390 先按旧 `s` 搜索确认真实删除与地址保持，再读旧 `filter=priority >= 4`。两张优先级 4、5 的原卡可见，优先级 1 隐藏，真实请求传出原规则，筛选零业务写入。 | 候选 390 先用栏导航定位目标栏后检查卡片。两个版本的桌面筛选入口均可见。 |
-| [E087 封面、描述标志及计数](../../frontend/tests/e2e/project/project-view-kanban.spec.ts#L462) | 真浏览器双版对照了单次封面读取、非空文字、空正文和空段落、未设或关闭计数、保留容量计数及打开后重载。 | 候选在同一看板显示设置中保存计数偏好，旧版在账户设置。共同验证的尺寸和模拟边界见上文。 |
+| [E085 隐藏父级提示与折叠中搜索](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/project/project-view-kanban-hierarchy.spec.ts#L116) | `board-parents-after1` 双版关闭提示后卡片变矮、关系仍在、重载后保持。`board-long-groups5` 双版复验搜索时临时展开已收起的分组，未匹配上级只显示为参考，退出搜索恢复折叠。 | 候选从显示设置进入父级提示开关。列表的多个直属上级和来源授权另有 `board-hierarchy-relations-final3`。 |
+| [E085 多列长层级](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/project/project-view-kanban-hierarchy.spec.ts#L138) | `board-long-groups5` 双版验证四列、28 个直属子项、跨分页折叠、父链、两张互为上级的历史记录、实际完成和移动、聚焦范围、排除数量及多层 Escape。 | 候选从移动对话框选择目标，旧版用原生选择器。候选按可见范围挂载卡片，验收并用显示位置、可访问列表项总数及独立服务端读取。 |
+| [E085 重叠规则列和来源授权](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/project/project-view-kanban-hierarchy.spec.ts#L263) | `board-hierarchy-columns-base2` 已双版验证匹配卡同时在两列、无手动移动、完成后精确移除一处，以及混合来源权限和真实撤权。 | 候选完成后即时重算，.81 在后续读取更新。已测范围为 1440 规则列和 390 个人筛选。 |
+| [E085 长中文标题](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/project/project-view-kanban-hierarchy.spec.ts#L327) | `board-long-groups5` 双版验证 390 共有长前缀的两个子标题及上级名称、三个约 44 像素的触点、聚焦标题和整板无横向溢出。候选另有 320 的 200% 网页字与只读卡片布局。 | 本组为 Chromium 模拟触屏，未接实体设备。 |
+| [E086 语音导航](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/project/project-view-kanban-mobile.spec.ts#L56) | `board-voice-final2` 双版验证两个宽度的正式文字指令、首尾边界、单栏翻页和零业务写入。 | 麦克风、识别服务和实体设备不属于该看板测试。 |
+| [E086 窄屏选栏、录入和阅读](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/project/project-view-kanban-mobile.spec.ts#L111) | `board-mobile-distance-final{390,320}` 使用双版模拟触屏，验证长标题、至少 43.5 像素的触点、折叠的第六栏随跳转及实际移动重新打开，用可见按钮只创建一条任务，两项均重载保留。候选实际直接拖放另有 `board-touch-repeat3`，满栏和取消不写。 | 旧版用原生选择器，候选通过栏导航和移动对话框。 |
+| [E086 桌面移动和读者导航](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/project/project-view-kanban-mobile.spec.ts#L210) | `board-parity-flows9` 候选以键盘移到目的栏并回焦，实际链接达详情。`board-mobile-distance-finalreadonly` 双版 390 以真实成员导航六栏并保留长标题，无移动、设置或新增控件，独立删除请求拒绝。 | 实体设备未测。 |
+| [E086 读取和建栏恢复](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/project/project-view-kanban-mobile.spec.ts#L252) | `board-parity-flows7` 已覆盖开板和翻页 503、保留先前卡片、键盘重试聚焦并回读。`board-lanes-after2` 实际慢建栏时关闭再进抽屉保留输入，只写一次，实际已写无回执时需核对。`board-lifecycle7` 合跑分页和第六栏目切换。 | 旧版通过导航去新建栏，候选通过抽屉进入，见下述实证。 |
+| [E086 删栏后授权刷新](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/project/project-view-kanban-mobile.spec.ts#L333) | `board-lifecycle7` 390 双版实际删第六栏，随后一次 GET 返回受控 403。清空旧卡后手动重试，显示剩余五栏及实际移回默认栏的任务。重载无已删栏目。 | 真成员撤权另外见 `board-lanes-after4`，本例限制为删除后刷新一次返回受控 403。 |
+| [E087 建栏、限额、改名和删除](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/project/project-view-kanban.spec.ts#L122) | `board-lifecycle7` 1440 和 390 双版连续实际建第六栏、配置容量 3、改名、重载再删并验证原任务编号与目标栏。 | 候选编辑栏目抽屉代替旧内联标题和下拉。 |
+| [E087 完成及移到另一项目](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/project/project-view-kanban.spec.ts#L275) | `board-card-click-after2` 双版点卡打开以及 Ctrl 点击实际完成，卡片移至完成栏，独立接口和重载均保留。用普通源看板复跑 `board-cross-project-final1`，1440 与 390 每版每宽一次移动，源五栏清原卡且其他五张不动，目标按原编号显示并保持收藏和完成状态，真实重载均正确。 | 旧版返回键回源看板，候选在确认和成功回执后返回。收藏列表另有[独立对照](PROJECT-VIEWS.md)。 |
+| [E087 筛选、搜索与删任务](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/project/project-view-kanban.spec.ts#L407) | `board-priority-query-final2` 双版 1440、390 先按旧 `s` 搜索确认真实删除与地址保持，再读旧 `filter=priority >= 4`。两张优先级 4、5 的原卡可见，优先级 1 隐藏，真实请求传出原规则，筛选零业务写入。 | 候选 390 先用栏导航定位目标栏后检查卡片。两个版本的桌面筛选入口均可见。 |
+| [E087 封面、描述标志及计数](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/project/project-view-kanban.spec.ts#L462) | 真浏览器双版对照了单次封面读取、非空文字、空正文和空段落、未设或关闭计数、保留容量计数及打开后重载。 | 候选在同一看板显示设置中保存计数偏好，旧版在账户设置。共同验证的尺寸和模拟边界见上文。 |
 
 ## E086、E087 · 建栏回执丢失
 

@@ -19,7 +19,7 @@ SDK-308 至 313 对应个人机器人列表、创建、删除、单个读取、�
 
 ## 同一时间戳下的状态变更
 
-2026-12-29，`witness291` 有 157/158 个契约组通过。保留失败记录，`bots_contract.py` 在旧版作为首读端时，已核实两端内容都改为暂停，随后对旧版 ETag 必须变化的断言失败。摘要的最后一次 Rust 304 来自检查当前标签可否复用，失败断言实际读取 `detail` 的第一个返回值，即 .81。旧代码 [botUsersRead](../../pkg/routes/api/v2/bot_users.go) 传入修改时间和权限，[conditionalReadResponse](../../pkg/routes/api/v2/types.go) 仅据此生成标签。Rust 则对鉴权后实际返回的序列化正文做摘要。
+2026-12-29，`witness291` 有 157/158 个契约组通过。保留失败记录，`bots_contract.py` 在旧版作为首读端时，已核实两端内容都改为暂停，随后对旧版 ETag 必须变化的断言失败。摘要的最后一次 Rust 304 来自检查当前标签可否复用，失败断言实际读取 `detail` 的第一个返回值，即 .81。旧代码 [botUsersRead](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/pkg/routes/api/v2/bot_users.go) 传入修改时间和权限，[conditionalReadResponse](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/pkg/routes/api/v2/types.go) 仅据此生成标签。Rust 则对鉴权后实际返回的序列化正文做摘要。
 
 没有用等待下一秒来掩盖问题。两个生命周期分支均在写入前取 Rust 标签，分别由 .81 和 Rust 修改，携带旧标签的 Rust 读取一律要求 200、新标签及正确的新名称和停用状态。只有 .81 作为首读端、修改时间相同、无条件读取正确、带相同旧标签确实是 304 时才记录旧行为。另用同一临时库内独立创建的机器人，保持时间戳不动，只更新名称和状态，稳定重现 .81 的 304。Rust 返回 200 及修改后的完整正文，旧标签的 PATCH 和 DELETE 均为 412，行版本不动，新标签删除为 204。
 

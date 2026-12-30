@@ -37,7 +37,7 @@ struct Catalog {
 static CATALOG: LazyLock<Catalog> = LazyLock::new(|| {
     serde_json::from_str(include_str!("inbound/operations.json")).expect("checked .81 MCP catalog")
 });
-const HELP: &str = include_str!("../../../../pkg/modules/mcp/filter_syntax.md");
+const HELP: &str = include_str!("../../../../compat/v81/pkg/modules/mcp/filter_syntax.md");
 
 #[derive(Clone)]
 struct Bridge {

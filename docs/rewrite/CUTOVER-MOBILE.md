@@ -53,7 +53,7 @@ python3 -B tools/rewrite/bridge_assets_test.py -v
 
 第一次发出的语音已确认，恢复时保留分段 ID 和正文。第二次语音在断开前只有临时字幕，页面清除预览并提示检查可能缺失的尾句，持久分段仍为一条。空窗中新采的音频显示约 1.0 秒待传，传输字节保持不变，麦克风音轨仍活跃。恢复后用两个测试频段核对，首条 WebSocket 上的低频语音未重发，第二条 WebSocket 只发送空窗采集的高频语音。两段持久分段属于同一次录音，ID 不同且时间不重叠。停止后音轨已释放，退回 `.81` 后实际 API 与页面都能读到原来两条分段，正文各有一次对应追加。
 
-真实断线中，已经发给服务却没有持久化确认的尾句仍可能缺失。试验刻意让识别器停在中间状态，页面能提示这一情况。固定的 `.81` 没有 3.0 的隔离私有识别器接入配置，此项只验了 3.0 实时重启和 `.81` 回读。实体设备锁屏、前后台切换、音频焦点和系统返回仍单列。用 `--scenario voice` 和新的证据目录复跑。[隔离识别器](../../tools/rewrite/private_realtime.py) · [.81 录音](../../frontend/src/composables/useLiveNoteRecording.ts) · [3.0 录音](../../web/src/notes/capture.svelte.ts)
+真实断线中，已经发给服务却没有持久化确认的尾句仍可能缺失。试验刻意让识别器停在中间状态，页面能提示这一情况。固定的 `.81` 没有 3.0 的隔离私有识别器接入配置，此项只验了 3.0 实时重启和 `.81` 回读。实体设备锁屏、前后台切换、音频焦点和系统返回仍单列。用 `--scenario voice` 和新的证据目录复跑。[隔离识别器](../../tools/rewrite/private_realtime.py) · [.81 录音](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/src/composables/useLiveNoteRecording.ts) · [3.0 录音](../../web/src/notes/capture.svelte.ts)
 
 ```bash
 source /opt/astering/tools/env.sh

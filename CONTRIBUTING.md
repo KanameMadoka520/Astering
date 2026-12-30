@@ -14,7 +14,7 @@ Choose a reproducible problem or discuss a substantial feature in the [issue tra
 | Android or WebView bridge | [Android app](android/) | Run JVM tests, lint and device checks appropriate to the change. Verify account and site isolation. |
 | Release packaging | [Distribution tools](tools/rewrite/distribution/) | Verify the archived commit, component manifest and installation on an empty test database. |
 
-The old `pkg/` and `frontend/` trees support compatibility work. Check shared assets, generated clients and test fixtures before changing them. The 3.0 application runs independently of the old Go server.
+The Go server and Vue client are archived on [legacy/v2.7.1-aster.81](https://github.com/KanameMadoka520/Astering/tree/legacy/v2.7.1-aster.81). Use [sdk/](sdk/) for client generation, [assets/](assets/) for translations and artwork, and [compat/v81/](compat/v81/) for versioned compatibility inputs. Building the 3.x service and client requires no legacy checkout.
 
 ## Local checks
 

@@ -265,7 +265,7 @@ mod tests {
     #[test]
     fn board_with_comments_and_checklists() {
         let mut data = parse(include_bytes!(
-            "../../../../../../pkg/modules/migration/wekan/testdata_wekan_export.json"
+            "../../../../../../compat/v81/pkg/modules/migration/wekan/testdata_wekan_export.json"
         ))
         .unwrap();
         let p = data.pop().unwrap();

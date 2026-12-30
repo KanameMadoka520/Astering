@@ -46,7 +46,7 @@ function classify(test: URL) {
 
 describe('Legacy navigation inventory', () => {
 	it('returns to every authenticated workspace bookmark after external sign-in', () => {
-		const source = readFileSync(resolve('../frontend/src/router/index.ts'), 'utf8')
+		const source = readFileSync(resolve('../compat/v81/frontend/src/router/index.ts.txt'), 'utf8')
 		const lost: string[] = []
 		const paths = Array.from(source.matchAll(/\bpath:\s*'([^']*)'/g), (m) =>
 			example(m[1].replaceAll('\\\\', '\\')),
@@ -62,7 +62,7 @@ describe('Legacy navigation inventory', () => {
 		expect(lost).toEqual([])
 	})
 	it('maps every .81 route literal to a named destination with no unreviewed changes', () => {
-		const source = readFileSync(resolve('../frontend/src/router/index.ts'), 'utf8')
+		const source = readFileSync(resolve('../compat/v81/frontend/src/router/index.ts.txt'), 'utf8')
 		const rows = Array.from(source.matchAll(/\bpath:\s*'([^']*)'/g), (m) => {
 			const line = source.slice(0, m.index).split('\n').length
 			const path = m[1].replaceAll('\\\\', '\\')

@@ -1,6 +1,6 @@
 # .81 地址兼容核对
 
-[地址快照](ROUTES.csv) 来自 [Vue 的入口定义](../../frontend/src/router/index.ts) 与 [Svelte 的解析测试](../../web/src/core/routes.test.ts)。共 85 条路径字面量，包括两个通配兜底、`/admin` 与空子路径、`/lists` 旧别名。快照保留源行号、旧路径、合成样例路径与实际解析结果。参数、示例开放授权回调和片段不进入快照。相对路径归到 `/admin`，两个兜底进入缺页，其他样例均有目标。
+[地址快照](ROUTES.csv) 来自 [Vue 的入口定义](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/src/router/index.ts) 与 [Svelte 的解析测试](../../web/src/core/routes.test.ts)。共 85 条路径字面量，包括两个通配兜底、`/admin` 与空子路径、`/lists` 旧别名。快照保留源行号、旧路径、合成样例路径与实际解析结果。参数、示例开放授权回调和片段不进入快照。相对路径归到 `/admin`，两个兜底进入缺页，其他样例均有目标。
 
 ```bash
 cd web

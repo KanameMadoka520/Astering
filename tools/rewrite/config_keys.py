@@ -5,6 +5,7 @@ from io import StringIO
 import re
 from pathlib import Path
 import sys
+from legacy_source import read_text
 
 ROOT=Path(__file__).resolve().parents[2]
 BASE=Path("pkg/config/config.go")
@@ -172,7 +173,7 @@ def generate():
     writer.writerow([".81 YAML 路径","Go 声明","Astering 环境键","旧环境键","读取状态","显式 YAML","Rust 读取位置","说明"])
     seen=set()
     counts=Counter()
-    for i,line in enumerate((ROOT/BASE).read_text().splitlines(),1):
+    for i,line in enumerate(read_text(BASE).splitlines(),1):
         m=KEY.match(line)
         if not m:
             continue

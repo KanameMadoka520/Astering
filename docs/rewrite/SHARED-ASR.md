@@ -14,7 +14,7 @@
 
 ## 双版行为和复验
 
-旧版阿罗娜直接从账号设置计算听写默认，设置刷新后会取消使用旧配置的录音。旧版笔记录音初次读取默认，此后保留录音仪已选来源。[旧版阿罗娜](../../frontend/src/views/TcyAssistant.vue#L977)，[旧版笔记录音](../../frontend/src/components/notes/LiveVoiceRecorder.vue#L51)
+旧版阿罗娜直接从账号设置计算听写默认，设置刷新后会取消使用旧配置的录音。旧版笔记录音初次读取默认，此后保留录音仪已选来源。[旧版阿罗娜](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/src/views/TcyAssistant.vue#L977)，[旧版笔记录音](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/src/components/notes/LiveVoiceRecorder.vue#L51)
 
 候选旧构建 gate277/pw275r 的 Chromium 390 英文日志 `arona-shared-asr277-base2.log` 退出 1。两个用户使用真实授予接口，同一个接收者在第二标签更改默认 ASR，返回已有阿罗娜会话，听写面板仍显示旧供应商。检查时尚未开启麦克风。
 

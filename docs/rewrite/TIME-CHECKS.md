@@ -36,7 +36,7 @@
 
 ### E138 的业务回归
 
-gate115 使用新构建的 Web 和同一套临时库流程，在两种尺寸上分别覆盖 [旧端 17 个用例](../../frontend/tests/e2e/time-tracking/time-tracking.spec.ts) 的业务目标。下表序号按原文件中的测试顺序。没有向浏览器注入模块开关或伪造写入结果。旧的模拟脚本已移除。
+gate115 使用新构建的 Web 和同一套临时库流程，在两种尺寸上分别覆盖 [旧端 17 个用例](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/time-tracking/time-tracking.spec.ts) 的业务目标。下表序号按原文件中的测试顺序。没有向浏览器注入模块开关或伪造写入结果。旧的模拟脚本已移除。
 
 | 原用例 | 新站点实测 |
 | --- | --- |

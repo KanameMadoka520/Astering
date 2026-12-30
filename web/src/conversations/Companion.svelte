@@ -7,7 +7,7 @@
 	import { joinTaskLayer } from '../core/taskLayer'
 	import type { Navigation } from '../core/navigation.svelte'
 	import { movableLauncher } from './launcher'
-	import portrait from '../../../frontend/src/assets/arona/assistant-orbit.svg?no-inline'
+	import portrait from '../../../assets/arona/assistant-orbit.svg?no-inline'
 	import { monitor, type Activity } from './companion'
 	let {
 		session,

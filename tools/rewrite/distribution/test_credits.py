@@ -75,6 +75,8 @@ class CreditTests(unittest.TestCase):
         components = {item["id"]: item for item in inventory.entries}
         self.assertEqual(len(components), 269)
         self.assertEqual(components["embedded:docs:redoc"]["issues"], [])
+        self.assertEqual(components["embedded:docs:redoc"]["source"],
+                         "compat/v81/pkg/routes/api/v1/redoc/redoc.standalone.js")
         self.assertEqual(components["embedded:docs:scalar"]["module_evidence"]["records"], 2117)
         self.assertIn("scalar-LICENSE.txt", {
             item["path"] for item in components["embedded:docs:scalar:@scalar/components@0.19.4"]["texts"]

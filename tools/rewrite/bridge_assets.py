@@ -21,8 +21,8 @@ from restore import ROOT, verify_lab, lab, compose, out
 WORKER='fe50f46aed316720529eeb43106658207633a7407ebad6d8632ed71bf24ee207'
 PATTERN=re.compile(r'assets/[a-zA-Z0-9._-]+-[a-zA-Z0-9_-]{8}\.(js|css|svg|webp|png|woff2|avif|wasm|jpg|glb)')
 EMOJIS=re.compile(r'assets/emojis-[a-zA-Z0-9_-]{8}\.json')
-EMOJI_SOURCE='frontend/public/emojis.json'
-DICTIONARY_SOURCE = 'frontend/src/i18n/lang'
+EMOJI_SOURCE='assets/public/emojis.json'
+DICTIONARY_SOURCE = 'assets/i18n/lang'
 # Only the external catalogues shipped by web/src/i18n/messages.svelte.ts.
 # English and simplified Chinese are embedded. Do not copy generic JSON.
 LANGUAGES = frozenset(
@@ -68,6 +68,21 @@ def allowed_path(name, source):
             EMOJIS.fullmatch(name) or DICTIONARY.fullmatch(name) or PDF_FONT.fullmatch('site/' + name)
         ))
     )
+
+
+def source_inventory(manifest):
+    """Map the 3.0.0 manifest's original keys to the same checked-in files."""
+    inventory = dict(manifest)
+    prefixes = ('../frontend/src/i18n/lang/', '../' + DICTIONARY_SOURCE + '/')
+    pairs = [('../frontend/public/emojis.json', '../' + EMOJI_SOURCE)]
+    pairs.extend((key, prefixes[1] + key[len(prefixes[0]):])
+                 for key in manifest if key.startswith(prefixes[0]))
+    for previous, current in pairs:
+        if previous in inventory:
+            row = inventory.pop(previous)
+            assert current not in inventory and row.get('src') == previous, previous
+            inventory[current] = {**row, 'src': current}
+    return inventory
 
 
 def check_dictionary(name, data, manifest=None):
@@ -157,13 +172,13 @@ def build(root,web,base):
             save(path,fetch(s,base,path,MEDIA[hit[1]]),'81')
     # .81 loaded the PDF typeface and its brand portrait on demand.
     for path in sorted(AUXILIARY):
-        src=ROOT/'frontend/public'/path
+        src=ROOT/'assets/public'/path
         assert not src.is_symlink() and src.stat().st_size<=MAX_FILE
         save(path,src.read_bytes(),'81')
     assert web.is_absolute() and web.is_dir()
     manifest=web/'.vite/manifest.json'
     assert manifest.resolve(strict=True)==manifest and manifest.is_file() and manifest.stat().st_size<=MAX_FILE
-    inventory=json.loads(manifest.read_text())
+    inventory=source_inventory(json.loads(manifest.read_text()))
     entry=inventory.get('../'+EMOJI_SOURCE)
     emoji=None
     if entry is not None:

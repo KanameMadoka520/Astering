@@ -23,9 +23,9 @@
 
 ## 实现与性能边界
 
-入口在 [GeneralSettingsForm.vue](../frontend/src/views/user/settings/GeneralSettingsForm.vue)，账户设置类型在 [userSettings.ts](../frontend/src/helpers/userSettings.ts)。[useColorScheme.ts](../frontend/src/composables/useColorScheme.ts) 只计算共享状态，[App.vue](../frontend/src/App.vue) 负责统一应用主题和更新外观提示；[index.html](../frontend/index.html) 的启动脚本只负责尽早恢复提示，不产生第二套持续主题状态。
+入口在 [GeneralSettingsForm.vue](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/src/views/user/settings/GeneralSettingsForm.vue)，账户设置类型在 [userSettings.ts](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/src/helpers/userSettings.ts)。[useColorScheme.ts](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/src/composables/useColorScheme.ts) 只计算共享状态，[App.vue](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/src/App.vue) 负责统一应用主题和更新外观提示；[index.html](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/index.html) 的启动脚本只负责尽早恢复提示，不产生第二套持续主题状态。
 
-样式位于 [starlight.scss](../frontend/src/styles/theme/starlight.scss)，星点为 [starlight-stars.svg](../frontend/src/assets/starlight-stars.svg)。素材随构建产生内容哈希资源，使用现有[静态缓存策略](browser-cache.md)，不从外站获取背景、不增加新的运行服务或依赖。
+样式位于 [starlight.scss](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/src/styles/theme/starlight.scss)，星点为 [starlight-stars.svg](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/src/assets/starlight-stars.svg)。素材随构建产生内容哈希资源，使用现有[静态缓存策略](browser-cache.md)，不从外站获取背景、不增加新的运行服务或依赖。
 
 静态 SVG 与渐变仍需浏览器绘制，不应声称“零成本”或保证所有设备的帧率。这里避免的是常驻 Canvas、逐帧遍历星点、动画循环和重复请求；验收应查看实际构建体积、桌面与小屏渲染、滚动及交互，而非只确认 CSS 类存在。
 

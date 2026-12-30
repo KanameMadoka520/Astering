@@ -37,4 +37,4 @@ d984bc9124e174ebc5440cc311db9797408ff2ba2edec5c15a9bcf9834f003cb  src/terrain/mi
 
 ## 3.0 公开发行版的助手头像
 
-[Orbit 轨道助手](../../frontend/src/assets/arona/assistant-orbit.svg) 最初创作于 `f96b9a4d0`。Svelte 和旧版 Vue 共用此文件。公开源码快照和运行包均不包含自用部署曾采用的游戏头像。历史来源见[原署名说明](../../frontend/src/assets/arona/README.md)。
+[Orbit 轨道助手](../../assets/arona/assistant-orbit.svg) 最初创作于 `f96b9a4d0`。3.x 的 Svelte 网页从 `assets/arona/` 加载此文件。公开源码快照和运行包均不包含自用部署曾采用的游戏头像。历史来源见[原署名说明](../../assets/arona/README.md)。

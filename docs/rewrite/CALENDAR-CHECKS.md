@@ -4,7 +4,7 @@
 
 ## 操作方式
 
-旧版 [Calendar.vue](../../frontend/src/views/Calendar.vue#L427) 在显示面板中按 5 个百分点缩放。[CalendarTimeGrid.vue](../../frontend/src/components/calendar/CalendarTimeGrid.vue#L144) 只接受鼠标左键拖选空白时段。新版保留链接参数和面板控件，在桌面增加步长为 1 的常驻滑杆，在手机竖屏增加独立选时开关，便于区分滚动和创建。
+旧版 [Calendar.vue](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/src/views/Calendar.vue#L427) 在显示面板中按 5 个百分点缩放。[CalendarTimeGrid.vue](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/src/components/calendar/CalendarTimeGrid.vue#L144) 只接受鼠标左键拖选空白时段。新版保留链接参数和面板控件，在桌面增加步长为 1 的常驻滑杆，在手机竖屏增加独立选时开关，便于区分滚动和创建。
 
 - 手机默认进入议程。右上角可选日、三日、周、两周和月。底栏可以回到今天、打开近期或新建安排。时间轴和月历的「当天安排」保留完整清单，含很短的安排、独立截止和重叠项。议程的占用时间先合并重叠段，再按小时和分钟显示。
 - [时间轴](../../web/src/calendar/Timeline.svelte)的任务位置取真实分钟数，文字高度按完整行计算。左侧短线标出短安排，最小长度 3 像素。窄列的长标题会省略，按钮读屏名称、详情和当天清单保留完整内容。默认字号下 320 和 390 宽的三日视图可以同时显示三列。大字号、周及两周视图允许在时间轴内横向滚动，时间刻度和日期栏保持固定。

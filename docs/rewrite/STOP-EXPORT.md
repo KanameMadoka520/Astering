@@ -1,6 +1,6 @@
 # 用户归档导出在停机时的验收
 
-`.81` 的导出接口返回 HTTP 200 后，任务通过进程内事件队列继续执行。正常停止命令等待旧服务的 HTTP 请求，随后停止调度并退出。导出受理事件没有持久化的待处理行或请求编号，旧服务在队列处理结束前退出时，`GET /user/export` 仍可能返回先前已经完成的归档。[受理接口](../../pkg/routes/api/v2/user_export.go#L106) · [事件队列](../../pkg/events/events.go#L92) · [导出监听器](../../pkg/models/listeners.go#L1755) · [旧服务停止顺序](../../pkg/cmd/web.go#L188)
+`.81` 的导出接口返回 HTTP 200 后，任务通过进程内事件队列继续执行。正常停止命令等待旧服务的 HTTP 请求，随后停止调度并退出。导出受理事件没有持久化的待处理行或请求编号，旧服务在队列处理结束前退出时，`GET /user/export` 仍可能返回先前已经完成的归档。[受理接口](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/pkg/routes/api/v2/user_export.go#L106) · [事件队列](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/pkg/events/events.go#L92) · [导出监听器](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/pkg/models/listeners.go#L1755) · [旧服务停止顺序](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/pkg/cmd/web.go#L188)
 
 Rust 在返回 200 前取得账户导出锁、文件编号与一致性读取快照，将归档工作登记到停机跟踪器。归档内容与元数据发布完毕后才完成任务。未发布成功时，旧归档仍可以读取。下载指向当前归档，进程正常退出只能证明等待结束，业务成功仍以新归档可下载为准。[Rust 受理与发布](../../server/crates/app/src/drive/export.rs#L108) · [Rust 停止顺序](../../server/crates/app/src/lib.rs#L423)
 
@@ -27,7 +27,7 @@ Rust 在返回 200 前取得账户导出锁、文件编号与一致性读取快�
 
 ## 交接判据
 
-- 暂停新导出受理后，让旧服务继续运行。对每一笔已知并获准核验的导出，使用请求前记录的归档 ID、请求时间和创建时间确认新归档，再让本人在原授权会话下载并验证新 ZIP 可用。旧 ID 仍可下载、HTTP 200、进程退出 0、目录中新出现一个 ZIP、日志写了「导出完成」，都不能单独证明发布完成。旧版的这条完成日志写在数据库提交之前。[旧版提交顺序](../../pkg/models/listeners.go#L1773)
+- 暂停新导出受理后，让旧服务继续运行。对每一笔已知并获准核验的导出，使用请求前记录的归档 ID、请求时间和创建时间确认新归档，再让本人在原授权会话下载并验证新 ZIP 可用。旧 ID 仍可下载、HTTP 200、进程退出 0、目录中新出现一个 ZIP、日志写了「导出完成」，都不能单独证明发布完成。旧版的这条完成日志写在数据库提交之前。[旧版提交顺序](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/pkg/models/listeners.go#L1773)
 - `.81` 的同一账户若存在多次受理，API 只暴露当前归档，没有逐请求状态。如果缺少请求前 ID、无法确认最后一次受理对应的新归档，或无法核验相关账户，则记录为待核实并延后停机或按发布方明确决定交接。保持原始项目和附件，保留一致性快照；由账户本人确认后再主动请求新的归档。
 - 当前 CLI 可以把 Rust 既有导出会话锁单列为辅助计数。它是当前数据库中已授予的双键 advisory lock，`classid=0`、`objsubid=2`，第二个键为 `hashtext('export:' || user_id::text)`。锁消失只代表这次占用结束，归档通知和旧文件清理可以晚于释放。结合冻结入口、应用的正常退出及用户侧的新归档验证确认交接。`.81` 没有这一把锁，CLI 应把旧版导出待处理量明确记为未知。进程外 SQL 检查偶尔能看到已经开始的发布查询，仍看不到队列里尚未取出的事件。[Rust 导出锁和释放时机](../../server/crates/app/src/drive/export.rs#L109)
 

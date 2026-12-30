@@ -2,7 +2,7 @@
 
 以 e85623b711d479b37246e5506ee29a90e5fa9dee 为对照。独立 Rust 服务包含一份静态结构快照，运行时不需要 Go。只有校验快照时才需要旧项目的工具链。
 
-- `python3 -B tools/rewrite/specification.py` 从 `NewCanonicalAPI` 重建 OpenAPI 并逐字比较，方法和路径必须等于 [369 行 SDK 台账](PARITY.csv)。仅在人工确认基线变化后使用 `--update`。
+- `python3 -B tools/rewrite/specification.py` 在固定的 `.81` 源码临时目录使用已缓存的 Go 依赖离线运行 `NewCanonicalAPI`，重建 OpenAPI 并逐字比较。方法和路径必须等于 [369 行 SDK 台账](PARITY.csv)。仅在人工确认基线变化后使用 `--update`。
 - `tools/rewrite/lab run python3 -B tools/rewrite/preview.py python3 -B tools/rewrite/contract_http.py` 在回环临时进程检查默认配置的 OPTIONS 和文档。需要 requests、PyYAML、已编译的候选服务和准备好的隔离库。
 - `tools/rewrite/lab run python3 -B tools/rewrite/legacy_http.py` 从旧数据开隔离副本，先用旧进程、再用新进程、最后用旧进程读写同一组资源，核对旧客户端的分页头、权限头、任务、标签、栏目、评论、归组、拒绝及响应结构。脚本的运行条件同 [迁移](MIGRATION.md)。
 

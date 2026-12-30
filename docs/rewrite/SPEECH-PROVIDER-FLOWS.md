@@ -8,7 +8,7 @@ E165 在 `.81` 和 3.0 各自的临时合成数据库、真实页面和后端上
 
 按原 E165 在 1440 像素 Chromium 中文再跑，gate245 的 `arona-speech-region245-1440c` 与 `.81` 的 `arona-speech-region245-1440a` 均退出 0。两版都通过标准地址、跨区清除旧密钥、同协议更换模型与重载回读。候选还核对专属工作空间及分开的握手和音频诊断。此轮也使用同源诊断替身，没有访问供应商。
 
-[原规格第 51 行](../../frontend/tests/e2e/user/settings/tcy-aliyun-speech.spec.ts#L51) 的诊断也在 Chromium 320 和 1440 中文双版复验。`.81` 的 `arona-speech-diagnostic245c-320-a`、`arona-speech-diagnostic245b-1440-a` 和 gate245 的 `arona-speech-diagnostic245-320-c`、`arona-speech-diagnostic245-1440-c` 均退出 0。`.81` 的音频按钮直至选取文件才可用，候选在选取前只显示握手动作。两版各完成一次合成握手及一次合成 WAV 请求，WAV 结果替换握手状态。仅诊断请求使用同源替身，随后跨区域设置、验证旧密钥拒绝和保存后重开使用实际服务器。
+[原规格第 51 行](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/user/settings/tcy-aliyun-speech.spec.ts#L51) 的诊断也在 Chromium 320 和 1440 中文双版复验。`.81` 的 `arona-speech-diagnostic245c-320-a`、`arona-speech-diagnostic245b-1440-a` 和 gate245 的 `arona-speech-diagnostic245-320-c`、`arona-speech-diagnostic245-1440-c` 均退出 0。`.81` 的音频按钮直至选取文件才可用，候选在选取前只显示握手动作。两版各完成一次合成握手及一次合成 WAV 请求，WAV 结果替换握手状态。仅诊断请求使用同源替身，随后跨区域设置、验证旧密钥拒绝和保存后重开使用实际服务器。
 
 在隔离环境中用 `tools/rewrite/lab run python3 -Bu tools/rewrite/speech_provider_journey.py <实验室构建目录> <证据目录> chromium 320 zh-CN` 复验。加 `--legacy` 使用 `.81` 数据库和已安装的合成基线。
 

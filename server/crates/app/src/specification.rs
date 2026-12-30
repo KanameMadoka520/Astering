@@ -21,12 +21,13 @@ mod tests;
 mod time;
 
 const CANONICAL: &str = include_str!("../../../contracts/sdk-v81.json");
-const SWAGGER: &str = include_str!("../../../../pkg/swagger/swagger.json");
+const SWAGGER: &str = include_str!("../../../../compat/v81/pkg/swagger/swagger.json");
 const SCALAR: &str = include_str!("specification/scalar.html");
 const REDOC: &str = include_str!("specification/redoc.html");
-const V1_SCRIPT: &[u8] = include_bytes!("../../../../pkg/routes/api/v1/redoc/redoc.standalone.js");
+const V1_SCRIPT: &[u8] =
+    include_bytes!("../../../../compat/v81/pkg/routes/api/v1/redoc/redoc.standalone.js");
 const V2_SCRIPT: &[u8] =
-    include_bytes!("../../../../pkg/routes/api/v2/scalar/scalar.standalone.js");
+    include_bytes!("../../../../compat/v81/pkg/routes/api/v2/scalar/scalar.standalone.js");
 const ERROR: StatusCode = StatusCode::INTERNAL_SERVER_ERROR;
 struct Library {
     features: Features,

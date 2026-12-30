@@ -160,8 +160,8 @@ class API:
         request = command('review', 'write')
         request['attachment_ids'] = [
             self.image(chat, 'web/src/art/scene-01.webp', 'image/webp'),
-            self.image(chat, 'frontend/tests/fixtures/image.jpg', 'image/jpeg'),
-            self.image(chat, 'frontend/originalMedia/brand/astering-rift-generated.png', 'image/png'),
+            self.image(chat, 'web/tests/fixtures/image.jpg', 'image/jpeg'),
+            self.image(chat, 'assets/brand/astering-rift-generated.png', 'image/png'),
         ]
         media = self.turn(chat, request)
         return text, media

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const workspaceRequire = createRequire(new URL('../../../frontend/package.json', import.meta.url));
+const workspaceRequire = createRequire(new URL('../../../web/package.json', import.meta.url));
 const playwright = process.env.ASTERING_FIELD_PLAYWRIGHT
   ? workspaceRequire(process.env.ASTERING_FIELD_PLAYWRIGHT)
   : workspaceRequire('@playwright/test');

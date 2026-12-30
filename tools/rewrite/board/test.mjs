@@ -64,7 +64,7 @@ const harness = path.resolve('src/board/Harness.svelte')
 const entry = path.resolve('src/board/entry.js')
 const { output } = await build({
 	configFile: false,
-	resolve: { alias: { '@sdk': path.resolve('../frontend/src/client/generated') } },
+	resolve: { alias: { '@sdk': path.resolve('../sdk/generated') } },
 	logLevel: 'error',
 	root,
 	plugins: [

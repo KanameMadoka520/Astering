@@ -4,7 +4,9 @@
  * The previous client remains untouched. Type imports and test code are excluded.
  */
 import ts from 'typescript'
-import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
 const dir = '../docs/rewrite/'
@@ -78,7 +80,21 @@ function inventory(root) {
 	scan('')
 	return found
 }
-const old = inventory('../frontend/src'),
+function legacyInventory() {
+	const root = mkdtempSync(join(tmpdir(), 'astering-v81-sdk-'))
+	try {
+		const archive = join(root, 'vue.tar')
+		const baseline = 'e85623b711d479b37246e5506ee29a90e5fa9dee'
+		execFileSync('git', ['archive', '--format=tar', '-o', archive, baseline, '--', 'frontend/src'], {
+			cwd: '..',
+		})
+		execFileSync('tar', ['-xf', archive, '-C', root])
+		return inventory(join(root, 'frontend/src'))
+	} finally {
+		rmSync(root, { recursive: true, force: true })
+	}
+}
+const old = legacyInventory(),
 	current = inventory('src')
 const counts = {}
 let output = '\uFEFF编号,SDK 方法,请求,源码引用,旧版 frontend/src,新版 web/src\n'

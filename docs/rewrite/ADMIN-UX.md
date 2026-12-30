@@ -1,6 +1,6 @@
 # 团队与账号管理交互复验
 
-2026-12-27。对照 [旧版账号页验收场景](../../frontend/src/views/user/settings/SiteAccounts.test.ts)、[多用户隔离说明](../multi-user-isolation.md)、[团队接口互读](TEAMS-CHECKS.md) 和 [管理授权清单](MANAGEMENT.md)。本轮使用独立生产构建与临时合成数据，覆盖成员加入、撤权后的可见范围、表单确认和错误恢复。
+2026-12-27。对照 [旧版账号页验收场景](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/src/views/user/settings/SiteAccounts.test.ts)、[多用户隔离说明](../multi-user-isolation.md)、[团队接口互读](TEAMS-CHECKS.md) 和 [管理授权清单](MANAGEMENT.md)。本轮使用独立生产构建与临时合成数据，覆盖成员加入、撤权后的可见范围、表单确认和错误恢复。
 
 ## 复现及修复
 

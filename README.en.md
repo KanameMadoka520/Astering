@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="frontend/public/images/brand/wordmark-dark.svg">
-    <img alt="Astering" src="frontend/public/images/brand/wordmark.svg" width="300">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/public/images/brand/wordmark-dark.svg">
+    <img alt="Astering" src="assets/public/images/brand/wordmark.svg" width="300">
   </picture>
 </p>
 
@@ -12,7 +12,8 @@
   <a href="https://github.com/KanameMadoka520/Astering/releases/tag/v3.0.0">Release</a> ·
   <a href="deploy/standalone/README.md">Install</a> ·
   <a href="docs/rewrite/OPERATOR-GUIDE.en.md">Operator guide</a> ·
-  <a href="docs/architecture-3.md">Architecture</a>
+  <a href="docs/architecture-3.md">Architecture</a> ·
+  <a href="https://github.com/KanameMadoka520/Astering/tree/legacy/v2.7.1-aster.81">Legacy 2.7.1-aster.81</a>
 </p>
 
 Astering grew out of [Vikunja](https://github.com/go-vikunja/vikunja). It helps individuals and small teams keep the original notes behind a project alongside the tasks, decisions and files that came out of them. Record a site visit, turn the transcript into an action list, then follow each item through to review. You can work without a model or give Arona access to specific tools and projects.
@@ -53,10 +54,12 @@ The screenshots come from a synthetic coastal trail project in an isolated insta
 
 [`server/`](server/) is a Rust workspace using Axum, Tokio, SQLx and PostgreSQL. The service hosts the API, CalDAV, background work and the bundled [Svelte 5 web client](web/). Vite compiles the TypeScript application. Three.js powers optional terrain views. The [agent runtime](server/crates/agent-runtime/) handles model, speech and MCP protocols. [Android](android/) provides a WebView, origin-scoped native bridge, recording, notifications and updates.
 
-The legacy Go and Vue trees remain available for compatibility checks and shared client assets. The release Dockerfile takes an unpacked Linux runtime archive as its build context. For a build from a Git checkout see the [build guide](docs/build-3.md), [architecture map](docs/architecture-3.md) and [contribution guide](CONTRIBUTING.md).
+The Go server, Vue client and desktop app are archived on [legacy/v2.7.1-aster.81](https://github.com/KanameMadoka520/Astering/tree/legacy/v2.7.1-aster.81). The 3.x branch contains the [SDK](sdk/), [shared assets and translations](assets/), [compatibility fixtures](compat/v81/) and the independent [Veans CLI](veans/).
+
+The release Dockerfile takes an unpacked Linux runtime archive as its build context. For a build from a Git checkout see the [build guide](docs/build-3.md), [architecture map](docs/architecture-3.md) and [contribution guide](CONTRIBUTING.md).
 
 ## Credits and licensing
 
-Thank you to [Vikunja and its contributors](README.upstream.md) and [YHMX](https://github.com/KanameMadoka520/YHMX). The application code is distributed under [AGPL-3.0-or-later](LICENSE). Artwork, fonts and third-party components have their own terms, including CC BY-NC 4.0 for certain YHMX visuals. The public release uses an [original assistant avatar](frontend/src/assets/arona/README.md). Consult the [artwork inventory](docs/rewrite/ARTWORK.md), [additional license evidence](docs/license-evidence-3.md) and `site/credits/` in the runtime package.
+Thank you to [Vikunja and its contributors](README.upstream.md) and [YHMX](https://github.com/KanameMadoka520/YHMX). The application code is distributed under [AGPL-3.0-or-later](LICENSE). Artwork, fonts and third-party components have their own terms, including CC BY-NC 4.0 for certain YHMX visuals. The public release uses an [original assistant avatar](assets/arona/README.md). Consult the [artwork inventory](docs/rewrite/ARTWORK.md), [additional license evidence](docs/license-evidence-3.md) and `site/credits/` in the runtime package.
 
 [Security reporting](.github/SECURITY.md) · [Issues](https://github.com/KanameMadoka520/Astering/issues)

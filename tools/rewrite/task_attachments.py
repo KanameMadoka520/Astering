@@ -73,7 +73,7 @@ def additional_images():
     tiff = (struct.pack("<2sHIH", b"II", 42, 8, len(fields)) +
             b"".join(struct.pack("<HHII", k, 4 if k == 273 else 3, 1, n) for k, n in fields)
             + b"\x00\x00\x00\x00\x7f")
-    webp = (ROOT / "pkg/webtests/testdata/tcymc-cover.webp").read_bytes()
+    webp = (ROOT / "compat/v81/pkg/webtests/testdata/tcymc-cover.webp").read_bytes()
     return {"tiny.gif": gif, "tiny.bmp": bmp, "tiny.tiff": tiff, "web.webp": webp}
 
 

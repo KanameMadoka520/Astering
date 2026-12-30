@@ -1,6 +1,6 @@
 # 看板媒体与任务编辑器联测
 
-.81 的 `flow-media.spec.ts` 检查空项目录入、移动布局、本地背景和任务封面。项目背景页的图库另走 Unsplash。任务正文的图片、链接和格式工具栏分别对照 E028、E029、E031。[旧媒体流程](../../frontend/tests/e2e/onboarding/flow-media.spec.ts)
+.81 的 `flow-media.spec.ts` 检查空项目录入、移动布局、本地背景和任务封面。项目背景页的图库另走 Unsplash。任务正文的图片、链接和格式工具栏分别对照 E028、E029、E031。[旧媒体流程](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/onboarding/flow-media.spec.ts)
 
 ## E068 · 本地图片与项目入门
 
@@ -42,7 +42,7 @@
 
 两版另在 1440 和 390 像素执行 32 KiB/s 限速下的 256 KiB 真实上传。进行中的速率区没有被其他元素遮挡，完成准确显示 100% 和平均速率，实际下载字节与源文件一致。截图在 `$L/task-upload-after3/{legacy,candidate}/`，候选包含 `attachment-matches-390.png` 和 `task-upload-average-rate-390.png`。`task-upload-build2` 的生产构建、Worker 类型、Svelte 检查和 54 项任务与网盘单测通过，Svelte 零错误零警告。
 
-核对状态范围为当前文档里的账号会话与任务。安全上下文内不超过 32 MiB 的文件使用内容摘要辅助比对。超出大小、上下文限制或读取失败时，以文件名与大小提示可能匹配，仍可在核对后明确再次上传。服务端附件目录按文件名和大小提供可能匹配的编号，同名同尺寸不能单独证明哪次写入已完成。范围不含跨刷新或跨标签页重放、实体手机、独立网盘及其他浏览器。[旧上传进度用例](../../frontend/tests/e2e/task/upload-progress.spec.ts) · [浏览器脚本](../../web/tests/task-upload-recovery.mjs) · [隔离启动器](../../tools/rewrite/task_upload.py)
+核对状态范围为当前文档里的账号会话与任务。安全上下文内不超过 32 MiB 的文件使用内容摘要辅助比对。超出大小、上下文限制或读取失败时，以文件名与大小提示可能匹配，仍可在核对后明确再次上传。服务端附件目录按文件名和大小提供可能匹配的编号，同名同尺寸不能单独证明哪次写入已完成。范围不含跨刷新或跨标签页重放、实体手机、独立网盘及其他浏览器。[旧上传进度用例](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/task/upload-progress.spec.ts) · [浏览器脚本](../../web/tests/task-upload-recovery.mjs) · [隔离启动器](../../tools/rewrite/task_upload.py)
 
 `task-upload-phone-c4` 在实际 .81 与 gate217 的 320／390 Chromium 触屏通过。两版从实际看板点开任务，在首个 POST 人为返回 500 且服务器仍无附件时完成明确重试。候选先读取有权目录，确认没有同名同尺寸文件后才允许再次提交。两版都只接受一次 201，服务端仅保存一件，独立下载原字节一致。候选关闭上传弹窗后焦点回上传按钮。随后关任务、同一文档从原卡重开，再整页重载，都显示保存的文件，且没有重发。320 独立真实读者能看到附件，但没有上传按钮、直接上传得到 403。改前 `task-upload-phone-a3` 复现在候选真实 201 后关闭上传时未还焦。证据为 `$L/task-upload-phone-c4/{legacy,candidate}/phone-upload-{rejected,persisted,reopened}-{320,390}.png`。用隔离启动器的 `--phone-retry` 复验。
 
@@ -50,7 +50,7 @@
 
 ## E131 · 看板上的任务附件移除
 
-按[旧版附件用例](../../frontend/tests/e2e/task/task.spec.ts#L1486)在 1440 及 320 像素从真实看板打开详情，上传一次文本附件，回看板即显示纸夹。重新打开后取消移除，零次删除，独立读取仍有原件。明确确认后服务端只收到一次 DELETE，返回 204，旧任务附件地址返回 404。再次回看板纸夹立即消失，原文档保留。刷新和重新打开详情仍显示相同结果。另一个真正只有读权限的成员能读取同样的字节，没有移除按钮，直接删除返回 403。候选移除任务上的引用后，仍能从自己的网盘下载原件，字节完全相同。
+按[旧版附件用例](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/task/task.spec.ts#L1486)在 1440 及 320 像素从真实看板打开详情，上传一次文本附件，回看板即显示纸夹。重新打开后取消移除，零次删除，独立读取仍有原件。明确确认后服务端只收到一次 DELETE，返回 204，旧任务附件地址返回 404。再次回看板纸夹立即消失，原文档保留。刷新和重新打开详情仍显示相同结果。另一个真正只有读权限的成员能读取同样的字节，没有移除按钮，直接删除返回 403。候选移除任务上的引用后，仍能从自己的网盘下载原件，字节完全相同。
 
 隔离 .81 和 gate217 的 `task-attachment-detach-final3` 在双版 Chromium 退出 0，候选 `task-attachment-detach-webkit1` 在同两宽度的 WebKit 也退出 0。用隔离启动器的 `--detach` 复验，候选可加 `--engine webkit --version candidate`。证明截图为 `$L/task-attachment-detach-final3/{legacy,candidate}/task-attachment-{detach-confirmation,detached}-{1440,320}.png` 和对应的 WebKit 目录。此次没有删除网盘原件或连接实体设备。
 
@@ -58,11 +58,11 @@
 
 `task-pdf-baseline-b2` 实际将同一测试 PDF 上传到两版。旧版可打开 PDF。候选原构建只有泛型附件下载，文件同时可经有权 API 原样读回。候选恢复附件区的预览。与图片一样，PDF 由当前任务的授权附件地址读取，在关闭预览、文件解除关联或离开任务时释放临时地址。不具备内联查看器的浏览器可主动下载原件。
 
-`task-pdf-c3` 在实际 .81 和 gate217 的 1440 及 390 Chromium 中退出 0。四个视口实例均从真实上传读回同一 `application/pdf` 字节，在预览内验证 Chromium 已绘制白色纸页，通过截图确认正文文字。候选 1440 模拟收到 HTML，页面不显示错误响应的内容，可明确重试后实际显示 PDF；390 模拟缺查看器，主动下载的字节和原件精确相同。关闭后候选还焦，四次实际内联预览用到的临时地址均失效。截图为 `$L/task-pdf-c3/{legacy,candidate}/task-pdf-preview-{1440,390}.png`。用[原任务附件用例](../../frontend/tests/e2e/task/task.spec.ts#L1509)及[隔离启动器](../../tools/rewrite/task_upload.py)的 `--pdf-preview` 复验。此次未运行实体手机、Android WebView 或其他引擎。
+`task-pdf-c3` 在实际 .81 和 gate217 的 1440 及 390 Chromium 中退出 0。四个视口实例均从真实上传读回同一 `application/pdf` 字节，在预览内验证 Chromium 已绘制白色纸页，通过截图确认正文文字。候选 1440 模拟收到 HTML，页面不显示错误响应的内容，可明确重试后实际显示 PDF；390 模拟缺查看器，主动下载的字节和原件精确相同。关闭后候选还焦，四次实际内联预览用到的临时地址均失效。截图为 `$L/task-pdf-c3/{legacy,candidate}/task-pdf-preview-{1440,390}.png`。用[原任务附件用例](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/task/task.spec.ts#L1509)及[隔离启动器](../../tools/rewrite/task_upload.py)的 `--pdf-preview` 复验。此次未运行实体手机、Android WebView 或其他引擎。
 
 ## E131 · 粘贴图片及文字上下标
 
-原[粘贴图片](../../frontend/tests/e2e/task/task.spec.ts#L1227)和[富文本文字](../../frontend/tests/e2e/task/task.spec.ts#L1258)的 `task-image-paste-baseline1` 中，隔离 .81 两个宽度均通过，旧候选 Chromium 1440 保留上下标但没有图片上传确认，零上传与附件。候选现在将剪贴板里第一张受支持的文件图片送入任务附件上传确认。取消不上传，再粘贴可重新确认，实际收到附件编号后复用图片插入、替代文字与权限控制。普通文字和 HTML 保持原剪贴流程。
+原[粘贴图片](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/task/task.spec.ts#L1227)和[富文本文字](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/task/task.spec.ts#L1258)的 `task-image-paste-baseline1` 中，隔离 .81 两个宽度均通过，旧候选 Chromium 1440 保留上下标但没有图片上传确认，零上传与附件。候选现在将剪贴板里第一张受支持的文件图片送入任务附件上传确认。取消不上传，再粘贴可重新确认，实际收到附件编号后复用图片插入、替代文字与权限控制。普通文字和 HTML 保持原剪贴流程。
 
 `task-image-paste-final2` 的 .81 和 gate217 Chromium 以及 `task-image-paste-webkit1` 的候选 WebKit，在 1440 和 320 均退出 0。确认前、取消后均无附件，明确确认后仅一个真实 POST 201，独立下载 JPEG 字节与源文件相同。实际看到替代文字和图片像素，服务器保存上下标、替代文字及图片关系，冷重载后仍显示图片。候选 `final1` 的窄屏图片已插入，但加载占位在视口之外。最终复验在填写替代文字后滚动到占位区，等待真实图片预览。截图在同名产物目录，含 `task-paste-confirmation-{1440,320}.png` 和 `task-paste-saved-{1440,320}.png`。`task-image-paste-build1` 构建和 21 项单测通过，Svelte 检查零错误零警告。
 

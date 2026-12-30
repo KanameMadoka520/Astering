@@ -181,7 +181,7 @@ mage test:filter '^Test(Navigation|ShortSpeech|VoiceControl|TCYAI.*(Speech|Short
 mage test:e2e 'tests/e2e/misc/voice-navigation.spec.ts tests/e2e/misc/voice-control.spec.ts tests/e2e/misc/voice-recovery.spec.ts tests/e2e/ai/arona-voice-input.spec.ts'
 ```
 
-[60 条中文口令](../frontend/src/helpers/navigation/intentCorpus.test.ts)覆盖 52 条定位请求和 8 条不应跳转的口令。参考日固定为 2026 年 3 月 19 日。复测时可以先用文字验证范围、时间、栏目和目标名称，再把同一句合成语音交给不同识别器，固定转写结果比较新旧意图解析。请分别记下直接命中、需消歧、未识别和误操作，不能把“只猜对页面、漏掉项目或栏目”算作命中。该语料用于回归，不能代表实际用户的识别率。
+[60 条中文口令](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/src/helpers/navigation/intentCorpus.test.ts)覆盖 52 条定位请求和 8 条不应跳转的口令。参考日固定为 2026 年 3 月 19 日。复测时可以先用文字验证范围、时间、栏目和目标名称，再把同一句合成语音交给不同识别器，固定转写结果比较新旧意图解析。请分别记下直接命中、需消歧、未识别和误操作，不能把“只猜对页面、漏掉项目或栏目”算作命中。该语料用于回归，不能代表实际用户的识别率。
 
 端到端用例默认在隔离测试实例运行。使用实际推理的测试需要配置专门的测试套接字 `ASTERING_NAVIGATION_SOCKET` 和合成语音样本目录 `ASTERING_NAV_SPEECH`。请勿指向生产目录。音频文件均为 16 kHz 单声道 PCM16 WAV。
 

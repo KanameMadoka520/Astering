@@ -31,4 +31,4 @@ tools/rewrite/lab run flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 \
   "$ASTERING_LAB_DIR/quick-window-review" "$ASTERING_LAB_DIR/quick-window-web5"
 ```
 
-[旧版星辰主题断言](../../frontend/tests/e2e/user/starlight.spec.ts)和独立窗口使用同一路径。[隔离启动器](../../tools/rewrite/quick_window.py)与[浏览器操作](../../web/tests/quick-window.mjs)记录版本、浏览器、静态产物清单哈希和退出状态。实际操作系统全局快捷键、窗口失焦行为、实体设备和 WebView 不在本组实验范围。
+[旧版星辰主题断言](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/user/starlight.spec.ts)和独立窗口使用同一路径。[隔离启动器](../../tools/rewrite/quick_window.py)与[浏览器操作](../../web/tests/quick-window.mjs)记录版本、浏览器、静态产物清单哈希和退出状态。实际操作系统全局快捷键、窗口失焦行为、实体设备和 WebView 不在本组实验范围。

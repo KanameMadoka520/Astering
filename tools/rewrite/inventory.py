@@ -5,17 +5,12 @@ import csv
 import json
 from pathlib import Path
 import re
-import subprocess
+from legacy_source import BASE, paths, read_text as read
 
-BASE = "e85623b711d479b37246e5506ee29a90e5fa9dee"
 ROOT = Path(__file__).resolve().parents[2]
 DOC = ROOT / "docs/rewrite"
-PATHS = subprocess.check_output(["git", "ls-tree", "-r", "--name-only", BASE], cwd=ROOT, text=True).splitlines()
+PATHS = paths()
 rows = []
-
-
-def read(name):
-    return subprocess.check_output(["git", "show", f"{BASE}:{name}"], cwd=ROOT, text=True)
 
 
 def record(area, entry, source, line):

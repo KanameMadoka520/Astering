@@ -15,7 +15,7 @@
 | `database.tls` | MySQL 专用。只接受空值或关闭 | PostgreSQL 按 [sslmode 与证书](ENROLLMENT.md) 配置 |
 | `service.testingtoken` | 拒绝通过 YAML 加载，不提供测试身份 | 不应进入生产配置 |
 
-[旧配置](../../pkg/config/config.go)会把弃用的 Webhook 代理与私网选项提升至整个共享 HTTP 客户端，且[共享客户端](../../pkg/utils/httpclient.go)还会读取系统代理环境。在候选服务中，模型、MCP 和受保护资源的 HTTP 传输使用显式客户端，不继承系统 `HTTP_PROXY`、`HTTPS_PROXY` 等。仅依赖环境代理的部署需在运维层另外核对出口，不能将 `doctor` 成功视为代理可用的证明。诊断不打印 URL、DSN、凭据或私网目标。
+[旧配置](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/pkg/config/config.go)会把弃用的 Webhook 代理与私网选项提升至整个共享 HTTP 客户端，且[共享客户端](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/pkg/utils/httpclient.go)还会读取系统代理环境。在候选服务中，模型、MCP 和受保护资源的 HTTP 传输使用显式客户端，不继承系统 `HTTP_PROXY`、`HTTPS_PROXY` 等。仅依赖环境代理的部署需在运维层另外核对出口，不能将 `doctor` 成功视为代理可用的证明。诊断不打印 URL、DSN、凭据或私网目标。
 
 ## 请求时限
 

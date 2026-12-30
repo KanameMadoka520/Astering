@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="frontend/public/images/brand/wordmark-dark.svg">
-    <img alt="Astering" src="frontend/public/images/brand/wordmark.svg" width="300">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/public/images/brand/wordmark-dark.svg">
+    <img alt="Astering" src="assets/public/images/brand/wordmark.svg" width="300">
   </picture>
 </p>
 
@@ -13,7 +13,8 @@
   <a href="deploy/standalone/README.md">安装</a> ·
   <a href="docs/upgrade-3.md">升级</a> ·
   <a href="docs/architecture-3.md">技术架构</a> ·
-  <a href="docs/build-3.md">源码构建</a>
+  <a href="docs/build-3.md">源码构建</a> ·
+  <a href="https://github.com/KanameMadoka520/Astering/tree/legacy/v2.7.1-aster.81">旧版 2.7.1-aster.81</a>
 </p>
 
 Astering 是面向个人和小团队的自托管项目管理与记录系统，基于 [Vikunja](https://github.com/go-vikunja/vikunja) 改造而来。你可以从一段口述开始，把想法整理成笔记，交给阿罗娜拆分任务，再从看板、日历和项目历史追踪进展。项目、附件和记录保存在自己的服务器上。是否使用模型、让助手读取哪些内容、允许它执行哪些操作，都由你决定。
@@ -82,12 +83,14 @@ Astering 是面向个人和小团队的自托管项目管理与记录系统，�
 | [`android/`](android/) | WebView、同源桥接、录音、可选本地 ASR、通知与客户端更新。 |
 | [`tools/rewrite/`](tools/rewrite/) | 旧接口对照、隔离迁移、离线封包、安装与恢复验证。 |
 
-`pkg/`、`frontend/` 和 `Dockerfile.aster` 保留了旧栈、兼容性基线及复用的客户端资源。3.0 运行时使用独立 Rust 服务和 Svelte 网页。仓库根 Dockerfile 的构建上下文是**解压后的 Linux 运行包**。从源码开始请按[构建指南](docs/build-3.md)准备锁定的依赖和 Git 提交。
+旧版 **[2.7.1-aster.81](https://github.com/KanameMadoka520/Astering/tree/legacy/v2.7.1-aster.81)** 的 Go 服务、Vue 网页和桌面端已独立归档。`main` 用于 3.x 开发，包含[生成的 SDK](sdk/)、[公共资源和翻译](assets/)及[兼容性资料](compat/v81/)。[Veans](veans/) 是独立的命令行客户端。
 
-[架构图及源码索引](docs/architecture-3.md) · [贡献指南](CONTRIBUTING.md) · [问题反馈](https://github.com/KanameMadoka520/Astering/issues) · [2.7 系列文档](https://github.com/KanameMadoka520/Astering/tree/v2.7.1-aster.81)
+仓库根 Dockerfile 的构建上下文是**解压后的 Linux 运行包**。从源码开始请按[构建指南](docs/build-3.md)准备锁定的依赖和 Git 提交。
+
+[架构图及源码索引](docs/architecture-3.md) · [贡献指南](CONTRIBUTING.md) · [问题反馈](https://github.com/KanameMadoka520/Astering/issues) · [旧版发布记录](https://github.com/KanameMadoka520/Astering/releases/tag/v2.7.1-aster.81)
 
 ## 致谢与许可
 
 感谢 [Vikunja 与贡献者](README.upstream.md)提供项目管理基础，感谢 [YHMX](https://github.com/KanameMadoka520/YHMX) 提供工业平面设计、地形与交互参考。保留既有版权和来源记录。
 
-项目代码按 [AGPL-3.0-or-later](LICENSE) 分发。YHMX 的代码、视觉素材与字体各有适用条款，其中部分视觉资源采用 CC BY-NC 4.0。公开版阿罗娜采用[原创轨道头像](frontend/src/assets/arona/README.md)。复用时请查阅[素材清单](docs/rewrite/ARTWORK.md)、[组件与署名](docs/rewrite/DEPENDENCIES.md)及[第三方补充说明](docs/license-evidence-3.md)。Linux 运行包在 `site/credits/` 提供对应清单和文本。
+项目代码按 [AGPL-3.0-or-later](LICENSE) 分发。YHMX 的代码、视觉素材与字体各有适用条款，其中部分视觉资源采用 CC BY-NC 4.0。公开版阿罗娜采用[原创轨道头像](assets/arona/README.md)。复用时请查阅[素材清单](docs/rewrite/ARTWORK.md)、[组件与署名](docs/rewrite/DEPENDENCIES.md)及[第三方补充说明](docs/license-evidence-3.md)。Linux 运行包在 `site/credits/` 提供对应清单和文本。

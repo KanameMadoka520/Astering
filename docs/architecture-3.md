@@ -38,7 +38,9 @@ flowchart LR
     Runtime --> Services
 ```
 
-旧 Go 服务位于 [`pkg/`](../pkg)，旧 Vue 网页位于 [`frontend/`](../frontend)，[`veans/`](../veans) 是另一个 Go 模块。它们保留在仓库中，用于维护旧版本、追溯接口与隔离对照测试。3.0 的部分 v1 接口通过 Rust 内登记的适配路由复用 v2 业务处理，另有 v1 登录和 WebSocket 等入口。兼容范围以实际路由和专项测试为准。3.0 网页复用 `frontend/` 下的生成客户端源码，部署时运行 Rust 和 Svelte 构建产物即可。[旧路由适配](../server/crates/app/src/legacy.rs) · [HTTP 兼容性](rewrite/COMPATIBILITY.md)
+旧 Go 服务、Vue 网页、Electron 客户端及原构建工具已归档到 [legacy/v2.7.1-aster.81](https://github.com/KanameMadoka520/Astering/tree/legacy/v2.7.1-aster.81)。[`veans/`](../veans) 是通过 HTTP 使用服务的独立 Go 命令行客户端。3.x 的构建直接读取 [SDK](../sdk/)、[公共资源与翻译](../assets/) 和[兼容资料](../compat/v81/)，无需检出旧应用。
+
+部分 v1 接口通过 Rust 适配路由复用 v2 业务处理，另有 v1 登录和 WebSocket 等入口。兼容范围以实际路由和专项测试为准。[旧路由适配](../server/crates/app/src/legacy.rs) · [HTTP 兼容性](rewrite/COMPATIBILITY.md)
 
 ## Rust 工作区
 
@@ -64,7 +66,7 @@ flowchart LR
 
 - [网页入口](../web/src/main.ts)挂载 [`App.svelte`](../web/src/App.svelte)。[页面导航](../web/src/core/navigation.svelte.ts)和[动态加载](../web/src/core/viewLoader.ts)负责深链接、分包加载与故障恢复。Vite 开发服务器将 `/api/` 转到本机 Rust 进程。[`vite.config.ts`](../web/vite.config.ts)
 - [会话模块](../web/src/core/session.ts)为当前登录提供 SDK 实例、刷新处理、取消信号和 TanStack Query 缓存。项目查询放在 [`core/projects.ts`](../web/src/core/projects.ts)，对话接口放在 [`conversations/api.ts`](../web/src/conversations/api.ts)，其他模块沿用相应的查询封装。组件通过查询层共享服务端状态，编辑草稿独立维护。普通业务 [WebSocket 客户端](../web/src/core/events.ts)处理失效与补拉，对话流在自己的运行数据中合并快照、流式事件和操作回执。
-- `@sdk` 指向 [`frontend/src/client/generated`](../frontend/src/client/generated)。修改接口要核对已有调用与兼容契约。有 SDK 变更时，将导出的规范文件设为 `ASTERING_OPENAPI_INPUT`，在 `frontend/` 运行 `pnpm generate:api-client`，然后检查生成差异和两端的类型。集成时可用部署端的 `/api/v2/openapi.json` 了解当站可用接口，生成覆盖可选模块的客户端则用离线完整规范。[`openapi-ts` 配置](../frontend/openapi-ts.config.ts) · [兼容基线快照](../server/contracts/sdk-v81.json) · [完整规范导出](rewrite/SCHEMA-NATIVE.md)
+- `@sdk` 指向 [`sdk/generated`](../sdk/generated)。修改接口要核对已有调用与兼容契约。有 SDK 变更时，将导出的规范文件设为 `ASTERING_OPENAPI_INPUT`，按 [SDK 说明](../sdk/)在 `sdk/` 运行 `pnpm generate:api-client`，然后检查生成差异和两端的类型。集成时可用部署端的 `/api/v2/openapi.json` 了解当站可用接口，生成覆盖可选模块的客户端则用离线完整规范。[`openapi-ts` 配置](../sdk/generate.mjs) · [兼容基线快照](../server/contracts/sdk-v81.json) · [完整规范导出](rewrite/SCHEMA-NATIVE.md)
 - [看板](../web/src/board/Board.svelte)及普通工作页面由 Svelte 组件渲染。[编辑器](../web/src/editor)使用 Tiptap，与后端富文本转换及净化配合。[地形](../web/src/terrain/engine.ts)在 Web Worker 中计算几何，地形和[星图观测视图](../web/src/compass/StarLens.svelte)含按需加载的 Three.js 渲染路径。它们通过 [WebGL 资源管理模块](../web/src/graphics/webgl.ts)处理渲染器交接、页面隐藏和上下文丢失。涉及图形改动时同时验证可用渲染路径和静态后备界面。
 - [Service Worker](../web/worker/sw.ts)按构建清单缓存公开的指纹资源。API、私人下载和业务草稿由各自的会话或业务模块处理。已安装的网页仍依赖服务器提供认证及私人业务数据。[构建与缓存接线](../web/worker/build.ts) · [安装与恢复](rewrite/INSTALLATION.md)
 

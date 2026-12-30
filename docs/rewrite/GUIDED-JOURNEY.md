@@ -1,6 +1,6 @@
 # 引导的逐步核对
 
-2026-12-28 在独立 PostgreSQL 副本中对照 .81 和 gate127。基线为 [E069](../../frontend/tests/e2e/onboarding/guided-tour.spec.ts)，使用两个不同语言的合成账户、真实认证和隔离站点。前端构建 pw137 的 worker、Vite、Svelte 检查均退出 0，无类型错误或警告。8 项搜索单测通过。
+2026-12-28 在独立 PostgreSQL 副本中对照 .81 和 gate127。基线为 [E069](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/onboarding/guided-tour.spec.ts)，使用两个不同语言的合成账户、真实认证和隔离站点。前端构建 pw137 的 worker、Vite、Svelte 检查均退出 0，无类型错误或警告。8 项搜索单测通过。
 
 | 比较范围 | 证据目录 | 结果 |
 | --- | --- | --- |

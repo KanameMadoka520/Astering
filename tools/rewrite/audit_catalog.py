@@ -1,14 +1,15 @@
 """Static .81 audit-name parity only. No writer, user or license required."""
 from pathlib import Path
 import re
+from legacy_source import read_text
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 def main():
-    listeners = (ROOT / "pkg/models/listeners.go").read_text()
+    listeners = read_text("pkg/models/listeners.go")
     constants = dict(re.findall(r'\b(Action\w+)\s*=\s*"([^"]+)"',
-                                (ROOT / "pkg/audit/entry.go").read_text()))
+                                read_text("pkg/audit/entry.go")))
     required = {constants[key] for key in re.findall(r'\baudit\.(Action\w+)', listeners)}
     assert required == set(constants.values()) and len(required) == 42
     root = ROOT / "server/crates/identity/src"

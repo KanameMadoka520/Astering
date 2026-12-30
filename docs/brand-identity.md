@@ -18,10 +18,10 @@
 
 ## 母版与来源
 
-- **共用几何轮廓**：[astering-symbol.svg](../frontend/originalMedia/brand/astering-symbol.svg)。两个继承主体颜色的 A 路径与一个带 `data-brand-accent="starlight"` 的小星路径，只有直线段，无内嵌位图。
-- **生成概念原稿**：[astering-rift-generated.png](../frontend/originalMedia/brand/astering-rift-generated.png)。保留设计来源，不作为运行时依赖。
-- **头像构图**：[SVG](../frontend/originalMedia/brand/astering-avatar.svg)与[PNG](../frontend/originalMedia/brand/astering-avatar.png)。精确复用同一组路径，深底浅青 A 与近白蓝星，不进行独立模型重绘。
-- **完整提示词与制作记录**：[astering-prompts.json](../frontend/originalMedia/brand/astering-prompts.json)。记录斜切 A、光帆两个探索方向、最终矢量化方法、`aster.53` 原生 SVG 小星微调与 `aster.54` 配色修订。
+- **共用几何轮廓**：[astering-symbol.svg](../assets/brand/astering-symbol.svg)。两个继承主体颜色的 A 路径与一个带 `data-brand-accent="starlight"` 的小星路径，只有直线段，无内嵌位图。
+- **生成概念原稿**：[astering-rift-generated.png](../assets/brand/astering-rift-generated.png)。保留设计来源，不作为运行时依赖。
+- **头像构图**：[SVG](../assets/brand/astering-avatar.svg)与[PNG](../assets/brand/astering-avatar.png)。精确复用同一组路径，深底浅青 A 与近白蓝星，不进行独立模型重绘。
+- **完整提示词与制作记录**：[astering-prompts.json](../assets/brand/astering-prompts.json)。记录斜切 A、光帆两个探索方向、最终矢量化方法、`aster.53` 原生 SVG 小星微调与 `aster.54` 配色修订。
 
 概念于 2026-11-04 使用内置 **imagegen** 生成，不使用 CLI/API 回退，也不把生成服务密钥写入仓库。生产 SVG 是参照选中概念，以原生多边形重新建立的几何，斜缝做了小尺寸可读性调整；不能将其表述为 imagegen 直接生成的 SVG，也不是原稿逐像素自动描摹。
 
@@ -31,7 +31,7 @@
 
 ## 明暗版本、图标与缓存
 
-标识根据实际表面的明暗选择版本，不把深色表面用的浅青透明标识直接用于白底。公开资源位于 `frontend/public/images/brand/`：
+标识根据实际表面的明暗选择版本，不把深色表面用的浅青透明标识直接用于白底。公开资源位于 `assets/public/images/brand/`：
 
 | 资源 | 使用方式 |
 | --- | --- |
@@ -50,6 +50,8 @@
 
 ## 本地生成
 
+3.x 直接读取已提交的[品牌图形](../assets/brand/)与[发布图标](../assets/public/images/brand/)。下面的历史命令在[旧版归档分支](https://github.com/KanameMadoka520/Astering/tree/legacy/v2.7.1-aster.81)的独立工作区执行。更新 3.x 图标时请核对输出文件，按需同步到 `assets/`。
+
 ```sh
 cd frontend
 pnpm install --frozen-lockfile
@@ -60,6 +62,6 @@ cd ..
 cp frontend/public/images/brand/logo.png pkg/notifications/logo.png
 ```
 
-[前端生成器](../frontend/scripts/brand-assets.mjs)用锁定的 Sharp 依赖离线生成头像、品牌图、字标和平台图标；[桌面生成器](../desktop/scripts/brand-assets.mjs)按目标尺寸直接从 SVG 渲染 1024px PNG 与七档 ICNS。邮件内嵌 PNG 必须同步复制并核对摘要。修改母版后检查实际消费者，不通过手改派生文件掩盖生成规则问题。
+[前端生成器](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/scripts/brand-assets.mjs)用锁定的 Sharp 依赖离线生成头像、品牌图、字标和平台图标；[桌面生成器](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/desktop/scripts/brand-assets.mjs)按目标尺寸直接从 SVG 渲染 1024px PNG 与七档 ICNS。邮件内嵌 PNG 必须同步复制并核对摘要。修改母版后检查实际消费者，不通过手改派生文件掩盖生成规则问题。
 
-上游程序版权及 AGPL 义务继续保留。阿罗娜素材的来源及第三方角色权利见其[独立说明](../frontend/src/assets/arona/README.md)，本次更换不扩大那些素材的许可范围。
+上游程序版权及 AGPL 义务继续保留。阿罗娜素材的来源及第三方角色权利见其[独立说明](../assets/arona/README.md)，本次更换不扩大那些素材的许可范围。

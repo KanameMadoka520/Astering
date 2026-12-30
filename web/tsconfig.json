@@ -11,7 +11,7 @@
     "strict": true,
     "skipLibCheck": true,
     "types": ["node", "vite/client"],
-    "paths": {"@sdk/*": ["../frontend/src/client/generated/*"]}
+    "paths": {"@sdk/*": ["../sdk/generated/*"]}
   },
   "include": ["src/**/*.ts", "src/**/*.svelte", "vite.config.ts", "tests/**/*.ts"]
 }

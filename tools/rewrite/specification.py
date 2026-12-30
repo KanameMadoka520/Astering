@@ -6,6 +6,9 @@ import subprocess as sp
 import tempfile
 import sys
 
+from legacy_go import go_environment
+from legacy_source import checkout
+
 ROOT=Path(__file__).resolve().parents[2]
 SPEC=ROOT/'server/contracts/sdk-v81.json'
 SOURCE="""package main
@@ -34,10 +37,10 @@ def render(data):
 
 
 if __name__=='__main__':
-    with tempfile.TemporaryDirectory() as work:
-        source=Path(work)/'contract.go'
+    with checkout() as src, tempfile.TemporaryDirectory(prefix='astering-v81-contract-') as work:
+        source=src/'a3_contract.go'
         source.write_text(SOURCE)
-        content=render(sp.check_output(['go','run','-p','2',source],cwd=ROOT))
+        content=render(sp.check_output(['go','run',source],cwd=src,env=go_environment(Path(work))))
     if sys.argv[1:]==['--update']:
         SPEC.write_bytes(content)
     if SPEC.read_bytes()!=content:

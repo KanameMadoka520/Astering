@@ -12,7 +12,7 @@ import tomllib
 
 from upstream_credits import (
     EMOJI_NOTICE, PDF_NOTICE, PROVENANCE, VIEWER_NOTICE, VIEWER_PROVENANCE,
-    checked_json, pdf_instances, viewer_proof,
+    V81_COMPAT, checked_json, pdf_instances, viewer_proof,
 )
 
 
@@ -542,7 +542,7 @@ def add_assets(inventory, source, site, in_tree, emoji_proof=None):
          "OFL-1.1", ("anybody-LICENSE.txt",), ()),
         ("martian-mono", "assets/martian-mono-*.woff2", "web/src/art/martian-mono.woff2",
          "OFL-1.1", ("martian-mono-LICENSE.txt",), ()),
-        ("noto-sans-sc", "assets/NotoSansSC-*.ttf", "frontend/public/fonts/NotoSansSC.ttf",
+        ("noto-sans-sc", "assets/NotoSansSC-*.ttf", "assets/public/fonts/NotoSansSC.ttf",
          "OFL-1.1", ("OFL-NotoSansSC.txt",), ()),
         ("yhmx-station-image", "assets/scene-01-*.webp", "web/src/art/scene-01.webp",
          "CC-BY-NC-4.0", ("YHMX.txt", "CC-BY-NC-4.0.txt"), ()),
@@ -550,9 +550,9 @@ def add_assets(inventory, source, site, in_tree, emoji_proof=None):
          "CC-BY-NC-4.0", ("YHMX.txt", "YHMX-MIT.txt", "CC-BY-NC-4.0.txt"), ()),
         ("yhmx-notebook-recorder-compact", "assets/field-recorder-sm-*.webp", "web/src/notes/field-recorder-sm.webp",
          "CC-BY-NC-4.0", ("YHMX.txt", "YHMX-MIT.txt", "CC-BY-NC-4.0.txt"), ()),
-        ("astering-orbit", "assets/assistant-orbit-*.svg", "frontend/src/assets/arona/assistant-orbit.svg",
+        ("astering-orbit", "assets/assistant-orbit-*.svg", "assets/arona/assistant-orbit.svg",
          "AGPL-3.0-or-later", (), ()),
-        ("emoji-index", "assets/emojis-*.json", "frontend/public/emojis.json",
+        ("emoji-index", "assets/emojis-*.json", "assets/public/emojis.json",
          None, (), ("asset-provenance-unavailable", "license-text-unavailable")),
     )
     attributed = set()
@@ -603,7 +603,7 @@ def add_assets(inventory, source, site, in_tree, emoji_proof=None):
     for path in brand_sources:
         if path.is_file():
             relative = path.relative_to(site).as_posix()
-            brand.extend(copied_asset(site, relative, contained(source, source / "frontend/public" / relative)))
+            brand.extend(copied_asset(site, relative, contained(source, source / "assets/public" / relative)))
     if brand:
         inventory.add({
             "id": "asset:astering-brand",
@@ -653,7 +653,7 @@ def add_emoji(inventory, path, artifacts, proof):
         "version": wrapper["version"],
         "license": "Apache-2.0",
         "scopes": ["web-runtime"],
-        "source": "frontend/public/emojis.json",
+        "source": "assets/public/emojis.json",
         "source_sha256": digest,
         "upstream_package": wrapper["package"],
         "upstream_integrity": wrapper["integrity"],
@@ -674,7 +674,8 @@ def add_emoji(inventory, path, artifacts, proof):
 
 
 def add_viewers(inventory, source, proof=None):
-    api = source / "pkg/routes/api"
+    original_api = Path("pkg/routes/api")
+    api = source / V81_COMPAT / original_api
     # The frozen JS matched byte-for-byte against these versioned upstream archives.
     viewers = (
         ("redoc", "2.5.2", "v1/redoc/redoc.standalone.js",
@@ -706,7 +707,7 @@ def add_viewers(inventory, source, proof=None):
 
         evidence = proof["viewers"][name]
         if (evidence["source"], evidence["archive"]["version"], evidence["script_sha256"]) != (
-            path.relative_to(source).as_posix(), version, digest
+            (original_api / relative).as_posix(), version, digest
         ):
             fail(f"The upstream evidence belongs to a different {name} bundle")
         component["archive"] = {

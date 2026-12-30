@@ -1,5 +1,5 @@
 import pdfMake from 'pdfmake/build/pdfmake'
-import noto from '../../../frontend/public/fonts/NotoSansSC.ttf?url'
+import noto from '../../../assets/public/fonts/NotoSansSC.ttf?url'
 import type { Conversation } from '@sdk/types.gen'
 import { documentDefinition, type ExportImages } from './pdf-document'
 

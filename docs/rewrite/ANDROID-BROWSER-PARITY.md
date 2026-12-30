@@ -1,6 +1,6 @@
 # E037 与 E146 浏览器对照及设备边界
 
-旧 E037、E146 使用 Playwright 在浏览器中注入 `window.AsteringNative`。HTTPS 请求转给合成站点和 API。两套断言都从网站已经打开开始，无需 Android 启动器、Activity 或系统软键盘。3.0 对照继续用同样的浏览器边界，HTTPS、认证和已授权业务数据使用真实隔离实例。[E037 旧用例](../../frontend/tests/e2e/misc/android-shell-layout.spec.ts) · [E146 旧用例](../../frontend/tests/e2e/user/native-client-settings.spec.ts) · [旧桥替身](../../frontend/tests/support/androidWebsite.ts)
+旧 E037、E146 使用 Playwright 在浏览器中注入 `window.AsteringNative`。HTTPS 请求转给合成站点和 API。两套断言都从网站已经打开开始，无需 Android 启动器、Activity 或系统软键盘。3.0 对照继续用同样的浏览器边界，HTTPS、认证和已授权业务数据使用真实隔离实例。[E037 旧用例](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/misc/android-shell-layout.spec.ts) · [E146 旧用例](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/user/native-client-settings.spec.ts) · [旧桥替身](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/support/androidWebsite.ts)
 
 ## 浏览器能验收的断言
 

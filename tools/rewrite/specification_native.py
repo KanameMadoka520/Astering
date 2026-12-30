@@ -142,28 +142,26 @@ def canonical(doc):
 
 
 def check_client(root, doc):
-    # Generate with the repository's existing plugins in a fresh directory.
-    # Never load the frontend config, whose output points into the source tree.
-    generator = SPEC.parents[2] / "frontend/node_modules/@hey-api/openapi-ts/dist/index.mjs"
+    generator = SPEC.parents[2] / "sdk/generate.mjs"
     script = r"""
-import { readFileSync } from 'node:fs'
 import { Socket } from 'node:net'
 Socket.prototype.connect = () => { throw new Error('SDK generation must be offline') }
 globalThis.fetch = () => { throw new Error('SDK generation must be offline') }
-const {createClient} = await import(process.env.GENERATOR)
-const input = JSON.parse(readFileSync('input.json','utf8'))
-await createClient({
-    input,
-    output: 'temporary-sdk',
-    plugins: ['@hey-api/typescript','@hey-api/sdk',{ name:'@hey-api/client-fetch', throwOnError:true }],
-})
+await import(process.env.GENERATOR)
 """
     with TemporaryDirectory(dir=root) as work:
         folder = Path(work)
         destination = folder / "temporary-sdk"
-        (folder / "input.json").write_text(json.dumps(doc))
+        input_file = folder / "input.json"
+        input_file.write_text(json.dumps(doc))
         sp.run(["node", "--input-type=module"], input=script, text=True, cwd=folder,
-               env={"PATH": os.environ["PATH"], "HOME": work, "GENERATOR": generator.resolve(strict=True).as_uri()},
+               env={
+                   "PATH": os.environ["PATH"],
+                   "HOME": work,
+                   "GENERATOR": generator.resolve(strict=True).as_uri(),
+                   "ASTERING_OPENAPI_INPUT": str(input_file),
+                   "ASTERING_SDK_OUTPUT": str(destination),
+               },
                stdout=sp.DEVNULL, check=True, timeout=90)
         methods = (destination / "sdk.gen.ts").read_text()
         count = len(operations(doc))
@@ -266,7 +264,8 @@ def published(host):
     assert legacy["swagger"] == "2.0"
     example = legacy["paths"]["/admin/overview"]["get"]["responses"]["200"]["examples"]["application/json"]
     assert example == doc["components"]["schemas"]["Overview"]["example"]
-    assert legacy["info"]["license"] == json.loads((SPEC.parents[2] / "pkg/swagger/swagger.json").read_bytes())["info"]["license"]
+    legacy_source = SPEC.parents[2] / "compat/v81/pkg/swagger/swagger.json"
+    assert legacy["info"]["license"] == json.loads(legacy_source.read_bytes())["info"]["license"]
     for key, name in (("models.Project", "owner_default"), ("models.Project", "owner_protected"),
                       ("admin.OwnerPatch", "expected_owner_id"), ("shared.AdminUser", "is_protected"),
                       ("models.Overview", "astering_modules"), ("shared.VikunjaInfos", "astering_modules")):

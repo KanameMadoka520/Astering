@@ -1,6 +1,6 @@
 # 自动化计划的核对与操作
 
-对照 .81 的[计划列表](../../frontend/src/views/Automations.vue)、[编辑器](../../frontend/src/components/ai/AutomationEditor.vue)和[执行规则](../automations.md)复核 3.0 页面。沿用现有生成客户端、个人调度器和审核策略。后端的迁移、并发及重启验收见 [AUTOMATIONS](AUTOMATIONS.md)。
+对照 .81 的[计划列表](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/src/views/Automations.vue)、[编辑器](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/src/components/ai/AutomationEditor.vue)和[执行规则](../automations.md)复核 3.0 页面。沿用现有生成客户端、个人调度器和审核策略。后端的迁移、并发及重启验收见 [AUTOMATIONS](AUTOMATIONS.md)。
 
 ## 查看排期
 

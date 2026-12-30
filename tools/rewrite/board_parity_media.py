@@ -23,7 +23,7 @@ def fixture(origin):
         cards = req(f'/projects/{project}/tasks/bulk', {'tasks': [
             {'title': f'Cover sample {n:02}', 'bucket_id': view['default_bucket_id']} for n in range(1, 21)
         ]}, status=201)['tasks']
-        image = (ROOT / 'frontend/tests/fixtures/image-blue.png').read_bytes()
+        image = (ROOT / 'web/tests/fixtures/image-blue.png').read_bytes()
         attachments = {}
         for card in cards:
             task = int(card['id'])

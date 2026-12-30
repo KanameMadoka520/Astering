@@ -12,13 +12,13 @@
 | 167 设为背景 | 只读身份的字段与权限错误分别为 422 和 403。Rust 另验失效版本 412、访客拒绝和零副作用 | v1 POST、v2 PUT 成功，服务器核实作者。下载前后撤权、竞争覆盖、坏图片和回执失败均检查原背景及磁盘 |
 | 相邻背景、项目历史 | 旧库原件和署名、项目权限撤销、历史文件、恢复、替换、最后引用释放及旧版重启 | 模拟下载、回执和本地持久化，上传者网盘不产生私有副本 |
 
-[旧版请求实现](../../pkg/modules/background/unsplash/unsplash.go)和 [Rust 网关](../../server/crates/app/src/drive/unsplash/source.rs)都固定使用服务商域名。普通进程不改解析器、代理、TLS 或地址映射，没有执行四个接口针对真实上游的成功调用。Rust 的成功路径由测试程序在构造 HTTP 路由前注入 [Source 模拟实现](../../server/crates/app/src/drive/unsplash/tests.rs)，使用实际会话、权限、数据库和临时文件，生产程序没有提供方地址替换入口。原有 [provider_http.py](../../tools/rewrite/provider_http.py)、[background_access.py](../../tools/rewrite/background_access.py) 和 [photo_browser.py](../../tools/rewrite/photo_browser.py) 均保持原样。
+[旧版请求实现](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/pkg/modules/background/unsplash/unsplash.go)和 [Rust 网关](../../server/crates/app/src/drive/unsplash/source.rs)都固定使用服务商域名。普通进程不改解析器、代理、TLS 或地址映射，没有执行四个接口针对真实上游的成功调用。Rust 的成功路径由测试程序在构造 HTTP 路由前注入 [Source 模拟实现](../../server/crates/app/src/drive/unsplash/tests.rs)，使用实际会话、权限、数据库和临时文件，生产程序没有提供方地址替换入口。原有 [provider_http.py](../../tools/rewrite/provider_http.py)、[background_access.py](../../tools/rewrite/background_access.py) 和 [photo_browser.py](../../tools/rewrite/photo_browser.py) 均保持原样。
 
 ## 普通进程
 
 1. 用 [restore.py](../../tools/rewrite/restore.py) 的 `background_probe` 开启选项，验证 `/info` 列出 `upload` 与 `unsplash`。匿名请求四条路由均返回 401。旧版持有效会话的搜索和图片路径可能直接调用上游，故只在 .81 测无法解析的 v1 页码、只读项目设置及认证失败。Rust 还用非法图片编号和无效页码核对写分享不能访问图库。确认项目行、原件表、署名表和临时目录未改变。
 2. 关闭外部图库，确认本地上传仍在，四条外部路由均为 404。在合成项目上用正常 HTTP 上传一张本地图片。验证 JPEG 和实际文件后，仅在隔离库将该新原件改成 .81 外部图片的结构，移除该原件的个人网盘行，加入一条本地模拟的 `unsplash_photos` 署名。这个准备步骤只模拟**既有数据**，不会产生真实下载回执。
-3. 两代读取项目详情，核实 `unsplash_id`、登录名和显示名。以只读成员身份在关闭图库的 Rust 实例读取背景及 304，失效版本删除为 412。旧版 [LoadProjectBackgroundForDownload](../../pkg/modules/background/handler/background.go) 对有署名的文件会调用 `Pingback`，即使关闭提供方也可能向外发送浏览回执。因此 .81 只读项目详情和不可变历史原件，不直接读取有署名的活动背景。
+3. 两代读取项目详情，核实 `unsplash_id`、登录名和显示名。以只读成员身份在关闭图库的 Rust 实例读取背景及 304，失效版本删除为 412。旧版 [LoadProjectBackgroundForDownload](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/pkg/modules/background/handler/background.go) 对有署名的文件会调用 `Pingback`，即使关闭提供方也可能向外发送浏览回执。因此 .81 只读项目详情和不可变历史原件，不直接读取有署名的活动背景。
 4. 一端创建保存点后，双方读取历史文件，撤销项目权限再读为 403。移除活动背景时还存在历史引用，文件和署名均保留。由另一端完成预览与恢复，核验恢复结果、双方署名和 Rust 当前图片。分别进行 .81 写入、Rust 恢复，以及 Rust 写入、.81 恢复。最后重启 .81，读回历史文件原字节和当前署名。另一独立项目验证替换为本地上传后，删除最后历史引用才回收原件和署名。
 
 ## 模拟提供方与修正

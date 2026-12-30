@@ -209,10 +209,10 @@ mod tests {
     #[test]
     fn existing_exports() {
         for raw in [
-            include_bytes!("../../../../../../pkg/modules/migration/ticktick/testdata_ticktick_export.csv").as_slice(),
-            include_bytes!("../../../../../../pkg/modules/migration/ticktick/testdata_ticktick_invalid_numbers.csv").as_slice(),
-            include_bytes!("../../../../../../pkg/modules/migration/ticktick/testdata_ticktick_multiline.csv").as_slice(),
-            include_bytes!("../../../../../../pkg/modules/migration/ticktick/testdata_ticktick_space_dates.csv").as_slice(),
+            include_bytes!("../../../../../../compat/v81/pkg/modules/migration/ticktick/testdata_ticktick_export.csv").as_slice(),
+            include_bytes!("../../../../../../compat/v81/pkg/modules/migration/ticktick/testdata_ticktick_invalid_numbers.csv").as_slice(),
+            include_bytes!("../../../../../../compat/v81/pkg/modules/migration/ticktick/testdata_ticktick_multiline.csv").as_slice(),
+            include_bytes!("../../../../../../compat/v81/pkg/modules/migration/ticktick/testdata_ticktick_space_dates.csv").as_slice(),
         ]{
             let data=super::super::file("ticktick",raw).unwrap();
             assert!(data.iter().any(|p| !p.tasks.is_empty()));

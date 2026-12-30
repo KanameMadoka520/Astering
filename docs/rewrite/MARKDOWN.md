@@ -1,6 +1,6 @@
 # v2 富文本与 GFM Markdown
 
-以 `e85623b711d479b37246e5506ee29a90e5fa9dee` 的 2.7.1-aster.81 为兼容基线。入口见 [richtext.go](../../pkg/routes/api/v2/richtext.go)，测试见 [markdown_http.py](../../tools/rewrite/markdown_http.py)。范围限于下列 38 个 HTTP 方法与路径组合。CalDAV、导出和其他接受同名参数的接口另行验证。
+以 `e85623b711d479b37246e5506ee29a90e5fa9dee` 的 2.7.1-aster.81 为兼容基线。入口见 [richtext.go](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/pkg/routes/api/v2/richtext.go)，测试见 [markdown_http.py](../../tools/rewrite/markdown_http.py)。范围限于下列 38 个 HTTP 方法与路径组合。CalDAV、导出和其他接受同名参数的接口另行验证。
 
 ## 路由与字段
 

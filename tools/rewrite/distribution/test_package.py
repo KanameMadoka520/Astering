@@ -126,7 +126,7 @@ class Archives(unittest.TestCase):
         font.write_text("not the approved font")
         with self.assertRaisesRegex(ValueError, "PDF font checksum"):
             describe(root)
-        source = Path(__file__).resolve().parents[3] / "frontend/public/fonts/NotoSansSC.ttf"
+        source = Path(__file__).resolve().parents[3] / "assets/public/fonts/NotoSansSC.ttf"
         shutil.copyfile(source, font)
         self.assertIn(name, describe(root))
 

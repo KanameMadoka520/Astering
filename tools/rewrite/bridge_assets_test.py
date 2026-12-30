@@ -6,7 +6,7 @@ from unittest import TestCase, main
 
 from bridge_assets import (
     DICTIONARY_SOURCE, LANGUAGES, ROOT, allowed_path, candidate_assets, check_dictionary,
-    check_dictionary_inventory, verify_pdf_font,
+    check_dictionary_inventory, source_inventory, verify_pdf_font,
 )
 
 
@@ -20,6 +20,16 @@ class ReleaseAssets(TestCase):
 
     def file(self, name, size=32):
         (self.assets / name).write_bytes(b'x' * size)
+
+    def test_release_300_paths_retain_the_manifest_binding(self):
+        old = '../frontend/src/i18n/lang/de-DE.json'
+        new = '../' + DICTIONARY_SOURCE + '/de-DE.json'
+        row = {'src': old, 'file': 'assets/de-DE-CaLF1Gd_.json'}
+        self.assertEqual(source_inventory({old: row}), {new: {**row, 'src': new}})
+        with self.assertRaises(AssertionError):
+            source_inventory({old: row, new: row})
+        with self.assertRaises(AssertionError):
+            source_inventory({old: {**row, 'src': new}})
 
     def test_only_originals_bridge_from_paired_javascript_and_css(self):
         originals = ['Application-BL4zgEdx.js', 'Calendar-1lW52zF9.css']

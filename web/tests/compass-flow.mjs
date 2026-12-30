@@ -57,7 +57,7 @@ const expect = baseExpect.configure({ timeout: 12_000 })
 const browser = await { chromium, firefox, webkit }[engine].launch({
 	executablePath: process.env.BROWSER_PATH,
 })
-const seedImage = await readFile(new URL('../../frontend/tests/fixtures/image-blue.png', import.meta.url))
+const seedImage = await readFile(new URL('./fixtures/image-blue.png', import.meta.url))
 const button = (root, name) => root.getByRole('button', { name, exact: true })
 const landscapeTitle = 'Coastal observation journal'
 const entryTitle = 'The notes beside the breakwater'

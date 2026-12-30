@@ -10,6 +10,7 @@ import re
 import tarfile
 
 
+V81_COMPAT = Path("compat/v81")
 PROVENANCE = "web/credits-provenance.json"
 VIEWER_PROVENANCE = "web/viewer-provenance.json"
 VIEWER_NOTICE = "embedded-api-viewers-NOTICE.txt"
@@ -194,7 +195,7 @@ def emoji_notice(root, cache, proof):
     require(digest(index) == proof["index_sha256"]
             and digest(wrapper["LICENSE"]) == proof["wrapper_license_sha256"],
             "Unexpected upstream emoji index or project license")
-    site_index = (root / "frontend/public/emojis.json").read_bytes()
+    site_index = (root / "assets/public/emojis.json").read_bytes()
     require(digest(site_index) == proof["local_sha256"] and site_index == index + b"\n",
             "Frozen emoji index differs by more than its historical final LF")
     data = npm_members(cache, proof["upstream_archive"], ("en/data.json", "en/shortcodes/emojibase.json", "LICENSE"))
@@ -313,7 +314,8 @@ def viewer_notice(root, cache, proof):
         archive = row["archive"]
         released = npm_members(cache, archive, {row["script"], row["modules"]} | row["original_credits"].keys())
         script = released[row["script"]]
-        shipped = root / row["source"]
+        # The proof names the original v81 source path.
+        shipped = root / V81_COMPAT / row["source"]
         require(shipped.read_bytes() == script and digest(script) == row["script_sha256"],
                 f"Embedded {name} differs from the verified release")
         modules = released[row["modules"]]

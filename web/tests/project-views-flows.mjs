@@ -954,7 +954,7 @@ async function background() {
 			await expect(target).toBeVisible()
 			await expect.poll(() => target.evaluate((img) => img.complete && img.naturalWidth > 0)).toBe(true)
 		}
-		const imageFixture = await readFile(new URL('../../frontend/tests/fixtures/image-blue.png', import.meta.url))
+		const imageFixture = await readFile(new URL('./fixtures/image-blue.png', import.meta.url))
 		const file = { name: 'image-blue.png', mimeType: 'image/png', buffer: imageFixture }
 		await openPage(p, base + view('list'), title)
 		await showSettings()

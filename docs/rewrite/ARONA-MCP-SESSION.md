@@ -1,6 +1,6 @@
 # 阿罗娜的有状态 MCP 会话
 
-.81 的 [MCP 运行期](../../pkg/modules/tcyai/external_mcp_runtime.go#L162) 在一次执行内按连接 ID 和修订版复用远端会话。[普通运行](../../pkg/modules/tcyai/runtime.go#L240)、[审核续跑](../../pkg/modules/tcyai/runtime.go#L674) 各自拥有会话，[运行中压缩](../../pkg/modules/tcyai/context_runtime.go#L260) 会结束当前远端会话。这个边界对依赖临时句柄的远端工具有实际影响，例如用户要求先取得一份报告的句柄，再读取同一份报告。
+.81 的 [MCP 运行期](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/pkg/modules/tcyai/external_mcp_runtime.go#L162) 在一次执行内按连接 ID 和修订版复用远端会话。[普通运行](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/pkg/modules/tcyai/runtime.go#L240)、[审核续跑](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/pkg/modules/tcyai/runtime.go#L674) 各自拥有会话，[运行中压缩](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/pkg/modules/tcyai/context_runtime.go#L260) 会结束当前远端会话。这个边界对依赖临时句柄的远端工具有实际影响，例如用户要求先取得一份报告的句柄，再读取同一份报告。
 
 旧 3.0 会为发现、准备与执行分别初始化连接。gate274 的 `arona-mcp-stateful274-base1` 走真实 HTTP、真实 Rust 执行和两个隔离 TLS 上游，退出 1。一次发现和两次只读调用合计初始化并关闭五个远端会话。第二个工具抵达远端时无法读取第一个工具在该会话内保存的值。回合状态仍为已完成，三个动作均返回有效响应。
 

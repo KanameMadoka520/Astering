@@ -116,7 +116,7 @@ CacheStorage 不自动处理 HTTP 到期。命中时重新检查唯一有效的 
 
 ## E169 同版本等待脚本与硬刷新
 
-[旧版更新用例](../../frontend/tests/e2e/user/settings/tcy-updates.spec.ts) 声明四项。此前新站已验证一次刷新及三种后续事件。`dual-pwacold230b-{chromium,firefox,webkit}` 用实际 .81、gate224 和同一个 pw230 构建，三个引擎的双版均退出 0。旧站 375 与候选 390 均启动真正的站内工作线程，先保留另一页的原控制器，再安装版本号相同的等待脚本。该脚本仅增加隔离测试的消息计数及故障控制，在两次整页刷新中各实际收到页面的版本查询。整个检查期没有出现横幅，没有请求等待脚本接管。旧活动版本、仍在等待的同版脚本及另一页控制器分别核对。证据目录各版含 `cold-same-version.png`。
+[旧版更新用例](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/user/settings/tcy-updates.spec.ts) 声明四项。此前新站已验证一次刷新及三种后续事件。`dual-pwacold230b-{chromium,firefox,webkit}` 用实际 .81、gate224 和同一个 pw230 构建，三个引擎的双版均退出 0。旧站 375 与候选 390 均启动真正的站内工作线程，先保留另一页的原控制器，再安装版本号相同的等待脚本。该脚本仅增加隔离测试的消息计数及故障控制，在两次整页刷新中各实际收到页面的版本查询。整个检查期没有出现横幅，没有请求等待脚本接管。旧活动版本、仍在等待的同版脚本及另一页控制器分别核对。证据目录各版含 `cold-same-version.png`。
 
 三引擎也分别复跑新版本提示后同版清除、无响应、迟到的旧版本回执。旧站事件仍用原用例约定的替身。候选由实际安装的等待脚本控制应答时序。更新点击遭遇无响应时保留同一文档并显示可重新核对，用户再次明确点击后才确认接管，另一标签的文本仍在。`dual-pwacold229a-firefox` 在早一构建的候选完成等待版本断言后，追加的直接读取刷新页 `controller` 失败。最终独立核查注册对象的活动和等待版本，以及另一标签实际持有的控制器。此项检查版本和激活，未要求浏览器刷新后必然立即给刷新页分配旧控制器。
 
@@ -124,7 +124,7 @@ CacheStorage 不自动处理 HTTP 到期。命中时重新检查唯一有效的 
 
 ## E167 窄屏更新提示
 
-`dual-e167-update-360-b.exit` 为 0。按[旧版第 120 行](../../frontend/tests/e2e/user/settings/tcy-mobile.spec.ts#L120)以触屏 Chromium 运行 .81 和 gate245，360×800，两个独立账户各完成一次真实登录。两版显示更新版本和完整可点击按钮，无横向溢出。模拟触屏点按一次后，横幅移除。旧版沿用原用例的等待对象，收到一次 `skipWaiting`。候选从同源安装仅改变版本号的真实工作线程，按下前仍由原版本控制，随后仅重载当前页一次并由新版本接管。
+`dual-e167-update-360-b.exit` 为 0。按[旧版第 120 行](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/user/settings/tcy-mobile.spec.ts#L120)以触屏 Chromium 运行 .81 和 gate245，360×800，两个独立账户各完成一次真实登录。两版显示更新版本和完整可点击按钮，无横向溢出。模拟触屏点按一次后，横幅移除。旧版沿用原用例的等待对象，收到一次 `skipWaiting`。候选从同源安装仅改变版本号的真实工作线程，按下前仍由原版本控制，随后仅重载当前页一次并由新版本接管。
 
 通过 `tools/rewrite/lab run python3 -B tools/rewrite/mobile_update.py board-task-read-earlier-a2 <实验室内新证据目录>` 复跑。证据目录下每版各有 `mobile-update-prompt.png`、`mobile-update-dismissed.png`。首轮将用例追加在多次登录之后，旧站命中登录限流。最终用例只进行自身的一次登录。实体触屏和系统安装对话框未参与本组。
 

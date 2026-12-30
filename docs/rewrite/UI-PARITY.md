@@ -124,7 +124,7 @@ gate127 的补充复测从真实看板卡片进入弹窗，在 1440 与 390 像�
 
 2026-12-28 在 gate108、临时合成库、独立文件目录与本机回环服务测试。初始前端为 `242d5ba22` 加网盘专项修正。两份构建之间只替换编辑器及任务正文图片相关代码。后端 SHA-256 为 `c0016f8baae104d5c98d1194948b8d134e16576891b606beb4ca92ab0f663bea`。
 
-- E028 的[旧测试](../../frontend/tests/e2e/editor/image-alt-text.spec.ts)会给普通图片编辑说明。新版仅处理本人有权限的任务内嵌附件，外部或未知来源仍只读。[任务编辑器](../../web/src/tasks/AttachmentEditor.svelte)在插入后提供替代文本输入，也可选中现有图片再编辑。Enter 确认，Escape 取消。编辑位置按文档节点定位，同一附件的其他引用保持原值。更新时保留图片节点和原件。
+- E028 的[旧测试](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/editor/image-alt-text.spec.ts)会给普通图片编辑说明。新版仅处理本人有权限的任务内嵌附件，外部或未知来源仍只读。[任务编辑器](../../web/src/tasks/AttachmentEditor.svelte)在插入后提供替代文本输入，也可选中现有图片再编辑。Enter 确认，Escape 取消。编辑位置按文档节点定位，同一附件的其他引用保持原值。更新时保留图片节点和原件。
 - [正文展示](../../web/src/tasks/media.ts)对明确的空 `alt` 保持空字符串，供装饰性图片使用。没有该属性的旧图片继续回退到文件名。测试检查 DOM、保存后的 HTML 属性、刷新和另一位只读成员回读，并复核原件字节。
 - E029 与 E031 涉及[共用工具栏](../../web/src/editor/Editor.svelte)。方向键仅访问可见且可用的按钮，Home 和 End 定位首尾，Tab 离开工具栏。窄屏更多格式原地展开，按 Escape 收起。链接输入自动获得焦点，Escape 退出输入并将焦点还给正文。实际插入链接时仅操作合成域名，不访问链接。
 - E027 与 E030 使用[输入建议](../../web/src/editor/Suggestions.svelte)和[本地匹配](../../web/src/editor/suggestions.ts)。段首和空白后的 `:smi` 提供表情。词中输入不触发。表情词典按需加载，匹配词和正文不发往外部服务。`/head` 可选择标题，中英文均可搜索格式。方向键切换，Enter 确认，Escape 保留原文。触屏可点选，滚动时菜单跟随文本，视口下方不足时向上打开。测试使用有图片的长描述，确认滚动前后的相对位置与保存后的 Unicode 字符和标题。

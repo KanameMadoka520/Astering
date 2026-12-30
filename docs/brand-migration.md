@@ -30,7 +30,7 @@ Docker 镜像的两个路径默认值继续使用 `VIKUNJA_SERVICE_ROOTPATH`、`
 
 本机部署脚本另行保存的 PostgreSQL 原生 `pg_dump` 与文件归档不是应用 CLI dump：它们可以在兼容的隔离 PostgreSQL 中用 `pg_restore` 验证，不经过应用版本检查。两种备份格式不能混用；生产恢复仍需确认数据库版本、原密钥、全部文件及对应应用版本，不能把隔离恢复命令直接指向生产。
 
-桌面端的 `vikunja-desktop` 包名、`io.vikunja.desktop` 应用 ID、OAuth 客户端与回调协议，以及 `vikunjaDesktop` 前端桥接标识继续作为兼容接口；公开产品名、菜单与仓库链接使用 Astering。打包桌面程序继续使用旧 `Vikunja Desktop` 用户配置与会话目录，开发模式保留包名对应目录；显式 `--user-data-dir` 参数不被覆盖。详见[桌面端说明](../desktop/README.md#compatibility-identifiers)。
+桌面端的 `vikunja-desktop` 包名、`io.vikunja.desktop` 应用 ID、OAuth 客户端与回调协议，以及 `vikunjaDesktop` 前端桥接标识继续作为兼容接口；公开产品名、菜单与仓库链接使用 Astering。打包桌面程序继续使用旧 `Vikunja Desktop` 用户配置与会话目录，开发模式保留包名对应目录；显式 `--user-data-dir` 参数不被覆盖。详见[桌面端说明](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/desktop/README.md#compatibility-identifiers)。
 
 ## 历史发布与校验
 

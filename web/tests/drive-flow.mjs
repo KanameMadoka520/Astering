@@ -36,7 +36,7 @@ const fixture = (name, buffer = Buffer.from('Synthetic Drive record: ' + name), 
 })
 const picture = fixture(
 	'private-field-photograph.png',
-	await readFile(new URL('../../frontend/tests/fixtures/image-blue.png', import.meta.url)),
+	await readFile(new URL('./fixtures/image-blue.png', import.meta.url)),
 	'image/png',
 )
 const interrupted = new WeakMap()

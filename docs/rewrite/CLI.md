@@ -1,6 +1,6 @@
 # Astering 3.0 本机运维命令核对
 
-对照 2.7.1-aster.81 的 [pkg/cmd](../../pkg/cmd)，候选入口见 [main.rs](../../server/crates/app/src/main.rs)。以下只记录隔离测试的结果。操作生产实例前，仍须在独立备份上校验所用数据库、文件目录、密钥、权限、未完成作业和回滚路径。不能让新旧作业同时使用一套数据。
+对照 2.7.1-aster.81 的 [pkg/cmd](https://github.com/KanameMadoka520/Astering/tree/v2.7.1-aster.81/pkg/cmd)，候选入口见 [main.rs](../../server/crates/app/src/main.rs)。以下只记录隔离测试的结果。操作生产实例前，仍须在独立备份上校验所用数据库、文件目录、密钥、权限、未完成作业和回滚路径。不能让新旧作业同时使用一套数据。
 
 ## 命令矩阵
 
@@ -52,7 +52,7 @@ S3 写入、读回和删除各有 8 秒上限，失败返回非零。`cleanup=no
 
 ## 部署配置
 
-[185 项配置清单](CONFIG.csv)来自 [Go 声明](../../pkg/config/config.go)。[白名单](../../server/crates/app/src/config/keys.txt)中 46 项有读取路径，126 项依赖额外条件或语义有变化，11 项只兼容停用状态或 PostgreSQL 下的无效参数。1 项测试凭据不进入生产认证，旧许可证字段仅兼容解析。[独立 HTTPS](AUTOTLS.md) 已接入，代理和旧插件等启用状态仍未等效，详见[旧版出站配置与定向 MCP](EGRESS.md)。这些是静态映射数字，不能替代逐项行为验证。生成清单时不会读取任何实际部署配置。
+[185 项配置清单](CONFIG.csv)来自 [Go 声明](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/pkg/config/config.go)。[白名单](../../server/crates/app/src/config/keys.txt)中 46 项有读取路径，126 项依赖额外条件或语义有变化，11 项只兼容停用状态或 PostgreSQL 下的无效参数。1 项测试凭据不进入生产认证，旧许可证字段仅兼容解析。[独立 HTTPS](AUTOTLS.md) 已接入，代理和旧插件等启用状态仍未等效，详见[旧版出站配置与定向 MCP](EGRESS.md)。这些是静态映射数字，不能替代逐项行为验证。生成清单时不会读取任何实际部署配置。
 
 只从明确选择的配置文件启动。相同文件可用于各子命令。例如，先在隔离环境执行以下检查。
 

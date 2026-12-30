@@ -22,4 +22,4 @@
 | W004 | 首页新建私有笔记 | `notebook-parity-create-receipt-{a,b}` 真 201 丢回执、限流后同键恢复、独立账号 404、已跨设备修改后 409 | 旧版再次确认新增两份；候选明确重试只保留一份 |
 | W005 | 笔记正文与原话互独立，编辑及整理 | E059–E062 以上复验；`notebook-parity-clock-zones-b` 原始采集时间，`notebook-parity-transcript-job-b` 超百段作业快照 | 服务商和真实硬件现场验收仍各自独立 |
 
-原测试见 [E059](../../frontend/tests/e2e/notes/capture-clock.spec.ts)、[E060](../../frontend/tests/e2e/notes/live-voice.spec.ts)、[E061](../../frontend/tests/e2e/notes/notes.spec.ts)、[E062](../../frontend/tests/e2e/notes/organization.spec.ts)。
+原测试见 [E059](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/notes/capture-clock.spec.ts)、[E060](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/notes/live-voice.spec.ts)、[E061](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/notes/notes.spec.ts)、[E062](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/notes/organization.spec.ts)。

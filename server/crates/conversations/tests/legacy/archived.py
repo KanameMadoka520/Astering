@@ -1,9 +1,8 @@
 """Run a non-deployed .81 executor against the checked-in action matrix.
 
-No Go files in the original worktree are changed. Only tag-tracked source from
-the known baseline is extracted, without deployment settings, a remote, any
-browser directory, or environment credentials. The legacy fixture runs against
-its default in-memory SQLite. The --pg-lock option instead runs a dedicated
+The helper extracts the pinned .81 Go module into a temporary directory.
+Fixtures use the archived module's default in-memory SQLite database. The
+--pg-lock option instead runs a dedicated
 row-lock check on an empty, disposable PostgreSQL instance. Dependencies
 must already be cached. --agent selects only the step-level agent witness.
 """
@@ -17,11 +16,11 @@ import subprocess
 import sys
 import tempfile
 
-REV = "e85623b711d479b37246e5506ee29a90e5fa9dee"
 HERE = Path(__file__).resolve().parent
-SERVER = HERE.parents[3]
-ROOT = SERVER.parent
-assert (SERVER / "Cargo.toml").is_file() and (ROOT / "magefile.go").is_file()
+ROOT = HERE.parents[4]
+sys.path.insert(0, str(ROOT / "tools/rewrite"))
+from legacy_go import go_environment
+from legacy_source import checkout
 
 
 # Keep this exact list narrow. Only local fixtures and embedded httptest
@@ -64,7 +63,6 @@ PG_LOCK = "TestTCYAIChatImageProjectViewLockPrecedesTaskLock"
 def pg_lock():
     # Use the same fenced tmpfs/network as the migration rehearsals without
     # sharing a database, credentials, or any of the candidate's file tree.
-    sys.path.insert(0, str(ROOT / "tools/rewrite"))
     from postgres_versions import database, lab, out
 
     if not __debug__ or lab["NETWORK"] != "astering3-lab_default":
@@ -108,23 +106,11 @@ def check_bindings(path):
 def archive(runtime=False, pg=None, agent=False):
     if not pg and not agent:
         check_bindings(HERE / "tool-cases.json")
-    cache = SERVER / "target"
-    cache.mkdir(exist_ok=True)
-    env = {"PATH": os.environ["PATH"], "LC_ALL": "C"}
-    output = subprocess.check_output(
-        ["go", "env", "GOPATH", "GOMODCACHE", "GOCACHE", "GOROOT"],
-        cwd=ROOT, text=True
-    ).splitlines()
-    env.update(dict(zip(["GOPATH", "GOMODCACHE", "GOCACHE", "GOROOT"], output, strict=True)))
-    assert shutil.which("mage", path=env["PATH"])
-    with tempfile.TemporaryDirectory(prefix="v81-actions-", dir=cache) as td:
+    with checkout() as src, tempfile.TemporaryDirectory(prefix="astering-v81-actions-") as td:
         temp = Path(td)
-        src = temp / "source"
-        src.mkdir()
-        bundle = temp / "src.tar"
-        subprocess.run(["git", "archive", "-o", bundle, REV, "go.mod", "go.sum", "magefile.go",
-                        "pkg", "frontend/embed.go"], cwd=ROOT, env=env, check=True)
-        subprocess.run(["tar", "-xf", bundle], cwd=src, env=env, check=True)
+        env = go_environment(temp)
+        if not shutil.which("mage", path=env["PATH"]):
+            raise SystemExit("The archived compatibility checks require Mage on PATH.")
         dst = src / "pkg" / "routes" / "api" / "v2"
         # Install test-only additions in the private extraction. A per-run
         # -overlay path enters Go's trimpath flags even for dependencies,
@@ -157,10 +143,7 @@ def archive(runtime=False, pg=None, agent=False):
             fixture = dst / "a3_pg_lock_test.go"
             assert not fixture.exists()
             shutil.copyfile(HERE / "pg_lock.go.in", fixture)
-        env.update(HOME=str(temp), TMPDIR=str(temp), RELEASE_VERSION="v2.7.1-aster.81",
-                   GOTELEMETRY="off", GOPROXY="off", GOWORK="off", GOTOOLCHAIN="local",
-                   GOMAXPROCS="1", GOFLAGS="-mod=readonly -p=1 -buildvcs=false",
-                   A3_ISOLATED_TOOL_CASES="run")
+        env.update(RELEASE_VERSION="v2.7.1-aster.81", A3_ISOLATED_TOOL_CASES="run")
         tests = [PG_LOCK] if pg else ["TestA3ArchivedToolActions"]
         if agent:
             tests = ["TestA3AgentProtocol"]

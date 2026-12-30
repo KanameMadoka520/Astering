@@ -125,7 +125,7 @@ def exercise(db, files):
         print('checked .81 ZIP, attachment, comment, ownership',flush=True)
         for source, file, title in [('wekan','testdata_wekan_export.json','Sample Project Board'),
                                      ('ticktick','testdata_ticktick_export.csv','Project Alpha')]:
-            data = (ROOT / 'pkg/modules/migration' / source / file).read_bytes()
+            data = (ROOT / 'compat/v81/pkg/modules/migration' / source / file).read_bytes()
             upload(editor,source+'/migrate',data)
             poll(editor,source)
             assert int(sql("SELECT count(*) FROM projects WHERE title='"+title+"'")) > 0

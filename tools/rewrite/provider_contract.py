@@ -25,7 +25,7 @@ HOST = BIN.with_name("contract_host")
 PHOTO = "/backgrounds/unsplash"
 PROVIDERS = ("microsoft-todo", "todoist", "trello")
 HEAD = "X-Astering-Background-ETag"
-JPG = ROOT / "pkg/modules/migration/testimage.jpg"
+JPG = ROOT / "compat/v81/pkg/modules/migration/testimage.jpg"
 
 
 def settings():

@@ -4,7 +4,7 @@
 
 ## E060 实时录音
 
-原用例见 [live-voice.spec.ts](../../frontend/tests/e2e/notes/live-voice.spec.ts)。
+原用例见 [live-voice.spec.ts](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/notes/live-voice.spec.ts)。
 
 | 原 case | 原断言和新版对应行为 | 实证与边界 |
 | --- | --- | --- |
@@ -18,7 +18,7 @@
 
 ## E061 正文、下载和隐私
 
-原用例见 [notes.spec.ts](../../frontend/tests/e2e/notes/notes.spec.ts)。原窄屏交接宽度是 **390**，旧专项表所列 **320** 是补充验收宽度。
+原用例见 [notes.spec.ts](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/notes/notes.spec.ts)。原窄屏交接宽度是 **390**，旧专项表所列 **320** 是补充验收宽度。
 
 | 原 case | 原断言和新版对应行为 | 实证与边界 |
 | --- | --- | --- |
@@ -30,7 +30,7 @@
 
 ## E062 整理、确认写入和清理
 
-原用例见 [organization.spec.ts](../../frontend/tests/e2e/notes/organization.spec.ts)。模型测试走测试准备的 TLS 服务和真 HTTP/SSE，记录大小与次数；没有向公开模型提供商发送资料。
+原用例见 [organization.spec.ts](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/notes/organization.spec.ts)。模型测试走测试准备的 TLS 服务和真 HTTP/SSE，记录大小与次数；没有向公开模型提供商发送资料。
 
 | 原 case | 原断言和新版对应行为 | 实证与边界 |
 | --- | --- | --- |

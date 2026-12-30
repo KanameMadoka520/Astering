@@ -22,7 +22,7 @@
 
 ## E132 正文保存、放弃与本机草稿
 
-旧 [正文保存用例](../../frontend/tests/e2e/task/tiptap-editor-save.spec.ts) 覆盖保存后编辑器不报错、快速进入和离开编辑、快捷保存、无改动提示、放弃后无延迟保存、打开关联任务前保存，以及刷新后恢复草稿。改前候选 `task-description-baseline1` 在 1440 桌面及模拟触屏 390 均完成业务写入、放弃和草稿恢复，但有焦点的「编辑描述」按钮收到 Ctrl+S 时没有给出无改动提示。同期 .81 组把开发环境测试属性当成生产控件定位，未完成；正式复验按可访问按钮定位。
+旧 [正文保存用例](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/task/tiptap-editor-save.spec.ts) 覆盖保存后编辑器不报错、快速进入和离开编辑、快捷保存、无改动提示、放弃后无延迟保存、打开关联任务前保存，以及刷新后恢复草稿。改前候选 `task-description-baseline1` 在 1440 桌面及模拟触屏 390 均完成业务写入、放弃和草稿恢复，但有焦点的「编辑描述」按钮收到 Ctrl+S 时没有给出无改动提示。同期 .81 组把开发环境测试属性当成生产控件定位，未完成；正式复验按可访问按钮定位。
 
 候选在描述编辑入口或编辑器收到保存快捷键时反馈是否有待保存的描述。无改动状态使用可见的实时状态区，零写入。输入法正在合成、链接面板的文本字段有焦点，或事件已由下级组件消费时，由对应输入操作掌控。候选快捷键范围限于任务描述；旧版也处理从详情页面正文之外发出的 Ctrl+S。
 
@@ -32,11 +32,11 @@
 
 | 原用例 | 复验操作 |
 | --- | --- |
-| [一次保存不崩溃](../../frontend/tests/e2e/task/tiptap-editor-save.spec.ts#L21) 与 [连续切入、保存](../../frontend/tests/e2e/task/tiptap-editor-save.spec.ts#L88) | 三次真实保存、重开及原文回读，检查页面运行错误。 |
-| [有改动 Ctrl+S](../../frontend/tests/e2e/task/tiptap-editor-save.spec.ts#L180) 与 [无改动 Ctrl+S](../../frontend/tests/e2e/task/tiptap-editor-save.spec.ts#L190) | 写入并核对一次保存状态；无改动给出可读提示，零写。候选在描述内处理。 |
-| [放弃编辑](../../frontend/tests/e2e/task/tiptap-editor-save.spec.ts#L200) | Escape；候选明确确认，等待超过自动保存窗口仍无写，已保存正文保持。 |
-| [打开关联任务](../../frontend/tests/e2e/task/tiptap-editor-save.spec.ts#L214) | `task-related-final2` 双版。同项目和跨项目都先写回来源，目标正文不变。 |
-| [刷新恢复与原账号范围](../../frontend/tests/e2e/task/tiptap-editor-save.spec.ts#L227) | 阻断指定保存后刷新，原账号明确提交，另一真实账号持相同本机草稿存储也不显示。 |
+| [一次保存不崩溃](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/task/tiptap-editor-save.spec.ts#L21) 与 [连续切入、保存](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/task/tiptap-editor-save.spec.ts#L88) | 三次真实保存、重开及原文回读，检查页面运行错误。 |
+| [有改动 Ctrl+S](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/task/tiptap-editor-save.spec.ts#L180) 与 [无改动 Ctrl+S](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/task/tiptap-editor-save.spec.ts#L190) | 写入并核对一次保存状态；无改动给出可读提示，零写。候选在描述内处理。 |
+| [放弃编辑](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/task/tiptap-editor-save.spec.ts#L200) | Escape；候选明确确认，等待超过自动保存窗口仍无写，已保存正文保持。 |
+| [打开关联任务](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/task/tiptap-editor-save.spec.ts#L214) | `task-related-final2` 双版。同项目和跨项目都先写回来源，目标正文不变。 |
+| [刷新恢复与原账号范围](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/task/tiptap-editor-save.spec.ts#L227) | 阻断指定保存后刷新，原账号明确提交，另一真实账号持相同本机草稿存储也不显示。 |
 
 ## E131 复制任务的回执恢复
 
@@ -46,7 +46,7 @@
 
 ## E131 任务详情的截止日期快捷操作
 
-旧 [任务详情用例](../../frontend/tests/e2e/task/task.spec.ts#L877) 用 `d` 打开截止日期，Tab 进入快捷日期，方向键只移动焦点，Enter 才保存。旧候选 `task-date-shortcut-before1` 打开了通用任务编辑表单，截图 `candidate/keyboard-date-opening-1440.png`。同期 .81 已执行日期快捷写入，但浏览器在最后一次冷重载报 `ERR_NETWORK_CHANGED`。修正回读步骤后，`.81` 在 `task-date-editor-final2` 整组通过。
+旧 [任务详情用例](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/task/task.spec.ts#L877) 用 `d` 打开截止日期，Tab 进入快捷日期，方向键只移动焦点，Enter 才保存。旧候选 `task-date-shortcut-before1` 打开了通用任务编辑表单，截图 `candidate/keyboard-date-opening-1440.png`。同期 .81 已执行日期快捷写入，但浏览器在最后一次冷重载报 `ERR_NETWORK_CHANGED`。修正回读步骤后，`.81` 在 `task-date-editor-final2` 整组通过。
 
 候选保留原本需要启用的单键工作流。`d` 直接打开截止日期面板，从关闭按钮 Tab 进入快捷列表。Enter 选择并确认，鼠标或触摸点选时先保持为草稿。日历和原生时间控件复用同一任务的账号时区，跳过过晚的当天选项，快捷日期按日去重。选择时间并确认后只写截止日期。普通「截止日期」按钮仍允许直接点日历格保存并保留原时间，新增「设置时刻」供明确提交精准时间。已有相对截止提醒时不允许直接清除日期。Escape 放弃待确认的值，焦点回日期按钮。
 
@@ -54,7 +54,7 @@
 
 ## E131 任务详情的开始、结束日期与历史
 
-旧 [任务详情用例](../../frontend/tests/e2e/task/task.spec.ts#L978) 明确要求开始和结束各自可打开，Tab 到快捷日期，Escape 退出。[日期回归](../../frontend/tests/e2e/task/task-detail-live.spec.ts#L187) 核对单独清除结束日期及历史的独立截止回退。原候选详情只直接打开截止日期，开始和结束藏在通用任务编辑中。候选现在在详情排期行复用同一个日历。打开后可快速选日或填写时刻，确认前不提交，从原字段还焦。实际写入检查任务权限和打开时的字段状态，全天结束按包含当日显示，服务端仍用不包含结束边界的存储格式。
+旧 [任务详情用例](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/task/task.spec.ts#L978) 明确要求开始和结束各自可打开，Tab 到快捷日期，Escape 退出。[日期回归](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/task/task-detail-live.spec.ts#L187) 核对单独清除结束日期及历史的独立截止回退。原候选详情只直接打开截止日期，开始和结束藏在通用任务编辑中。候选现在在详情排期行复用同一个日历。打开后可快速选日或填写时刻，确认前不提交，从原字段还焦。实际写入检查任务权限和打开时的字段状态，全天结束按包含当日显示，服务端仍用不包含结束边界的存储格式。
 
 `task-schedule-dates-final3` 在隔离 .81 与 gate194 的 Chromium 退出 0。1440 两版分别打开开始、结束，Tab、Escape 零写，候选正向保存只写开始日期，原有时分秒保留。390 双版实际清结束只写一次 `/end_date`，重载后另改优先级只写 `/priority`，开始和独立截止均原样。真实历史及页面显示从 3 月 2 日到 3 月 12 日，共十一天。独立只读账号未见写入口且写入实拒。候选 320 触屏更改全天结束，倒置范围零写且解释原因，改用有效末日只发一次 `/all_day_end`，保存显示包含到 5 月 7 日，API 排他边界为 5 月 8 日，独立截止保持。`task-schedule-dates-webkit3` 候选同三宽、同范围通过。截图在同名目录。`.81` 首轮手机日历弹层挂到正文之外，定位器按手机范围修正。两轮发生旧站资产启动的 `ERR_NETWORK_CHANGED`，由原页面重载入口复核。实体触屏和系统时间控件未测。
 
@@ -62,15 +62,15 @@
 
 `task-scroll-details-baseline` 在真实 .81 的 Chromium 1280×800 验证长正文、独立长评论、短任务及 375×667 触屏滚动。改前候选读到长正文后仍找不到尾部跳转，`legacy=0`、`candidate=1`。
 
-`task-scroll-details-c4` 用实际 .81 与 gate217 双版退出 0。长正文和长讨论由实际任务与评论 API 保存和读取。长正文通过鼠标跳到可见底部，长评论在候选通过 Shift+Tab 和 Enter 跳转，焦点落在底部标记。到达底部后入口收起，短任务在底部没有入口。375×667 没有额外按钮，Chromium 以真实触屏事件在详情内滚动超过 100 像素。桌面浏览全程没有任务或评论写入。候选将跳转置于详情顶栏，通过局部可见性判断，无需监听页面的每次滚动。截图为 `$L/task-scroll-details-c4/{legacy,candidate}/task-long-{description,discussion}-{before,end}-1280.png` 与 `task-phone-long-description-375.png`。浏览器模拟触屏，未测实体手机、其他引擎或读屏器。[原四项用例](../../frontend/tests/e2e/task/task.spec.ts#L1835) · [隔离启动器](../../tools/rewrite/task_follow.py)
+`task-scroll-details-c4` 用实际 .81 与 gate217 双版退出 0。长正文和长讨论由实际任务与评论 API 保存和读取。长正文通过鼠标跳到可见底部，长评论在候选通过 Shift+Tab 和 Enter 跳转，焦点落在底部标记。到达底部后入口收起，短任务在底部没有入口。375×667 没有额外按钮，Chromium 以真实触屏事件在详情内滚动超过 100 像素。桌面浏览全程没有任务或评论写入。候选将跳转置于详情顶栏，通过局部可见性判断，无需监听页面的每次滚动。截图为 `$L/task-scroll-details-c4/{legacy,candidate}/task-long-{description,discussion}-{before,end}-1280.png` 与 `task-phone-long-description-375.png`。浏览器模拟触屏，未测实体手机、其他引擎或读屏器。[原四项用例](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/task/task.spec.ts#L1835) · [隔离启动器](../../tools/rewrite/task_follow.py)
 
 ## E131 · 负责人、旧清单编号与已不可读任务
 
-`task-assignees-integrity-final1` 在 .81 与 gate217 的 Chromium 390 均退出 0。项目授权两个成员后，从任务详情搜索并真实添加一人，移除另一人，再保存紧急优先级，浏览器依次只有一次 POST、DELETE 与 PATCH。独立读取及冷重载后，移除者仍未指派，原有保留者的编号及优先级正确。[原负责人用例](../../frontend/tests/e2e/task/task.spec.ts#L602)
+`task-assignees-integrity-final1` 在 .81 与 gate217 的 Chromium 390 均退出 0。项目授权两个成员后，从任务详情搜索并真实添加一人，移除另一人，再保存紧急优先级，浏览器依次只有一次 POST、DELETE 与 PATCH。独立读取及冷重载后，移除者仍未指派，原有保留者的编号及优先级正确。[原负责人用例](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/task/task.spec.ts#L602)
 
-`task-legacy-checklist-a2` 的 .81 通过 1440 和 390。早期候选真实保存勾选并冷读回，但独立读取正文时，三项旧格式清单仍无 `data-task-id`，未通过迁移断言。`task-legacy-checklist-final1` 双版均通过 1440 和 390。新版在用户明确勾选的同一次更新补齐编号，未改动的有效编号继续使用。首次打开零写入，两次明确勾选各保存一次，冷重载后 ID 与每项勾选状态准确。[原旧清单用例](../../frontend/tests/e2e/task/task.spec.ts#L1695) · [清单更新](../../web/src/tasks/checklist.ts)
+`task-legacy-checklist-a2` 的 .81 通过 1440 和 390。早期候选真实保存勾选并冷读回，但独立读取正文时，三项旧格式清单仍无 `data-task-id`，未通过迁移断言。`task-legacy-checklist-final1` 双版均通过 1440 和 390。新版在用户明确勾选的同一次更新补齐编号，未改动的有效编号继续使用。首次打开零写入，两次明确勾选各保存一次，冷重载后 ID 与每项勾选状态准确。[原旧清单用例](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/task/task.spec.ts#L1695) · [清单更新](../../web/src/tasks/checklist.ts)
 
-`task-leave-deleted-final3` 在两版 Chromium 1440 退出 0。另一授权成员真实删除任务，当前页保有未保存描述。旧版点侧栏项目返回，候选以合成前台事件触发浏览器真实详情读取，读到 404 后页面清除旧详情并提供返回看板。两版各有一次已发出的自动保存被服务拒绝为 404，未复活任务或保存草稿。候选在获知拒绝后零写入，两版都无确认弹窗，原项目中相邻任务仍在。[原删除后离开用例](../../frontend/tests/e2e/task/task.spec.ts#L577)
+`task-leave-deleted-final3` 在两版 Chromium 1440 退出 0。另一授权成员真实删除任务，当前页保有未保存描述。旧版点侧栏项目返回，候选以合成前台事件触发浏览器真实详情读取，读到 404 后页面清除旧详情并提供返回看板。两版各有一次已发出的自动保存被服务拒绝为 404，未复活任务或保存草稿。候选在获知拒绝后零写入，两版都无确认弹窗，原项目中相邻任务仍在。[原删除后离开用例](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/task/task.spec.ts#L577)
 
 三组日志和截图在同名验收目录内。候选冻结构建 `task-checklist-build1` 的 Vite、21 项定向测试与 Svelte 检查成功，Svelte 零错误零警告。复验分别使用 `assignee-persistence`、`legacy-checklist` 和 `leave-deleted-draft`。
 
@@ -78,13 +78,13 @@
 
 `task-reminders-baseline1` 在 .81 Chromium 1440／320 执行原选日、相对与自定义提醒。早期 gate217 候选只有编辑任务表单中的提醒设置，未找到任务详情的直接入口。候选在详情增加「设置提醒」，键盘快捷键走同一个提醒面板，仍可从「编辑任务」一起保存。手机打开提醒时无需装载描述编辑器。已有截止、开始或结束日期时优先使用相应日期，新的相对提醒先预置提前一天。没有排期时打开固定时间输入，并可选明天。保留手填间隔、固定时间和日常打卡周期提醒的原校验。
 
-`task-reminders-final2` 在实际 .81 与 gate217 的 Chromium 1440 和 320 均退出 0。五个任务分别测试无排期的固定时间、截止日期前一天、开始日期前一天、截止日期前自定义十天及既有截止日期时改选固定时间。旧版在日历选日后明确 Confirm，候选使用本地日期与时间输入，选日、预置和放弃草稿均零写入。候选明确保存后焦点回原按钮。两版各组合一条真实 PATCH，独立读取固定提醒的日期或相对提醒的秒偏移，原排期保持。真实只读成员可读任务、直接写入返回 403，候选无提醒写入口。320 的点按经浏览器触屏模拟，提醒送达未测。[原七项用例](../../frontend/tests/e2e/task/task.spec.ts#L1274)
+`task-reminders-final2` 在实际 .81 与 gate217 的 Chromium 1440 和 320 均退出 0。五个任务分别测试无排期的固定时间、截止日期前一天、开始日期前一天、截止日期前自定义十天及既有截止日期时改选固定时间。旧版在日历选日后明确 Confirm，候选使用本地日期与时间输入，选日、预置和放弃草稿均零写入。候选明确保存后焦点回原按钮。两版各组合一条真实 PATCH，独立读取固定提醒的日期或相对提醒的秒偏移，原排期保持。真实只读成员可读任务、直接写入返回 403，候选无提醒写入口。320 的点按经浏览器触屏模拟，提醒送达未测。[原七项用例](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/task/task.spec.ts#L1274)
 
 复验参数 `reminders`。截图 `task-reminders-final2/{legacy,candidate}/fixed-reminder-before-save-{1440,320}.png`。同一候选构建在 1440／320 的 WebKit `task-reminders-webkit1` 复验相同断言，退出 0。冻结构建 `task-reminders-build2` 的生产构建、21 项定向单测和 Svelte 零错误零警告均通过。
 
 ## E131 · 删除工作台打开的任务
 
-`task-home-delete-baseline5` 在真实 .81 的 Chromium 1440 和 390 完成原工作台返回流程，两个尺寸均通过。改前候选确实收到删除 204，仍落在项目视图，未回到原工作台。截图为 `task-home-delete-baseline5/candidate/task-deleted-away-from-worktable-1440.png`。[原工作台用例](../../frontend/tests/e2e/task/task.spec.ts#L475)
+`task-home-delete-baseline5` 在真实 .81 的 Chromium 1440 和 390 完成原工作台返回流程，两个尺寸均通过。改前候选确实收到删除 204，仍落在项目视图，未回到原工作台。截图为 `task-home-delete-baseline5/candidate/task-deleted-away-from-worktable-1440.png`。[原工作台用例](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/task/task.spec.ts#L475)
 
 `task-home-delete-final4` 用 .81 和 gate217 的 Chromium 1440／390 双版通过。各从工作台的真实任务链接进入详情，明确保存并独立读回编辑的正文，取消删除零请求，确认只有一次 204。删除后目标实际 404，相邻任务保持，返回同一个文档中的工作台。候选返回包含逾期和项目筛选的完整原地址，列表重排后焦点回待办标题。`task-home-delete-webkit1` 以同一候选构建在 1440 和 390 通过相同断言。各证据目录含 `task-deleted-returned-to-worktable-{1440,390}.png`。
 
@@ -110,13 +110,13 @@
 
 | 原任务详情用例 | 双版 Chromium 证据 |
 | --- | --- |
-| [默认时区启用、双击、撤销、单键及普通任务状态](../../frontend/tests/e2e/task/task-routine-detail.spec.ts#L152) | `task-routine-detail-final3` |
-| [日历日期格、实际时刻和记录人](../../frontend/tests/e2e/task/task-routine-detail.spec.ts#L238) | `task-routine-history-final3` |
-| [重复任务先取消普通重复](../../frontend/tests/e2e/task/task-routine-detail.spec.ts#L277)、[已完成任务先手动重开](../../frontend/tests/e2e/task/task-routine-detail.spec.ts#L323) | `task-follow-routine-eligibility-final8` |
-| [暂停阻止点击与 `t`，恢复后可打卡](../../frontend/tests/e2e/task/task-routine-detail.spec.ts#L364)、[停用恢复 Done 并保留历史](../../frontend/tests/e2e/task/task-routine-detail.spec.ts#L411) | `task-routine-history-final3`。复验恢复后原记录时间不变，`task-routine-detail-final3` 另验活动状态可继续打卡 |
-| [只读历史无写入口](../../frontend/tests/e2e/task/task-routine-detail.spec.ts#L448)、[390 日历、36 像素日期格、时区选择无横向溢出](../../frontend/tests/e2e/task/task-routine-detail.spec.ts#L478) | `task-routine-history-final3`。320 独立只读账号，撤权实际拒绝 |
-| [普通日重复仍走任务完成并顺延截止](../../frontend/tests/e2e/task/task-routine-detail.spec.ts#L506) | `task-follow-recurrence-final6` |
-| [1440 和 320 在周、月、日之间改配置并保留历史](../../frontend/tests/e2e/task/task-routine-detail.spec.ts#L544) | `task-routine-schedule-final1` 的 .81 组、`task-routine-schedule-final2` 的候选组 |
+| [默认时区启用、双击、撤销、单键及普通任务状态](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/task/task-routine-detail.spec.ts#L152) | `task-routine-detail-final3` |
+| [日历日期格、实际时刻和记录人](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/task/task-routine-detail.spec.ts#L238) | `task-routine-history-final3` |
+| [重复任务先取消普通重复](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/task/task-routine-detail.spec.ts#L277)、[已完成任务先手动重开](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/task/task-routine-detail.spec.ts#L323) | `task-follow-routine-eligibility-final8` |
+| [暂停阻止点击与 `t`，恢复后可打卡](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/task/task-routine-detail.spec.ts#L364)、[停用恢复 Done 并保留历史](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/task/task-routine-detail.spec.ts#L411) | `task-routine-history-final3`。复验恢复后原记录时间不变，`task-routine-detail-final3` 另验活动状态可继续打卡 |
+| [只读历史无写入口](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/task/task-routine-detail.spec.ts#L448)、[390 日历、36 像素日期格、时区选择无横向溢出](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/task/task-routine-detail.spec.ts#L478) | `task-routine-history-final3`。320 独立只读账号，撤权实际拒绝 |
+| [普通日重复仍走任务完成并顺延截止](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/task/task-routine-detail.spec.ts#L506) | `task-follow-recurrence-final6` |
+| [1440 和 320 在周、月、日之间改配置并保留历史](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/task/task-routine-detail.spec.ts#L544) | `task-routine-schedule-final1` 的 .81 组、`task-routine-schedule-final2` 的候选组 |
 
 `routine-progress-before2` 用 gate169 的两个独立账号复现周、月周期的覆盖。在浏览器没有实时连接时，第一人确实保存 4，另一人以相同配置修订的旧表单输入 2，服务端返回 200 并把 4 改成 2。日期按任务的 `Asia/Kathmandu` 时区计算，浏览器时区为巴黎。
 

@@ -62,10 +62,10 @@
 
 ## 复跑
 
-在本机隔离开发环境执行。测试预言机仅用于对照旧版本，与生产二进制和发布包分离。PostgreSQL 测试要求测试库名为 conversations，主机必须匹配隔离环境的 LAB_PG，仅对新建的随机 schema 做写入并在结束时清理。
+从仓库根目录在本机隔离开发环境执行。`oracle.py` 在临时目录用固定的 `.81` Go 模块和已缓存的 Go 依赖离线编译对照程序，默认产物为 `server/target/conversations-oracle`。PostgreSQL 测试要求测试库名为 conversations，主机必须匹配隔离环境的 LAB_PG，仅对新建的随机 schema 做写入并在结束时清理。
 
 ```bash
-cd /opt/astering/feat-astering-3/server/crates/conversations
+cd server/crates/conversations
 source /root/.cargo/env
 source /opt/astering/tools/env.sh
 export CARGO_BUILD_JOBS=2
@@ -73,7 +73,7 @@ set -eo pipefail
 nice -n 10 cargo fmt -p astering-conversations --check
 nice -n 10 cargo clippy -p astering-conversations --all-features --all-targets --no-deps -- -D warnings
 nice -n 10 cargo test -p astering-conversations --all-features 2>&1 | tee ../../target/conversations-test-http.log
-nice -n 10 go build -p 2 -o ../../target/conversations-oracle tests/legacy/main.go
+nice -n 10 python3 -B tests/legacy/oracle.py
 export ASTERING_TEST_ORACLE="$PWD/../../target/conversations-oracle"
 nice -n 10 cargo test --release -p astering-conversations --test differential -- --ignored --nocapture --test-threads=1 2>&1 | tee ../../target/conversations-bench.log
 nice -n 10 cargo test --release --all-features -p astering-conversations --lib thousand_turns -- --ignored --nocapture 2>&1 | tee ../../target/conversations-detail-release.log
@@ -397,7 +397,8 @@ flock /opt/astering/worklogs/a3/heavy.lock nice -n15 pnpm typecheck
 ```sh
 # 在 server/crates/conversations 运行，仅使用独立 PostgreSQL 测试库
 mkdir -p ../../target
-go run -p=1 tests/legacy/main.go tools > ../../target/conversations-catalog.json
+python3 -B tests/legacy/oracle.py
+../../target/conversations-oracle tools > ../../target/conversations-catalog.json
 python3 tests/legacy/tools.py ../../target/conversations-catalog.json
 cargo test --locked -p astering-agent-runtime --lib
 cargo test --locked --all-features -p astering-conversations --lib replacing_a_snapshot
@@ -468,8 +469,9 @@ cargo test --locked --all-features -p astering-conversations --lib private_profi
 从 .81 的 `ScopedTools` 和 `NeedsReview` 生成 324 组策略组合，核对项目任务、笔记、星图、模式、批准和删除权限。增加动作关键词区分，避免“移动”和“移除”、“分配”和“取消分配”误命中。用途是核对工具可见性与审核判断，不能替代业务变更的逐项副作用验收。于 `server/crates/conversations` 下执行下列命令，合成库、Go 环境与前文一致。
 
 ```sh
-go run -p=1 tests/legacy/main.go matrix > ../../target/conversations-policy.json
-go run -p=1 tests/legacy/main.go tools > ../../target/conversations-catalog.json
+python3 -B tests/legacy/oracle.py
+../../target/conversations-oracle matrix > ../../target/conversations-policy.json
+../../target/conversations-oracle tools > ../../target/conversations-catalog.json
 cargo test --locked -p astering --lib -- assistant::tests::discovery assistant::tests::legacy_tool_contracts --include-ignored --nocapture --test-threads=1
 cargo test --locked -p astering-agent-runtime --lib -- engine::discovery policy:: --test-threads=1
 cargo test --locked -p astering --lib -- live:: assistant::tests::domain:: --include-ignored --nocapture --test-threads=1
@@ -511,7 +513,7 @@ source /opt/astering/tools/env.sh
 source /opt/astering/worklogs/a3/env
 export ASTERING_LAB_DIR=/opt/astering/worklogs/a3
 export DATABASE_URL="${DATABASE_URL%/*}/identity"
-GOPROXY=off GOMAXPROCS=1 nice -n15 go build -p 1 -o server/target/conversations-oracle server/crates/conversations/tests/legacy/main.go
+nice -n15 python3 -B server/crates/conversations/tests/legacy/oracle.py
 nice -n15 tools/rewrite/lab run python3 -Bu server/crates/conversations/tests/legacy/verify_roundtrip.py
 ```
 
@@ -539,7 +541,7 @@ nice -n15 tools/rewrite/lab run python3 -Bu server/crates/conversations/tests/le
 
 原版 `pkg/modules/tcyai/runtime.go` 将操作编号写入动作的 `result_ref`，Rust 写工具沿用这一关联，未生成操作的只读调用继续生成独立引用。任务插图、手动顺序、协作权限与项目背景卡片均匹配唯一回执编号、工具名、精确参数、成功状态、服务端验证结果和项目范围。缺少任一要素、来源是外接 MCP、重复编号、返回失败或结果不确定时均不生成快捷链接。旧版插图保存返回的 HTML 只做类型检查，不参与渲染。项目权限区分直接与实际权限，打开手动顺序时自动指向对应看板栏目或以位置升序展示的列表。
 
-`tests/legacy/main.go` 专为浏览器 70 行目录准备一条 .81 加密记录。用最新源码重新构建 `conversations-oracle` 后按上节起草交互复跑，可验证五条有效回执、一条错配动作及正文中的外部图片地址。浏览器测试切换整页前等候最终会话存储占用查询完成，避免中途打断触发 WebKit 网络错误。记录见 `server/target/conversations-browser-chromium-receipts1.log` 和 `conversations-browser-webkit-receipts4.log`，1440 中文和 320 英文均通过。运行时单测 28/28，Web 会话、语音与原生联动单测 557/557，类型检查零错误和警告。
+`tests/legacy/main.go` 专为浏览器 70 行目录准备一条 .81 加密记录。用 `tests/legacy/oracle.py` 从固定的 .81 归档重新构建 `conversations-oracle` 后按上节起草交互复跑，可验证五条有效回执、一条错配动作及正文中的外部图片地址。浏览器测试切换整页前等候最终会话存储占用查询完成，避免中途打断触发 WebKit 网络错误。记录见 `server/target/conversations-browser-chromium-receipts1.log` 和 `conversations-browser-webkit-receipts4.log`，1440 中文和 320 英文均通过。运行时单测 28/28，Web 会话、语音与原生联动单测 557/557，类型检查零错误和警告。
 
 ## 语音草稿和识别后整理
 
@@ -616,7 +618,7 @@ Rust 将服务商明确给出的创建缓存令牌数放在可选 `usage.cache_c
 
 ```bash
 export CARGO_BUILD_JOBS=1
-nice -n 15 go build -p 1 -o ../../target/conversations-oracle tests/legacy/main.go
+nice -n 15 python3 -B tests/legacy/oracle.py
 export ASTERING_TEST_ORACLE="$PWD/../../target/conversations-oracle"
 nice -n 15 cargo test --locked --all-features -p astering-conversations --lib -- --ignored --test-threads=1 resume_v81 private_profiles
 export ASTERING_RECOVERY_ONLY=1 ASTERING_CONVERSATIONS_SMOKE=1 ASTERING_TEST_MODEL=local

@@ -5,8 +5,8 @@ import { baseLanguage, isLocale, labelLanguage, type Locale } from './locales'
 // user text or project name is ever inspected to decide what to translate.
 const dictionaries = import.meta.glob<string>(
 	[
-		'../../../frontend/src/i18n/lang/*.json',
-		'!../../../frontend/src/i18n/lang/{en,zh-CN,ca-ES,eo-UY,ro-RO,sk-SK,sr-CS,th-TH}.json',
+		'../../../assets/i18n/lang/*.json',
+		'!../../../assets/i18n/lang/{en,zh-CN,ca-ES,eo-UY,ro-RO,sk-SK,sr-CS,th-TH}.json',
 	],
 	{ eager: true, import: 'default', query: '?url&no-inline' },
 )
@@ -14,7 +14,7 @@ const dictionaries = import.meta.glob<string>(
 // A rejected import() can remain rejected for the life of a tab. Fetch
 // public data instead so a retry never has to reload unfinished work.
 export async function loadDictionary(locale: Locale) {
-	const url = dictionaries['../../../frontend/src/i18n/lang/' + locale + '.json']
+	const url = dictionaries['../../../assets/i18n/lang/' + locale + '.json']
 	if (!url) throw new RangeError('Unavailable dictionary')
 	const controller = new AbortController()
 	const timer = setTimeout(() => controller.abort(), 12_000)

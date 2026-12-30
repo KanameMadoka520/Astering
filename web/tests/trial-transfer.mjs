@@ -18,7 +18,7 @@ const CARDS = {
 	'Waiting on response': [],
 	'Ready to file': ['Filed photo'],
 }
-const png = readFileSync(new URL('../../frontend/tests/fixtures/image-blue.png', import.meta.url))
+const png = readFileSync(new URL('./fixtures/image-blue.png', import.meta.url))
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const button = (root, name) => root.getByRole('button', { name, exact: true })
 const layout = (project) =>

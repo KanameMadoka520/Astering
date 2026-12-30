@@ -7,15 +7,18 @@ import sys
 
 dst = Path(__file__).with_name("tools.csv")
 repo = dst.resolve().parents[5]
-source = repo / "pkg/modules/tcyai"
+sys.path.insert(0, str(repo / "tools/rewrite"))
+from legacy_source import paths, read_text
+
+source = "pkg/modules/tcyai"
 host = repo / "server/crates/app/src/assistant"
 agent = repo / "server/crates/agent-runtime/src"
 catalog = {}
 rows = {}
-for path in sorted(source.glob("*.go")):
-    if path.name.endswith("_test.go"):
+for path in sorted(map(Path, paths(source))):
+    if path.parent.as_posix() != source or path.suffix != ".go" or path.name.endswith("_test.go"):
         continue
-    for hit in re.finditer(r'(?:tool|add)\("(\w+)"', path.read_text()):
+    for hit in re.finditer(r'(?:tool|add)\("(\w+)"', read_text(path.as_posix())):
         key = hit.group(1)
         if key in catalog:
             raise ValueError(f"duplicate declaration {key}")

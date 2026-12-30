@@ -7,7 +7,7 @@ import { visualKey } from '../settings/preferred'
 describe('the installed .81 languages', () => {
 	afterEach(() => vi.unstubAllGlobals())
 	it('keeps the original set, account codes and labels without importing the Vue application', () => {
-		const src = readFileSync('../frontend/src/i18n/index.ts', 'utf8')
+		const src = readFileSync('../compat/v81/frontend/src/i18n/index.ts.txt', 'utf8')
 		const original = src.split('export const SUPPORTED_LOCALES = {')[1]!.split('} as const')[0]!
 		const entries = [...original.matchAll(/'([^']+)': '([^']+)'/g)].map(([, key, label]) => [key, label])
 		expect(entries).toHaveLength(32)
@@ -19,7 +19,7 @@ describe('the installed .81 languages', () => {
 		vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
 			expect(url.split('?')[0]?.endsWith('/' + code + '.json')).toBe(true)
 			expect(init).toMatchObject({ credentials: 'omit', mode: 'same-origin', redirect: 'error' })
-			return new Response(readFileSync('../frontend/src/i18n/lang/' + code + '.json', 'utf8'))
+			return new Response(readFileSync('../assets/i18n/lang/' + code + '.json', 'utf8'))
 		})
 		const p = new Messages()
 		await p.select(code)

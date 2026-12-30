@@ -1,6 +1,6 @@
 # 离线运行包与容器替换演练
 
-> **3.0.0 公开发行版**使用[项目原创头像](../../frontend/src/assets/arona/README.md)，并随包提供[第三方补充声明和出处](../license-evidence-3.md)。下文的旧图片及开发包摘要仅对应各自的历史演练。正式下载见 [Releases](https://github.com/KanameMadoka520/Astering/releases/tag/v3.0.0)。
+> **3.0.0 公开发行版**使用[项目原创头像](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/src/assets/arona/README.md)，并随包提供[第三方补充声明和出处](../license-evidence-3.md)。下文的旧图片及开发包摘要仅对应各自的历史演练。正式下载见 [Releases](https://github.com/KanameMadoka520/Astering/releases/tag/v3.0.0)。
 
 仅处理可信本机源码的构建和隔离演练。正式发布需要在最终提交上另做全量验收、冻结写入、最新备份、校验、迁移与回退复验。开发版不自动上线，不创建远端发布或工作流。
 

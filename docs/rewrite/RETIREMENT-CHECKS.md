@@ -55,7 +55,7 @@
 | 团队协作 | 家庭项目及任务、团队星图条目、历史评论与作者编号保留，旧端和 Rust 均可读共享内容 |
 | 私人标签 | 删除到期用户和其机器人名下没有剩余关联的标签。保留其他账号的私人标签、仍用于团队任务的标签和只由团队历史版本引用的标签 |
 
-[到期事务](../../server/crates/app/src/retirement.rs)先处理私人项目并锁定退出账号及其机器人的标签，再于[后续 SQL](../../server/crates/app/src/retirement/account.sql)核对剩余任务关联和项目版本中的 `task:label` 引用。历史键格式由[旧版快照](../../pkg/models/project_versions_snapshot.go)和 [Rust 快照](../../server/crates/app/src/versions/current.sql)共同使用。这个处理只作用于本次获准清理的账号，不会追溯删除未知归属的历史记录。
+[到期事务](../../server/crates/app/src/retirement.rs)先处理私人项目并锁定退出账号及其机器人的标签，再于[后续 SQL](../../server/crates/app/src/retirement/account.sql)核对剩余任务关联和项目版本中的 `task:label` 引用。历史键格式由[旧版快照](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/pkg/models/project_versions_snapshot.go)和 [Rust 快照](../../server/crates/app/src/versions/current.sql)共同使用。这个处理只作用于本次获准清理的账号，不会追溯删除未知归属的历史记录。
 
 ## 复验环境与证据
 

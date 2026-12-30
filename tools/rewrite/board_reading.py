@@ -75,7 +75,7 @@ def seed(origin):
         read_path = f'/projects/{project["id"]}/views/{view["id"]}/buckets/tasks'
         lane = send('GET', read_path, params={'per_page': 25, 'sort_by': 'position', 'order_by': 'asc'})['items'][0]
         assert len(lane['tasks']) >= 4
-        image = (ROOT / 'frontend/tests/fixtures/image-blue.png').read_bytes()
+        image = (ROOT / 'web/tests/fixtures/image-blue.png').read_bytes()
         fixture = {'board': board_path, 'pairs': {}}
         for i, shape in enumerate(('image', 'checklist')):
             pair = []

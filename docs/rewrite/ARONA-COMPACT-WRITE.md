@@ -1,6 +1,6 @@
 # 自动压缩与已核验的写入
 
-执行书第 9 章要求压缩保留已执行动作和用户纠正。旧版 `.81` 自动压缩沿用用户最近原话、已纳入插话、模型摘要和防重放提示。现有 `runtime-timeline` 实测了压缩与并行只读调查，`write-retry` 实测了真实审批写入后的同回合重试。这组将两者放进一个真实回合。 [旧版压缩](../../pkg/modules/tcyai/context_runtime.go#L145) · [既有运行记录](ARONA-LIVE.md) · [写入后重试](ARONA-WRITE-RETRY.md)
+执行书第 9 章要求压缩保留已执行动作和用户纠正。旧版 `.81` 自动压缩沿用用户最近原话、已纳入插话、模型摘要和防重放提示。现有 `runtime-timeline` 实测了压缩与并行只读调查，`write-retry` 实测了真实审批写入后的同回合重试。这组将两者放进一个真实回合。 [旧版压缩](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/pkg/modules/tcyai/context_runtime.go#L145) · [既有运行记录](ARONA-LIVE.md) · [写入后重试](ARONA-WRITE-RETRY.md)
 
 ## 基线复现
 

@@ -5,7 +5,7 @@ landingURL: 'https://github.com/KanameMadoka520/Astering'
 isBasedOn: 'https://github.com/go-vikunja/vikunja'
 softwareVersion: 'v3.0.0'
 releaseDate: '2026-12-30'
-logo: 'frontend/public/images/brand/logo.png'
+logo: 'assets/public/images/brand/logo.png'
 platforms:
   - web
   - linux

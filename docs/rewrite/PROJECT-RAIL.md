@@ -8,7 +8,7 @@
 | E072 | 在项目中打开任务，经侧栏切往 AI、网盘、待办，再用历史返回。全局页面隐藏项目标题、菜单和背景，返回项目后恢复。 | 看板标题和项目操作仍随授权项目显示。同一项目换视图保留背景组件，离开项目后卸载。新项目获得单独的背景生命周期。 |
 | E077 | 空态仅写者看到小入口。发布内容随各视图出现。折叠跨视图和重载记忆，新修订自动展开。读取、编辑、删除、冲突、归档和净化旧正文。 | 有公告时在看板上方显示有限高的正文预览及展开、全文入口。写者可从公告条直接编辑。按账号和项目保存一个折叠修订号，访客只在当前项目视图内记忆。本人发布才显示作者提示。 |
 
-对应旧测试为 [项目侧栏](../../frontend/tests/e2e/project/project-sidebar-performance.spec.ts)、[项目上下文](../../frontend/tests/e2e/onboarding/project-context.spec.ts) 和 [项目公告](../../frontend/tests/e2e/project/project-announcement.spec.ts)。当前侧栏保留 24 行分页。触屏菜单经 44 像素单独操作区打开，公告预览在窄屏保留至多 78 像素正文高度，全文可另行打开。
+对应旧测试为 [项目侧栏](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/project/project-sidebar-performance.spec.ts)、[项目上下文](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/onboarding/project-context.spec.ts) 和 [项目公告](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/tests/e2e/project/project-announcement.spec.ts)。当前侧栏保留 24 行分页。触屏菜单经 44 像素单独操作区打开，公告预览在窄屏保留至多 78 像素正文高度，全文可另行打开。
 
 ## 浏览器记录
 

@@ -7,8 +7,8 @@ import { svelte } from '@sveltejs/vite-plugin-svelte'
 import { fileURLToPath } from 'node:url'
 import metadata from './package.json' with { type: 'json' }
 
-const sdk = fileURLToPath(new URL('../frontend/src/client/generated', import.meta.url))
-const locales = fileURLToPath(new URL('../frontend/src/i18n/lang', import.meta.url))
+const sdk = fileURLToPath(new URL('../sdk/generated', import.meta.url))
+const locales = fileURLToPath(new URL('../assets/i18n/lang', import.meta.url))
 const api = 'http://127.0.0.1:13457'
 const creditsPath = process.env.ASTERING_CREDITS_MODULES
 const credits = creditsPath ? collectCredits(creditsPath) : undefined

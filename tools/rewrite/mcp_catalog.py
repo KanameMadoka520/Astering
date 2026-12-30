@@ -7,6 +7,7 @@ from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from restore import database, dump, restore, verify_lab, old, ROOT
 from roundtrip import clients
+from legacy_source import read_text
 
 
 def mcp(session, base, method, params):
@@ -51,7 +52,7 @@ def materialize(data, spec):
               for group, actions in config["routes"].items() for action, route in actions.items()}
     scopes[("GET","/api/v2/projects/:project/tasks")] = ["tasks","read_all"]
     allowed = dict(re.findall(r'"([a-z0-9-]+)":\s+(typedTool|catalogTool)',
-                              (ROOT/'pkg/modules/mcp/exposure.go').read_text()))
+                              read_text('pkg/modules/mcp/exposure.go')))
     operations = {op['operationId']:(path, method, op)
                   for path, verbs in spec['paths'].items() for method, op in verbs.items()
                   if isinstance(op,dict) and 'operationId' in op}

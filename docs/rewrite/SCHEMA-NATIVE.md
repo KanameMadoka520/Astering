@@ -62,7 +62,7 @@ If-None-Match: *
 
 ## 兼容与出处
 
-保留原始操作标识、历史 Schema 名称、`X-Vikunja-Format`、`X-Vikunja-Image-Mode`、`vikunja-file` 导入路径和兼容 OAuth 重定向协议。用户可见说明采用 Astering 产品名。规范保留 [AGPL-3.0-or-later](../../LICENSE) 许可证和源码链接。v1 以 [Swagger 输入](../../pkg/swagger/swagger.json) 为基准，文档查看器沿用仓库中的 [ReDoc](../../pkg/routes/api/v1/redoc/) 和 [Scalar](../../pkg/routes/api/v2/scalar/) 独立资源，未修改第三方脚本或授权声明。
+保留原始操作标识、历史 Schema 名称、`X-Vikunja-Format`、`X-Vikunja-Image-Mode`、`vikunja-file` 导入路径和兼容 OAuth 重定向协议。用户可见说明采用 Astering 产品名。规范保留 [AGPL-3.0-or-later](../../LICENSE) 许可证和源码链接。v1 以 [Swagger 输入](../../compat/v81/pkg/swagger/swagger.json) 为基准，文档查看器沿用仓库中的 [ReDoc](../../compat/v81/pkg/routes/api/v1/redoc) 和 [Scalar](../../compat/v81/pkg/routes/api/v2/scalar) 独立资源，未修改第三方脚本或授权声明。
 
 两个查看器使用本地脚本和同站规范，在 HTML 头部设置 `img-src 'self' data:`。浏览器可以呈现站内图像和内嵌图像，查看器内置的远程徽标不会离开浏览器。查看器的文字署名仍然保留。
 
@@ -83,9 +83,9 @@ flock "$L/heavy.lock" nice -n15 python3 -B tools/rewrite/specification_native.py
 
 [校验脚本](../../tools/rewrite/specification_native.py) 不接收任意服务器 URL。HTTP 模式先核对隔离网络和合成基线，再还原一次性库。浏览器模式阻断站外请求。离线模式仅执行实验室中指定的本地 Rust 测试程序，不连接数据库。它指定 `specification::tests::sdk_catalog`，仅该测试在 `ASTERING_TEST_PRINT_OPENAPI=1` 时输出完整文档。脚本先核对每个方法、路径、操作标识、引用和模型，再把排序后的 JSON 写向标准输出。测试结果写入标准错误。可将命令成功生成的文件作为新客户端生成器输入。
 
-可选参数 `--check-client` 采用仓库已安装的 `@hey-api/openapi-ts` 和[原有插件组合](../../frontend/openapi-ts.config.ts)。它在实验室临时目录内生成 TypeScript，并核对操作数、新增属性、受保护只读字段、预览尺寸参数和六项条件请求的头部类型。子进程阻断网络连接，不会读取生成器的原输出路径。该参数也可单独配合本机 HTTP 模式，核对按站点配置裁剪的文档。仅导出 JSON 时可以省略它。
+可选参数 `--check-client` 采用[SDK 目录](../../sdk/)单独安装的 `@hey-api/openapi-ts` 和[原有插件组合](../../sdk/generate.mjs)。它在实验室临时目录内生成 TypeScript，并核对操作数、新增属性、受保护只读字段、预览尺寸参数和六项条件请求的头部类型。子进程阻断网络连接，不会读取生成器的原输出路径。该参数也可单独配合本机 HTTP 模式，核对按站点配置裁剪的文档。仅导出 JSON 时可以省略它。
 
-当前 [Svelte 类型映射](../../web/tsconfig.json) 与 [打包映射](../../web/vite.config.ts) 仍然指向 `frontend/src/client/generated`。离线导出不会自动替换浏览器客户端。编译期的 .81 类型不能用于推断站点是否启用了新模块。
+当前 [Svelte 类型映射](../../web/tsconfig.json) 与 [打包映射](../../web/vite.config.ts) 指向 [`sdk/generated`](../../sdk/generated/)。离线导出不会自动替换浏览器客户端。编译期的 .81 类型不能用于推断站点是否启用了新模块。
 
 ## 本机实测
 

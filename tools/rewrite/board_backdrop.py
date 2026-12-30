@@ -26,7 +26,7 @@ def fixture(origin, db):
         view = next(item for item in request(path)['views'] if item['view_kind'] == 'kanban')
         card = request(path + '/tasks', {'title': 'Count shoreline markers', 'bucket_id': view['default_bucket_id']}, status=201)
         endpoint = origin + '/api/v2'
-        fixtures = ROOT / 'frontend/tests/fixtures'
+        fixtures = ROOT / 'web/tests/fixtures'
         photo = (fixtures / 'image.jpg').read_bytes()
         uploaded = owner.put(endpoint + path + '/backgrounds/upload', files={'background': ('shore.jpg', photo, 'image/jpeg')},
                              headers={'X-Vikunja-Image-Mode': 'original'}, timeout=15, allow_redirects=False)

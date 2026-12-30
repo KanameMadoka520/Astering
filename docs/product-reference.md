@@ -269,7 +269,7 @@ HTTP 200 后返回的流式错误现在保留上游错误类型、说明和请�
 
 ## 阿罗娜：多模态会话与导出
 
-任务助手现名为 **阿罗娜**，在导航、聊天页和回复旁显示本地托管的角色头像（[素材来源与版权](../frontend/src/assets/arona/README.md)），可在 AI 与语音设置里关闭角色语气。支持图片与文字一起输入、上传/粘贴/拖入附件、原图或 WebP、私有附件预览和持久草稿。会话显示实际文件占用和附件数量，分支复用文件。可导出含原位置图片的 PDF、Markdown、带附件 ZIP 和 JSON。参见 [模块边界与移植指南](../docs/arona-integration.md)。
+任务助手现名为 **阿罗娜**，在导航、聊天页和回复旁显示本地托管的角色头像（[素材来源与版权](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/frontend/src/assets/arona/README.md)），可在 AI 与语音设置里关闭角色语气。支持图片与文字一起输入、上传/粘贴/拖入附件、原图或 WebP、私有附件预览和持久草稿。会话显示实际文件占用和附件数量，分支复用文件。可导出含原位置图片的 PDF、Markdown、带附件 ZIP 和 JSON。参见 [模块边界与移植指南](../docs/arona-integration.md)。
 
 ## 任务层级的可视化（aster.16）
 
