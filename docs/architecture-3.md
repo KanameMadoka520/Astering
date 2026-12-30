@@ -70,6 +70,12 @@ flowchart LR
 - [看板](../web/src/board/Board.svelte)及普通工作页面由 Svelte 组件渲染。[编辑器](../web/src/editor)使用 Tiptap，与后端富文本转换及净化配合。[地形](../web/src/terrain/engine.ts)在 Web Worker 中计算几何，地形和[星图观测视图](../web/src/compass/StarLens.svelte)含按需加载的 Three.js 渲染路径。它们通过 [WebGL 资源管理模块](../web/src/graphics/webgl.ts)处理渲染器交接、页面隐藏和上下文丢失。涉及图形改动时同时验证可用渲染路径和静态后备界面。
 - [Service Worker](../web/worker/sw.ts)按构建清单缓存公开的指纹资源。API、私人下载和业务草稿由各自的会话或业务模块处理。已安装的网页仍依赖服务器提供认证及私人业务数据。[构建与缓存接线](../web/worker/build.ts) · [安装与恢复](rewrite/INSTALLATION.md)
 
+## 笔记协作与星图署名
+
+[笔记模块](../server/crates/app/src/notes/README.md)按单篇文档授权。首页和私有编辑器不加载协作编辑引擎。打开共享笔记时动态加载 CodeMirror，浏览器把 UTF-16 区间变更和基础版本交给 Rust。服务按笔记串行确认权限与版本，将正文、变更摘要和幂等回执放在同一事务提交。WebSocket 仅提示需要刷新，客户端按当前身份重新取增量。在线光标仅存在进程内，离线后过期。
+
+[共享书写指南](shared-writing.md)说明不同位置的修改合并、冲突比较和断线恢复。转录段由实际录入者署名，语音连接、未确认字幕和整理预览仍属于操作账号。星图保留空间与条目的权限交集，由服务写入每次修订的身份、来源和恢复版本。[星图权限](compass-data.md)
+
 ## 休养生息的数据流
 
 [日记服务](../server/crates/app/src/wellness.rs)按账号分别存储餐饮、睡眠与复盘。只有餐饮使用逐人分享和单独的分析授权。点评按发起者选择模型。复盘先以同一数据快照计算本期、等长上期、趋势与有限摘录，由用户决定是否加入睡眠统计。提交时核对账号、模型接收方、偏好和统计版本。模型返回后再核对数据，单独保存结构化结果。出站请求期间不持有数据库锁。
@@ -84,7 +90,7 @@ flowchart LR
 
 **语音。** [实时语音路由](../server/crates/app/src/live.rs)为阿罗娜听写和笔记分别挂载 `/api/v2/ai/speech/live` 与 `/api/v2/notes/live`。聊天听写用于当前草稿。笔记录音的最终文字以分段写入，正文和原始转录独立保存，离线补传通过 `client_id` 防重。语音导航由独立入口理解指令，查找当前用户有权打开的站内目标，临时字幕不能发起跳转。所选在线连接决定音频发送的目的地，Android 本机识别只补传文字。[网页语音](../web/src/speech) · [语音导航](../server/crates/app/src/live/navigation.rs) · [笔记分段](../server/crates/app/src/notes/segments.rs) · [语音专项](rewrite/VOICE.md)
 
-**持久数据。** PostgreSQL 保存账户、项目和任务、文件索引与引用、私人笔记和转录等记录。配置的文件存储保存附件和网盘原件，网盘支持本机文件系统和显式配置的 S3 兼容存储。私人对话记录沿用文件根目录内的加密布局，历史索引可以重建。网盘原件归属、页面中的引用、任务附件权限分别管理。恢复要把数据库、文件和隐藏目录、远端对象（如配置）以及对应的稳定 `service.secret` 纳入同一个可核对的恢复计划。[网盘和附件](../server/crates/app/src/drive/README.md) · [加密会话目录](../server/crates/conversations/src/storage.rs) · [笔记数据](../server/crates/app/src/notes/README.md) · [归档入口](../server/crates/app/src/archive.rs)
+**持久数据。** PostgreSQL 保存账户、项目和任务、文件索引与引用、私人及共享笔记、协作记录和转录等记录。配置的文件存储保存附件和网盘原件，网盘支持本机文件系统和显式配置的 S3 兼容存储。私人对话记录沿用文件根目录内的加密布局，历史索引可以重建。网盘原件归属、页面中的引用、任务附件权限分别管理。恢复要把数据库、文件和隐藏目录、远端对象（如配置）以及对应的稳定 `service.secret` 纳入同一个可核对的恢复计划。[网盘和附件](../server/crates/app/src/drive/README.md) · [加密会话目录](../server/crates/conversations/src/storage.rs) · [笔记数据](../server/crates/app/src/notes/README.md) · [归档入口](../server/crates/app/src/archive.rs)
 
 ## 同一账号的偏好同步
 
@@ -96,7 +102,7 @@ Android 在 WebView 内打开用户手动确认的 HTTPS 站点。网页在同�
 
 - 在线笔记听写由原生前台录音服务连接 `/api/v2/notes/live`。本机识别把待同步文字按站点和账号加密暂存，向 `/api/v2/notes/{id}/segments/import` 补传并等待服务端确认。[录音服务](../android/app/src/main/java/space/tcymc/astering/RecordingService.java) · [文字待同步队列](../android/app/src/main/java/space/tcymc/astering/TranscriptOutbox.java)
 - 系统通知通过独立的只读设备授权、后台任务和通知快照工作。到点提醒由系统按已同步的数据处理。[通知同步](../android/app/src/main/java/space/tcymc/astering/NotificationSyncWorker.java) · [服务端设备通知](../server/crates/app/src/client_notifications.rs) · [桥接端点与验证](rewrite/ANDROID.md)
-- 服务端和网页当前版本为 3.3.0。配套 [Android 客户端](../android/README.md) 为 `3.1.0-aster.83`，独立版本码为 83。APK 独立发布于 GitHub Release，客户端更新走正式 Release 的校验和系统安装流程。[Android 版本配置](../android/app/build.gradle) · [客户端更新](../android/app/src/main/java/space/tcymc/astering/AndroidUpdater.java) · [设备测试边界](rewrite/ANDROID-DEVICE.md)
+- 服务端和网页当前版本为 3.4.0。配套 [Android 客户端](../android/README.md) 为 `3.1.0-aster.83`，独立版本码为 83。APK 独立发布于 GitHub Release，客户端更新走正式 Release 的校验和系统安装流程。[Android 版本配置](../android/app/build.gradle) · [客户端更新](../android/app/src/main/java/space/tcymc/astering/AndroidUpdater.java) · [设备测试边界](rewrite/ANDROID-DEVICE.md)
 
 ## 自托管与升级边界
 

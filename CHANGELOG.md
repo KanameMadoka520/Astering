@@ -7,6 +7,13 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 [Astering releases](https://github.com/KanameMadoka520/Astering/releases) include local builds and checksums.
 
+## [3.4.0](docs/release-3.4.0.md) - 2026-12-31
+
+- Share individual notes by exact username with a viewer or editor role. See live cursors and an activity timeline, merge independent edits and compare conflicting drafts.
+- Attribute transcript segments to the person who added them. Each contributor keeps their own speech connection and private Arona organization preview.
+- Show author, last editor, action and source in Compass. Keep existing audiences and distinguish older revisions without recorded source metadata.
+- Upgrade PostgreSQL to migration 0016 and preserve grants, activity, attribution and existing private data through full backup and restore.
+
 ## [3.3.0](docs/release-3.3.0.md) - 2026-12-30
 
 - Sync saved account preferences across browsers and Android. Preserve unsaved form edits during an update from another device.

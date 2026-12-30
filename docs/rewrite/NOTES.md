@@ -1,5 +1,7 @@
 # 个人笔记与原始转录
 
+> 本文记录 3.0 的原始行为。3.4 起的权限、多人编辑和署名见 [笔记协作与星图署名](../shared-writing.md)。
+
 适用版本为 3.0 开发分支。以 .81 的私有笔记语义和生成的 SDK 为基线。Web 入口位于 `web/src/notes/Notes.svelte`，主路由为 `/notes`、`/notes/:id`。可用 `?section=preview`、`?section=transcript&segment=段号` 和 `?page=页号` 深链。检索原话只发给 POST lookup，不写地址和本地存储。普通关键词沿用 SDK 的列表参数。
 
 ## 阅读、编辑与协作边界
