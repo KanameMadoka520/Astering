@@ -125,6 +125,13 @@ pub(super) fn catalog(source: &str) -> Result<Value, StatusCode> {
     admin::describe(&mut doc, v2)?;
     if v2 {
         grant_revisions(&mut doc)?;
+        let position = &mut doc["paths"]["/tasks/{task}/position"]["put"];
+        position["parameters"].as_array_mut().ok_or(ERROR)?.push(json!({
+            "name":"X-Astering-List-Order","in":"header","required":false,
+            "description":"Guard a flat list move. Send one JSON object with project_id, query (URL-encoded page, per_page=50, sort_by=position, order_by=asc, optional secondary sort, completion filter, filter_include_nulls and filter_timezone), task_ids (this page before the move) and to (zero-based destination). When moving to the first or last row also supply the adjacent page's previous or next task ID if present. A stale page or wrong placement returns 409 and rolls back.",
+            "schema":{"type":"string","maxLength":4096}
+        }));
+        position["responses"]["409"] = json!({"description":"The displayed list no longer matches the requested move. Refresh the list before choosing a destination."});
         let board = &mut doc["paths"]["/projects/{project}/views/{view}/buckets/tasks"]["get"];
         board["parameters"].as_array_mut().ok_or(ERROR)?.push(json!({
             "name":"X-Astering-Board", "in":"header", "required":false,

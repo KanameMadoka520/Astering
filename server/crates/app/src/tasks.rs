@@ -448,12 +448,37 @@ pub(crate) async fn listing(
 ) -> Result<Json<Value>> {
     let mut page = task_page(q.as_deref(), app.0.page_max)?;
     let (mut tx, scope) = app.snapshot(actor).await?;
+    let (total, keys) = listing_keys(app, actor, &scope, &mut tx, (p, v), &mut page, true).await?;
+    let mut rows = Vec::with_capacity(keys.len());
+    // An expanded root may have far more descendants than the page size.
+    // Keep hydration batches bounded without truncating the response.
+    for batch in keys.chunks(512) {
+        let mut items = hydrate(&mut tx, &scope, actor, batch, v, &page).await?;
+        crate::time_entries::expand(app, &mut tx, actor, &page, &mut items).await?;
+        rows.extend(batch.iter().filter_map(|id| items.remove(id)));
+    }
+    tx.commit().await?;
+    Ok(page.response(app, "PaginatedTask", rows, total))
+}
+
+// A guarded manual reorder must check exactly the rows the reader saw.
+// Reuse the list query inside the write transaction, without hydrating
+// descriptions, files or comments or running a redundant total count.
+pub(crate) async fn listing_keys(
+    app: &Application,
+    actor: &dyn Subject,
+    scope: &Access,
+    db: &mut PgConnection,
+    (p, v): (Option<ProjectId>, Option<ViewId>),
+    page: &mut Page,
+    with_count: bool,
+) -> Result<(i64, Vec<i64>)> {
     let mut saved = None;
     let mut favorite = None;
     let ids = match p {
         Some(p) if p.0 < -1 => {
-            let rule = crate::filters::rule(&mut tx, actor, p).await?;
-            rule.defaults(&mut page);
+            let rule = crate::filters::rule(db, actor, p).await?;
+            rule.defaults(page);
             saved = Some(rule);
             scope.ids()
         }
@@ -481,7 +506,7 @@ pub(crate) async fn listing(
         .bind(v)
         .bind(p)
         .bind(request.contains("bucket_id") || saved_filter.contains("bucket_id"))
-        .fetch_optional(&mut *tx)
+        .fetch_optional(&mut *db)
         .await?
         .ok_or_else(Problem::no_view)?;
         (preset.unwrap_or_default(), config)
@@ -489,9 +514,9 @@ pub(crate) async fn listing(
         (Value::Null, None)
     };
     let columns = config.as_ref().and_then(Value::as_array).map(Vec::as_slice);
-    let order = filter::sort(&page, v.is_some())?;
+    let order = filter::sort(page, v.is_some())?;
     let preset = view_filter["filter"].as_str().unwrap_or_default();
-    let nulls = crate::filters::Nulls::resolve(&page, Some(&view_filter), saved.as_mut())?;
+    let nulls = crate::filters::Nulls::resolve(page, Some(&view_filter), saved.as_mut())?;
     let zone = if columns.is_some()
         || [
             preset,
@@ -506,7 +531,7 @@ pub(crate) async fn listing(
                 || q.contains("created")
                 || q.contains("updated")
         }) {
-        let zone = timezone(&mut tx, app, actor, page.get("filter_timezone")).await?;
+        let zone = timezone(db, app, actor, page.get("filter_timezone")).await?;
         zone.parse::<chrono_tz::Tz>()
             .map_err(|_| Problem::invalid())?;
         zone
@@ -543,19 +568,23 @@ pub(crate) async fn listing(
     };
     let (total, keys) = if page.has("expand", "subtasks") {
         subtasks::collect(
-            &mut tx,
+            db,
             build("WITH matching AS (SELECT t.id")?,
-            &scope,
+            scope,
             v,
-            &page,
+            page,
             order,
         )
         .await?
     } else {
-        let total = build("SELECT count(*)")?
-            .build_query_scalar::<i64>()
-            .fetch_one(&mut *tx)
-            .await?;
+        let total = if with_count {
+            build("SELECT count(*)")?
+                .build_query_scalar::<i64>()
+                .fetch_one(&mut *db)
+                .await?
+        } else {
+            0
+        };
         let keys = build("SELECT t.id")?
             .push(" ORDER BY ")
             .push(order)
@@ -564,20 +593,11 @@ pub(crate) async fn listing(
             .push(" OFFSET ")
             .push_bind(page.offset)
             .build_query_scalar::<i64>()
-            .fetch_all(&mut *tx)
+            .fetch_all(&mut *db)
             .await?;
         (total, keys)
     };
-    let mut rows = Vec::with_capacity(keys.len());
-    // An expanded root may have far more descendants than the page size.
-    // Keep hydration batches bounded without truncating the response.
-    for batch in keys.chunks(512) {
-        let mut items = hydrate(&mut tx, &scope, actor, batch, v, &page).await?;
-        crate::time_entries::expand(app, &mut tx, actor, &page, &mut items).await?;
-        rows.extend(batch.iter().filter_map(|id| items.remove(id)));
-    }
-    tx.commit().await?;
-    Ok(page.response(app, "PaginatedTask", rows, total))
+    Ok((total, keys))
 }
 
 /// A stored .81 preference can be empty, Go's machine-specific "Local", or

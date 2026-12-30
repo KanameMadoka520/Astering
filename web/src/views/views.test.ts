@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { axis, zoned, geometry, EMPTY } from './schedule'
 import { headerSort, initial, parse, taskParams, viewPath, preferences } from './filters'
-import { between } from './order'
+import { between, listOrder } from './order'
 import { hierarchy, groupRows } from '../board/hierarchy'
 import { connections, plot } from './relations'
 import { localParents, pageTasks, parentInfo, projectLabel } from './tree'
@@ -193,6 +193,42 @@ describe('Project views', () => {
 		expect(between(tasks[0], tasks, 2, undefined, { id: 6, position: 60 })).toBe(55)
 		expect(between(tasks[1], tasks, 1)).toBeUndefined()
 		expect(between(tasks[1], tasks, 0, { id: 5, position: 30 })).toBeUndefined()
+	})
+	it('checks neighbours even when the moved card still lands at the requested index', () => {
+		const tasks = [1, 2, 3, 4, 5].map((id) => ({ id, title: 'Private' }))
+		const plan = listOrder(
+			7,
+			{ page: 1, per_page: 50, sort_by: ['position'], order_by: ['asc'] },
+			tasks,
+			5,
+			2,
+		)
+		const order = (ids: number[]) => ids.map((id) => ({ id }))
+		expect(plan.matches(order([1, 2, 5, 3, 4]))).toBe(true)
+		expect(plan.matches(order([2, 1, 5, 3, 4]))).toBe(false)
+		expect(plan.matches(order([1, 2, 5, 3]))).toBe(false)
+		expect(plan.headers['X-Astering-List-Order']).not.toContain('Private')
+		expect(() => listOrder(7, { q: 'Private' }, tasks, 5, 2)).toThrow()
+	})
+	it('passes only the ordered slice, completion filter and adjacent page boundary', () => {
+		const query = {
+			page: 2,
+			per_page: 50,
+			filter_timezone: 'Asia/Shanghai',
+			sort_by: ['position', 'title'],
+			order_by: ['asc', 'desc'],
+			filter: 'done = false',
+			expand: ['comment_count'],
+		} as ReturnType<typeof taskParams>
+		const plan = listOrder(-3, query, [{ id: 8 }, { id: 3 }], 3, 0, { id: 5 })
+		const guard = JSON.parse(plan.headers['X-Astering-List-Order'])
+		expect(guard).toEqual({ project_id: -3, task_ids: [8, 3], query: expect.any(String), to: 0, previous: 5 })
+		const params = new URLSearchParams(guard.query)
+		expect(params.getAll('sort_by')).toEqual(['position', 'title'])
+		expect(params.getAll('order_by')).toEqual(['asc', 'desc'])
+		expect(params.get('filter')).toBe('done = false')
+		expect(params.get('filter_timezone')).toBe('Asia/Shanghai')
+		expect(params.has('expand')).toBe(false)
 	})
 	it('moves a project view between actual neighbors without colliding on tied or exhausted positions', () => {
 		const views = [100, 200, 300, 400].map((position, index) => ({ id: index + 1, position }))

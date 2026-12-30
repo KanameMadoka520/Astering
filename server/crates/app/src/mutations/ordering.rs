@@ -1,5 +1,6 @@
 use super::*;
 use crate::object::NamedJson;
+mod list_order;
 
 async fn renumber(conn: &mut PgConnection, v: ViewId) -> Result<()> {
     sqlx::query(
@@ -68,6 +69,7 @@ pub async fn position(
     State(app): State<Application>,
     actor: SharedActor,
     Path(id): Path<TaskId>,
+    headers: axum::http::HeaderMap,
     NamedJson(raw): NamedJson<Value>,
 ) -> Result<Json<Value>> {
     if raw.as_object().is_none_or(|fields| {
@@ -88,6 +90,14 @@ pub async fn position(
         return Err(Problem::invalid());
     }
     let members = board::saved::position_scope(&app, &actor, &mut tx, id, p, v).await?;
+    let guard = if let Some(mut order) = list_order::ListOrder::parse(&headers, id)? {
+        let scope = crate::access::Access::load(&mut tx, &actor).await?;
+        order.check(&app, &actor, &mut tx, v, &scope).await?;
+        order.expect_move(id)?;
+        Some((order, scope))
+    } else {
+        None
+    };
     sqlx::query(
         "INSERT INTO task_positions(task_id,project_view_id,position) VALUES ($1,$2,$3)
         ON CONFLICT(task_id,project_view_id) DO UPDATE SET position=excluded.position",
@@ -125,6 +135,11 @@ pub async fn position(
         .bind(v)
         .fetch_one(&mut *tx)
         .await?;
+    }
+    // A prior renumbering can invalidate the midpoint without changing
+    // the original sequence. Roll back unless the exact new order holds.
+    if let Some((order, scope)) = guard {
+        order.check(&app, &actor, &mut tx, v, &scope).await?;
     }
     tx.commit().await?;
     app.audit(&actor, TaskEvent::Updated(id.0));

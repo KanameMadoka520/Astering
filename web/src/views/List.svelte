@@ -28,7 +28,7 @@
 	import type { BoardModel } from '../board/model.svelte'
 	import type { Session } from '../core/session'
 	import { taskParams, type Params } from './filters'
-	import { between } from './order'
+	import { between, listOrder } from './order'
 	import Drawer from '../board/Drawer.svelte'
 	import State from './State.svelte'
 	import ParentLinks from './ParentLinks.svelte'
@@ -145,14 +145,35 @@
 					(to === original.length - 1 && params.page < pages && !after)
 				)
 					throw { status: 409 }
-				await tasksPositionUpdate({
-					client: session.client,
-					path: { task: task.id },
-					body: { project_view_id: vid, position },
-				})
+				const plan = listOrder(pid, query, original, task.id, to, before, after)
+				const refresh = () =>
+					session.cache.invalidateQueries({ queryKey: ['views', path.project, path.view] })
+				try {
+					const { data } = await tasksPositionUpdate({
+						client: session.client,
+						path: { task: task.id },
+						headers: plan.headers,
+						body: { project_view_id: path.view, position },
+					})
+					if (
+						data.task_id !== task.id ||
+						data.project_view_id !== path.view ||
+						!Number.isFinite(data.position)
+					)
+						throw new TypeError('Unverified list position')
+				} catch (reason) {
+					// Refresh on conflict or a lost response. Never replay a drag.
+					if (
+						!session.signal.aborted &&
+						((reason as { status?: number })?.status === 409 || reason instanceof TypeError)
+					)
+						await refresh()
+					throw reason
+				}
 				session.check()
-				await session.cache.invalidateQueries({ queryKey: ['views', pid, vid] })
-				if (!board.closed && tasks[to]?.id !== task.id) throw { status: 409 }
+				await refresh()
+				await tick()
+				if (!board.closed && !plan.matches(tasks)) throw { status: 409 }
 			},
 			'moved',
 		)
@@ -332,7 +353,18 @@
 	})
 </script>
 
-{#if error && !moving && !board.mask}<div class="ba-issue" role="alert">{t(error)}</div>{/if}
+{#snippet orderError()}
+	{#if error}
+		<div class="ba-issue order-error" role="alert">
+			{error === 'stale'
+				? zh
+					? '任务顺序已变化。请核对列表，重新选择位置。'
+					: 'The order changed. Review the list and choose a position again.'
+				: t(error)}
+		</div>
+	{/if}
+{/snippet}
+{#if !moving && !board.mask}{@render orderError()}{/if}
 <div class="list" bind:this={scroll}>
 	<ol style:padding-block-start={range.before + 'px'} style:padding-block-end={range.after + 'px'}>
 		{#each range.items as row, relative (row.key)}
@@ -356,14 +388,18 @@
 				style:--depth={Math.min(row.depth, 4)}
 				style:--mark={safeColor(task.hex_color)}
 			>
-				{#if !row.context && !board.mask}<State {board} {task} {description} />{:else}<span class="space"></span>{/if}
+				{#if !row.context && !board.mask}<State {board} {task} {description} />{:else}<span class="space"
+					></span>{/if}
 				<div class="entry">
 					{#if board.mask}<span>{t('task')} · {i + 1}</span>
 					{:else}
 						<div class="top">
 							<span class="id">{task.identifier || '#' + task.index}</span>
 							{#if row.context}<small>{t('context')}</small>{/if}
-							{#if path.includes(' › ') && (!grouped || !row.depth)}<small><GitBranch size={13} /> {path}</small>{/if}
+							{#if path.includes(' › ') && (!grouped || !row.depth)}<small>
+									<GitBranch size={13} />
+									{path}
+								</small>{/if}
 							{#if board.index.parents.has(task.id)}<ParentLinks {board} {task} />{/if}
 							{#if pid < 0}<small class="origin">
 									{projectLabel(task, board.props.project, board.props.scope?.sources)}
@@ -456,7 +492,11 @@
 					{/if}
 				</div>
 				{#if Number.isFinite(due) && !board.mask && !row.context}
-					<time datetime={task.due_date} title={t('due') + ' ' + board.date.exact(due)} class={{ late: due < board.now && !completed(task) }}>
+					<time
+						datetime={task.due_date}
+						title={t('due') + ' ' + board.date.exact(due)}
+						class={{ late: due < board.now && !completed(task) }}
+					>
 						<CalendarDays size={14} />
 						{board.date.format(due)}
 					</time>
@@ -473,7 +513,11 @@
 								disabled={board.pending.has(key) || board.props.paused}
 								onclick={() => {
 									if (board.editable(task) && !session.guest)
-										void board.run(key, () => board.props.onupdate(task, { is_favorite: !task.is_favorite }), 'saved')
+										void board.run(
+											key,
+											() => board.props.onupdate(task, { is_favorite: !task.is_favorite }),
+											'saved',
+										)
 								}}
 							>
 								<Star size={16} fill={task.is_favorite ? 'currentColor' : 'none'} />
@@ -551,11 +595,19 @@
 				<ChevronsDown size={16} />{t('bottom')}
 			</button>
 		</div>
-		{#if error}<p class="ba-issue" role="alert">{t(error)}</p>{/if}
+		{@render orderError()}
 	</Drawer>
 {/if}
 
 <style>
+	.ba-issue.order-error {
+		margin: 0.5rem;
+		padding: 0.5rem 0.75rem;
+		border-inline-start: 3px solid var(--ba-danger);
+		background: color-mix(in srgb, var(--ba-danger) 6%, var(--paper));
+		color: var(--ink);
+		line-height: 1.45;
+	}
 	.list {
 		flex: 1;
 		overflow: auto;
@@ -683,7 +735,8 @@
 		touch-action: none;
 		cursor: grab;
 	}
-	.handle, .favorite {
+	.handle,
+	.favorite {
 		color: var(--muted);
 	}
 	.favorite[aria-pressed='true'] {
@@ -737,7 +790,8 @@
 		}
 	}
 	@media (pointer: coarse) {
-		.handle, .favorite {
+		.handle,
+		.favorite {
 			min-width: 44px;
 			min-height: 44px;
 		}
