@@ -244,7 +244,12 @@ impl Command {
         }
     }
 
-    pub async fn run(self, app: &Application, actor: &Actor) -> Result<Value> {
+    pub async fn run(
+        self,
+        app: &Application,
+        actor: &Actor,
+        version: Option<&str>,
+    ) -> Result<Value> {
         if !self.valid() {
             return Err(INVALID);
         }
@@ -258,7 +263,7 @@ impl Command {
         }
         let session = audio::session(app, actor);
         let (model, limit) = session
-            .voice_assistant(&self.profile_id, &self.connection_id)
+            .voice_assistant(&self.profile_id, &self.connection_id, version)
             .await
             .map_err(|_| UNAVAILABLE)?;
         let prompt = instructions(&self.surface);

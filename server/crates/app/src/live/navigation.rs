@@ -222,10 +222,23 @@ async fn interpret(
     State(app): State<Application>,
     actor: Actor,
     Extension(limits): Extension<Capacity>,
+    headers: HeaderMap,
     NamedJson(q): NamedJson<intent::Command>,
 ) -> Result<Json<Value>> {
+    let mut versions = headers.get_all("x-astering-voice-binding").iter();
+    let version = match (versions.next(), versions.next()) {
+        (None, None) => None,
+        (Some(value), None)
+            if q.method == "assistant"
+                && value.len() == 64
+                && value.as_bytes().iter().all(u8::is_ascii_hexdigit) =>
+        {
+            Some(value.to_str().map_err(|_| INVALID)?)
+        }
+        _ => return Err(INVALID),
+    };
     let _slot = limits.acquire(actor.id(), q.method == "local", false)?;
-    let result = timeout(Duration::from_secs(25), q.run(&app, &actor))
+    let result = timeout(Duration::from_secs(25), q.run(&app, &actor, version))
         .await
         .map_err(|_| INTERRUPTED)??;
     Ok(app.envelope("NavigationResult", result))

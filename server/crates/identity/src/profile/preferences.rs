@@ -245,6 +245,81 @@ fn validate(next: &Settings) -> Result<(), AuthError> {
     Ok(())
 }
 
+// Apply legacy choices under the account lock. A second device can add a
+// previously missing view but must never overwrite that view's saved fields.
+fn import_missing(current: &Value, incoming: Value) -> Result<Value, AuthError> {
+    const FIELD: &str = "astering_cloud_v1";
+    let input = incoming
+        .as_object()
+        .filter(|v| {
+            !v.is_empty()
+                && v.keys()
+                    .all(|k| matches!(k.as_str(), "language" | "frontend_settings"))
+        })
+        .ok_or(AuthError::VALIDATION)?;
+    let mut result = json!({});
+    if let Some(lang) = input.get("language") {
+        let lang = lang
+            .as_str()
+            .filter(|v| {
+                !v.is_empty()
+                    && v.len() <= 50
+                    && v.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            })
+            .ok_or(AuthError::VALIDATION)?;
+        if current["language"].as_str().is_none_or(str::is_empty) {
+            result["language"] = json!(lang);
+        }
+    }
+    let Some(frontend) = input.get("frontend_settings") else {
+        return Ok(result);
+    };
+    let ui = frontend
+        .as_object()
+        .filter(|v| !v.is_empty() && v.keys().all(|k| k == FIELD || k == "color_schema"))
+        .ok_or(AuthError::VALIDATION)?;
+    if let Some(theme) = ui.get("color_schema") {
+        if !matches!(
+            theme.as_str(),
+            Some("auto" | "light" | "dark" | "starlight")
+        ) {
+            return Err(AuthError::VALIDATION);
+        }
+        if current["frontend_settings"]["color_schema"].is_null() {
+            result["frontend_settings"]["color_schema"] = theme.clone();
+        }
+    }
+    let Some(incoming) = ui.get(FIELD) else {
+        return Ok(result);
+    };
+    let incoming = incoming.as_object().ok_or(AuthError::VALIDATION)?;
+    let saved = &current["frontend_settings"][FIELD];
+    let mut additions = serde_json::Map::new();
+    for (name, value) in incoming {
+        if value.is_null() {
+            continue;
+        }
+        match (saved.get(name), value) {
+            (None, _) => {
+                additions.insert(name.clone(), value.clone());
+            }
+            (Some(Value::Object(before)), Value::Object(part)) => {
+                let mut missing = part.clone();
+                missing.retain(|key, field| !before.contains_key(key) && !field.is_null());
+                if !missing.is_empty() {
+                    additions.insert(name.clone(), Value::Object(missing));
+                }
+            }
+            _ => {}
+        }
+    }
+    if !additions.is_empty() {
+        result["frontend_settings"][FIELD] = Value::Object(additions);
+    }
+    Ok(result)
+}
+
 pub(crate) async fn settings(
     State(api): State<Api>,
     method: Method,
@@ -254,6 +329,12 @@ pub(crate) async fn settings(
     let principal = api.authenticate(&headers).await?;
     let uid = principal.user_id.get();
     let mut request = settings_document(input, &method)?;
+    let mut seed_headers = headers.get_all("x-astering-preferences-seed").iter();
+    let seed = match (seed_headers.next(), seed_headers.next()) {
+        (None, None) => false,
+        (Some(item), None) if method == Method::PATCH && item == "1" => true,
+        _ => return Err(AuthError::VALIDATION),
+    };
     let zones = zones(&api).await?;
     let mut tx = lock(&api, &principal).await?;
     let original:Settings=sqlx::query_as(
@@ -269,6 +350,9 @@ pub(crate) async fn settings(
     let old_default = original.default_project_id;
     if method == Method::PATCH {
         let original = json!(original);
+        if seed {
+            request = import_missing(&original, request)?;
+        }
         request = apply(original.clone(), request)?;
         if request == original {
             return Ok(StatusCode::NOT_MODIFIED.into_response());
@@ -314,6 +398,10 @@ pub(crate) async fn settings(
         .bind(next.overdue_tasks_reminders_time).bind(next.default_project_id).bind(next.week_start)
         .bind(next.language).bind(timezone).bind(frontend).bind(Utc::now().naive_utc())
         .execute(&mut *tx).await?;
+    sqlx::query("SELECT pg_notify('astering_live_v1','u:' || $1::bigint::text)")
+        .bind(uid)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     Ok(api.response(
         "UserActionMessageBody",
@@ -389,6 +477,54 @@ pub(crate) async fn avatar(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn legacy_clients_cannot_overwrite_saved_choices_or_other_settings() {
+        use super::{import_missing, json};
+        let profile = json!({"frontend_settings":{"astering_cloud_v1":{
+            "arona":{"expand":false},"views":{"4":{"role":"saved"}},"layout":"grid"}}});
+        let incoming = json!({"frontend_settings":{"astering_cloud_v1":{
+            "arona":{"expand":true,"intermediate":true},
+            "views":{"4":{"role":"stale","other":true},"8":{"mode":"cards"}},
+            "layout":"list","first":true}}});
+        assert_eq!(
+            import_missing(&profile, incoming).unwrap(),
+            json!({"frontend_settings":{
+            "astering_cloud_v1":{"arona":{"intermediate":true},"views":{"8":{"mode":"cards"}},"first":true}}})
+        );
+        assert_eq!(
+            import_missing(&profile, profile.clone()).unwrap(),
+            json!({})
+        );
+        assert!(import_missing(&profile, json!({"name":"unrelated"})).is_err());
+        assert!(
+            import_missing(
+                &profile,
+                json!({"frontend_settings":{"astering_cloud_v1":{},"color_schema":"unknown"}})
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn initial_appearance_uses_only_unset_account_fields() {
+        let incoming = json!({"language":"zh-CN","frontend_settings":{"color_schema":"dark","astering_cloud_v1":{"calendar":"month"}}});
+        assert_eq!(
+            import_missing(&json!({}), incoming.clone()).unwrap(),
+            incoming
+        );
+        let current = json!({"language":"en","frontend_settings":{"color_schema":"auto"}});
+        assert_eq!(
+            import_missing(&current, incoming).unwrap(),
+            json!({"frontend_settings":{"astering_cloud_v1":{"calendar":"month"}}})
+        );
+        for invalid in [
+            json!({"language":null}),
+            json!({"frontend_settings":{"weekly":[]}}),
+            json!({"frontend_settings":{"color_schema":"light","date_display":"day"}}),
+        ] {
+            assert!(import_missing(&current, invalid).is_err());
+        }
+    }
     use super::*;
     #[test]
     fn avatar_resets_only_the_provider_and_checks_types() {

@@ -198,6 +198,8 @@ fn signal(payload: &str) -> Option<(i64, Signal)> {
     let notice = match kind {
         "s" => Signal::Session,
         "a" => Signal::Connections,
+        "u" => Signal::Preferences,
+        "c" => Signal::ModelPreferences,
         "p" => Signal::ProjectAccess,
         "n" => Signal::Notification(parts.next()?.parse::<i64>().ok().filter(|n| *n > 0)?),
         _ => return None,
@@ -207,6 +209,19 @@ fn signal(payload: &str) -> Option<(i64, Signal)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn preferences_contain_only_valid_account_hints() {
+        use super::{Signal, signal};
+        assert!(matches!(signal("u:42"), Some((42, Signal::Preferences))));
+        assert!(matches!(
+            signal("c:17"),
+            Some((17, Signal::ModelPreferences))
+        ));
+        for malformed in ["u:0", "u:1:private", "c:-1", "c:1:target", "c:"] {
+            assert!(signal(malformed).is_none());
+        }
+    }
+
     use super::*;
     #[test]
     fn hints_never_accept_credentials_or_text() {

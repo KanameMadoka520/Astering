@@ -26,6 +26,26 @@ const RECIPIENT_GRANTS: &str = "SELECT g.id,g.owner_id,o.username,g.source_id,to
             AND (g.expires_at IS NULL OR g.expires_at>now() AT TIME ZONE 'UTC') ORDER BY g.created,g.id";
 const DETACH: &str = "DELETE FROM ai_connection_shares WHERE owner_id=$1 AND source_id=ANY($2)";
 const MAX_FALLBACK_KEYS: usize = 7;
+const PREFERENCES_HINT: &str = "SELECT pg_notify('astering_live_v1','c:' || $1::bigint::text)";
+const RECORDING_HINT: &str = "SELECT pg_notify('astering_live_v1','a:' || $1::bigint::text)";
+
+// A scenario edit should refresh the account's other screens, not interrupt
+// recording. Both hints are committed only after the settings rename succeeds.
+fn notify_preferences(
+    tx: &mut sqlx::PgConnection,
+    owner: Owner,
+    speech_changed: bool,
+) -> Result<()> {
+    let sql = if speech_changed {
+        RECORDING_HINT
+    } else {
+        PREFERENCES_HINT
+    };
+    tokio::runtime::Handle::current()
+        .block_on(sqlx::query(sql).bind(owner.0).execute(tx))
+        .map_err(|_| Error::Storage)?;
+    Ok(())
+}
 
 type Actor = Extension<(Owner, Principal)>;
 pub(super) fn routes() -> Router<Api> {
@@ -798,17 +818,7 @@ async fn catalog(api: Api, Extension((owner, principal)): Actor, input: Edit) ->
                     Some(tx) => tx,
                     None => access.guard()?,
                 };
-                if speech_changed {
-                    tokio::runtime::Handle::current()
-                        .block_on(
-                            sqlx::query(
-                                "SELECT pg_notify('astering_live_v1','a:' || $1::bigint::text)",
-                            )
-                            .bind(owner.0)
-                            .execute(&mut *tx),
-                        )
-                        .map_err(|_| Error::Storage)?;
-                }
+                notify_preferences(&mut tx, owner, speech_changed)?;
                 if !renamed.is_empty() {
                     tokio::runtime::Handle::current()
                         .block_on(
@@ -906,10 +916,12 @@ async fn save_preferences(
             prefs.revision += 1;
             private["preferences"] = json!(prefs);
             let files = Files::settings(&inner.base, &inner.key, owner, true)?;
-            files.save_settings(serde_json::to_vec(&private)?, || {
-                cancel.check()?;
-                access.guard()
-            })?;
+            let mut tx = access.guard()?;
+            notify_preferences(&mut tx, owner, false)?;
+            files.save_settings(serde_json::to_vec(&private)?, || cancel.check())?;
+            tokio::runtime::Handle::current()
+                .block_on(tx.commit())
+                .map_err(|_| Error::Unknown)?;
             Ok(prefs)
         })
         .await

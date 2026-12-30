@@ -66,6 +66,21 @@ impl Catalog {
     }
 }
 impl ModelSession {
+    // A profile may keep its ID when its provider changes. The device may
+    // restore only the profile, model and destination previously selected.
+    fn voice_binding(&self, profile: &str, choice: &Selection) -> String {
+        let material = json!([
+            "astering-voice-intent-v1",
+            profile,
+            choice.provider.model(),
+            choice.provider.protocol(),
+            choice.destination.as_ref()
+        ]);
+        let fingerprint =
+            ring::digest::digest(&ring::digest::SHA256, material.to_string().as_bytes());
+        self.speech_binding(&choice.id, &fingerprint)
+    }
+
     pub async fn voice_capabilities(&self) -> Result<Value> {
         Ok(self.catalog(None).await?.voice_capabilities())
     }
@@ -77,8 +92,13 @@ impl ModelSession {
             let Ok((selection, _)) = c.candidate(profile) else {
                 continue;
             };
-            profiles.push(c.with_grant(&selection.id,json!({"id":profile.map_or("",|p|p.id.as_str()),"name":profile.map_or("",|p|p.name.as_str()),
-                "model":selection.provider.model(),"streaming":selection.provider.streaming(),"connection_id":selection.id})));
+            let id = profile.map_or("", |p| p.id.as_str());
+            let mut item = json!({"id":id,"name":profile.map_or("",|p|p.name.as_str()),
+                "model":selection.provider.model(),"streaming":selection.provider.streaming(),"connection_id":selection.id});
+            if include_binding {
+                item["connection_version"] = self.voice_binding(id, &selection).into();
+            }
+            profiles.push(c.with_grant(&selection.id, item));
         }
         let mut speech = vec![];
         let mut default_speech = String::new();
@@ -114,12 +134,17 @@ impl ModelSession {
         &self,
         profile_id: &str,
         expected: &str,
+        version: Option<&str>,
     ) -> Result<(TextModel, u64)> {
         let c = self
             .catalog((!expected.is_empty()).then(|| expected.to_owned()))
             .await?;
         let (choice, timeout) = c.voice_choice(profile_id)?;
-        if !expected.is_empty() && choice.id != expected {
+        if (!expected.is_empty() && choice.id != expected)
+            || version.is_some_and(|v| {
+                expected.is_empty() || v != self.voice_binding(profile_id, &choice)
+            })
+        {
             return Err(Error::Changed);
         }
         let mut model = TextModel::selected(self, choice);

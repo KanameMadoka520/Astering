@@ -25,7 +25,10 @@ const FINISHED: Closed = (close_code::NORMAL, "");
 const WRITE: Duration = Duration::from_secs(10);
 const PING: Duration = Duration::from_secs(30);
 const PROJECT_ACCESS: &str = "project.access.changed";
-const EVENTS: [&str; 6] = [
+const PREFERENCES: [&str; 2] = ["user.preferences.changed", "ai.preferences.changed"];
+const EVENTS: [&str; 8] = [
+    PREFERENCES[0],
+    PREFERENCES[1],
     PROJECT_ACCESS,
     "notification.created",
     "ai.connections.changed",
@@ -46,6 +49,8 @@ struct Request {
     // Older servers validate initial_events strictly and ignore extra fields.
     #[serde(default)]
     watch_project_access: bool,
+    #[serde(default)]
+    watch_preferences: bool,
 }
 
 // Authenticate before accessing any room. Install all subscriptions in the
@@ -252,6 +257,9 @@ async fn session(
                     let mut subscriptions = initial_subscriptions(request.initial_events)?;
                     if request.watch_project_access && app.0.realtime.watches_project_access() {
                         subscriptions.insert(PROJECT_ACCESS.to_owned());
+                    }
+                    if request.watch_preferences {
+                        subscriptions.extend(PREFERENCES.map(str::to_owned));
                     }
                     let mut auth = login(app, user).await?;
                     if !subscriptions.is_empty() {

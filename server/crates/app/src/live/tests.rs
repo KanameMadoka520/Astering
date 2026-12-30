@@ -139,7 +139,24 @@ pub(crate) async fn api(
     data: Value,
     status: u16,
 ) -> Value {
-    let request = Request::builder()
+    with_header(app, auth, method, path, data, status, None).await
+}
+async fn with_header(
+    app: &Router,
+    auth: &str,
+    method: &str,
+    path: &str,
+    data: Value,
+    status: u16,
+    extra: Option<(&str, &str)>,
+) -> Value {
+    let request = Request::builder();
+    let request = if let Some((key, value)) = extra {
+        request.header(key, value)
+    } else {
+        request
+    };
+    let request = request
         .method(method)
         .uri(format!("/api/v2{path}"))
         .extension(ConnectInfo(
@@ -528,6 +545,14 @@ async fn navigation_contract() {
         assert!(!options.to_string().contains("example.test"));
         let path="/ai/navigation/intent";
         let command=json!({"method":"assistant","connection_id":"only","text":"打开会议笔记"});
+        assert!(options["profiles"][0].get("connection_version").is_none());
+        let signed=with_header(&service,&a,"GET","/ai/navigation/options",Value::Null,200,
+            Some(("x-astering-speech-binding","1"))).await;
+        let version=signed["profiles"][0]["connection_version"].as_str().unwrap();
+        assert_eq!(version.len(),64);
+        for (binding,code) in [(version,200),(&"0".repeat(64),503),("bad",400)] {
+            with_header(&service,&a,"POST",path,command.clone(),code,Some(("x-astering-voice-binding",binding))).await;
+        }
         let chosen=api(&service,&a,"POST",path,command.clone(),200).await;
         assert_eq!(chosen["intent"]["page"],"note");
         let other=api(&service,&a,"POST",path,json!({"method":"assistant","text":"打开日历"}),200).await;
