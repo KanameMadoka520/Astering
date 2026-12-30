@@ -40,6 +40,13 @@ mage-static
 
 # pnpm
 .pnpm-store/
+# Keep local caches ignored when upgrading an existing 2.7 checkout.
+/frontend/node_modules/
+/frontend/stats.html
+/frontend/dist-dev/
+/frontend/playwright-report/
+/frontend/test-results/
+/desktop/node_modules/
 
 # Devenv
 .devenv*

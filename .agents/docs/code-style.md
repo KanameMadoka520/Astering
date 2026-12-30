@@ -1,5 +1,9 @@
 # Code style
 
+3.x 使用 Rust、SQLx 和 Svelte 5。先在 `server/crates/`、`web/src/` 与 `sdk/` 查找可复用实现，遵循[长期开发准则](development-principles.md)。下文的 Go、XORM 和 Vue 细节只适用于归档版本。
+
+## [旧版 2.7.1-aster.81](https://github.com/KanameMadoka520/Astering/tree/legacy/v2.7.1-aster.81)
+
 ## General
 
 - Before adding a file, function, or helper, `rg` for existing code that does the same thing, in Go and in `frontend/src/`. Extend it rather than duplicate.

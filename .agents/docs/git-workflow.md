@@ -10,11 +10,8 @@
 ## Commits
 
 - 中文 Conventional Commits（`feat: 添加功能`、`fix: 修复问题`）。Changelogs are generated from them.
-- Lint before committing and fix what it reports:
-  - backend changes: `mage lint:fix`
-  - frontend changes: `cd frontend && pnpm lint:fix`
-  - CSS/SCSS or Vue `<style>` changes: also `pnpm lint:styles:fix`
-- Never hand-edit `pkg/swagger/`; regenerate it locally when needed. This fork does not use GitHub Actions.
+- Use the Rust and Svelte checks in [the build guide](../../docs/build-3.md). The archived Go server and Vue application use Mage in their own checkout.
+- Review generated SDK updates separately from hand-written source. The [compatibility baseline](../../compat/v81/) stays tied to the archived revision.
 
 ## Plans
 

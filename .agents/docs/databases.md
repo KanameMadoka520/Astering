@@ -1,5 +1,9 @@
 # Supported databases
 
+3.x 正式服务使用 PostgreSQL。SQLite 和 MySQL 系列历史数据见[迁移手册](../../docs/rewrite/SOURCE-TRANSFER.md)。下表描述归档的 Go 服务。
+
+## [旧版 2.7.1-aster.81](https://github.com/KanameMadoka520/Astering/tree/legacy/v2.7.1-aster.81)
+
 Nothing in the code checks the server version (`vikunja doctor` only prints it). The real minimums come from the hand-rolled SQL, not from xorm.
 
 | DB | Minimum | Why |

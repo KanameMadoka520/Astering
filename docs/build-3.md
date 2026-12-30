@@ -6,12 +6,13 @@ Astering 基于 Vikunja 改造而来，保留上游版权与许可。本文说�
 
 Linux 运行包由 Rust 后端和 Svelte 5 网页组成，Android APK 独立构建。要重建某个发行版，请从 Git 仓库检出该 Release 对应的提交或标签。打包器需要 Git 提交和匹配的脚本，因此请使用 Git 检出。GitHub 自动生成的 **Source code** ZIP 或 tar.gz 是源码快照，下载其中的文件可以单独编译和阅读源码。正式 Linux Docker 镜像归档、Compose 部署文件和 Android APK 以发布页 **Assets** 区域列出的文件为准。源码打包命令生成的 Linux 运行包是包含二进制和站点资源的归档，可用于建立 Docker 镜像。
 
-以下命令使用 Bash，在 Linux 的 Git 工作区内执行。已检出相应源码的读者可以跳过克隆。
+以下命令使用 Bash，在 Linux 的 Git 工作区内执行。已检出相应源码的读者可以跳过克隆。日常开发使用 `main`。如需重建最初发布的 3.0.0，再切换到该标签。标签保留发布当时的目录结构，`main` 已将共享资源、SDK 与[旧版兼容资料](../compat/v81/)独立存放。
 
 ~~~bash
 git clone https://github.com/KanameMadoka520/Astering.git
 cd Astering
-git checkout --detach v3.0.0
+# 仅重现已发布的 3.0.0 时执行
+# git checkout --detach v3.0.0
 ~~~
 
 - **Linux** 使用原生 GNU/Linux x86-64 或 AArch64 主机。准备 Git、带 C 编译器和链接器的本机构建工具、GNU Binutils（含 `strip`）、Python 3.13、Rust/Cargo、Node.js 和 pnpm。Docker 单独用于安装镜像的组装或隔离演练。

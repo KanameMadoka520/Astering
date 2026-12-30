@@ -1,37 +1,14 @@
 ---
 name: run-e2e-tests
-description: Run Vikunja's Playwright end-to-end tests through `mage test:e2e`. Use when asked to run e2e tests, reproduce a bug in the browser, or verify a frontend change end to end.
+description: Verify Astering 3.x user flows with the local isolated browser test harness.
 ---
 
-# Running E2E Tests
+# Browser checks for Astering 3.x
 
-**ALWAYS use `mage test:e2e`.** Do NOT run `pnpm test:e2e` directly. The mage command builds the API, starts it with an isolated SQLite database, builds and serves the frontend, runs the Playwright tests, and tears everything down automatically.
+Read the [test rules](../../docs/testing.md) and [browser cache guidance](../../../docs/browser-cache.md). Select the focused flow from [the architecture guide](../../../docs/architecture-3.md) and its matching `docs/rewrite/` instructions. Inspect the corresponding `tools/rewrite/` runner and `web/tests/` script before running it.
 
-```bash
-mage test:e2e ""                                      # run all tests
-mage test:e2e "tests/e2e/misc/menu.spec.ts"           # specific file
-mage test:e2e "--grep menu"                            # filter by name
-mage test:e2e "--headed tests/e2e/misc/menu.spec.ts"  # headed mode
-```
+- Prepare the [local build](../../../docs/build-3.md) and the isolated test dependencies for the chosen flow. Use a fresh evidence directory and synthetic accounts and files. Keep production credentials and data out of test processes.
+- For a Linux runtime archive, follow the [isolated HTTPS check](../../../docs/rewrite/REVERSE-PROXY.zh-CN.md). Pass the local bundle directory name, full commit and SHA-256 together using `--bundle`, `--commit` and `--sha256`. The pinned historical default tests a different build.
+- Save stdout and stderr, check the actual exit status, and inspect the saved log before rerunning a check. Serialize tests sharing a database or fixture. Check persisted state and relevant access boundaries. Exercise mobile and desktop cases where affected.
 
-**Always save test output to a file.** E2E tests are expensive (they rebuild the API, start servers, run browsers). NEVER re-run tests just to look at the output differently (e.g., with different `grep`/`tail` filters). Save the output on the first run and then read the file:
-
-```bash
-# First run: save output to a file
-mage test:e2e "tests/e2e/misc/menu.spec.ts" 2>&1 | tee /tmp/e2e-output.log
-
-# Subsequent analysis: read the file, don't re-run
-cat /tmp/e2e-output.log | grep -E '(passed|failed)'
-cat /tmp/e2e-output.log | tail -20
-```
-
-Set `VIKUNJA_E2E_SKIP_BUILD=true` to skip rebuilding the API binary when iterating on frontend-only changes.
-
-A full-suite run can fail late for reasons unrelated to the change (login rate limiting after hundreds of logins, license test setup). Re-run the failing specs alone, and on `main`, before attributing a failure to the PR.
-
-## Writing specs
-
-- Multiselect searches on `keyup`. Clear it with key presses (`ControlOrMeta+a`, then `Backspace`); `fill('')` leaves stale results.
-- Focusing the assignee input preloads all project members. Click the result matching the user, not the first one.
-- `dialog[open]` also matches route modals such as project settings. Find a dialog by its name.
-- `User.vue` renders the avatar with an empty `alt` when the username is shown, so don't locate users by avatar alt text.
+The [archived 2.7.1-aster.81 suite](https://github.com/KanameMadoka520/Astering/blob/v2.7.1-aster.81/.agents/skills/run-e2e-tests/SKILL.md) runs its own Mage tests from the legacy checkout. Keep those commands and fixtures separate from 3.x.

@@ -1,5 +1,9 @@
 # Testing
 
+3.x 测试见[源码构建](../../docs/build-3.md)和[浏览器验收](../skills/run-e2e-tests/SKILL.md)。继续核对授权正反例、可见结果、重新加载后的状态、竞态和缓存。下文的 Mage 与 Vue 命令只适用于归档版本。
+
+## [旧版 2.7.1-aster.81](https://github.com/KanameMadoka520/Astering/tree/legacy/v2.7.1-aster.81)
+
 按改动风险选择验证范围，遵守[长期开发准则](development-principles.md#验证与证据)。检查和浏览器验收在本机执行，不启用 GitHub Actions。仅文档改动不需要应用测试、生产登录或部署。
 
 保存测试日志时用 Bash 的 `set -o pipefail`，避免 `tee` 的成功退出掩盖测试失败。不要并行运行会共享数据库夹具的多个 Mage 测试进程。

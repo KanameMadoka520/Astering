@@ -1,5 +1,9 @@
 # API design
 
+新接口使用 `/api/v2`，优先查看 [Rust 接口与 Svelte 查询层](../../docs/architecture-3.md)和 [SDK 生成器](../../sdk/)。MCP 工具能力单独授权。下文的 Huma、Echo、Vue 和 Mage 规则用于归档版本。
+
+## [旧版 2.7.1-aster.81](https://github.com/KanameMadoka520/Astering/tree/legacy/v2.7.1-aster.81)
+
 ## Version policy
 
 - `/api/v1` (Echo, `pkg/routes/api/v1/`) is frozen. It keeps running and is supported, but does not grow. Touch it only to fix a bug or to port a resource to v2.

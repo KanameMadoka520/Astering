@@ -1,5 +1,9 @@
 # Dev commands and configuration
 
+3.x 在 `server/` 运行 Cargo，在 `web/` 运行 pnpm。参见[构建步骤](../../docs/build-3.md)、[SDK](../../sdk/)和[服务配置](../../docs/rewrite/OPERATOR-GUIDE.zh-CN.md)。下文记录归档的 Go 服务和 Vue 网页。
+
+## [旧版 2.7.1-aster.81](https://github.com/KanameMadoka520/Astering/tree/legacy/v2.7.1-aster.81)
+
 - `mage -l` lists targets; `pnpm run` in `frontend/` lists scripts.
 - `pnpm dev` serves the frontend on port 4173 (override with `VIKUNJA_FRONTEND_PORT` or `--port`).
 - Scaffolding: `mage dev:make-migration <StructName>` (prompts if omitted), `dev:make-event`, `dev:make-listener`, `dev:make-notification`. `make-listener` also adds the `events.RegisterListener(...)` call; a listener only fires if registered there.

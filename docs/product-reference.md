@@ -166,7 +166,7 @@
 
 站点统一命名为 **Astering**，新版本使用 `aster` 标识。导航、登录页、浏览器和桌面入口使用同一套品牌素材；阿罗娜保留自己的名称与角色头像，账户的个人头像不受影响。产品基于 Vikunja，保留真实的上游版权、许可证和致谢。
 
-<p align="center"><img src="../frontend/public/images/brand/avatar.png" alt="Astering 角色品牌头像" width="240"></p>
+<p align="center"><img src="../assets/public/images/brand/avatar.png" alt="Astering 角色品牌头像" width="240"></p>
 
 [品牌素材与生成说明](../docs/brand-identity.md)包含原图、尺寸再生成命令、设计提示词和可下载文件。GitHub 链接及上游版权、许可证和致谢继续保留。
 

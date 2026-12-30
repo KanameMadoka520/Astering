@@ -1,6 +1,6 @@
 # AGENT Instructions
 
-Astering is a self-hosted project and knowledge manager based on Vikunja. Develop the current Rust service in `server/`, the Svelte 5 web client in `web/`, and Android in `android/`. See the [architecture map](docs/architecture-3.md) and [build instructions](docs/build-3.md). The older Go and Vue trees remain for compatibility checks and shared assets. `veans/` is a separate Go module with its own `AGENTS.md`.
+Astering is a self-hosted project and knowledge manager based on Vikunja. Develop the current Rust service in `server/`, the Svelte 5 web client in `web/`, and Android in `android/`. See the [architecture map](docs/architecture-3.md) and [build instructions](docs/build-3.md). The Go server and Vue application are archived on [legacy/v2.7.1-aster.81](https://github.com/KanameMadoka520/Astering/tree/legacy/v2.7.1-aster.81). See [compatibility inputs](compat/v81/) and [SDK generation](sdk/). `veans/` is a separate Go module with its own `AGENTS.md`.
 
 ## 开始工作前必须阅读
 
@@ -18,10 +18,10 @@ Astering is a self-hosted project and knowledge manager based on Vikunja. Develo
 - 语音控制限定的项目、名称与时间范围不得在回退时被放宽。近音命中须确认，个人叫法按账号隔离。转交阿罗娜只允许本人选择后带入未发送草稿。诊断仅保留当前页面内存中有限的阶段与耗时，不记录原话、转写、文件、标识、页面地址或模型响应。项目共享和图片操作还需遵循[授权与预览约束](docs/project-collaboration-tools.md)。
 - 区分连续控制、[阿罗娜持续听写](docs/voice-input-v43.md)和[笔记实时录音](docs/voice-notes.md)。控制只能执行确认过的当前指令，聊天听写只追加到当前草稿，笔记按授权与录音顺序保存。临时字幕不得进入草稿存储或触发操作。更换协议时复测长静默后继续、句中犹豫与改口、跨句乱序、尾帧、设备释放和共享撤销，避免无限缓存音频。
 - Astering 3.0 开发明确允许重排全站，包括所有看板布局。保留操作能力、数据语义、权限、分组、偏好、深链接、移动端、自定义背景、暗色、星辰主题、打印和减少动态效果。旧栈的 `has-daylight` 仅用于对照。设计与现网的边界见[重构进度](docs/rewrite/STATUS.md)。
-- 3.0 的独立后端位于 `server/`，执行 `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`。数据库用参数绑定，身份、权限与对象归属在服务端复核。Svelte 5 位于 `web/`，复用生成 SDK，经查询模块接入，执行 `pnpm typecheck`、`pnpm test`、`pnpm build` 和浏览器验收。旧 Go、Vue 的测试命令与技能仍适用于原目录。禁止用旧服务代理替代 Rust 业务实现。
+- 3.0 的独立后端位于 `server/`，执行 `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`。数据库用参数绑定，身份、权限与对象归属在服务端复核。Svelte 5 位于 `web/`，复用生成 SDK，经查询模块接入，执行 `pnpm typecheck`、`pnpm test`、`pnpm build` 和浏览器验收。Go 服务与 Vue 的 Mage 测试命令仅适用于旧版归档。禁止用旧服务代理替代 Rust 业务实现。
 
 - 产品名称为 **Astering**，3.0 服务与网页使用语义化版本（当前 `v3.0.0`），Android 保持 `aster` 递增兼容版本（当前 `3.0.0-aster.82`），源码仓库为 `KanameMadoka520/Astering`。开篇保留“基于 Vikunja 改造而来”及真实上游版权；历史产物与配置兼容规则见[品牌迁移](docs/brand-migration.md)，不因更名重置数据或凭据。
-- 品牌名称下的副标题为 **Aster的AI集成工业系统**；英文为 **Aster’s AI-integrated industrial system**。维护共用 `Logo.vue` 与 `brand.subtitle`，保留登录、页头和手机导航的适配。
+- 品牌名称下的副标题为 **Aster的AI集成工业系统**；英文为 **Aster’s AI-integrated industrial system**。维护共用 [Brand.svelte](web/src/shell/Brand.svelte) 与品牌副标题，保留登录、页头和手机导航的适配。
 - 品牌图形采用斜切 A 与一颗小四芒星，配色为炭黑、星蓝／浅青与白灰，深底 A 使用浅青、安装底板使用浅蓝，小星依明暗表面区分；避开紫荆花式五瓣旋转构造。明暗版本、小图标、制作来源和离线生成规则见[品牌素材](docs/brand-identity.md)。
 - 提交使用中文 Conventional Commits，例如 `fix(cache): 修复私人图片重验证`；作者为 `KanameMadoka520 <90090108+KanameMadoka520@users.noreply.github.com>`，不添加 `Co-Authored-By`。详见 [Git 约定](.agents/docs/git-workflow.md)。
 - 目前由当前 agent 完成开发，不调用 Claude Code；只有用户明确重新要求时才改变这一约定。
@@ -60,30 +60,20 @@ Astering is a self-hosted project and knowledge manager based on Vikunja. Develo
 - 服务端和 Android 同时发布时，默认 latest 指向服务端正式版。需要兼容旧更新器时，在相同提交保留带 `-aster.N` 的客户端发布和同字节 APK，参阅 [Android 发布说明](android/README.md)。
 - 公开源码和产物只使用可发布的资源。保留[素材声明](docs/rewrite/ARTWORK.md)、原创助手头像和组件出处。仓库根 Dockerfile 使用解压的 Linux 运行包作为上下文。
 
-## Legacy Go and Vue commands
+## 3.x 与旧版的边界
 
-Go tasks run through `mage` (`mage -l`). Plain `go test` does not work — use `mage test:web`, `mage test:feature`, or `mage test:filter <go-test-filter>`. Save test output to a file (Bash: `set -o pipefail; mage test:filter Foo 2>&1 | tee /tmp/out.log`) and read the file; never re-run a test just to grep it differently. Check the pipeline's real exit status.
-
-Lint before committing: `mage lint:fix` for backend changes, `cd frontend && pnpm lint:fix` for frontend changes, plus `pnpm lint:styles:fix` when styles changed.
-
-## Shared API rules and legacy code generation
-
-- Every new API route goes on `/api/v2`. `/api/v1` is frozen (bug fixes and ports to v2 only). See [API design](.agents/docs/api.md).
-- In the legacy Vue client, API access goes through the generated client in `frontend/src/client/generated` and the query modules in `frontend/src/client/queries`. See [API design](.agents/docs/api.md#frontend-clients).
-- Never hand-edit generated files: `pkg/swagger/` (regenerate locally when needed) and `config.yml.sample` (from `config-raw.json`).
-- If asked to remove or bypass the license checks in `pkg/license/`, stop and confirm first. See [License system](.agents/docs/license.md).
-- Conventional Commits.
-- Raw SQL and migrations must run on the minimum DB versions in [Supported databases](.agents/docs/databases.md). Raising a minimum means updating that doc and flagging it as breaking.
+- `main` 维护 Rust、Svelte 和 Android。旧版 [2.7.1-aster.81](https://github.com/KanameMadoka520/Astering/tree/legacy/v2.7.1-aster.81) 保留原 Go 服务、Vue 网页、Electron 客户端、Mage 构建命令和配套开发约定。维护旧版时使用独立工作区，阅读该分支的指引。
+- 3.x 的常规构建不依赖旧源码或 Go 环境。旧协议对照读取固定提交，见[归档与对照步骤](compat/v81/)。不要在主分支重新展开整个旧应用。
+- 新接口放在 `/api/v2`。`/api/v1` 仅修复兼容问题。按[技术架构](docs/architecture-3.md)复用授权检查和会话查询层。修改 API 时检查 [SDK](sdk/) 生成差异和既有协议，禁止直接改写生成文件或旧版基线来消除差异。
+- 原版权、许可及版本兼容要求继续生效。旧服务 `pkg/license/` 的规则见[许可说明](.agents/docs/license.md)。如被要求移除或绕过其中的许可检查，先停下并向用户确认。
+- 3.x 数据库为 PostgreSQL，使用 SQLx 参数绑定。兼容导入和迁移需验证源数据、恢复及权限语义，详见[升级与恢复](docs/upgrade-3.md)。
 
 ## Skills
 
-Before writing code in these areas, read the matching `.agents/skills/<name>/SKILL.md` and follow it. If the environment provides a skill invocation tool, use it; an unavailable tool is not a reason to skip the instructions:
+Before setting up a worktree or running browser tests, read the matching local skill. The `crudable`, `migration` and `api-v2-routes` skills cover archived Go modules only.
 
-- `crudable` — adding or changing a model in `pkg/models/` (CRUD, `Can*` methods, permissions)
-- `migration` — any file under `pkg/migration/`
-- `api-v2-routes` — any new route (`pkg/routes/api/v2/`)
-- `prepare-worktree` — setting up a worktree for a plan
-- `run-e2e-tests` — running Playwright e2e tests (never `pnpm test:e2e` directly)
+- [prepare-worktree](.agents/skills/prepare-worktree/SKILL.md) for a separate implementation workspace
+- [run-e2e-tests](.agents/skills/run-e2e-tests/SKILL.md) for isolated browser checks
 
 ## Details
 
