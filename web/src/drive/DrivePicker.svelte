@@ -23,10 +23,12 @@
 	let title = $derived(lang === 'zh-CN' ? '从网盘选择' : 'Choose from Drive')
 	async function pick(items: DriveFile[]) {
 		if (locked) return
+		const account = session
 		locked = true
 		try {
 			await onpick(items)
-			session.check()
+			if (account.signal.aborted || account !== session) return
+			account.check()
 			onclose()
 		} finally {
 			locked = false

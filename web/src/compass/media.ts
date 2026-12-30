@@ -1,7 +1,7 @@
 import { compassImagesRead } from '@sdk/sdk.gen'
 import type { Session } from '../core/session'
 import { guard } from '../drive/service'
-import { isCompassImageType } from './images'
+import { COMPASS_IMAGE_LIMITS, isCompassImageType } from './images'
 import { id } from './model'
 
 // Limit transfers across the reader, revision comparison, editor and exporter.
@@ -63,7 +63,7 @@ export async function dimensions(blob: Blob, signal: AbortSignal) {
 		await img.decode()
 		signal.throwIfAborted()
 		const { naturalHeight: height, naturalWidth: width } = img
-		if (!width || !height || width * height > 50_000_000) throw new Error('Invalid size')
+		if (!width || !height || width * height > COMPASS_IMAGE_LIMITS.pixels) throw new Error('Invalid size')
 		return { width, height }
 	} finally {
 		URL.revokeObjectURL(url)
@@ -74,14 +74,18 @@ export function attachPhoto(
 	space: number,
 	file: number,
 	target: HTMLImageElement,
-	failed: () => void,
+	failed: (reason: unknown) => void,
 	ok?: () => void,
+	verified?: Blob,
 ) {
 	const life = new AbortController()
 	const signal = AbortSignal.any([life.signal, session.signal])
 	let url = ''
 	target.decoding = 'async'
-	readImage(session, space, file, signal)
+	// A removal check can already have fetched these bytes for this view.
+	// Reuse only that response; never cache across accounts or spaces.
+	const reading = verified ? Promise.resolve(verified) : readImage(session, space, file, signal)
+	reading
 		.then(async (data) => {
 			guard(session, signal)
 			target.src = url = URL.createObjectURL(data)
@@ -89,8 +93,8 @@ export function attachPhoto(
 			guard(session, signal)
 			ok?.()
 		})
-		.catch(() => {
-			if (!signal.aborted) failed()
+		.catch((reason: unknown) => {
+			if (!signal.aborted) failed(reason)
 		})
 	function clear() {
 		life.abort()

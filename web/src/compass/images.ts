@@ -16,6 +16,7 @@ export const COMPASS_IMAGE_LIMITS = {
 	text: 500,
 	// Width and height are layout hints only.
 	dimension: 99_999,
+	pixels: 50_000_000,
 } as const
 
 const FILE_ID = /^[1-9][0-9]{0,18}$/

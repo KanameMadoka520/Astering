@@ -13,6 +13,7 @@ import {
 	writerTouch,
 } from './compass-flow-legacy-cases.mjs'
 import { writerScope } from './compass-flow-writer-scope.mjs'
+import { imageRecovery, imageReplacement } from './compass-flow-writer-images.mjs'
 import { writerFocus, writerReceipt } from './compass-flow-writer-receipt.mjs'
 import { compassCreateRequest, createMediaReceipt, createReceipt } from './compass-flow-create-receipt.mjs'
 import { editTags } from './compass-flow-tags.mjs'
@@ -1212,6 +1213,8 @@ try {
 		'core-chain': [320, 844],
 		'create-receipt': [320, 844],
 		'create-media-receipt': [320, 844],
+		'writer-image-replacement': [320, 844],
+		'writer-image-recovery': [320, 844],
 		'library-paths': [320, 844],
 		'library-tails': [1440, 900],
 		'reader-links': [1440, 900],
@@ -1237,6 +1240,8 @@ try {
 		'writer-touch': (person) => writerTouch(person, journey),
 		'writer-details': (person) => writerDetails(person, journey),
 		'writer-scope': (person) => writerScope(person, journey),
+		'writer-image-replacement': (person) => imageReplacement(person, journey),
+		'writer-image-recovery': (person) => imageRecovery(person, journey),
 		'writer-receipt': (person) => writerReceipt(person, journey),
 		'create-receipt': (person) => createReceipt(person, journey),
 		'create-media-receipt': (person) => createMediaReceipt(person, journey),

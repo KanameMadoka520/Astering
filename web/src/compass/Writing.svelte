@@ -1,15 +1,24 @@
 <script lang="ts">
 	import Deferred from '../shell/Deferred.svelte'
 	import { openView } from '../core/viewLoader'
+	import { Failure } from '../core/session'
 	import { untrack, onDestroy } from 'svelte'
+	import { SvelteMap } from 'svelte/reactivity'
 	import { ImagePlus, FolderOpen, Trash2, RefreshCw, Check } from '@lucide/svelte'
 	import type { Editor as Tiptap } from '@tiptap/core'
 	import type { DriveFile } from '@sdk/types.gen'
 	import { NodeSelection } from '@tiptap/pm/state'
-	import { imageExtension, picture } from './photos'
+	import { imageExtension, picture, type PhotoFailure } from './photos'
 	import { readImage, dimensions } from './media'
-	import { id, type Context } from './model'
-	import { isCompassImageType, clipCompassImageText, type CompassImageRef } from './images'
+	import { spaceQuery } from './api'
+	import { can, id, type Context } from './model'
+	import {
+		COMPASS_IMAGE_LIMITS,
+		isCompassImageType,
+		clipCompassImageText,
+		type CompassImageRef,
+	} from './images'
+	import { isBitmap } from '../drive/image'
 	import { sanitizeCompass } from './sanitizeCompass'
 	let {
 		lang,
@@ -36,9 +45,23 @@
 	let focus = $state.raw<CompassImageRef>(),
 		alt = $state(''),
 		title = $state('')
-	let replacing = $state.raw<CompassImageRef>()
-	let error = $state(''),
-		unavailable = $state<number[]>([])
+	type Replacement = {
+		editor: Tiptap
+		node: NodeSelection['node']
+		position: number
+		session: Context['session']
+		space: number
+	}
+	let replacing = $state.raw<Replacement>()
+	let localInput = $state<HTMLInputElement>()
+	let pendingLocal: Replacement | undefined
+	let error = $state('')
+	type FailedPhoto = Omit<PhotoFailure, 'reason'> & { missing: boolean }
+	const failedPhotos = new SvelteMap<HTMLElement, FailedPhoto>()
+	const isMissing = (reason: unknown) => reason instanceof Failure && reason.status === 404
+	let hasMissing = $derived([...failedPhotos.values()].some((photo) => photo.missing))
+	const formats = 'image/jpeg,image/png,image/webp,image/gif,image/bmp'
+	const localImage = (file: File) => isBitmap(file) || isCompassImageType(file.type)
 	let anchor: number | undefined
 	$effect(() => {
 		working = loading || picker || !!files.length
@@ -55,9 +78,32 @@
 			title = ref?.title ?? ''
 		}
 	}
+	function selectedImage(): Replacement | undefined {
+		if (disabled || working || !editor || editor.isDestroyed || session.signal.aborted) return
+		const selection = editor.state.selection
+		if (!(selection instanceof NodeSelection) || selection.node.type.name !== picture) return
+		return { editor, node: selection.node, position: selection.from, session, space }
+	}
+	function matchesReplacement(target: Replacement) {
+		return (
+			!life.signal.aborted &&
+			!target.session.signal.aborted &&
+			target.session === session &&
+			target.space === space &&
+			target.editor === editor &&
+			!target.editor.isDestroyed &&
+			target.position < target.editor.state.doc.content.size &&
+			target.editor.state.doc.nodeAt(target.position) === target.node
+		)
+	}
+	function targetChanged() {
+		error = zh
+			? '原图片位置已变化。请重新选择要替换的图片。'
+			: 'The original image moved. Select it again to replace it.'
+	}
 	function choose(items: File[], pos?: number) {
-		if (loading || disabled || !editor) return
-		const filtered = items.filter((file) => isCompassImageType(file.type))
+		if (working || disabled || !editor) return
+		const filtered = items.filter(localImage)
 		error =
 			filtered.length === items.length ? '' : zh ? '已跳过不支持的图片格式。' : 'Unsupported images skipped.'
 		if (filtered.length) {
@@ -66,20 +112,59 @@
 			replacing = undefined
 		}
 	}
+	function chooseReplacement() {
+		pendingLocal = selectedImage()
+		if (pendingLocal) localInput?.click()
+	}
+	function acceptReplacement(input: HTMLInputElement) {
+		const target = pendingLocal
+		const file = input.files?.[0]
+		input.value = ''
+		pendingLocal = undefined
+		if (!target || !file || life.signal.aborted || session.signal.aborted || target.session !== session)
+			return
+		if (!matchesReplacement(target) || disabled || working) return targetChanged()
+		if (!localImage(file)) {
+			error = zh ? '请选择 JPEG、PNG、WebP、GIF 或 BMP 图片。' : 'Choose a JPEG, PNG, WebP, GIF or BMP image.'
+			return
+		}
+		error = ''
+		replacing = target
+		files = [file]
+	}
 	function drive(replace = false) {
-		if (loading || !editor) return
-		replacing = replace ? focus : undefined
+		if (working || disabled || !editor) return
+		replacing = replace ? selectedImage() : undefined
+		if (replace && !replacing) return
 		anchor = editor.state.selection.from
 		picker = true
 		error = ''
 	}
+	function closePicker() {
+		picker = false
+		replacing = undefined
+		anchor = undefined
+	}
+	function closeUpload(items: DriveFile[] = []) {
+		files = []
+		if (items.length) void insert(items)
+		else {
+			replacing = undefined
+			anchor = undefined
+		}
+	}
 	async function insert(items: DriveFile[]) {
 		const e = editor
-		if (!items.length || loading || !e || life.signal.aborted || anchor === undefined) return
-		loading = true
-		const at = anchor
 		const before = replacing
+		const at = before?.position ?? anchor
+		const account = session
+		const sid = space
+		const signal = AbortSignal.any([life.signal, account.signal])
+		const current = () => !signal.aborted && account === session && sid === space && e === editor
+		if (!items.length || loading || disabled || !e || !current() || at === undefined) return
+		loading = true
 		try {
+			if (before && !matchesReplacement(before)) return targetChanged()
 			const existing = new Set<number>()
 			e.state.doc.descendants((node, pos) => {
 				if (node.type.name === picture && (!before || pos !== at)) existing.add(node.attrs.fileId)
@@ -92,45 +177,120 @@
 					error = zh ? '每篇最多 100 张图片。' : 'Up to 100 images per entry.'
 					continue
 				}
-				const data = await readImage(session, space, file, life.signal)
-				const shape = await dimensions(data, life.signal)
+				const data = await readImage(account, sid, file, signal)
+				const shape = await dimensions(data, signal)
+				if (!current()) return
 				existing.add(file)
-				images.push({ fileId: file, alt: before?.alt ?? '', title: before?.title ?? '', ...shape })
+				images.push({ fileId: file, alt: '', title: '', ...shape })
 				if (before) break
 			}
-			if (!images.length || e.isDestroyed || life.signal.aborted) return
-			if (before && e.state.doc.nodeAt(at)?.attrs.fileId !== before.fileId)
-				throw new Error('Selection changed')
-			const position = before ? { from: at, to: at + 1 } : at
+			if (!images.length || !current() || e.isDestroyed || disabled) return
+			if (before) {
+				if (!matchesReplacement(before)) return targetChanged()
+				const { fileId, width, height } = images[0]
+				e.view.dispatch(
+					e.state.tr.setNodeMarkup(at, undefined, { ...before.node.attrs, fileId, width, height }),
+				)
+				return
+			}
 			if (
 				!e.commands.insertContentAt(
-					position,
+					at,
 					images.map((attrs) => ({ type: picture, attrs })),
 					{ updateSelection: false },
 				)
 			)
 				throw new Error('Cannot insert')
 		} catch {
-			error = zh
-				? '没有插入图片。请检查文件权限和格式后重试。'
-				: 'Could not insert. Check file access and format.'
+			if (current())
+				error = before
+					? zh
+						? '无法替换图片。请核对文件格式和访问权限后重试。'
+						: 'Could not replace the image. Check the file format and access, then try again.'
+					: zh
+						? '没有插入图片。请检查文件权限和格式后重试。'
+						: 'Could not insert. Check file access and format.'
 		} finally {
 			loading = false
 			replacing = undefined
 			anchor = undefined
 		}
 	}
-	function removeUnavailable() {
+	function retryPhotos() {
+		error = ''
+		for (const { retry } of [...failedPhotos.values()]) retry()
+	}
+	async function removeUnavailable() {
 		const e = editor
-		if (!e) return
-		const tr = e.state.tr,
-			positions: number[] = []
-		e.state.doc.descendants((node, pos) => {
-			if (node.type.name === picture && unavailable.includes(node.attrs.fileId)) positions.push(pos)
+		if (!e || disabled || working) return
+		const account = session
+		const sid = space
+		const signal = AbortSignal.any([life.signal, account.signal])
+		const doc = e.state.doc
+		const current = () => !signal.aborted && account === session && sid === space && e === editor
+		const positions = new Map<number, number[]>()
+		const failures = new Map<number, [HTMLElement, FailedPhoto][]>()
+		for (const [view, photo] of failedPhotos) {
+			if (!photo.missing) continue
+			const prior = failures.get(photo.file)
+			if (prior) prior.push([view, photo])
+			else failures.set(photo.file, [[view, photo]])
+		}
+		doc.descendants((node, pos) => {
+			const file = node.attrs.fileId
+			if (node.type.name !== picture || !failures.has(file)) return
+			const matches = positions.get(file)
+			if (matches) matches.push(pos)
+			else positions.set(file, [pos])
 		})
-		for (const pos of positions.reverse()) tr.delete(pos, pos + 1)
-		e.view.dispatch(tr)
-		unavailable = []
+		loading = true
+		error = ''
+		try {
+			// Check each original once. readImage shares the four transfer slots with the other Compass views.
+			const confirmed = await Promise.all(
+				Array.from(positions, async ([file, matches]) => {
+					const failed = failures.get(file) ?? []
+					try {
+						const verified = await readImage(account, sid, file, signal)
+						if (current()) {
+							for (const [view, photo] of failed) if (failedPhotos.get(view) === photo) photo.retry(verified)
+						}
+					} catch (reason) {
+						// A second reference may have loaded successfully or may still be loading.
+						if (isMissing(reason) && matches.length === failed.length) return { matches, failed }
+					}
+				}),
+			)
+			if (!current()) return
+			if (!confirmed.some(Boolean)) {
+				if (failedPhotos.size) throw new Error('No confirmed removals')
+				return
+			}
+			// The image endpoint also returns 404 when access to the space was revoked.
+			const scope = spaceQuery(account, sid)
+			const access = await account.cache.fetchQuery({
+				...scope,
+				staleTime: 0,
+				retry: false,
+				queryFn: ({ signal: query }) => scope.queryFn({ signal: AbortSignal.any([signal, query]) }),
+			})
+			if (!can(access.max_permission).write) throw new Error('Permission changed')
+			if (!current() || e.isDestroyed || disabled) return
+			if (e.state.doc !== doc) throw new Error('Draft changed')
+			const gone = confirmed
+				.flatMap((result) =>
+					result?.failed.every(([view, photo]) => failedPhotos.get(view) === photo) ? result.matches : [],
+				)
+				.sort((a, b) => b - a)
+			if (!gone.length) return
+			const tr = e.state.tr
+			for (const pos of gone) tr.delete(pos, pos + doc.nodeAt(pos)!.nodeSize)
+			e.view.dispatch(tr)
+		} catch {
+			if (current()) error = zh ? '无法核实图片状态。请重试。' : 'Could not verify the images. Try again.'
+		} finally {
+			loading = false
+		}
 	}
 	const extension = untrack(() => ({
 		extensions: [
@@ -139,8 +299,11 @@
 				space,
 				zh ? ['图片加载中', '图片不可用'] : ['Loading image', 'Image unavailable'],
 				choose,
-				(n) => {
-					if (!unavailable.includes(n)) unavailable = [...unavailable, n]
+				(view, failure) => {
+					if (failure) {
+						const { file, reason, retry } = failure
+						failedPhotos.set(view, { file, retry, missing: isMissing(reason) })
+					} else failedPhotos.delete(view)
 				},
 			),
 		],
@@ -166,7 +329,7 @@
 			<input
 				type="file"
 				multiple
-				accept="image/jpeg,image/png,image/webp,image/gif"
+				accept={formats}
 				disabled={disabled || working || !editor}
 				onchange={(e) => {
 					choose(Array.from(e.currentTarget.files ?? []))
@@ -183,11 +346,14 @@
 			<FolderOpen size={16} />{zh ? '网盘图片' : 'Drive images'}
 		</button>
 		{#if loading}<small role="status">{zh ? '正在核对空间图片…' : 'Checking image access…'}</small>{/if}
-		{#if unavailable.length}<button class="action" disabled={disabled || working} onclick={removeUnavailable}>
-				{zh ? '移除不可用图片' : 'Remove unavailable images'} ({unavailable.length})
+		{#if failedPhotos.size}<button class="action" disabled={disabled || working} onclick={retryPhotos}>
+				{zh ? '重试图片预览' : 'Retry image previews'}
+			</button>{/if}
+		{#if hasMissing}<button class="action" disabled={disabled || working} onclick={removeUnavailable}>
+				{zh ? '移除不可用图片' : 'Remove unavailable images'}
 			</button>{/if}
 	</div>
-	{#if error}<p class="issue">{error}</p>{/if}
+	{#if error}<p class="issue" role="alert">{error}</p>{/if}
 	{#if focus}
 		<div class="line metadata">
 			<label class="cs-label">{zh ? '替代文字' : 'Alt text'}<input maxlength="500" bind:value={alt} /></label>
@@ -205,7 +371,10 @@
 				<Check size={16} />{zh ? '应用' : 'Apply'}
 			</button>
 			<button class="action" disabled={disabled || working} onclick={() => drive(true)}>
-				<RefreshCw size={15} />{zh ? '替换' : 'Replace'}
+				<RefreshCw size={15} />{zh ? '从网盘替换' : 'Replace from Drive'}
+			</button>
+			<button class="action" disabled={disabled || working} onclick={chooseReplacement}>
+				<ImagePlus size={15} />{zh ? '从本机替换' : 'Replace from device'}
 			</button>
 			<button
 				class="action"
@@ -231,11 +400,19 @@
 			/>{/snippet}
 	</Deferred>
 </div>
+<input
+	type="file"
+	hidden
+	accept={formats}
+	bind:this={localInput}
+	onchange={(event) => acceptReplacement(event.currentTarget)}
+	oncancel={() => (pendingLocal = undefined)}
+/>
 {#if picker}<Deferred
 		{lang}
 		title={zh ? '从网盘选择' : 'Choose from Drive'}
 		load={() => openView('drive/DrivePicker', () => import('../drive/DrivePicker.svelte'))}
-		close={() => (picker = false)}
+		close={closePicker}
 	>
 		{#snippet children(dialog)}<dialog.default
 				{lang}
@@ -243,23 +420,21 @@
 				images
 				multiple={!replacing}
 				onpick={insert}
-				onclose={() => (picker = false)}
+				onclose={closePicker}
 			/>{/snippet}
 	</Deferred>{/if}
 {#if files.length}<Deferred
 		{lang}
 		title={zh ? '上传文件' : 'Upload files'}
 		load={() => openView('drive/Uploader', () => import('../drive/Uploader.svelte'))}
-		close={() => (files = [])}
+		close={() => closeUpload()}
 	>
 		{#snippet children(dialog)}<dialog.default
 				{session}
 				{lang}
 				{files}
-				onclose={(items) => {
-					files = []
-					void insert(items)
-				}}
+				bmpPixelLimit={COMPASS_IMAGE_LIMITS.pixels}
+				onclose={closeUpload}
 			/>{/snippet}
 	</Deferred>{/if}
 

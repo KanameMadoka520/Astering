@@ -46,7 +46,7 @@
 	import type { TaskAttachment } from '@sdk/types.gen'
 	import type { Navigation } from '../core/navigation.svelte'
 	import type { Lang } from '../board/types'
-	import { encode } from './image'
+	import { encode, isBitmap } from './image'
 	import {
 		entry,
 		receipt,
@@ -66,6 +66,7 @@
 		lang,
 		session,
 		files,
+		bmpPixelLimit,
 		taskId,
 		nav,
 		onattached,
@@ -74,6 +75,7 @@
 		lang: Lang
 		session: Session
 		files: File[]
+		bmpPixelLimit?: number
 		taskId?: number
 		nav?: Navigation
 		onattached?: (attachment: TaskAttachment) => void
@@ -110,6 +112,8 @@
 		longSide = $state(0),
 		quality = $state(88)
 	let images = $derived(files.filter(imageInput).length)
+	let bitmapCount = $derived(bmpPixelLimit ? files.filter(isBitmap).length : 0)
+	let onlyBitmaps = $derived(bitmapCount > 0 && bitmapCount === images)
 	let rows = $state<Outcome[]>([])
 	let completed = $derived(rows.flatMap((r) => (r?.item ? [r.item] : [])))
 	let unconfirmed = $derived(rows.some((r) => r?.error === 'unknown'))
@@ -268,7 +272,7 @@
 				try {
 					output =
 						(task === undefined && repeat === i ? review?.prepared : undefined) ??
-						(await encode(input, { webp, quality, longSide }, signal))
+						(await encode(input, { webp, quality, longSide, bmpPixelLimit }, signal))
 				} catch {
 					rows[i] = { error: signal.aborted ? 'stopped' : 'encoding' }
 					continue
@@ -390,15 +394,22 @@
 	{#if stage !== 'active' && !denied && images && (stage === 'confirm' || rows.some(canRetry))}
 		<fieldset>
 			<legend>{zh ? '图片处理' : 'Image processing'} · {images}</legend>
-			<div class="radios">
-				<label class="check">
-					<input type="radio" bind:group={webp} value={false} />{zh ? '保留原图' : 'Original'}
-				</label>
-				<label class="check">
-					<input type="radio" bind:group={webp} value={true} />{zh ? '转成 WebP' : 'Convert to WebP'}
-				</label>
-			</div>
-			{#if webp}
+			{#if bitmapCount}
+				<p class="hint">
+					{zh ? 'BMP 图片将转换为 WebP 后上传。' : 'BMP images will be converted to WebP before upload.'}
+				</p>
+			{/if}
+			{#if !onlyBitmaps}
+				<div class="radios">
+					<label class="check">
+						<input type="radio" bind:group={webp} value={false} />{zh ? '保留原图' : 'Original'}
+					</label>
+					<label class="check">
+						<input type="radio" bind:group={webp} value={true} />{zh ? '转成 WebP' : 'Convert to WebP'}
+					</label>
+				</div>
+			{/if}
+			{#if webp || onlyBitmaps}
 				<div class="settings">
 					<label class="field">
 						{zh ? '最长边' : 'Longest side'}
@@ -548,7 +559,9 @@
 								{/each}
 								{matches.files.length > 5 ? '…' : ''}{zh ? '。' : '.'}
 								{#if !separateTab}
-									{zh ? '保留当前上传窗口，在浏览器的网盘中按编号核对。' : 'Keep this upload open and check these file IDs in Drive in a browser.'}
+									{zh
+										? '保留当前上传窗口，在浏览器的网盘中按编号核对。'
+										: 'Keep this upload open and check these file IDs in Drive in a browser.'}
 								{/if}
 								{zh
 									? '这些结果无法确认本次上传，再次上传可能产生重复文件。'

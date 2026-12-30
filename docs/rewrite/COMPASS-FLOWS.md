@@ -107,3 +107,16 @@ flock "$L/heavy.lock" nice -n15 tools/rewrite/lab run \
 | E023     | `compass-flow-library-fix-d2` 增测组合筛选、重连、页码、中文搜索和置顶。`compass-flow-markdown-export-after` 验证全库下载。`compass-flow-library-recovery-b` 验证冷态失败和缓存恢复 | 复杂数据分布和跨设备回读未测 |
 | E024     | `compass-flow-reader-fix-d2` 增测长文双图、目录和阅读偏好。`compass-flow-version-conflict-after-b` 核对版本字段比较、草稿、恢复冲突和明确重试。`compass-flow-history-revoke-h` 验证确认期间撤权 | 恢复已提交但回执丢失的网络组合未测 |
 | E025     | `compass-flow-settings-final` 增测私人创建、无效表单和降权。`compass-flow-team-settings-final` 证实团队创建、撤权和成员只读摘要。`compass-flow-settings-review-i` 验证冲突比较及两种选择 | 未逐项覆盖不同语言和表单长度的全部组合                   |
+
+## 从本机替换和预览恢复 · 2026 年 12 月 30 日
+
+选中图片后可从本机或网盘替换。按文件编号绑定结果，保留当前节点的图注和替代文字。文件选择器打开后移动原节点会取消替换。BMP 在确认界面说明转换为 WebP，取消不上传，确认后只上传转换结果。其他受支持格式沿用原图及 WebP 选项。共享网盘选择器在账号切换后忽略已失效会话的返回。
+
+清理仅处理确认为 404 的资源。断网和 503 提供重试入口，不作为缺失记录。确认时最多并发四次，重复引用按文件编号核实一次，成功的同一响应直接恢复这次预览，不做跨空间缓存。若仍缺失，检查最新空间写权限、同图全部引用、当前草稿和各条失败记录，全部一致才允许一次性移除。可以撤销。
+
+[替换与恢复测试](../../web/tests/compass-flow-writer-images.mjs)以 320 像素触屏跑在 gate356a + pw356combined，`compass-flow-356c` 的 replacement、recovery 在 Chromium 和 WebKit 均通过。另核实同名原件字节、保存重载、BMP 保存后解码、换账号期间挂起的返回、一次网络中断、迟到的第二张同图、双 404 后仅一次读取即恢复两处、真实团队撤权和仍存在的原文。最初用例已纠正图片进入视口的时机、跨账号审计会话及视觉行首与实际段首的差异。跨账号回调曾造成页面异常，修复后复测没有该异常。
+
+```sh
+tools/rewrite/lab run python3 -Bu tools/rewrite/compass_flow.py pw356combined compass-flow-verify-local chromium writer-image-replacement --version candidate
+tools/rewrite/lab run python3 -Bu tools/rewrite/compass_flow.py pw356combined compass-flow-verify-retry webkit writer-image-recovery --version candidate
+```

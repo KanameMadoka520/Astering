@@ -4,12 +4,13 @@ import { attachPhoto } from './media'
 import { compassImageAttributes, readCompassImage, type CompassImageRef } from './images'
 import type { Session } from '../core/session'
 export const picture = 'compassPhoto'
+export type PhotoFailure = { file: number; reason: unknown; retry: (verified?: Blob) => void }
 export function imageExtension(
 	session: Session,
 	space: number,
 	labels: [string, string],
 	choose: (files: File[], at: number) => void,
-	bad: (id: number) => void,
+	previewFailed: (view: HTMLElement, failure?: PhotoFailure) => void,
 ) {
 	return Node.create({
 		name: picture,
@@ -53,22 +54,31 @@ export function imageExtension(
 				message.textContent = labels[0]
 				dom.append(image, message, caption)
 				let dispose: (() => void) | undefined
-				const show = () => {
+				const show = (verified?: Blob) => {
 					if (dispose) return
 					dispose = attachPhoto(
 						session,
 						space,
 						ref.fileId,
 						image,
-						() => {
+						(reason) => {
 							message.textContent = labels[1]
 							image.hidden = true
-							bad(ref.fileId)
+							previewFailed(dom, { file: ref.fileId, reason, retry })
 						},
 						() => {
 							message.hidden = true
 						},
+						verified,
 					)
+				}
+				function retry(verified?: Blob) {
+					previewFailed(dom)
+					dispose?.()
+					dispose = undefined
+					image.hidden = false
+					message.textContent = labels[0]
+					show(verified)
 				}
 				const observer =
 					typeof IntersectionObserver !== 'undefined'
@@ -90,6 +100,7 @@ export function imageExtension(
 					destroy() {
 						observer?.disconnect()
 						dispose?.()
+						previewFailed(dom)
 					},
 				}
 			}

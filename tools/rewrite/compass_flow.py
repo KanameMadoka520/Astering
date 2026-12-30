@@ -123,6 +123,7 @@ if __name__ == "__main__":
                                           "settings-conflict", "library-recovery", "orphan-draft", "history-revocation",
                                           "reader-continuity", "history-navigation", "library-navigation",
                                           "team-contribution", "writer-touch", "writer-details", "writer-scope",
+                                          "writer-image-replacement", "writer-image-recovery",
                                           "writer-focus", "writer-receipt", "settings-guard",
                                           "history-pages", "library-restore", "library-paths", "library-paths-access",
                                           "active-writer-access", "active-reader-access", "locked-space-scope",
@@ -143,6 +144,8 @@ if __name__ == "__main__":
         parser.error("The identity suite requires --version candidate")
     if args.suite == "create-media-receipt" and args.version != "candidate":
         parser.error("The create-media-receipt suite requires --version candidate")
+    if args.suite in {"writer-image-replacement", "writer-image-recovery"} and args.version != "candidate":
+        parser.error(f"The {args.suite} suite requires --version candidate")
     if args.rollback_receipt and (args.suite != "create-receipt" or args.version == "legacy" or args.observe_duplicates):
         parser.error("The rollback branch requires the protected candidate create-receipt suite")
     if args.suite in {"writer-tags", "reader-links", "visual-root"} and args.engine != "chromium":
