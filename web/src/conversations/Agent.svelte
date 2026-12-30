@@ -122,6 +122,8 @@
 	)
 	let profile = $derived(restricted ? chatOnly(zh) : candidate)
 	let options = $derived(chatOptions(profile?.options, restricted ? [] : draft.remotes))
+	let wellness = $derived(options.tool_modules?.wellness ?? 'off')
+	let wellnessWrite = $derived(options.mode === 'write' && wellness === 'write')
 	let context = $derived(pageHints(nav, options.project_id, options.tool_modules))
 	let group = $derived(!restricted && (draft.nextGroup ?? options.enable_subagents ?? false))
 	let policy = $derived(restricted ? 'off' : (draft.nextSearch ?? options.search_mode ?? 'auto'))
@@ -1080,7 +1082,7 @@
 							: 'This profile requires unavailable tools. Choose another profile.'}
 			</p>
 		{/if}
-		{#if !chat.compacting && !running && (grants || context.project_id || (options.approval === 'unattended' && options.mode === 'write'))}
+		{#if !chat.compacting && !running && (grants || wellness !== 'off' || context.project_id || (options.approval === 'unattended' && options.mode === 'write'))}
 			<button
 				class="ar-scope"
 				disabled={lock || !list.length}
@@ -1090,6 +1092,11 @@
 						{zh ? '子代理' : 'Subagents'} · MCP × {grants.mcp_server_ids.length} · {zh ? '图片' : 'Images'} × {grants
 							.image_ids.length}
 					</strong>{/if}
+				{#if wellness !== 'off'}
+					<span data-wellness-scope>
+						{zh ? '休养生息' : 'Wellness'} · {wellnessWrite ? (zh ? '读写' : 'Read & write') : (zh ? '只读' : 'Read only')}
+					</span>
+				{/if}
 				{#if context.project_id}<span>{zh ? '当前项目' : 'Project'} #{context.project_id}</span>{/if}
 				{#if options.approval === 'unattended' && options.mode === 'write'}
 					<strong>{zh ? '无需逐项审核' : 'Unattended writes'}</strong>
@@ -1251,14 +1258,14 @@
 	<label>
 		{zh ? '工作模板' : 'Profile'}
 		<select
-			value={profile?.id ?? ''}
+			value={draft.applied ? '' : (profile?.id ?? '')}
 			disabled={stored === undefined || !services.data}
 			onchange={(e) => {
 				const item = choices.find((choice) => choice.id === e.currentTarget.value)
 				if (item) chooseProfile(item, false, revision)
 			}}
 		>
-			{#if !profile?.id}<option value="" disabled>{profile?.name ?? ''}</option>{/if}
+			{#if draft.applied || !profile?.id}<option value="" disabled>{profile?.name ?? ''}</option>{/if}
 			{#each choices as item (item.id)}<option value={item.id}>{item.name}</option>{/each}
 		</select>
 	</label>
@@ -1301,6 +1308,16 @@
 							? '普通修改自动执行，批量、删除和通知需确认。'
 							: 'Review batches, deletions and notifications.'}
 	</p>
+	{#if wellness !== 'off'}
+		<p>
+			{zh
+				? '休养生息仅限本人记录和复盘，餐饮打卡沿用已有分享范围。'
+				: 'Wellness is limited to your own logs and reviews. Your sharing settings apply to meals and water.'}
+			{#if wellnessWrite && options.approval !== 'unattended'}
+				{zh ? '每次打卡变更均需确认。' : 'Review each log change before saving.'}
+			{/if}
+		</p>
+	{/if}
 	{#if options.mode === 'write' && options.write_project_ids?.length}
 		<p>{zh ? '只允许修改项目' : 'Changes restricted to projects'} {options.write_project_ids.join(', ')}</p>
 	{/if}
@@ -1482,6 +1499,7 @@
 			{#snippet children(module)}
 				<module.default
 					{session}
+					{chat}
 					{operation}
 					{zh}
 					{lock}

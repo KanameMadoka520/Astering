@@ -76,6 +76,8 @@ impl State {
         }
         options.mcp_server_ids.clone_from(&grant.mcp_server_ids);
         options.stop_at_segment_limit = true;
+        // A private journal grant is for the interactive assistant alone.
+        options.tool_modules.wellness = Mode::Off;
         for module in [
             &mut options.tool_modules.project_tasks,
             &mut options.tool_modules.compass,

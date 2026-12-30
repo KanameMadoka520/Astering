@@ -49,7 +49,12 @@ describe('scenario edits', () => {
 		const legacy = edit({ id: 'custom-legacy', options: { mode: 'read' } })
 		legacy.options.mode = 'write'
 		legacy.options.tool_modules.compass = 'write'
-		expect(normalize(legacy)?.tool_modules).toEqual({ project_tasks: 'read', compass: 'write', notes: 'off' })
+		expect(normalize(legacy)?.tool_modules).toEqual({
+			project_tasks: 'read',
+			compass: 'write',
+			notes: 'off',
+			wellness: 'off',
+		})
 		expect(
 			edit({ options: { mode: 'read', tool_modules: { project_tasks: 'write' } } }).options.tool_modules
 				.project_tasks,

@@ -318,8 +318,8 @@
 			if (error.status === 404) return zh ? '找不到这条记录或文件。' : 'This record or file is unavailable.'
 			if (error.status === 413 || error.status === 422)
 				return zh
-					? '检查附件格式、32 MiB 大小限制和 16 个草稿附件上限。'
-					: 'Check the file format, 32 MiB limit and 16-file draft limit.'
+					? '请检查格式和大小。每张图片最多 30 MiB，其他文件最多 32 MiB，草稿最多 16 个附件。'
+					: 'Check the format. Images up to 30 MiB, other files up to 32 MiB. Up to 16 draft attachments.'
 			if (error.status === 400)
 				return zh ? '检查输入内容或账户的会话上限。' : 'Check the title or conversation limit.'
 		}

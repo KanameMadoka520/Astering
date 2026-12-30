@@ -2,7 +2,7 @@ use super::*;
 
 // Only the owner's latest estimate for the current version counts. A friend
 // cannot change the nutritional totals and a manual entry always wins.
-const ESTIMATE: &str = " LEFT JOIN LATERAL (
+pub(super) const ESTIMATE: &str = " LEFT JOIN LATERAL (
     SELECT c.kcal_low,c.kcal_high FROM astering_wellness_comments c
     WHERE c.entry_id=e.id AND c.initiator_id=e.owner_id AND c.kind='arona'
       AND c.entry_revision=e.revision AND c.kcal_low IS NOT NULL AND c.kcal_high IS NOT NULL
@@ -24,6 +24,17 @@ pub(super) async fn summary(
         return Err(Problem::invalid());
     }
     let mut tx = begin(&app, &actor).await?;
+    let days = daily(&mut tx, actor.id(), range.start, range.end).await?;
+    tx.commit().await?;
+    Ok(Json(json!({"days":days})))
+}
+
+pub(super) async fn daily(
+    db: &mut PgConnection,
+    owner: i64,
+    start: NaiveDate,
+    end: NaiveDate,
+) -> Result<Vec<Value>> {
     let days = sqlx::query_scalar::<_, Value>(const_str::concat!(
         "SELECT jsonb_build_object('day',e.local_day,'water_ml',SUM(e.water_ml),
         'water_count',COUNT(*) FILTER(WHERE e.kind='water'),
@@ -40,13 +51,12 @@ pub(super) async fn summary(
         "WHERE e.owner_id=$1 AND e.local_day BETWEEN $2 AND $3
         GROUP BY e.local_day ORDER BY e.local_day"
     ))
-    .bind(actor.id())
-    .bind(range.start)
-    .bind(range.end)
-    .fetch_all(&mut *tx)
+    .bind(owner)
+    .bind(start)
+    .bind(end)
+    .fetch_all(db)
     .await?;
-    tx.commit().await?;
-    Ok(Json(json!({"days":days})))
+    Ok(days)
 }
 
 #[derive(Deserialize)]

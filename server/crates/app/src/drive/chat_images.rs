@@ -56,7 +56,7 @@ pub(crate) async fn stage(app: &Application, source: &ChatImage, name: &str) -> 
     {
         return Err(Problem::invalid());
     }
-    if bytes.len() > app.0.drive.limit {
+    if bytes.len() > app.0.drive.file_upload_limit(source.mime()) {
         return Err(LARGE);
     }
     let id = sqlx::query_scalar("SELECT nextval(pg_get_serial_sequence('files','id'))")

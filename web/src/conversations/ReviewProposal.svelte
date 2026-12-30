@@ -1,10 +1,13 @@
 <script lang="ts">
-	import type { Operation } from '@sdk/types.gen'
+	import type { Conversation, Operation } from '@sdk/types.gen'
 	import type { Session } from '../core/session'
-	import type { Level } from './receipts'
+	import { fields, hash, type Level } from './receipts'
+	import { sourceImages } from './delegation'
+	import Attachment from './Attachment.svelte'
 	import type { BoardProposal } from './boardProposal'
 	import type { renameReview } from './renameReview'
-	import type { deletionPlan } from './evidence'
+	import { wellnessPlan, type deletionPlan } from './evidence'
+	import WellnessSummary from './WellnessSummary.svelte'
 	import ImageReview from './ImageReview.svelte'
 	import ChangeReview from './ChangeReview.svelte'
 	import RenameReview from './RenameReview.svelte'
@@ -13,6 +16,7 @@
 
 	let {
 		session,
+		chat,
 		operation,
 		zh,
 		lock,
@@ -27,6 +31,7 @@
 		edited = $bindable(),
 	}: {
 		session: Session
+		chat: Conversation
 		operation: Operation
 		zh: boolean
 		lock: boolean
@@ -40,6 +45,14 @@
 		recheck: boolean
 		edited: string
 	} = $props()
+	let wellness = $derived(wellnessPlan(operation))
+	let rawOpen = $state(false)
+	let photo = $derived.by(() => {
+		if (!wellness?.after || !('attached' in wellness.after) || !wellness.after.attached) return
+		const id = fields(operation.arguments)?.attachment_id
+		if (!hash(id)) return
+		return sourceImages({ turns: chat.turns }).get(id)?.file
+	})
 	function pretty(value?: string) {
 		if (!value) return '—'
 		try {
@@ -47,6 +60,7 @@
 				JSON.parse(value),
 				(key, field) => {
 					if (typeof field !== 'string') return field
+					if (wellness && key === 'attachment_id') return zh ? '对话照片' : 'Chat photo'
 					if (key === 'preview_jpeg') return '[JPEG]'
 					if (key === 'preview_gif') return '[GIF]'
 					return field
@@ -79,7 +93,56 @@
 				: 'This also clears its default or Done status.'}{/if}
 	</p>
 {/if}
-{#if rename && edited === operation.arguments}
+{#if wellness}
+	<section data-wellness-review>
+		{#if edited !== operation.arguments}
+			<p role="status">
+				{zh ? '参数已修改，请更新预览后核对打卡。' : 'Update the preview to check the edited log.'}
+			</p>
+		{:else}
+			{#if wellness.before}
+				<strong>{wellness.deleting ? (zh ? '将删除' : 'To delete') : zh ? '修改前' : 'Before'}</strong>
+				<WellnessSummary log={wellness.before} {zh} />
+			{/if}
+			{#if wellness.after}
+				<strong>{wellness.before ? (zh ? '修改后' : 'After') : zh ? '将记录' : 'To log'}</strong>
+				<WellnessSummary log={wellness.after} {zh} />
+				{#if photo && chat.id}
+					{#key photo.id}
+						<Attachment {session} {zh} id={chat.id} file={photo} />
+					{/key}
+				{:else if 'attached' in wellness.after && wellness.after.attached}
+					<small>
+						{zh
+							? '照片不在当前对话片段中，请先核对原图。'
+							: 'This photo is outside the visible history. Check the original before approving.'}
+					</small>
+				{/if}
+			{/if}
+			{#if wellness.deleting}
+				<p class="ar-warning">
+					{wellness.sleep
+						? zh
+							? '删除后无法撤销。'
+							: 'Deletion cannot be undone.'
+						: zh
+							? '这条打卡及其照片、评论会一并删除，无法撤销。'
+							: 'This log, its photo and comments will be permanently deleted.'}
+				</p>
+			{:else}
+				<small>
+					{wellness.sleep
+						? zh
+							? '睡眠记录仅自己可见，按醒来日期归档。'
+							: 'Sleep stays private and is logged on the wake date.'
+						: zh
+							? '餐饮记录和照片沿用你的分享设置，已授权的好友可以查看。'
+							: 'Your sharing settings apply. People you share with can see food and water logs and photos.'}
+				</small>
+			{/if}
+		{/if}
+	</section>
+{:else if rename && edited === operation.arguments}
 	<RenameReview plan={rename} {zh} />
 {:else}
 	<ChangeReview
@@ -112,11 +175,11 @@
 		{zh ? '工具参数' : 'Arguments'}<textarea rows="4" bind:value={edited} readonly={lock}></textarea>
 	</label>
 {/snippet}
-{#if board || rename || grant || deletion}
-	<details>
+{#if board || rename || grant || deletion || wellness}
+	<details bind:open={rawOpen}>
 		<summary>{zh ? '查看原始内容或编辑参数' : 'Review raw changes or edit arguments'}</summary>
 		<p><code>{operation.tool}</code></p>
-		{@render snapshots()}
+		{#if rawOpen || !wellness}{@render snapshots()}{/if}
 	</details>
 {:else}
 	<p><code>{operation.tool}</code></p>

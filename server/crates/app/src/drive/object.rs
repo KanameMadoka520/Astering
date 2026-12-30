@@ -234,7 +234,7 @@ impl Bucket {
         let mut reply = self.get_original(item.id, item.size).await?;
         let scratch = tempfile::tempfile_in(self.staging.path()).map_err(|_| STORAGE)?;
         let mut file = tokio::fs::File::from_std(scratch);
-        let mut buffer = Vec::with_capacity(64);
+        let mut buffer = Vec::with_capacity(blob::MIME_PREFIX);
         let mut hash = Sha256::new();
         let mut bytes = 0u64;
         while let Some(chunk) = reply.chunk().await.map_err(|_| BUSY)? {
@@ -242,7 +242,7 @@ impl Bucket {
                 .checked_add(chunk.len() as u64)
                 .filter(|n| *n <= item.size as u64)
                 .ok_or(BUSY)?;
-            buffer.extend_from_slice(&chunk[..(64 - buffer.len()).min(chunk.len())]);
+            buffer.extend_from_slice(&chunk[..(blob::MIME_PREFIX - buffer.len()).min(chunk.len())]);
             hash.update(&chunk);
             file.write_all(&chunk).await.map_err(|_| STORAGE)?;
         }

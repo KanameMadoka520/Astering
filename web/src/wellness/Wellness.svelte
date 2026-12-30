@@ -3,6 +3,8 @@
 	import { onDestroy } from 'svelte'
 	import {
 		BookOpen,
+		MoonStar,
+		NotebookPen,
 		ChartNoAxesCombined,
 		UsersRound,
 		Settings2,
@@ -24,6 +26,8 @@
 	import Feed from './Feed.svelte'
 	import Editor from './Editor.svelte'
 	import Trends from './Trends.svelte'
+	import Sleep from './Sleep.svelte'
+	import Reviews from './Reviews.svelte'
 	import Settings from './Settings.svelte'
 	import './journal.css'
 
@@ -32,7 +36,13 @@
 	let params = $derived(nav.url.searchParams)
 	let tab = $derived.by((): Tab => {
 		const selected = params.get('tab')
-		return selected === 'circle' || selected === 'trends' || selected === 'settings' ? selected : 'day'
+		return selected === 'sleep' ||
+			selected === 'reviews' ||
+			selected === 'circle' ||
+			selected === 'trends' ||
+			selected === 'settings'
+			? selected
+			: 'day'
 	})
 	const options = createQuery(() => preferences(session))
 	let now = $state(new Date())
@@ -47,7 +57,7 @@
 	})
 	function step(direction: -1 | 1) {
 		const next =
-			tab === 'day'
+			tab !== 'trends'
 				? addCalendarDays(day, direction)
 				: trend === 'calendar'
 					? addCalendarMonths(day, direction)
@@ -75,7 +85,9 @@
 	)
 	const tabs = $derived([
 		{ tab: 'day', icon: BookOpen, name: zh ? '日常' : 'Journal' },
+		{ tab: 'sleep', icon: MoonStar, name: zh ? '睡眠' : 'Sleep' },
 		{ tab: 'trends', icon: ChartNoAxesCombined, name: zh ? '趋势' : 'Trends' },
+		{ tab: 'reviews', icon: NotebookPen, name: zh ? '复盘' : 'Reviews' },
 		{ tab: 'circle', icon: UsersRound, name: zh ? '朋友圈' : 'Circle' },
 		{ tab: 'settings', icon: Settings2, name: zh ? '设置' : 'Settings' },
 	] as const)
@@ -155,12 +167,12 @@
 			</div>
 		{/if}
 		{#if journal}
-			{#if tab === 'day' || tab === 'trends'}
+			{#if tab === 'day' || tab === 'trends' || tab === 'sleep'}
 				<div class="wj-datebar">
 					<div class="wj-date">
 						<button
 							class="wj-icon"
-							aria-label={tab === 'day'
+							aria-label={tab !== 'trends'
 								? zh
 									? '前一天'
 									: 'Previous day'
@@ -196,7 +208,7 @@
 						</label>
 						<button
 							class="wj-icon"
-							aria-label={tab === 'day' ? (zh ? '后一天' : 'Next day') : zh ? '下一时段' : 'Next period'}
+							aria-label={tab !== 'trends' ? (zh ? '后一天' : 'Next day') : zh ? '下一时段' : 'Next period'}
 							disabled={day >= today}
 							onclick={() => step(1)}
 						>
@@ -214,12 +226,16 @@
 						href={destination('settings', tabDay)}
 						onclick={(e) => navigate(e, destination('settings', tabDay))}
 					>
-						{#if shared}<UsersRound size={14} />{zh ? `对 ${shared} 人可见` : `Shared with ${shared}`}
+						{#if tab !== 'sleep' && shared}<UsersRound size={14} />{zh
+								? `对 ${shared} 人可见`
+								: `Shared with ${shared}`}
 						{:else}<LockKeyhole size={13} />{zh ? '仅自己可见' : 'Only me'}{/if}
 						<span>{journal.settings.timezone}</span>
 					</a>
 				</div>
-				{#if totals.data}
+				{#if tab === 'sleep'}
+					<Sleep {journal} {day} />
+				{:else if totals.data}
 					{#if tab === 'day'}
 						<Daily
 							{journal}
@@ -251,6 +267,8 @@
 				{#key tab}
 					<Feed bind:this={activity} {journal} {day} {today} circle={tab === 'circle'} {open} />
 				{/key}
+			{:else if tab === 'reviews'}
+				<Reviews {journal} {day} {today} />
 			{:else if tab === 'settings'}
 				<Settings {journal} />
 			{/if}

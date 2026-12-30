@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { entry } from './model'
+import { canPreview, entry, kindOf } from './model'
 import { holdToSelect } from './hold'
 import { canOpen, focusOffset, imageBytes } from './original'
 
@@ -31,6 +31,19 @@ describe('Original raster photos', () => {
 		await expect(imageBytes(new Blob(['GIF89a']), photo('image/jpeg', 6))).rejects.toThrow()
 		await expect(imageBytes(new Blob(['GIF89a']), photo('image/gif', 7))).rejects.toThrow()
 		await expect(imageBytes(new Blob(), photo('image/gif', 0))).rejects.toThrow()
+	})
+	it('offers camera previews while keeping originals out of raster elements', () => {
+		for (const type of ['image/heic', 'image/heif']) {
+			const image = photo(type, 12)
+			expect(canPreview(image)).toBe(true)
+			expect(canOpen(image)).toBe(false)
+			expect(canPreview({ ...image, purging: true })).toBe(false)
+		}
+		const older = photo('application/octet-stream', 12)
+		older.file.name = 'CAMERA.HEIC'
+		expect(canPreview(older)).toBe(true)
+		expect(kindOf(older)).toBe('IMG')
+		expect(canOpen(older)).toBe(false)
 	})
 	it('anchors zoom on the tapped image pixel within the available pan range', () => {
 		expect(focusOffset(160, 320, 320, 1440)).toBe(560)

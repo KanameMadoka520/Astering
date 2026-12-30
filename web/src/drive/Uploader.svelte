@@ -42,6 +42,15 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte'
 	import { localize } from '../i18n/messages.svelte'
+	import {
+		cameraCandidate,
+		cameraHint,
+		isCameraPhoto,
+		oversizedPhoto,
+		photoHint,
+		photoLimitText,
+		photoReadError,
+	} from '../core/cameraPhoto'
 	import { possibleAnimation } from '../core/animatedImage'
 	import { ArrowUpFromLine, Check, X } from '@lucide/svelte'
 	import { driveUpload, info, taskAttachmentsUpload, tasksRead } from '@sdk/sdk.gen'
@@ -68,6 +77,7 @@
 		lang,
 		session,
 		files,
+		imagesOnly = false,
 		bmpPixelLimit,
 		taskId,
 		nav,
@@ -77,6 +87,7 @@
 		lang: Lang
 		session: Session
 		files: File[]
+		imagesOnly?: boolean
 		bmpPixelLimit?: number
 		taskId?: number
 		nav?: Navigation
@@ -86,7 +97,7 @@
 	type Outcome = {
 		item?: Entry
 		attachment?: TaskAttachment
-		error?: Reason | 'encoding' | 'stopped'
+		error?: Reason | 'encoding' | 'stopped' | 'photoSize' | 'photoType'
 		uncertain?: PendingUpload
 		prepared?: File
 		previous?: boolean
@@ -227,7 +238,13 @@
 		)
 	}
 	function canRetry(row?: Outcome) {
-		return !!row?.error && row.error !== 'unknown' && (taskId !== undefined || row.error !== 'denied')
+		return (
+			!!row?.error &&
+			row.error !== 'unknown' &&
+			row.error !== 'photoSize' &&
+			row.error !== 'photoType' &&
+			(taskId !== undefined || row.error !== 'denied')
+		)
 	}
 	async function driveReady(session: Session, signal: AbortSignal) {
 		try {
@@ -273,6 +290,18 @@
 				const input = files[i]
 				let output: File
 				try {
+					if (await oversizedPhoto(input)) {
+						rows[i] = { error: 'photoSize' }
+						continue
+					}
+					if (
+						imagesOnly &&
+						(!input.type.startsWith('image/') || cameraCandidate(input)) &&
+						!(await isCameraPhoto(input))
+					) {
+						rows[i] = { error: 'photoType' }
+						continue
+					}
 					output =
 						(task === undefined && repeat === i ? review?.prepared : undefined) ??
 						(await encode(input, { webp, quality, longSide, bmpPixelLimit }, signal))
@@ -394,6 +423,14 @@
 	{close}
 	kicker={'UPLOAD / ' + files.length + ' · ' + size(files.reduce((a, f) => a + f.size, 0))}
 >
+	{#if stage === 'confirm' && (imagesOnly || files.some(photoHint))}
+		<p class="hint">
+			{photoLimitText(zh)}
+			{#if files.some((file) => cameraHint(file.type, file.name))}
+				{zh ? 'HEIC / HEIF 保留原件，预览显示 JPEG。' : 'HEIC / HEIF originals are kept with JPEG previews.'}
+			{/if}
+		</p>
+	{/if}
 	{#if stage !== 'active' && !denied && images && (stage === 'confirm' || rows.some(canRetry))}
 		<fieldset>
 			<legend>{zh ? '图片处理' : 'Image processing'} · {images}</legend>
@@ -521,19 +558,23 @@
 							? zh
 								? '此前有匹配文件的上传需要核对。'
 								: 'An earlier upload of this file needs checking.'
-							: result.error === 'encoding'
-								? zh
-									? '图片转换失败，可选择原图重试。'
-									: 'Conversion failed. Retry with original.'
-								: result.error === 'stopped'
-									? zh
-										? '未上传'
-										: 'Not uploaded'
-									: result.error === 'unknown' && taskId === undefined
+							: result.error === 'photoSize'
+								? photoLimitText(zh)
+								: result.error === 'photoType'
+									? photoReadError(zh)
+									: result.error === 'encoding'
 										? zh
-											? '未收到可靠回执。再次上传这件文件前请先核对网盘。'
-											: 'No reliable receipt. Check Drive before uploading this file again.'
-										: explain(result.error, lang)}
+											? '图片转换失败，可选择原图重试。'
+											: 'Conversion failed. Retry with original.'
+										: result.error === 'stopped'
+											? zh
+												? '未上传'
+												: 'Not uploaded'
+											: result.error === 'unknown' && taskId === undefined
+												? zh
+													? '未收到可靠回执。再次上传这件文件前请先核对网盘。'
+													: 'No reliable receipt. Check Drive before uploading this file again.'
+												: explain(result.error, lang)}
 					</div>
 					{#if result.uncertain && attachments}
 						{const matches = $derived(matchedAttachments(result.uncertain))}

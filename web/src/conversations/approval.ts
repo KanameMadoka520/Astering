@@ -40,6 +40,18 @@ const labels = new Map<string, readonly [string, string]>([
 	['insert_chat_image', ['在任务中插入对话图片', 'Insert chat image in task']],
 	['update_task_description_image', ['修改任务描述中的图片', 'Edit image in task description']],
 	['remove_task_description_image', ['从任务描述移除图片', 'Remove image from task description']],
+	['list_wellness_entries', ['查看饮食和饮水记录', 'View meals and water']],
+	['get_wellness_summary', ['汇总休养生息记录', 'Summarize Wellness logs']],
+	['log_wellness', ['记录饮食或饮水', 'Log a meal or water']],
+	['update_wellness_entry', ['修改饮食或饮水记录', 'Edit a meal or water log']],
+	['delete_wellness_entry', ['删除饮食或饮水记录', 'Delete a meal or water log']],
+	['list_wellness_sleep', ['查看睡眠记录', 'View sleep logs']],
+	['log_wellness_sleep', ['记录睡眠', 'Log sleep']],
+	['update_wellness_sleep', ['修改睡眠记录', 'Edit sleep log']],
+	['delete_wellness_sleep', ['删除睡眠记录', 'Delete sleep log']],
+	['list_wellness_reviews', ['查看休养生息复盘列表', 'List Wellness reviews']],
+	['get_wellness_report_data', ['比较休养生息数据', 'Compare Wellness periods']],
+	['get_wellness_review', ['查看休养生息复盘', 'Read a Wellness review']],
 	['create_note', ['新建笔记', 'Create note']],
 	['update_note', ['修改笔记', 'Edit note']],
 	['delete_note', ['删除笔记', 'Delete note']],
@@ -53,4 +65,8 @@ const labels = new Map<string, readonly [string, string]>([
 export function approvalTitle(operation: Pick<Operation, 'tool' | 'external'> | undefined, zh: boolean) {
 	const id = operation?.tool
 	return !id || operation.external ? id : (labels.get(id)?.[zh ? 0 : 1] ?? id)
+}
+
+export function toolCaption(tool: string | undefined, zh: boolean) {
+	return tool?.includes('wellness') ? (approvalTitle({ tool }, zh) ?? tool) : tool || '—'
 }

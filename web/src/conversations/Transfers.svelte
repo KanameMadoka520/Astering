@@ -2,6 +2,7 @@
 	import { localize } from '../i18n/messages.svelte'
 	import { onDestroy, untrack } from 'svelte'
 	import { CircleCheck, CloudUpload, RotateCw, X } from '@lucide/svelte'
+	import { isCameraPhoto, oversizedPhoto, cameraHint, photoLimitText } from '../core/cameraPhoto'
 	import { possibleAnimation } from '../core/animatedImage'
 	import { type Session, Failure } from '../core/session'
 	import { invalidateDrive } from '../drive/service'
@@ -38,7 +39,9 @@
 		halt = false
 	const captions = $derived({
 		ready: zh ? '待上传' : 'Ready',
-		invalid: zh ? '仅支持非空文件，单个最大 32 MiB' : 'Select a non-empty file up to 32 MiB',
+		invalid: zh
+			? '请选非空文件，图片最大 30 MiB，其他文件最大 32 MiB'
+			: 'Select a non-empty file. Images up to 30 MiB, other files up to 32 MiB',
 		preparing: zh ? '正在转换 WebP' : 'Converting to WebP',
 		sending: zh ? '上传中' : 'Uploading',
 		confirming: zh ? '服务器确认中' : 'Confirming',
@@ -70,7 +73,12 @@
 		row.conversionFailed = false
 		row.phase = convert ? 'preparing' : 'sending'
 		try {
-			const file = convert ? await asWebp(row.file) : row.file
+			if (await oversizedPhoto(row.file)) {
+				row.phase = 'invalid'
+				return
+			}
+			signal.throwIfAborted()
+			const file = convert && !(await isCameraPhoto(row.file)) ? await asWebp(row.file) : row.file
 			signal.throwIfAborted()
 			if (file !== row.file) row.converted = file.name
 			row.total = file.size
@@ -116,7 +124,11 @@
 			error = explain(e)
 		} finally {
 			if (key && !session.signal.aborted) {
-				await Promise.allSettled([refreshDraft(session, key), invalidateDrive(session), !leaving && refresh(key)])
+				await Promise.allSettled([
+					refreshDraft(session, key),
+					invalidateDrive(session),
+					!leaving && refresh(key),
+				])
 			}
 			running = false
 		}
@@ -160,9 +172,10 @@
 				</button>
 			{:else if !running && (row.phase === 'stopped' || row.phase === 'failed')}
 				<button class="action" onclick={() => start(!!compressed && !row.conversionFailed, row)}>
-					{#if row.conversionFailed}{zh ? '传原件' : 'Original'}{:else}<RotateCw size={14} />{localize('sharing.retry', zh
-							? '重试'
-							: 'Retry')}{/if}
+					{#if row.conversionFailed}{zh ? '传原件' : 'Original'}{:else}<RotateCw size={14} />{localize(
+							'sharing.retry',
+							zh ? '重试' : 'Retry',
+						)}{/if}
 				</button>
 			{/if}
 		</li>
@@ -174,6 +187,14 @@
 		? '文件保存在个人网盘，移除聊天附件不删除网盘原件。发送后，图片和可读文本可供模型查看。'
 		: 'Files stay in your drive when detached. The model may see images and readable text after you send.'}
 </p>
+{#if pending.some(({ file }) => cameraHint(file.type, file.name) || !file.type || file.type === 'application/octet-stream')}
+	<p>
+		{photoLimitText(zh)}
+		{zh
+			? 'HEIC / HEIF 静态照片在本站转为 JPEG 后存入网盘和草稿。'
+			: 'This site converts HEIC / HEIF still photos to JPEG for Drive and your draft.'}
+	</p>
+{/if}
 {#if pending.some((row) => possibleAnimation(row.file))}
 	<p>
 		{localize(

@@ -83,6 +83,10 @@ export function destination(tab: Tab, day?: string) {
 }
 
 const issues: Record<string, [string, string]> = {
+	wellness_settings_changed: [
+		'模型、偏好或记录已经变化。请核对更新后的内容再试。',
+		'The model, preferences or entry changed. Review the refreshed details before retrying.',
+	],
 	wellness_time_future: ['请选择现在或过去的时间。', 'Choose a time no later than now.'],
 	wellness_time_invalid: [
 		'这个时间在你的时区不存在，请调整时间。',
@@ -101,15 +105,21 @@ const issues: Record<string, [string, string]> = {
 		'Add a description or switch to a model that accepts images.',
 	],
 	wellness_reply_invalid: [
-		'模型没有返回有效的分析，本次没有发布评论。请重试。',
-		'The model returned an invalid analysis. No comment was posted. Try again.',
+		'模型返回的分析格式有误，本次没有保存。请重试。',
+		'The model returned an invalid analysis. Nothing was saved. Try again.',
 	],
 	wellness_model_failed: [
 		'未能完成分析，请检查默认模型连接后重试。',
 		'Analysis failed. Check your default model and try again.',
 	],
 	wellness_meal_missing: ['写下吃了什么，或添加一张照片。', 'Describe your meal or add a photo.'],
-	wellness_busy: ['你正在分析这顿饭，请稍候。', 'Your analysis of this meal is still running.'],
+	wellness_busy: ['已有相同的分析正在进行，请稍候。', 'This analysis is already running.'],
+	wellness_review_empty: ['这个时段没有可用于复盘的记录。', 'There are no entries to review in this period.'],
+	wellness_photo_busy: [
+		'正在处理其他大图，请稍后重试。',
+		'Other photos are being processed. Try again shortly.',
+	],
+	wellness_photo_too_large: ['每张照片最大 30 MiB，请选择较小的图片。', 'Choose a photo of up to 30 MiB.'],
 }
 export function explain(err: unknown, zh: boolean) {
 	if (err instanceof Failure) {

@@ -17,6 +17,7 @@
 	import { indexSummaries, mealKinds } from './trends'
 	import type { Journal, DaySummary, MealKind } from './types'
 	import Plate from './Plate.svelte'
+	import LogWithArona from './LogWithArona.svelte'
 	import Vessel from './Vessel.svelte'
 	let {
 		journal,
@@ -123,6 +124,7 @@
 		</button>
 	{/each}
 </div>
+{#key day}<LogWithArona {journal} {day} />{/key}
 <div class="wj-meters">
 	<section class="wj-meter water">
 		<div class="wj-meter-line">

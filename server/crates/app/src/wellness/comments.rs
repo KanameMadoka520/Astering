@@ -98,6 +98,7 @@ pub(super) async fn post_text(
     }
     let key = client_id(&input.client_id)?;
     let mut tx = begin(&app, &actor).await?;
+    receipts::check(&mut tx, actor.id(), &key).await?;
     let (_, revision) = access(&mut tx, actor.id(), id, false).await?;
     if revision != input.revision {
         return Err(Problem::conflict());
@@ -107,8 +108,10 @@ pub(super) async fn post_text(
         VALUES($1,$2,$3::text::uuid,'text',$4,$5)
         ON CONFLICT(initiator_id,client_id) DO UPDATE SET body=EXCLUDED.body
         WHERE old.entry_id=$1 AND old.kind='text' AND old.body=$4 AND old.entry_revision=$5 RETURNING id")
-        .bind(id).bind(actor.id()).bind(key).bind(body).bind(revision)
+        .bind(id).bind(actor.id()).bind(&key).bind(body).bind(revision)
         .fetch_optional(&mut *tx).await?.ok_or_else(Problem::conflict)?;
+    // Recheck after a possible wait for a concurrent deletion of this key.
+    receipts::check(&mut tx, actor.id(), &key).await?;
     tx.commit().await?;
     Ok(created(comment))
 }
@@ -119,15 +122,16 @@ pub(super) async fn remove(
     Path(id): Path<i64>,
 ) -> Result<StatusCode> {
     let mut tx = begin(&app, &actor).await?;
-    let removed =
-        sqlx::query("DELETE FROM astering_wellness_comments WHERE id=$1 AND initiator_id=$2")
-            .bind(id)
-            .bind(actor.id())
-            .execute(&mut *tx)
-            .await?;
-    if removed.rows_affected() != 1 {
-        return Err(MISSING);
-    }
+    let key = sqlx::query_scalar::<_, String>(
+        "DELETE FROM astering_wellness_comments WHERE id=$1 AND initiator_id=$2
+         RETURNING client_id::text",
+    )
+    .bind(id)
+    .bind(actor.id())
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(MISSING)?;
+    receipts::mark(&mut tx, actor.id(), &key).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -135,12 +139,13 @@ pub(super) async fn remove(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Analyze {
+    model_binding: Option<String>,
     client_id: String,
     revision: i64,
     language: String,
 }
 
-fn analysis_error(e: Error) -> Problem {
+pub(super) fn analysis_error(e: Error) -> Problem {
     let (status, code) = match e {
         Error::Config | Error::NoAssistant | Error::UnavailableChoice | Error::Forbidden => (
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -149,7 +154,7 @@ fn analysis_error(e: Error) -> Problem {
         Error::InvalidAttachment => (StatusCode::UNPROCESSABLE_ENTITY, "wellness_vision_required"),
         Error::InvalidRecord => (StatusCode::BAD_GATEWAY, "wellness_reply_invalid"),
         Error::InvalidPage => return Problem::invalid(),
-        Error::Changed | Error::ReplyChanged => return Problem::conflict(),
+        Error::Changed | Error::ReplyChanged => (StatusCode::CONFLICT, "wellness_settings_changed"),
         _ => (StatusCode::BAD_GATEWAY, "wellness_model_failed"),
     };
     Problem::Request(status, 0, code)
@@ -158,9 +163,9 @@ fn analysis_error(e: Error) -> Problem {
 // Deduplicate impatient double clicks across tabs, not across unrelated meals
 // or accounts. No connection or database lock is held over model I/O.
 static ACTIVE_JOBS: LazyLock<Mutex<HashSet<(i64, i64)>>> = LazyLock::new(Mutex::default);
-struct Job((i64, i64));
+pub(super) struct Job((i64, i64));
 impl Job {
-    fn start(user: i64, id: i64) -> Result<Self> {
+    pub(super) fn start(user: i64, id: i64) -> Result<Self> {
         let mut jobs = ACTIVE_JOBS.lock().unwrap_or_else(|e| e.into_inner());
         if !jobs.insert((user, id)) {
             return Err(Problem::Request(StatusCode::CONFLICT, 0, "wellness_busy"));
@@ -245,6 +250,7 @@ pub(super) async fn analyze(
     };
     // Re-check the food grant and both revisions immediately before each
     // upstream send (including a fallback key) and during a slow response.
+    let dispatch = receipts::Dispatch::default();
     let authorize = || async {
         let mut tx = begin(&app, &actor).await.map_err(|_| Error::Changed)?;
         let (_, current) = access(&mut tx, actor.id(), id, true)
@@ -256,6 +262,7 @@ pub(super) async fn analyze(
         if current != revision || settings.revision != prefs.revision {
             return Err(Error::Changed);
         }
+        dispatch.authorize(&mut tx, actor.id(), &key).await?;
         tx.commit().await.map_err(|_| Error::Changed)
     };
     let result = models(&app, &actor)
@@ -272,6 +279,10 @@ pub(super) async fn analyze(
                 preset,
                 preference: (prefs.preset == "custom").then_some(prefs.preference.as_str()),
             },
+            input
+                .model_binding
+                .as_deref()
+                .map(|value| (value, prefs.revision)),
             authorize,
         )
         .await;

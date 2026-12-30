@@ -15,10 +15,11 @@ const INVALID: Problem = Problem::Request(
 );
 
 fn supported(mime: &str) -> bool {
-    matches!(
-        mime,
-        "image/png" | "image/jpeg" | "image/gif" | "image/webp"
-    )
+    blob::camera_image(mime)
+        || matches!(
+            mime,
+            "image/png" | "image/jpeg" | "image/gif" | "image/webp"
+        )
 }
 
 pub(crate) struct Prepared(BTreeMap<i64, (i64, i32, i32)>);

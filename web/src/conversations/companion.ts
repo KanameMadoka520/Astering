@@ -5,7 +5,12 @@ import type { Navigation } from '../core/navigation.svelte'
 export type Dock = { id: string; select: (id: string) => void }
 export type Activity = 'working' | 'waiting' | 'unread' | ''
 type Entry = { activity: Exclude<Activity, ''>; reply?: string }
-type Ledger = { state: Map<string, Entry>; listeners: Set<(id: string, state: Activity) => void> }
+type Panel = { showChat: (id: string) => void; minimize: () => void }
+type Ledger = {
+	panel?: Panel
+	state: Map<string, Entry>
+	listeners: Set<(id: string, state: Activity) => void>
+}
 const accounts = new WeakMap<Session, Ledger>()
 function records(s: Session) {
 	let a = accounts.get(s)
@@ -23,6 +28,16 @@ function records(s: Session) {
 		)
 	}
 	return a
+}
+export function bindPanel(session: Session, panel: Panel) {
+	const ledger = records(session)
+	ledger.panel = panel
+	return () => {
+		if (ledger.panel === panel) ledger.panel = undefined
+	}
+}
+export function panelFor(session: Session) {
+	if (!session.signal.aborted && !session.guest) return accounts.get(session)?.panel
 }
 export function status(session: Session, id: string, activity: Activity, latestReply?: string) {
 	if (session.signal.aborted || !id) return

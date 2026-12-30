@@ -33,7 +33,8 @@ impl Application {
     ) -> Result<()> {
         let source = if version.is_some() { "openid" } else { "ldap" };
         let store = &self.0.drive;
-        if raw.is_empty() || raw.len() > store.limit {
+        let mime = blob::mime(raw);
+        if raw.is_empty() || raw.len() > store.file_upload_limit(mime) {
             return Err(LARGE);
         }
         let _slot = store.upload_slots.try_acquire().map_err(|_| BUSY)?;
@@ -64,15 +65,15 @@ impl Application {
             id,
             name: String::new(),
             size: raw.len() as i64,
-            mime: blob::mime(raw).into(),
+            mime: mime.into(),
             created: Some(Utc::now().naive_utc()),
         };
         let (replacement, _) = images::prepare(store, &file, false, images::Use::Avatar).await?;
         let data = replacement.as_deref().unwrap_or(raw);
-        if data.len() > store.limit {
+        let mime = blob::mime(data);
+        if data.len() > store.file_upload_limit(mime) {
             return Err(LARGE);
         }
-        let mime = blob::mime(data);
         file.name = upload::avatar_filename(mime)?;
         file.size = data.len() as i64;
         file.mime = mime.into();

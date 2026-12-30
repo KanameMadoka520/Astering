@@ -142,8 +142,10 @@ fn upload_limit(value: &str) -> Option<usize> {
             "G" | "GB" | "GIB" => 1024 * MIB,
             _ => return None,
         })?;
-    Some(if bytes < MIB {
-        20 * MIB
+    Some(if bytes == 0 {
+        30 * MIB
+    } else if bytes < MIB {
+        bytes
     } else {
         bytes / MIB * MIB
     })
@@ -156,7 +158,7 @@ impl Store {
         secret: &str,
         providers: crate::Providers,
     ) -> std::result::Result<Self, &'static str> {
-        let limit = upload_limit(&setting("FILES_MAXSIZE").unwrap_or_else(|| "20MB".into()))
+        let limit = upload_limit(&setting("FILES_MAXSIZE").unwrap_or_else(|| "30MB".into()))
             .ok_or("Invalid files.maxsize")?;
         let attachments = setting("SERVICE_ENABLETASKATTACHMENTS")
             .unwrap_or_else(|| "true".into())
@@ -218,8 +220,20 @@ impl Store {
     pub(crate) fn upload_bytes(&self) -> usize {
         self.limit
     }
+    fn file_upload_limit(&self, mime: &str) -> usize {
+        if mime.starts_with("image/") {
+            self.limit
+                .min(astering_conversations::camera::MAX_CAMERA_BYTES)
+        } else {
+            self.limit
+        }
+    }
     pub(crate) fn max_file_size(&self) -> String {
-        format!("{}MB", self.limit / MIB)
+        if self.limit < MIB {
+            format!("{}B", self.limit)
+        } else {
+            format!("{}MB", self.limit / MIB)
+        }
     }
     pub(crate) fn routes(&self) -> Router<Application> {
         let single = DefaultBodyLimit::max(self.limit.saturating_add(MIB));
@@ -740,4 +754,29 @@ async fn cover(
     tx.commit().await?;
     reap_attachments(&app, &released).await;
     crate::projects::background_response(&app, &actor, p).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn image_uploads_observe_the_instance_limit_and_thirty_mib_ceiling() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = Store::new(
+            root.path().to_owned(),
+            "https://test.example/",
+            "synthetic-64-character-application-secret-which-has-no-external-purpose",
+            Default::default(),
+        )
+        .unwrap();
+        store.limit = upload_limit("40MB").unwrap();
+        assert_eq!(store.file_upload_limit("image/heic"), 30 * MIB);
+        assert_eq!(store.file_upload_limit("image/jpeg"), 30 * MIB);
+        assert_eq!(store.file_upload_limit("application/zip"), 40 * MIB);
+        store.limit = upload_limit("512KB").unwrap();
+        assert_eq!(store.file_upload_limit("image/heic"), 512 * 1024);
+        assert_eq!(store.file_upload_limit("application/zip"), 512 * 1024);
+        assert_eq!(store.max_file_size(), "524288B");
+    }
 }

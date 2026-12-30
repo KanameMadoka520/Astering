@@ -1,14 +1,129 @@
 use super::*;
+use crate::object::Object;
+use astering_conversations::camera::{self, MAX_CAMERA_BYTES};
+use axum::extract::{FromRequestParts, Multipart};
+use axum::http::request::Parts;
 use axum::{
     http::{HeaderMap, header},
     response::{IntoResponse, Response},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use image::{ImageFormat, codecs::jpeg::JpegEncoder};
+use image::{ImageDecoder, ImageFormat, Limits, codecs::jpeg::JpegEncoder};
+use sha2::{Digest, Sha256};
 use std::io::Cursor;
 use tokio::sync::Semaphore;
 
-const LIMIT: usize = 2 * 1024 * 1024;
+const MODEL_LIMIT: usize = 2 * 1024 * 1024;
+const LARGE: Problem =
+    Problem::Request(StatusCode::PAYLOAD_TOO_LARGE, 0, "wellness_photo_too_large");
+static INBOUND: Semaphore = Semaphore::const_new(3);
+
+/// Acquire after authentication and before buffering either multipart or
+/// legacy JSON. Small water and text requests don't compete with photo uploads.
+pub(super) struct Upload {
+    pub(super) actor: Actor,
+    _slot: Option<tokio::sync::SemaphorePermit<'static>>,
+}
+impl FromRequestParts<Application> for Upload {
+    type Rejection = Problem;
+    async fn from_request_parts(parts: &mut Parts, app: &Application) -> Result<Self> {
+        let actor = Actor::from_request_parts(parts, app).await?;
+        if actor.0.is_automation() {
+            return Err(Problem::denied());
+        }
+        let length = parts
+            .headers
+            .get(header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse::<usize>().ok());
+        let slot = if length.is_some_and(|n| n < 128 * 1024) {
+            None
+        } else {
+            Some(INBOUND.try_acquire().map_err(|_| {
+                Problem::Request(StatusCode::TOO_MANY_REQUESTS, 0, "wellness_photo_busy")
+            })?)
+        };
+        Ok(Self { actor, _slot: slot })
+    }
+}
+
+fn multipart_error(err: axum::extract::multipart::MultipartError) -> Problem {
+    if err.status() == StatusCode::PAYLOAD_TOO_LARGE {
+        LARGE
+    } else {
+        Problem::invalid()
+    }
+}
+
+async fn parts(mut form: Multipart, meal: bool) -> Result<(Option<entries::Edit>, Vec<u8>)> {
+    let (mut file, mut edit) = (None, None);
+    while let Some(mut field) = form.next_field().await.map_err(multipart_error)? {
+        let is_file = match field.name() {
+            Some("file") if file.is_none() => true,
+            Some("entry") if meal && edit.is_none() => false,
+            _ => return Err(Problem::invalid()),
+        };
+        let limit = if is_file { MAX_CAMERA_BYTES } else { 16 * 1024 };
+        let mut bytes = Vec::new();
+        while let Some(chunk) = field.chunk().await.map_err(multipart_error)? {
+            if chunk.len() > limit - bytes.len() {
+                return Err(LARGE);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        if is_file {
+            if bytes.is_empty() {
+                return Err(BAD_PHOTO);
+            }
+            file = Some(bytes);
+        } else {
+            let Object(input) = serde_json::from_slice::<Object<entries::Edit>>(&bytes)
+                .map_err(|_| Problem::invalid())?;
+            if input.photo.is_some() || input.clear_photo || input.kind == "water" {
+                return Err(Problem::invalid());
+            }
+            edit = Some(input);
+        }
+    }
+    Ok((edit, file.ok_or(BAD_PHOTO)?))
+}
+
+pub(super) async fn meal(form: Multipart) -> Result<(entries::Edit, Vec<u8>)> {
+    let (input, file) = parts(form, true).await?;
+    Ok((input.ok_or_else(Problem::invalid)?, file))
+}
+
+#[derive(Deserialize)]
+pub(super) struct Preview {
+    max_edge: Option<u32>,
+}
+
+/// An authenticated, non-persistent conversion for clients without HEIF
+/// decoding. Never place source or derivative in the account's drive.
+pub(super) async fn convert(
+    State(app): State<Application>,
+    upload: Upload,
+    Query(preview): Query<Preview>,
+    form: Multipart,
+) -> Result<Response> {
+    let edge = preview.max_edge.unwrap_or(4096);
+    if !(64..=4096).contains(&edge) {
+        return Err(Problem::invalid());
+    }
+    let (_, bytes) = parts(form, false).await?;
+    let jpeg = blocking(move || camera::jpeg(&bytes, edge).map_err(|_| BAD_PHOTO)).await?;
+    begin(&app, &upload.actor).await?.commit().await?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "image/jpeg"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (header::CACHE_CONTROL, "private, no-store"),
+        ],
+        jpeg,
+    )
+        .into_response())
+}
+
 static DECODERS: Semaphore = Semaphore::const_new(2);
 
 async fn blocking<T: Send + 'static>(
@@ -33,39 +148,108 @@ fn media(data: &[u8]) -> Result<&'static str> {
     }
 }
 
-fn jpeg(data: &[u8]) -> Result<Vec<u8>> {
-    let reader = image::ImageReader::new(Cursor::new(data))
+fn jpeg(data: &[u8], chat: bool) -> Result<Vec<u8>> {
+    let mut reader = image::ImageReader::new(Cursor::new(data))
         .with_guessed_format()
         .map_err(|_| BAD_PHOTO)?;
-    let (w, h) = reader.into_dimensions().map_err(|_| BAD_PHOTO)?;
-    if w == 0 || h == 0 || w > 4096 || h > 4096 || u64::from(w) * u64::from(h) > 8_000_000 {
+    let mut limits = Limits::default();
+    let edge = if chat { 16384 } else { 4096 };
+    limits.max_image_width = Some(edge);
+    limits.max_image_height = Some(edge);
+    limits.max_alloc = Some(256 * 1024 * 1024);
+    reader.limits(limits);
+    let mut decoder = reader.into_decoder().map_err(|_| BAD_PHOTO)?;
+    let (w, h) = decoder.dimensions();
+    let pixels = if chat { 50_000_000 } else { 8_000_000 };
+    if w == 0
+        || h == 0
+        || u64::from(w) * u64::from(h) > pixels
+        || decoder.total_bytes() > 192 * 1024 * 1024
+    {
         return Err(BAD_PHOTO);
     }
-    let source = image::load_from_memory(data).map_err(|_| BAD_PHOTO)?;
-    let picture = if w.max(h) > 1600 {
+    let orientation = decoder.orientation().ok();
+    let source = image::DynamicImage::from_decoder(decoder).map_err(|_| BAD_PHOTO)?;
+    let mut picture = if w.max(h) > 1600 {
         source.thumbnail(1600, 1600)
     } else {
         source
     };
-    let mut result = Vec::new();
-    JpegEncoder::new_with_quality(&mut result, 88)
-        .encode_image(&picture.to_rgb8())
-        .map_err(|_| BAD_PHOTO)?;
-    if result.len() > LIMIT {
-        return Err(BAD_PHOTO);
+    if let Some(orientation) = orientation {
+        picture.apply_orientation(orientation);
     }
-    Ok(result)
+    let rgb = picture.into_rgb8();
+    for quality in [88, 72] {
+        let mut result = Vec::new();
+        JpegEncoder::new_with_quality(&mut result, quality)
+            .encode_image(&rgb)
+            .map_err(|_| BAD_PHOTO)?;
+        if result.len() <= MODEL_LIMIT {
+            return Ok(result);
+        }
+    }
+    Err(BAD_PHOTO)
 }
 
-pub(super) async fn prepare(upload: Option<String>) -> Result<Option<Vec<u8>>> {
-    let Some(value) = upload else { return Ok(None) };
-    if value.is_empty() || value.len() > LIMIT.div_ceil(3) * 4 {
+/// Chat attachments may be original camera files. Strip metadata from stills
+/// and animations, leaving the conversation's own original untouched.
+pub(super) async fn from_chat(bytes: &[u8], mime: &str, hash: &str) -> Result<Vec<u8>> {
+    if !(1..=32 * 1024 * 1024).contains(&bytes.len()) || media(bytes)? != mime {
         return Err(BAD_PHOTO);
     }
+    // Reserve capacity before copying a potentially large, borrowed source.
+    let permit = DECODERS.acquire().await.map_err(|_| BAD_PHOTO)?;
+    let data = bytes.to_owned();
+    let hash = hash.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        if hex::encode(Sha256::digest(&data)) != hash {
+            return Err(Problem::conflict());
+        }
+        let format = image::guess_format(&data).map_err(|_| BAD_PHOTO)?;
+        if let Some(animation) =
+            astering_conversations::animated_image::read(Cursor::new(&data), format)
+                .map_err(|_| BAD_PHOTO)?
+        {
+            let gif = animation.thumbnail(512, 512).map_err(|_| BAD_PHOTO)?;
+            return (gif.len() <= MAX_CAMERA_BYTES)
+                .then_some(gif)
+                .ok_or(BAD_PHOTO);
+        }
+        jpeg(&data, true)
+    })
+    .await
+    .map_err(|_| BAD_PHOTO)?
+}
+
+pub(super) async fn prepare(
+    upload: Option<String>,
+    file: Option<Vec<u8>>,
+) -> Result<Option<Vec<u8>>> {
+    if upload.is_none() && file.is_none() {
+        return Ok(None);
+    }
     blocking(move || {
-        let data = STANDARD.decode(value).map_err(|_| BAD_PHOTO)?;
-        if data.len() > LIMIT {
-            return Err(BAD_PHOTO);
+        let data = match (upload, file) {
+            (None, Some(bytes)) => bytes,
+            (Some(value), None) => {
+                if value.len() > MAX_CAMERA_BYTES.div_ceil(3) * 4 {
+                    return Err(LARGE);
+                }
+                STANDARD.decode(value).map_err(|_| BAD_PHOTO)?
+            }
+            _ => return Err(BAD_PHOTO),
+        };
+        if data.len() > MAX_CAMERA_BYTES {
+            return Err(LARGE);
+        }
+        if camera::is_heic(&data) {
+            let converted = camera::jpeg(&data, 1600).map_err(|_| BAD_PHOTO)?;
+            return if converted.len() <= MODEL_LIMIT {
+                Ok(Some(converted))
+            } else {
+                jpeg(&converted, false).map(Some)
+            };
         }
         media(&data)?;
         if let Some((w, h)) =
@@ -77,17 +261,17 @@ pub(super) async fn prepare(upload: Option<String>) -> Result<Option<Vec<u8>>> {
             return Ok(Some(data));
         }
         // No EXIF/GPS from still photographs is stored or forwarded.
-        jpeg(&data).map(Some)
+        jpeg(&data, true).map(Some)
     })
     .await
 }
 
 /// A provider may only accept a still. The diary always keeps the animation.
 pub(super) async fn for_model(content: Vec<u8>) -> Result<Vec<u8>> {
-    if media(&content)? == "image/jpeg" {
+    if media(&content)? == "image/jpeg" && content.len() <= MODEL_LIMIT {
         return Ok(content);
     }
-    blocking(move || jpeg(&content)).await
+    blocking(move || jpeg(&content, false)).await
 }
 
 pub(super) async fn store(db: &mut PgConnection, id: i64, content: Vec<u8>) -> Result<()> {
@@ -160,16 +344,69 @@ mod tests {
             STANDARD.encode(b"<svg/>"),
             "a".repeat(3 * 1024 * 1024),
         ] {
-            assert!(prepare(Some(value)).await.is_err());
+            assert!(prepare(Some(value), None).await.is_err());
         }
         let mut photo = Vec::new();
         image::RgbImage::new(4, 4)
             .write_to(&mut Cursor::new(&mut photo), ImageFormat::Png)
             .unwrap();
-        let data = prepare(Some(STANDARD.encode(photo)))
+        let data = prepare(Some(STANDARD.encode(photo)), None)
             .await
             .unwrap()
             .unwrap();
         assert_eq!(media(&data).unwrap(), "image/jpeg");
+    }
+
+    #[tokio::test]
+    async fn chat_image_requires_matching_bytes_and_discards_original_metadata() {
+        let mut data = Vec::new();
+        image::RgbImage::new(4200, 42)
+            .write_to(&mut Cursor::new(&mut data), ImageFormat::Png)
+            .unwrap();
+        let marker = b"private-photo-metadata";
+        data.extend_from_slice(marker);
+        let hash = hex::encode(Sha256::digest(&data));
+        assert!(from_chat(&data, "image/jpeg", &hash).await.is_err());
+        assert!(
+            from_chat(&data, "image/png", &"0".repeat(64))
+                .await
+                .is_err()
+        );
+        let photo = from_chat(&data, "image/png", &hash).await.unwrap();
+        assert_eq!(media(&photo).unwrap(), "image/jpeg");
+        assert!(!photo.windows(marker.len()).any(|part| part == marker));
+        assert_eq!(
+            image::ImageReader::new(Cursor::new(&photo))
+                .with_guessed_format()
+                .unwrap()
+                .into_dimensions()
+                .unwrap(),
+            (1600, 16)
+        );
+    }
+
+    #[tokio::test]
+    async fn journal_copy_preserves_animation_without_copying_original_metadata() {
+        use image::{AnimationDecoder, Frame, Rgba, RgbaImage, codecs::gif};
+        let mut bytes = Vec::new();
+        {
+            let mut gif = gif::GifEncoder::new(&mut bytes);
+            for color in [Rgba([255, 0, 0, 255]), Rgba([0, 0, 255, 255])] {
+                gif.encode_frame(Frame::new(RgbaImage::from_pixel(8, 8, color)))
+                    .unwrap();
+            }
+        }
+        let marker = b"journal-private";
+        bytes.extend_from_slice(marker);
+        let hash = hex::encode(Sha256::digest(&bytes));
+        let copy = from_chat(&bytes, "image/gif", &hash).await.unwrap();
+        assert!(!copy.windows(marker.len()).any(|part| part == marker));
+        let frames = gif::GifDecoder::new(Cursor::new(copy))
+            .unwrap()
+            .into_frames()
+            .collect_frames()
+            .unwrap();
+        assert_eq!(frames.len(), 2);
+        assert_ne!(frames[0].buffer(), frames[1].buffer());
     }
 }

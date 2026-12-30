@@ -2,11 +2,12 @@
 pub(super) mod batch;
 use super::*;
 use astering_conversations::animated_image::{self, Animation};
+use astering_conversations::camera;
 use axum::{body::Bytes, response::IntoResponse};
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
 use std::{
     collections::VecDeque,
-    io::{BufReader, Cursor, Read, Seek},
+    io::{BufRead, BufReader, Cursor, Read, Seek},
     sync::Mutex,
 };
 
@@ -86,7 +87,19 @@ fn decode<T>(
     source: impl Read + Seek,
     operation: impl FnOnce(Raster<'_>) -> Result<T>,
 ) -> Result<T> {
-    let mut source = BufReader::new(source);
+    let mut source = BufReader::with_capacity(blob::MIME_PREFIX, source);
+    if camera::is_heic(source.fill_buf().map_err(|_| NO_PREVIEW)?) {
+        let mut bytes = Vec::new();
+        source
+            .take(camera::MAX_CAMERA_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| NO_PREVIEW)?;
+        if bytes.len() > camera::MAX_CAMERA_BYTES {
+            return Err(LARGE);
+        }
+        let raster = camera::decode(&bytes).map_err(|_| NO_PREVIEW)?;
+        return operation(Raster::Static(DynamicImage::ImageRgb8(raster.into_rgb8())));
+    }
     let format = ImageReader::new(&mut source)
         .with_guessed_format()
         .map_err(|_| NO_PREVIEW)?
@@ -199,15 +212,24 @@ pub(super) async fn preview(
     width: u32,
     headers: HeaderMap,
 ) -> Result<Response> {
-    render(store, item, width, headers, false).await
+    render(store, item, width, headers, Representation::Preview).await
 }
+
 pub(super) async fn avatar(
     store: &Store,
     item: File,
     width: u32,
     headers: HeaderMap,
 ) -> Result<Response> {
-    render(store, item, width, headers, true).await
+    render(store, item, width, headers, Representation::Avatar).await
+}
+
+pub(super) async fn camera_display(
+    store: &Store,
+    item: File,
+    headers: HeaderMap,
+) -> Result<Response> {
+    render(store, item, 3840, headers, Representation::Embedded).await
 }
 
 /// Remote responses are always decoded, bounded and re-encoded. Do not
@@ -224,9 +246,9 @@ async fn render(
     item: File,
     width: u32,
     headers: HeaderMap,
-    avatar: bool,
+    output: Representation,
 ) -> Result<Response> {
-    let (tag, image) = thumbnail(store, item, width, avatar).await?;
+    let (tag, image) = thumbnail(store, item, width, output).await?;
     Ok(blob::image_response(
         &headers,
         &tag,
@@ -235,11 +257,17 @@ async fn render(
     ))
 }
 
+enum Representation {
+    Preview,
+    Avatar,
+    Embedded,
+}
+
 async fn thumbnail(
     store: &Store,
     item: File,
     width: u32,
-    avatar: bool,
+    output: Representation,
 ) -> Result<(String, Thumbnail)> {
     if item.size > MAX_SOURCE {
         return Err(NO_PREVIEW);
@@ -248,9 +276,12 @@ async fn thumbnail(
     if source.image.is_none() {
         return Err(NO_PREVIEW);
     }
-    let kind = if avatar { "avatar" } else { "thumb" };
+    let (kind, height, avatar) = match output {
+        Representation::Preview => ("thumb", width * 4, false),
+        Representation::Avatar => ("avatar", width, true),
+        Representation::Embedded => ("embedded", width, false),
+    };
     let tag = format!("{kind}-v2-{}-{width}", source.etag);
-    let height = if avatar { width } else { width * 4 };
     let image = match store.previews.get(&tag) {
         Some(cached) => cached,
         None => {
@@ -334,6 +365,7 @@ pub(super) async fn prepare(
     if source.image.is_none() {
         return Err(INVALID);
     }
+    let camera = source.image.is_some_and(blob::camera_image);
     process(store, source.file, move |raster| {
         use image::imageops::FilterType;
         let preserve = preserve || matches!(raster, Raster::Animated(_));
@@ -357,7 +389,11 @@ pub(super) async fn prepare(
             }
             Use::Background => {
                 let scaled = if raster.width() > 3840 || raster.height() > 3840 {
-                    raster.resize(3840, 3840, FilterType::Lanczos3)
+                    if camera {
+                        raster.thumbnail(3840, 3840)
+                    } else {
+                        raster.resize(3840, 3840, FilterType::Lanczos3)
+                    }
                 } else {
                     raster
                 };
@@ -378,6 +414,86 @@ pub(super) async fn prepare(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn heic_originals_download_and_display_as_derived_images() {
+        use axum::{body::to_bytes, http::header};
+
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::new(
+            root.path().to_owned(),
+            "https://test.example/",
+            "synthetic-64-character-application-secret-which-has-no-external-purpose",
+            Default::default(),
+        )
+        .unwrap();
+        let fixtures: [&[u8]; 2] = [
+            include_bytes!("../../../conversations/tests/fixtures/camera/sample8.heic"),
+            include_bytes!("../../../conversations/tests/fixtures/camera/sample10.heic"),
+        ];
+        for (index, original) in fixtures.into_iter().enumerate() {
+            let id = (index + 1) as i64;
+            let mime = blob::mime(original);
+            assert_eq!(mime, "image/heic");
+            let item = File {
+                id,
+                name: "camera.heic".into(),
+                mime: mime.into(),
+                size: original.len() as i64,
+                created: None,
+            };
+            std::fs::write(root.path().join(id.to_string()), original).unwrap();
+            assert_eq!(dimensions(&store, &item).await.unwrap(), (96, 64));
+
+            let download = blob::download(&store, item.clone(), HeaderMap::new())
+                .await
+                .unwrap();
+            assert_eq!(download.headers()[header::CONTENT_TYPE], "image/heic");
+            let original_tag = download.headers()[header::ETAG].clone();
+            assert_eq!(
+                &to_bytes(download.into_body(), MIB).await.unwrap()[..],
+                original
+            );
+
+            let mut range = HeaderMap::new();
+            range.insert(header::RANGE, HeaderValue::from_static("bytes=4-11"));
+            let partial = blob::download(&store, item.clone(), range).await.unwrap();
+            assert_eq!(partial.status(), StatusCode::PARTIAL_CONTENT);
+            assert_eq!(
+                &to_bytes(partial.into_body(), MIB).await.unwrap()[..],
+                &original[4..12]
+            );
+
+            let embedded = blob::display(&store, item.clone(), HeaderMap::new())
+                .await
+                .unwrap();
+            assert_eq!(embedded.headers()[header::CONTENT_TYPE], "image/jpeg");
+            assert_eq!(embedded.headers()[header::CONTENT_DISPOSITION], "inline");
+            let embedded_tag = embedded.headers()[header::ETAG].clone();
+            assert_ne!(embedded_tag, original_tag);
+            let jpeg = to_bytes(embedded.into_body(), MIB).await.unwrap();
+            assert_eq!(image::load_from_memory(&jpeg).unwrap().width(), 96);
+
+            let mut conditional = HeaderMap::new();
+            conditional.insert(header::IF_NONE_MATCH, embedded_tag.clone());
+            let cached = blob::display(&store, item.clone(), conditional)
+                .await
+                .unwrap();
+            assert_eq!(cached.status(), StatusCode::NOT_MODIFIED);
+
+            let thumbnail = preview(&store, item.clone(), 48, HeaderMap::new())
+                .await
+                .unwrap();
+            assert_eq!(thumbnail.headers()[header::CONTENT_TYPE], "image/jpeg");
+            assert_ne!(thumbnail.headers()[header::ETAG], embedded_tag);
+            let jpeg = to_bytes(thumbnail.into_body(), MIB).await.unwrap();
+            assert_eq!(image::load_from_memory(&jpeg).unwrap().width(), 48);
+
+            let avatar = avatar(&store, item, 32, HeaderMap::new()).await.unwrap();
+            assert_eq!(avatar.headers()[header::CONTENT_TYPE], "image/png");
+        }
+    }
+
     #[test]
     fn raster_formats_checked_independently_of_extension() {
         for format in [

@@ -18,6 +18,7 @@ pub struct Modules {
     pub project_tasks: Mode,
     pub compass: Mode,
     pub notes: Mode,
+    pub wellness: Mode,
 }
 impl Default for Modules {
     fn default() -> Self {
@@ -25,6 +26,7 @@ impl Default for Modules {
             project_tasks: Mode::Write,
             compass: Mode::Off,
             notes: Mode::Off,
+            wellness: Mode::Off,
         }
     }
 }
@@ -82,6 +84,7 @@ pub enum Module {
     ProjectTasks,
     Compass,
     Notes,
+    Wellness,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -192,6 +195,7 @@ impl Options {
             Module::ProjectTasks => self.tool_modules.project_tasks,
             Module::Compass => self.tool_modules.compass,
             Module::Notes => self.tool_modules.notes,
+            Module::Wellness => self.tool_modules.wellness,
         };
         mode != Mode::Off
             && self.mode != Mode::Off
@@ -239,7 +243,7 @@ impl Options {
             Approval::Review => true,
             _ => {
                 d.effect != Effect::Write
-                    || matches!(d.module, Module::Notes | Module::Compass)
+                    || matches!(d.module, Module::Notes | Module::Compass | Module::Wellness)
                     || matches!(
                         d.name.as_str(),
                         "delete_bucket"

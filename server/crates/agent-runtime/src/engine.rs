@@ -122,6 +122,12 @@ fn model_context(input: &Options, page: &str, anchor: Option<&(String, String)>)
         "enable_subagents":input.enable_subagents,
         "mcp_count":input.mcp_server_ids.len()
     });
+    if effective(modules.wellness) != Mode::Off {
+        context["tool_modules"]["wellness"] = json!(effective(modules.wellness));
+        context["wellness"] = json!(
+            "My journal only. Discover log_wellness for a meal and/or water. Use list_chat_attachments to match an exact sent photo, never invent a hash. Use log_wellness_sleep for rest, get_wellness_summary for totals, get_wellness_report_data for comparisons, list_wellness_reviews for saved reviews. Ask about ambiguous photos, times or portions. Never guess a water amount or store estimated kcal as a manual value. Only log on request. Check receipts before retrying."
+        );
+    }
     if let Some((time, timezone)) = anchor {
         context["time"] = time.clone().into();
         context["timezone"] = timezone.clone().into();
@@ -562,6 +568,7 @@ mod context_visibility {
             tool_modules: Modules {
                 project_tasks: Mode::Write,
                 notes: Mode::Read,
+                wellness: Mode::Off,
                 compass: Mode::Off,
             },
             ..Default::default()

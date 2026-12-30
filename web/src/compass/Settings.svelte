@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { cameraAccept } from '../core/cameraPhoto'
 	import { localize } from '../i18n/messages.svelte'
 	import Deferred from '../shell/Deferred.svelte'
 	import { openView } from '../core/viewLoader'
@@ -476,7 +477,7 @@
 								<ImagePlus size={16} />{zh ? '上传背景' : 'Upload background'}
 								<input
 									type="file"
-									accept="image/jpeg,image/png,image/apng,image/webp,image/gif"
+									accept={'image/jpeg,image/png,image/apng,image/webp,image/gif,' + cameraAccept}
 									class="hidden-input"
 									disabled={busy}
 									onchange={(e) => {
@@ -701,6 +702,7 @@
 				{lang}
 				{session}
 				{files}
+				imagesOnly
 				onclose={(items) => {
 					files = []
 					pick(items)

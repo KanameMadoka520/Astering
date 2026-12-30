@@ -1,10 +1,15 @@
 //! Account-only meal and hydration journal. A directional grant is scoped to
 //! these entries. Project access, team roles and site administration never
 //! give access to a journal or to another person's model settings.
+pub(crate) mod agent;
 mod comments;
 mod entries;
 mod photos;
+mod receipts;
+pub(crate) mod reviews;
 mod settings;
+pub(crate) mod sleep;
+pub(crate) mod sleep_agent;
 mod views;
 
 use crate::{Actor, Application, Problem, Result, object::NamedJson};
@@ -29,8 +34,35 @@ const ACTIVE: &str = "u.status=0 AND COALESCE(u.bot_owner_id,0)=0
     AND NULLIF(u.deletion_scheduled_at,TIMESTAMP '0001-01-01') IS NULL";
 
 pub(crate) fn routes() -> Router<Application> {
-    let image = DefaultBodyLimit::max(3 * 1024 * 1024);
+    // Older clients send base64 in JSON. Give only these two legacy writes
+    // room for the wire encoding. New clients send the file as binary.
+    let image = DefaultBodyLimit::max(41 * 1024 * 1024);
+    let binary =
+        DefaultBodyLimit::max(astering_conversations::camera::MAX_CAMERA_BYTES + 128 * 1024);
     Router::new()
+        .route("/media/convert-photo", post(photos::convert).layer(binary))
+        .route(
+            "/wellness/photo-entries",
+            post(entries::create_photo).layer(binary),
+        )
+        .route(
+            "/wellness/photo-entries/{id}",
+            put(entries::update_photo).layer(binary),
+        )
+        .route("/wellness/sleep", get(sleep::page).post(sleep::create))
+        .route(
+            "/wellness/sleep/{id}",
+            put(sleep::update).delete(sleep::remove),
+        )
+        .route(
+            "/wellness/reviews",
+            get(reviews::list).post(reviews::generate),
+        )
+        .route("/wellness/reviews/preview", get(reviews::preview))
+        .route(
+            "/wellness/reviews/{id}",
+            get(reviews::read).delete(reviews::remove),
+        )
         .route(
             "/wellness/settings",
             get(settings::read).put(settings::save),

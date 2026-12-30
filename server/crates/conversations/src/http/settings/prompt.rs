@@ -17,7 +17,13 @@ fn preview_options(raw: &str) -> Option<Options> {
     if url::form_urlencoded::parse(raw.as_bytes()).any(|(key, _)| {
         !matches!(
             key.as_ref(),
-            "mode" | "project_id" | "allow_delete" | "project_tasks" | "compass" | "notes"
+            "mode"
+                | "project_id"
+                | "allow_delete"
+                | "project_tasks"
+                | "compass"
+                | "notes"
+                | "wellness"
         )
     }) {
         return None;
@@ -40,6 +46,7 @@ fn preview_options(raw: &str) -> Option<Options> {
             project_tasks: choice(raw, "project_tasks", Mode::Write)?,
             compass: choice(raw, "compass", Mode::Off)?,
             notes: choice(raw, "notes", Mode::Off)?,
+            wellness: choice(raw, "wellness", Mode::Off)?,
         },
         ..Default::default()
     }

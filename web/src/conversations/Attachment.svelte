@@ -5,6 +5,8 @@
 	import type { ChatAttachment } from '@sdk/types.gen'
 	import { Failure, type Session } from '../core/session'
 	import { attachment, save } from './api'
+	import { cameraHint, maxPhotoBytes } from '../core/cameraPhoto'
+	import { savedCameraPreview } from '../core/photoPreview'
 	import { size, isImage } from './format'
 	let {
 		session,
@@ -29,11 +31,13 @@
 		trigger = $state<HTMLButtonElement>(),
 		retryButton = $state<HTMLButtonElement>(),
 		downloadButton = $state<HTMLButtonElement>()
+	let camera = $derived(cameraHint(file.mime, file.name) && (file.size ?? 0) <= maxPhotoBytes)
+	let previewFailed = $state(false)
 	let unavailable = $derived(file.missing || problem === 'missing' || problem === 'denied')
 	let blob: Blob | undefined
 	let inFlight: Promise<Blob> | undefined
 	let controller: AbortController | undefined
-	function load() {
+	function load(show = true) {
 		if (blob) return Promise.resolve(blob)
 		if (inFlight) return inFlight
 		const request = new AbortController()
@@ -46,6 +50,18 @@
 				const focused = retryButton && document.activeElement === retryButton
 				blob = result
 				if (isImage(file)) url = URL.createObjectURL(result)
+				else if (show && camera) {
+					try {
+						const image = await savedCameraPreview(session, result, file.name || 'photo', request.signal)
+						request.signal.throwIfAborted()
+						session.check()
+						url = URL.createObjectURL(image)
+					} catch {
+						request.signal.throwIfAborted()
+						session.check()
+						previewFailed = true
+					}
+				}
 				problem = ''
 				if (focused) {
 					await tick()
@@ -71,7 +87,7 @@
 	async function download() {
 		if (loading || unavailable) return
 		try {
-			const result = await load()
+			const result = await load(false)
 			session.check()
 			if (holder?.isConnected) save(result, file.name || 'attachment')
 		} catch {
@@ -84,7 +100,7 @@
 	$effect(() => {
 		const root = holder
 		let observer: IntersectionObserver | undefined
-		if (root && !file.missing && isImage(file)) {
+		if (root && !file.missing && (isImage(file) || camera)) {
 			observer = new IntersectionObserver(([entry]) => {
 				if (entry.isIntersecting) {
 					observer?.disconnect()
@@ -100,6 +116,8 @@
 				if (url) URL.revokeObjectURL(url)
 			})
 			blob = undefined
+			previewFailed = false
+			url = ''
 		}
 	})
 </script>
@@ -154,6 +172,8 @@
 							? '加载失败'
 							: 'Could not load attachment'}
 			</small>
+		{:else if previewFailed}
+			<small>{zh ? '无法预览，可下载原件。' : 'Preview unavailable. Download the original.'}</small>
 		{:else if loading}
 			<small role="status">{localize('misc.loading', zh ? '正在读取…' : 'Loading…')}</small>
 		{:else}

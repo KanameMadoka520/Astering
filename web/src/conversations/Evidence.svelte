@@ -1,9 +1,21 @@
 <script lang="ts">
-	import { Images, ArrowUpRight, ListOrdered, FileImage, FileText, Compass, Users } from '@lucide/svelte'
+	import {
+		BookOpen,
+		Images,
+		ArrowUpRight,
+		ListOrdered,
+		FileImage,
+		FileText,
+		Compass,
+		Users,
+	} from '@lucide/svelte'
 	import type { Navigation } from '../core/navigation.svelte'
 	import type { RunResult } from '@sdk/types.gen'
+	import { panelFor } from './companion'
+	import type { Session } from '../core/session'
+	import WellnessSummary from './WellnessSummary.svelte'
 	import { evidence } from './evidence'
-	let { nav, run, zh }: { nav: Navigation; run: RunResult; zh: boolean } = $props()
+	let { session, nav, run, zh }: { session: Session; nav: Navigation; run: RunResult; zh: boolean } = $props()
 	let current = $derived(evidence(run))
 	import { orderLink, type Level } from './receipts'
 	function label(level: Level) {
@@ -12,6 +24,11 @@
 			: { none: 'None', read: 'Read', write: 'Edit', admin: 'Admin' }[level]
 	}
 	const edits = {
+		wellness: {
+			created: ['打卡已保存', 'Log saved'],
+			updated: ['打卡已更新', 'Log updated'],
+			deleted: ['打卡已删除', 'Log deleted'],
+		},
 		note: {
 			created: ['已创建笔记', 'Note created'],
 			updated: ['已更新笔记', 'Note updated'],
@@ -26,7 +43,9 @@
 	function open(e: MouseEvent & { currentTarget: HTMLAnchorElement }) {
 		if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.button !== 0) return
 		e.preventDefault()
-		nav.go(e.currentTarget.href)
+		const href = e.currentTarget.href
+		nav.go(href)
+		if (nav.url.href === href && nav.current.name === 'wellness') panelFor(session)?.minimize()
 	}
 </script>
 
@@ -35,6 +54,16 @@
 		<span>{item.question}</span><strong>{zh ? '你的答复' : 'Your answer'}</strong>
 		{item.answer}
 	</div>
+{/each}
+{#each current.reviews as item}
+	<section class="ar-clarified" data-receipt="wellness-review">
+		<a href={'/wellness?tab=reviews&review_id=' + item.id} onclick={open}>
+			<BookOpen size={16} />{zh ? '查看原复盘' : 'Open saved review'} · {item.from}
+			{#if item.until !== item.from}
+				– {item.until}{/if}
+			<ArrowUpRight size={14} />
+		</a>
+	</section>
 {/each}
 {#each current.entries as item}
 	<section class="ar-clarified" data-receipt={item.kind}>
@@ -82,6 +111,14 @@
 			{/if}
 			<a href={'/projects/' + item.project + '/settings/share'} onclick={open}>
 				<Users size={16} />{zh ? '查看项目权限' : 'Check access'} · #{item.project}<ArrowUpRight size={14} />
+			</a>
+		{:else if item.kind === 'wellness'}
+			<strong>{edits.wellness[item.change][zh ? 0 : 1]}</strong>
+			{#each item.logs as log}
+				<WellnessSummary {log} {zh} />
+			{/each}
+			<a href={'/wellness?' + (item.sleep ? 'tab=sleep&' : '') + 'day=' + item.logs[0].day} onclick={open}>
+				<BookOpen size={16} />{zh ? '查看当天记录' : 'View this day'}<ArrowUpRight size={14} />
 			</a>
 		{:else if item.kind === 'note'}
 			<strong>{edits.note[item.change][zh ? 0 : 1]} · {zh ? '版本' : 'Revision'} {item.revision}</strong>

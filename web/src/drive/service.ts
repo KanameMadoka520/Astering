@@ -144,7 +144,7 @@ export async function preview(
 	session: Session,
 	id: number,
 	signal: AbortSignal,
-	size: PreviewSize = previewSize(false),
+	size: PreviewSize | 'xl' = previewSize(false),
 ) {
 	const options = { path: { file: id }, signal, parseAs: 'blob' as const, cache: 'no-cache' as const }
 	if (size === 'sm') {

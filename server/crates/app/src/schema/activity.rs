@@ -98,6 +98,10 @@ const WELLNESS: &str = "
            (SELECT count(*) FROM astering_wellness_settings) AS wellness_settings,
            (SELECT count(*) FROM astering_wellness_shares) AS wellness_shares,
            (SELECT count(*) FROM astering_wellness_comments) AS wellness_comments";
+const REST: &str = "
+    SELECT (SELECT count(*) FROM astering_wellness_sleep) AS wellness_sleep,
+           (SELECT count(*) FROM astering_wellness_reviews) AS wellness_reviews,
+           (SELECT count(*) FROM astering_wellness_operations) AS wellness_operations";
 
 pub(super) async fn read(db: &mut PgConnection, applied: usize) -> Check<Value> {
     let work = counts(db, WORK).await?;
@@ -118,6 +122,7 @@ pub(super) async fn read(db: &mut PgConnection, applied: usize) -> Check<Value> 
             "0012_task_creations" => &[TASKS],
             "0013_compass_audience" => &[COMPASS_AUDIENCES],
             "0014_wellness" => &[WELLNESS],
+            "0015_wellness_rest" => &[REST],
             _ => return Err(UNAVAILABLE),
         };
         for sql in checks {

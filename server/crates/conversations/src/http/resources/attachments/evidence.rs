@@ -205,6 +205,28 @@ fn first_frame(bytes: &[u8], left: usize) -> Result<Vec<u8>> {
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn camera_copy_binds_model_and_tools_to_the_same_jpeg() {
+        let bytes = include_bytes!("../../../../tests/fixtures/camera/sample10.heic");
+        let (file, jpeg) = media::camera_copy("../../午餐.HEIC", bytes).unwrap();
+        assert_eq!(file.name, "午餐.jpg");
+        assert_eq!(file.mime, "image/jpeg");
+        assert_eq!(file.drive_file_id, 0);
+        assert_ne!(file.id, media::hash(bytes));
+        assert_eq!(file.id, media::hash(&jpeg));
+        assert_eq!(file.size, jpeg.len() as i64);
+        let mut msg = Message::new("user", "午餐");
+        append(&mut msg, &file, &jpeg, true, &mut Budget::default()).unwrap();
+        assert!(msg.attachment_context.contains(&file.id));
+        assert_eq!(msg.pictures.len(), 1);
+        assert_eq!(msg.pictures[0].mime, file.mime);
+        assert_eq!(
+            msg.pictures[0].data,
+            Picture::encode(&file.mime, &jpeg).unwrap().data
+        );
+    }
+
     #[test]
     fn text_preview_respects_utf8_byte_boundaries_and_stays_out_of_storage() {
         let data = format!("{}秘密", "x".repeat(PREVIEW - 1));

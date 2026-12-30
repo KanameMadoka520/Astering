@@ -141,7 +141,7 @@ async function journey(width, user, other) {
 		assert.equal(savedAgain.profiles.find((item) => item.id === first.id).options.max_rounds, 6)
 		const target = savedAgain.profiles.find((item) => item.id === second.id)
 		assert.equal(target.options.max_rounds, 24)
-		assert.deepEqual(target.options.tool_modules, { project_tasks: 'off', compass: 'write', notes: 'read' })
+		assert.deepEqual(target.options.tool_modules, { project_tasks: 'off', compass: 'write', notes: 'read', wellness: 'off' })
 		await dialog.getByRole('button', { name: 'Use for this chat' }).click()
 		await expect(dialog).toHaveCount(0)
 

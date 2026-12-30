@@ -6,7 +6,7 @@ mod media;
 
 use super::{Access, Actor, Api, Body, ChatPath, NamedJson, id_of};
 use crate::{
-    Error, Owner, Result, Uuid,
+    Error, Owner, Result, Uuid, camera,
     detail::{references::References, wire::ChatAttachment},
     record::{Record, go_time},
     storage::{
@@ -251,6 +251,7 @@ struct Change {
     id: Uuid,
     access: Access,
     draft: Draft,
+    original: Option<(i64, i64)>,
 }
 
 enum Update {
@@ -264,6 +265,7 @@ async fn apply(api: Api, Extension((user, principal)): Actor, id: Uuid, draft: D
         id,
         access: api.access(principal),
         draft,
+        original: None,
     };
     match api
         .directory
@@ -323,6 +325,12 @@ async fn parse(mut form: Multipart) -> std::result::Result<Draft, StatusCode> {
             }
             bytes.extend_from_slice(&chunk);
         }
+        if bytes.len() > camera::MAX_CAMERA_BYTES
+            && (camera::is_heic(&bytes)
+                || media::content_type(&bytes[..8192]).starts_with("image/"))
+        {
+            return Err(StatusCode::PAYLOAD_TOO_LARGE);
+        }
         input = Some(Draft::Bytes(name, Bytes::from(bytes)));
     }
     input.ok_or(StatusCode::BAD_REQUEST)
@@ -352,20 +360,27 @@ async fn upload(
 }
 
 impl Change {
-    fn candidate(&self, inner: &crate::Inner) -> Result<Option<ChatAttachment>> {
-        match &self.draft {
-            Draft::Remove(_) => Ok(None),
-            Draft::Bytes(name, data) => media::inspect(name, data, 0).map(Some),
+    fn candidate(&mut self, inner: &crate::Inner) -> Result<Option<ChatAttachment>> {
+        let (name, data, drive) = match &self.draft {
+            Draft::Remove(_) => return Ok(None),
+            Draft::Bytes(name, data) => (name.clone(), data.clone(), 0),
             Draft::Existing(file) => {
                 let (name, size) = self.access.existing_file(*file)?;
                 let name = media::clean(&name).unwrap_or_else(|| "attachment".into());
-                media::inspect(&name, &inner.read_drive(*file, size)?, *file).map(Some)
+                (name, Bytes::from(inner.read_drive(*file, size)?), *file)
             }
+        };
+        if camera::is_heic(&data) {
+            let (item, jpeg) = media::camera_copy(&name, &data)?;
+            self.original = (drive > 0).then_some((drive, data.len() as i64));
+            self.draft = Draft::Bytes(item.name.clone(), Bytes::from(jpeg));
+            return Ok(Some(item));
         }
+        media::inspect(&name, &data, drive).map(Some)
     }
 
     fn run(
-        self,
+        mut self,
         inner: &crate::Inner,
         cancel: &crate::Cancellation,
     ) -> Result<Option<ChatAttachment>> {
@@ -502,7 +517,7 @@ impl Change {
         }
         account.replace(files, stamp, &record, plain, cancel, || {
             if let Some(file) = new.as_ref() {
-                access.attach(id, file, pending.as_mut())?;
+                access.attach(id, file, pending.as_mut(), self.original)?;
             }
             access.guard()
         })?;
@@ -549,7 +564,10 @@ impl crate::ChatImage {
     ) -> Result<Self> {
         use image::{codecs::jpeg::JpegEncoder, imageops::FilterType};
         let mime = media::content_type(&data);
-        if !media::is_image(mime) || !(1..=MAX_BYTES).contains(&data.len()) || file < 0 {
+        if !media::is_image(mime)
+            || !(1..=camera::MAX_CAMERA_BYTES).contains(&data.len())
+            || file < 0
+        {
             return Err(Error::InvalidAttachment);
         }
         source.name = media::clean(&source.name).ok_or(Error::InvalidAttachment)?;
@@ -576,6 +594,7 @@ impl crate::ChatImage {
             hash: media::hash(&data),
             size: data.len() as i64,
             mime: mime.into(),
+            wellness: None,
             backdrop: Some(crate::http::tools::Backdrop {
                 source,
                 size,

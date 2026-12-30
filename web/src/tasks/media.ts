@@ -1,3 +1,4 @@
+import { cameraHint } from '../core/cameraPhoto'
 import { normalizeLists, drawBoxes, stages } from './checklist'
 import { taskAttachmentsPreview } from '@sdk/sdk.gen'
 import type { TaskAttachment } from '@sdk/types.gen'
@@ -8,7 +9,7 @@ import type { Card } from '../board/hierarchy'
 import type { Lang } from '../board/types'
 
 export const isPhoto = (f: TaskAttachment) =>
-	/^image\/(png|jpe?g|gif|webp|bmp|tiff)$/i.test(f.file?.mime ?? '')
+	/^image\/(png|jpe?g|gif|webp|bmp|tiff)$/i.test(f.file?.mime ?? '') || cameraHint(f.file?.mime, f.file?.name)
 export const attachmentPath = (task: number, id: number) => '/api/v2/tasks/' + task + '/attachments/' + id
 
 export function localImage(source: string, task: number, origin: string) {

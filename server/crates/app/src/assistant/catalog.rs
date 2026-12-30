@@ -1,6 +1,7 @@
 // Each name has a fixed schema and a typed dispatch target. The runtime
 // exposes the expensive schemas only after discovery. No model-supplied URL.
 mod compass_fields;
+mod wellness_fields;
 use super::*;
 use serde_json::Map;
 use std::sync::LazyLock;
@@ -157,6 +158,7 @@ fn entry(
     write: bool,
 ) -> Definition {
     let sky = compass::agent::reads(name) || compass::agent::writes(name);
+    let diary = name.contains("_wellness");
     let mut fields = Map::new();
     for &k in keys
         .iter()
@@ -170,6 +172,8 @@ fn entry(
             k.into(),
             if sky {
                 compass_fields::field(name, k)
+            } else if diary {
+                wellness_fields::field(name, k)
             } else {
                 schema(k)
             },
@@ -280,10 +284,14 @@ fn entry(
     Definition {
         module: match name {
             _ if sky => Module::Compass,
+            _ if diary => Module::Wellness,
             _ if notes::agent::reads(name) || notes::agent::writes(name) => Module::Notes,
             _ => Module::ProjectTasks,
         },
-        effect: if matches!(name, "delete_note" | "delete_task") {
+        effect: if matches!(
+            name,
+            "delete_note" | "delete_task" | "delete_wellness_entry" | "delete_wellness_sleep"
+        ) {
             Effect::Delete
         } else if grants::writes(name)
             || matches!(name, "add_comment" | "assign_task" | "unassign_task")
@@ -943,6 +951,7 @@ pub(super) static TOOLS: LazyLock<Vec<Definition>> = LazyLock::new(|| {
         ),
     ];
     tools.extend(compass_fields::entries());
+    tools.extend(wellness_fields::entries());
     tools
 });
 

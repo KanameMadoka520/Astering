@@ -179,7 +179,7 @@ export function spec(d: Draft, previous?: Automation): AutomationSpecWritable | 
 		notify_on_failure: d.failure,
 	}
 	if (d.kind === 'agent') {
-		const options = normalize(d.scenario)
+		const options = normalize(d.scenario, true)
 		if (!options || !Number.isInteger(d.runtime) || d.runtime < 60 || d.runtime > 86400) return
 		body.options = options
 	}

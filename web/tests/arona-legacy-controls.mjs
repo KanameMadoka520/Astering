@@ -63,7 +63,7 @@ try {
 	const prefs = await (await context.request.get(path, { headers })).json()
 	const saved = prefs.profiles.find((item) => item.name === 'Legacy isolated browser scope')
 	assert.equal(prefs.default_profile, saved.id)
-	assert.deepEqual(saved.options.tool_modules, { project_tasks: 'off', compass: 'write', notes: 'read' })
+	assert.deepEqual(saved.options.tool_modules, { project_tasks: 'off', compass: 'write', notes: 'read', wellness: 'off' })
 	await page.evaluate(() => sessionStorage.clear())
 	await page.reload()
 	await trigger.click()

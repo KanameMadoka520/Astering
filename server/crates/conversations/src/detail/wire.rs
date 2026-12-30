@@ -408,6 +408,8 @@ pub(crate) struct ToolModules {
     pub compass: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub notes: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub wellness: String,
 }
 
 #[derive(Default, Deserialize, Serialize)]

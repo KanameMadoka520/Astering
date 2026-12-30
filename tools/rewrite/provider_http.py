@@ -75,6 +75,7 @@ DOMAIN_TESTS = [
         'batch_actions', 'board_actions', 'collaboration_actions', 'compass_actions',
         'image_actions', 'note_actions', 'project_actions', 'read_visibility',
         'routine_actions', 'saved_board_actions', 'secondary_board_impact', 'sharing_actions',
+        'wellness_actions',
     )
 ]
 
@@ -112,7 +113,7 @@ def exercise(target, *, domains=False):
 if __name__ == '__main__':
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--domains',action='store_true',help='Run the 12 database-backed assistant domain tests.')
+    parser.add_argument('--domains',action='store_true',help='Run the database-backed assistant domain tests.')
     args = parser.parse_args()
     os.umask(0o077)
     verify_lab()

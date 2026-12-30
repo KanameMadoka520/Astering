@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { cameraAccept, cameraCandidate } from '../core/cameraPhoto'
 	import Deferred from '../shell/Deferred.svelte'
 	import { openView } from '../core/viewLoader'
 	import Mention from './Mention.svelte'
@@ -68,6 +69,7 @@
 		'image/bmp',
 		'image/tiff',
 	]
+	const localImage = (file: File) => imageTypes.includes(file.type) || cameraCandidate(file)
 	const pasteImage = Extension.create({
 		name: 'pasteTaskAttachment',
 		addProseMirrorPlugins() {
@@ -77,7 +79,11 @@
 						handlePaste: (_view, event) => {
 							const files = event.clipboardData?.files
 							if (!files?.length) return false
-							return queueImage(Array.from(files).find((file) => imageTypes.includes(file.type)))
+							return queueImage(Array.from(files).find(localImage))
+						},
+						handleDrop: (_view, event, _slice, moved) => {
+							if (moved) return false
+							return queueImage(Array.from(event.dataTransfer?.files ?? []).find(localImage))
 						},
 					},
 				}),
@@ -339,7 +345,7 @@
 				hidden
 				type="file"
 				aria-label={zh ? '正文图片文件' : 'Description image file'}
-				accept={imageTypes.join(',')}
+				accept={[...imageTypes, cameraAccept].join(',')}
 				bind:this={uploadInput}
 				onchange={({ currentTarget }) => {
 					const file = currentTarget.files?.[0]
@@ -369,6 +375,7 @@
 				{session}
 				taskId={original.id}
 				files={uploads}
+				imagesOnly
 				onattached={(file) => (attachment = file.id)}
 				onclose={finishUpload}
 			/>

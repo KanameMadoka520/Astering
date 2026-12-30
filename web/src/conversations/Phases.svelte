@@ -2,6 +2,7 @@
 	import type { RunResult } from '@sdk/types.gen'
 	import type { Navigation } from '../core/navigation.svelte'
 	import { phases, type Display } from './display'
+	import { toolCaption } from './approval'
 	import { seconds } from './format'
 	import type { MessageRenderer } from './loadTranscript'
 	import PhaseFold from './PhaseFold.svelte'
@@ -49,13 +50,13 @@
 							· {zh ? '推理用量' : 'Reasoning tokens'} {phase.usage.reasoning ?? '—'}{/if}
 					</small>
 					{#if phase.tools.length}<small>
-							{zh ? '请求的工具' : 'Requested tools'} · {phase.tools.join(' / ')}
+							{zh ? '请求的工具' : 'Requested tools'} · {phase.tools.map((tool) => toolCaption(tool, zh)).join(' / ')}
 						</small>{/if}
 				</PhaseFold>
 				{#each phase.calls as call}
 					<PhaseFold
 						prefer={prefs.expandToolDetails}
-						summary={(call.tool || '—') +
+						summary={toolCaption(call.tool, zh) +
 							' · ' +
 							(call.success ? (zh ? '完成' : 'Completed') : zh ? '失败' : 'Failed') +
 							' · ' +
@@ -70,7 +71,7 @@
 				{/each}
 				{#if phase.tools.length > phase.calls.length}
 					<small>
-						{zh ? '请求的工具' : 'Requested tools'} · {phase.tools.slice(phase.calls.length).join(' / ')}
+						{zh ? '请求的工具' : 'Requested tools'} · {phase.tools.slice(phase.calls.length).map((tool) => toolCaption(tool, zh)).join(' / ')}
 					</small>
 				{/if}
 			</div>

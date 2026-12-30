@@ -22,6 +22,7 @@ from versions_contract import Account, Site, path_of, setup
 
 SAMPLE = png(3)
 PREVIEW = "/preview?size=sm"
+CAMERA = ROOT / "server/crates/conversations/tests/fixtures/camera"
 
 
 def account(first, second):
@@ -64,8 +65,14 @@ def v1(site, path, *, code=200, actor=None, files=None, method="GET", headers=No
 
 
 def additional_images():
-    # One opaque pixel each. TIFF stores one unsigned 8-bit grey value.
-    gif = bytes.fromhex("47494638396101000100800000ff00000000002c00000000010001000002024401003b")
+    # A two-frame opaque GIF alternates the global palette's red and blue pixels.
+    gif = bytes.fromhex(
+        "47494638396101000100800000ff00000000ff"
+        "21f90404080000002c0000000001000100000202440100"
+        "21f904040e0000002c00000000010001000002024c0100"
+        "3b"
+    )
+    # The BMP and TIFF store one opaque pixel each.
     bmp = (struct.pack("<2sIII", b"BM", 58, 0, 54)
            + struct.pack("<IiiHHIIiiII", 40, 1, 1, 1, 24, 0, 4, 0, 0, 0, 0)
            + b"\x00\x00\xff\x00")
@@ -76,6 +83,35 @@ def additional_images():
             + b"\x00\x00\x00\x00\x7f")
     webp = (ROOT / "compat/v81/pkg/webtests/testdata/tcymc-cover.webp").read_bytes()
     return {"tiny.gif": gif, "tiny.bmp": bmp, "tiny.tiff": tiff, "web.webp": webp}
+
+
+def gif_delays(data):
+    assert data[:6] in (b"GIF87a", b"GIF89a") and len(data) >= 14
+
+    def palette_size(flags):
+        return 3 * (2 << (flags & 7)) if flags & 0x80 else 0
+
+    offset = 13 + palette_size(data[10])
+    delays = []
+    delay = None
+    while data[offset] != 0x3B:
+        label = data[offset]
+        offset += 1
+        if label == 0x21:
+            if data[offset] == 0xF9:
+                assert data[offset + 1] == 4
+                delay = int.from_bytes(data[offset + 3:offset + 5], "little")
+            offset += 1
+        else:
+            assert label == 0x2C
+            delays.append(delay)
+            delay = None
+            offset += 10 + palette_size(data[offset + 8])
+        while data[offset]:
+            offset += 1 + data[offset]
+        offset += 1
+    assert offset == len(data) - 1
+    return delays
 
 
 def transparent(width, height):
@@ -157,8 +193,13 @@ def formats(files, writer, peer):
                     full = site.send(path + "/preview?size=" + size)
                     dims = (160, 80) if name == "alpha.png" else (8, 720)
                     assert struct.unpack(">II", full.content[16:24]) == dims
+            elif name == "tiny.gif" and not site.legacy:
+                assert thumb.headers["Content-Type"] == "image/gif"
+                assert struct.unpack_from("<HH", thumb.content, 6) == (1, 1)
+                assert gif_delays(thumb.content) == [8, 14]
             else:
-                assert thumb.headers["Content-Type"] == "image/jpeg" and thumb.content.startswith(b"\xff\xd8")
+                assert thumb.headers["Content-Type"] == "image/jpeg", (name, site.legacy, thumb.headers["Content-Type"])
+                assert thumb.content.startswith(b"\xff\xd8")
     return first
 
 
@@ -217,12 +258,13 @@ def shape(files, writer, peer):
 def oversize(files, writer, peer):
     _, task, _ = setup(writer)
     url = task + "/attachments"
-    assert writer("/info")["max_file_size"] == "20MB"
+    limit_mib = 20 if writer.legacy else 30
+    assert writer("/info")["max_file_size"] == f"{limit_mib}MB"
 
     def chunks(include_valid):
         yield (b'--sample\r\nContent-Disposition: form-data; name="files"; filename="large.txt"\r\n'
                b"Content-Type: text/plain\r\n\r\n")
-        for _ in range(320):
+        for _ in range(16 * limit_mib):
             yield b"x" * 65536
         yield b"x"
         if include_valid:
@@ -250,6 +292,68 @@ def oversize(files, writer, peer):
             else:
                 assert data["success"] == (None if writer.legacy else [])
                 assert set(files.iterdir()) == before
+
+
+def camera_images(rust, member):
+    project, task, _ = setup(rust)
+    rust.grant(project, member, 0)
+    project_id = int(project.rsplit("/", 1)[1])
+    task_id = int(task.rsplit("/", 1)[1])
+    sample8 = (CAMERA / "sample8.heic").read_bytes()
+    sample10 = (CAMERA / "sample10.heic").read_bytes()
+
+    def jpeg(path, actor=None):
+        image, tag = revalidate(rust, path, actor)
+        assert image.headers["Content-Type"] == "image/jpeg"
+        assert image.content.startswith(b"\xff\xd8") and image.content.endswith(b"\xff\xd9")
+        return image, tag
+
+    drive_file = rust("/drive/files", files={"file": ("camera.heic", sample8, "application/octet-stream")})
+    fid = drive_file["file_id"]
+    assert drive_file["file"]["mime"] == "image/heic"
+    personal = f"/drive/files/{fid}"
+    original_reply, _ = revalidate(rust, personal + "/download")
+    assert original_reply.headers["Content-Type"] == "image/heic" and original_reply.content == sample8
+    assert original_reply.headers["Content-Disposition"].startswith("attachment")
+    assert rust.send(personal + "/download", code=206, headers={"Range": "bytes=4-11"}).content == sample8[4:12]
+    _, tag = jpeg(personal + "/preview?size=sm")
+    inaccessible(rust, personal + "/preview?size=sm", 404, member, headers=tag)
+
+    url = task + "/attachments"
+    attached = rust(personal + "/attach", {"task_id": task_id, "revision": drive_file["revision"]})
+    path = path_of(url, attached)
+    assert rust.send(path, actor=member).content == sample8
+    jpeg(path + PREVIEW, member)
+    body = [{"op": "replace", "path": "/cover_image_attachment_id", "value": attached["id"]}]
+    assert rust(task, body, method="PATCH")["cover_image_attachment_id"] == attached["id"]
+    assert rust(task, actor=member)["cover_image_attachment_id"] == attached["id"]
+
+    legacy = v1(rust, url, method="PUT", files={"files": ("camera-10.heic", sample10)}).json()
+    assert not legacy["errors"]
+    row, = legacy["success"]
+    direct = path_of(url, row)
+    assert v1(rust, direct, actor=member).content == sample10
+    assert v1(rust, direct + "?preview_size=sm", actor=member).headers["Content-Type"] == "image/jpeg"
+    jpeg(direct + PREVIEW, member)
+
+    rust(personal + "/cover", {"project_id": project_id, "revision": drive_file["revision"] + 1})
+    background = project + "/background"
+    assert jpeg(background, member)[0].headers["Content-Disposition"] == "inline"
+    assert rust.send(personal + "/download").content == sample8
+    assert rust(project + "/backgrounds/upload", method="PUT",
+                files={"background": ("camera.heic", sample10)})["background_blur_hash"]
+    jpeg(background, member)
+
+    avatar_upload = "/user/settings/avatar"
+    avatar_url = f"/avatar/{rust.owner.name}?size=32"
+    rust(avatar_upload, method="PUT", files={"avatar": ("camera.heic", sample10)})
+    avatar, _ = revalidate(rust, avatar_url, member)
+    assert avatar.headers["Content-Type"] == "image/png" and avatar.content.startswith(b"\x89PNG\r\n\x1a\n")
+
+    space = rust("/compass/spaces", {"title": "Private HEIC fixture", "background_file_id": fid}, 201)
+    embedded = f"/compass/spaces/{space['id']}/images/{fid}"
+    _, tag = jpeg(embedded)
+    inaccessible(rust, embedded, 404, member, headers=tag)
 
 
 def grant(site, peer, root, permission):
@@ -549,7 +653,7 @@ def main():
                 shape(files, writer, peer)
                 print("PASS", label, "multipart, v1 PUT and preview_size, v2 syntax and original bytes")
                 oversize(files, writer, peer)
-                print("PASS", label, "single and mixed 20 MiB plus one byte, no oversized blob")
+                print("PASS", label, "single and mixed upload beyond the instance limit, no oversized blob")
                 public(db, files, writer, peer)
                 print("PASS", label, "guest ownership, range, private cache, share removal and cleanup")
                 rights(files, writer, peer)
@@ -562,6 +666,8 @@ def main():
             print("PASS mid-upload loss of project, task move, share and API key, no orphaned files or rows")
             fid, archive_data, task = exports(files, go, rust, member, secret)
             print("PASS two exports, guest and member files, detached and unrelated originals excluded")
+            camera_images(rust, member)
+            print("PASS Rust HEIC originals, JPEG previews, v1 multipart, covers, avatars and Compass isolation")
         with old(db, files) as restart:
             readback = Site(restart, owner, True)
             assert readback("/user/export")["id"] == fid

@@ -39,11 +39,10 @@ pub(super) async fn read(State(app): State<Application>, actor: Actor) -> Result
     tx.commit().await?;
     // A broken or disabled connection must not block reading the diary.
     let model = models(&app, &actor)
-        .wellness_model()
+        .wellness_model(prefs.revision)
         .await
         .ok()
-        .flatten()
-        .map(|m| json!({"model":m.model, "supports_image":m.supports_image}));
+        .flatten();
     Ok(Json(
         json!({"timezone":zone,"today":Utc::now().with_timezone(&tz).date_naive(),
         "preferences":prefs,"people":people,"model":model}),

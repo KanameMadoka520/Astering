@@ -1,6 +1,6 @@
 pub(crate) use crate::storage::fingerprint as hash;
-use crate::{Error, Result, detail::wire::ChatAttachment, storage::media::MAX_BYTES};
-use image::{ImageFormat, ImageReader, Limits};
+use crate::{Error, Result, camera, detail::wire::ChatAttachment, storage::media::MAX_BYTES};
+use image::{ImageDecoder, ImageFormat, ImageReader, Limits};
 use std::io::Cursor;
 
 pub(super) fn clean(name: &str) -> Option<String> {
@@ -44,20 +44,48 @@ pub(super) fn content_type(data: &[u8]) -> &'static str {
 pub(super) fn decode(data: &[u8]) -> Result<image::DynamicImage> {
     let invalid = |_| Error::InvalidAttachment;
     let format = image::guess_format(data).map_err(invalid)?;
-    let (width, height) = ImageReader::with_format(Cursor::new(data), format)
-        .into_dimensions()
-        .map_err(invalid)?;
-    let pixels = u64::from(width) * u64::from(height);
-    if !(1..=50_000_000).contains(&pixels) {
-        return Err(Error::InvalidAttachment);
-    }
     let mut limits = Limits::default();
-    limits.max_image_width = Some(width);
-    limits.max_image_height = Some(height);
+    limits.max_image_width = Some(camera::MAX_EDGE);
+    limits.max_image_height = Some(camera::MAX_EDGE);
     limits.max_alloc = Some(512 * 1024 * 1024);
     let mut reader = ImageReader::with_format(Cursor::new(data), format);
-    reader.limits(limits);
-    reader.decode().map_err(invalid)
+    reader.limits(limits.clone());
+    let mut decoder = reader.into_decoder().map_err(invalid)?;
+    let (width, height) = decoder.dimensions();
+    if !camera::fits(width, height) {
+        return Err(Error::InvalidAttachment);
+    }
+    limits.reserve(decoder.total_bytes()).map_err(invalid)?;
+    decoder.set_limits(limits).map_err(invalid)?;
+    image::DynamicImage::from_decoder(decoder).map_err(invalid)
+}
+
+fn attachment(name: String, data: &[u8], mime: &str, drive: i64) -> ChatAttachment {
+    ChatAttachment {
+        id: hash(data),
+        name,
+        mime: mime.into(),
+        size: data.len() as i64,
+        drive_file_id: drive,
+        missing: false,
+    }
+}
+
+// Only the freshly encoded JPEG may be pinned, downloaded or passed to a tool.
+// Its digest has to match the staged bytes, even for an import from Drive.
+pub(super) fn camera_copy(name: &str, data: &[u8]) -> Result<(ChatAttachment, Vec<u8>)> {
+    let name = clean(name).ok_or(Error::InvalidAttachment)?;
+    let stem = name
+        .rsplit_once('.')
+        .map_or(name.as_str(), |(stem, _)| stem);
+    let stem = if stem.trim().is_empty() {
+        "photo"
+    } else {
+        stem
+    };
+    let name = format!("{}.jpg", stem.chars().take(251).collect::<String>());
+    let jpeg = camera::jpeg(data, 4096)?;
+    Ok((attachment(name, &jpeg, "image/jpeg", 0), jpeg))
 }
 
 pub(super) fn inspect(name: &str, data: &[u8], drive: i64) -> Result<ChatAttachment> {
@@ -66,6 +94,9 @@ pub(super) fn inspect(name: &str, data: &[u8], drive: i64) -> Result<ChatAttachm
     }
     let name = clean(name).ok_or(Error::InvalidAttachment)?;
     let mime = content_type(data);
+    if mime.starts_with("image/") && data.len() > camera::MAX_CAMERA_BYTES {
+        return Err(Error::InvalidAttachment);
+    }
     if is_image(mime)
         && crate::animated_image::validate(data)
             .map_err(|_| Error::InvalidAttachment)?
@@ -73,14 +104,31 @@ pub(super) fn inspect(name: &str, data: &[u8], drive: i64) -> Result<ChatAttachm
     {
         decode(data)?;
     }
-    Ok(ChatAttachment {
-        id: hash(data),
-        name,
-        mime: mime.into(),
-        size: data.len() as i64,
-        drive_file_id: drive,
-        missing: false,
-    })
+    Ok(attachment(name, data, mime, drive))
+}
+
+#[test]
+fn camera_size_limit_applies_to_images_only() {
+    let mut data = vec![0; MAX_BYTES];
+    image::DynamicImage::new_rgb8(8, 8)
+        .write_to(&mut Cursor::new(data.as_mut_slice()), ImageFormat::Png)
+        .unwrap();
+    let at_limit = &data[..camera::MAX_CAMERA_BYTES];
+    assert_eq!(inspect("photo.dat", at_limit, 3).unwrap().mime, "image/png");
+    let over = &data[..camera::MAX_CAMERA_BYTES + 1];
+    assert!(matches!(
+        inspect("photo.dat", over, 3),
+        Err(Error::InvalidAttachment)
+    ));
+    data[..16].fill(0);
+    assert_eq!(
+        inspect("data.bin", &data, 3).unwrap().size,
+        MAX_BYTES as i64
+    );
+    let heic = include_bytes!("../../../../tests/fixtures/camera/sample8.heic");
+    data[..heic.len()].copy_from_slice(heic);
+    assert!(camera::is_heic(&data));
+    assert!(camera::decode(&data[..camera::MAX_CAMERA_BYTES + 1]).is_err());
 }
 
 #[test]

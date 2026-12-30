@@ -1,3 +1,4 @@
+import { wellnessWrites, wellnessReceipt, type WellnessChange } from './wellnessChanges'
 import type { TaskDeletion } from './taskDeletion'
 import type { Action, Operation, RunResult } from '@sdk/types.gen'
 import type { Navigation } from '../core/navigation.svelte'
@@ -26,6 +27,7 @@ const tools = new Set([
 	...imageTools,
 	...grantTools,
 	...backgroundTools,
+	...wellnessWrites,
 	...noteTools,
 	...compassTools,
 	'reorder_view_tasks',
@@ -56,6 +58,7 @@ type Image = {
 
 type DriveFile = { name: string; id: number; reused: boolean }
 export type Receipt =
+	| WellnessChange
 	| Image
 	| { kind: 'order'; project: number; view: number; count: number; bucket: number }
 	| { kind: 'grant'; project: number; user: string; direct: Level; effective: Level }
@@ -220,8 +223,9 @@ function verifiedAction(action: Action, op: Operation) {
 
 function committed({ tool, op, args, result }: NonNullable<ReturnType<typeof verifiedAction>>): Receipt | undefined {
 	if (!tools.has(tool)) return
-	if (noteTools.has(tool) || compassTools.has(tool)) {
+	if (noteTools.has(tool) || compassTools.has(tool) || wellnessWrites.has(tool)) {
 		if (op.project_ids?.length || result.verified !== true || result.operation_id !== op.id) return
+		if (wellnessWrites.has(tool)) return wellnessReceipt(tool, args, result)
 		return noteTools.has(tool) ? noteReceipt(tool, args, result) : compassReceipt(tool, args, result)
 	}
 	const project = result.project_id

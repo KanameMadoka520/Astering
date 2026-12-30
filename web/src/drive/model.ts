@@ -1,3 +1,4 @@
+import { cameraHint } from '../core/cameraPhoto'
 import type { DriveFile, DriveListData, DriveUsage, DriveChangeWritable } from '@sdk/types.gen'
 import type { Lang } from '../board/types'
 
@@ -65,7 +66,9 @@ export function formatDate(value: string | undefined, lang: Lang, zone: string, 
 	return fmt.format(t)
 }
 export const canPreview = (item: Entry) =>
-	!item.purging && /^image\/(png|jpe?g|gif|webp|bmp|tiff)$/i.test(item.file.mime ?? '')
+	!item.purging &&
+	(/^image\/(png|jpe?g|gif|webp|bmp|tiff)$/i.test(item.file.mime ?? '') ||
+		cameraHint(item.file.mime, item.file.name))
 export const imageInput = (file: File) => /^image\/(jpeg|png|webp|bmp)$/i.test(file.type)
 export function titleValid(name: string) {
 	const value = name.trim()
@@ -84,7 +87,7 @@ export function safeName(name: string) {
 export function kindOf(entry: Entry) {
 	const type = entry.file.mime?.toLowerCase().split(';')[0] ?? ''
 	if (type === 'application/pdf') return 'PDF'
-	if (type.startsWith('image/')) return 'IMG'
+	if (type.startsWith('image/') || cameraHint(type, entry.file.name)) return 'IMG'
 	if (type.startsWith('video/')) return 'VID'
 	if (type.startsWith('audio/')) return 'AUD'
 	if (type.startsWith('text/')) return 'TXT'

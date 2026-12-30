@@ -8,6 +8,7 @@ mod compass_checks;
 mod image_checks;
 mod note_checks;
 mod routine_checks;
+mod wellness_checks;
 use crate::live::tests::{api, isolated, user};
 use astering_agent_runtime::{Answer, Failure, Gateway, Message, Provider};
 use axum::Router;
@@ -308,4 +309,9 @@ mod legacy;
 #[ignore = "ASTERING_TEST_PG must point at isolated conversations"]
 async fn real_secondary_board_impact() {
     isolated(board_checks::other_views).await;
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "ASTERING_TEST_PG must point at isolated conversations"]
+async fn real_wellness_actions() {
+    isolated(wellness_checks::run).await;
 }

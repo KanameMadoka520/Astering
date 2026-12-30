@@ -1302,7 +1302,7 @@
 		gap: 6px;
 	}
 }
-@container wellness (max-width:47rem) {
+@container wellness (max-width:56rem) {
 	.wj .wj-head {
 		align-items: flex-start;
 		flex-direction: column;
@@ -1323,13 +1323,20 @@
 	.wj .wj-tabs {
 		width: 100%;
 		display: grid;
-		grid-template-columns: repeat(4, minmax(0, 1fr));
+		grid-template-columns: repeat(6, minmax(0, 1fr));
 	}
 	.wj .wj-tabs a {
 		padding: 7px 3px;
 		gap: 4px;
 		font-size: 0.81rem;
 	}
+}
+@container wellness (max-width:36rem) {
+	.wj .wj-tabs {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+	}
+}
+@container wellness (max-width:47rem) {
 	.wj .wj-week button {
 		flex-direction: column;
 		gap: 4px;

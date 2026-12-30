@@ -8,7 +8,7 @@
 	import type { Navigation } from '../core/navigation.svelte'
 	import { movableLauncher } from './launcher'
 	import portrait from './portrait'
-	import { monitor, type Activity } from './companion'
+	import { bindPanel, monitor, type Activity } from './companion'
 	let {
 		session,
 		lang,
@@ -67,6 +67,16 @@
 		if (!panel) load()
 		open = true
 	}
+	$effect(() => {
+		if (full) return
+		return bindPanel(session, {
+			showChat(next) {
+				select(next)
+				show()
+			},
+			minimize,
+		})
+	})
 	function minimize() {
 		open = false
 		void tick().then(() => launcher?.focus({ preventScroll: true }))

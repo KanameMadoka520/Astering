@@ -1,0 +1,430 @@
+.wj-reviews {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) clamp(14rem, 23cqi, 18rem);
+	gap: var(--gap);
+	align-items: start;
+}
+.wr-sheet {
+	min-width: 0;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: clamp(14px, 1.55cqi, 20px);
+	padding: clamp(16px, 2.1cqi, 28px);
+	border: 1px solid var(--well-faint);
+	background: var(--surface);
+	border-radius: 12px;
+	scroll-margin-top: 16px;
+	overflow-wrap: anywhere;
+}
+.wr-sheet:first-child {
+	background-image: linear-gradient(
+		120deg,
+		color-mix(in srgb, var(--well-leaf) 6%, transparent),
+		transparent 52%
+	);
+	background-size: 100% 11rem;
+	background-repeat: no-repeat;
+}
+.wr-sheet
+	:is(
+		.wr-heading,
+		.wr-byline,
+		.wr-byline small,
+		.wr-selection,
+		.wr-date,
+		.wr-identity,
+		.wr-meal-line,
+		.wr-overline,
+		.wr-archive h2,
+		.wr-selection label,
+		.wr-metric span
+	) {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+	min-width: 0;
+}
+.wr-sheet :is(.wr-selection, .wr-meal-line, .wr-heading, .wr-overline) {
+	justify-content: space-between;
+}
+.wr-sheet small,
+.wr-sheet .wr-overline,
+.wr-meal-line,
+.wr-identity,
+.wr-consent p,
+.wr-index p {
+	color: var(--muted);
+	font-size: 0.8rem;
+	line-height: 1.55;
+}
+.wr-byline img {
+	border: 1px solid var(--well-faint);
+	background: var(--surface);
+	border-radius: 50%;
+}
+.wj .wr-byline small,
+.wj .wr-sleep-choice,
+.wr-overline strong,
+.wr-identity b {
+	color: var(--well-leaf);
+	font-weight: 630;
+}
+.wj .wr-heading .wr-jump {
+	display: none;
+}
+.wr-sheet .wr-select {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 12px;
+	min-width: 0;
+	padding: 0;
+	border: 0;
+}
+.wr-periods {
+	display: grid;
+	grid-template-columns: repeat(6, minmax(0, 1fr));
+	gap: 4px;
+}
+.wr-periods .wj-chip {
+	padding-inline: 3px;
+}
+.wj .wr-periods .wj-chip[aria-pressed='true'] {
+	background: var(--ink);
+	color: var(--surface);
+	border-color: transparent;
+}
+.wr-sheet label {
+	font-size: 0.84rem;
+}
+.wr-sheet :is(input[type='date'], textarea) {
+	font: inherit;
+	font-variant-numeric: tabular-nums;
+	border: 1px solid var(--well-faint);
+	border-radius: 6px;
+	padding: 0.48rem 0.59rem;
+	min-width: 0;
+	max-width: 100%;
+	color: var(--ink);
+	background: var(--surface);
+	min-height: 36px;
+}
+.wr-sheet :is(.wr-date, .wr-selection label:not(.wr-sleep-choice)) {
+	gap: 4px;
+}
+.wr-selection .wr-sleep-choice {
+	font-size: 0.84rem;
+	min-height: 36px;
+	cursor: pointer;
+	gap: 5px;
+}
+.wr-sleep-choice input {
+	width: 17px;
+	height: 17px;
+	accent-color: var(--well-leaf);
+	margin: 0;
+}
+.wr-facts,
+.wr-series,
+.wr-reading,
+.wr-focus,
+.wr-sheet .wr-reading section {
+	display: grid;
+	gap: 0.62rem;
+	grid-template-columns: minmax(0, 1fr);
+}
+.wr-sheet .wr-facts {
+	padding-block: 12px;
+	border-block: 1px solid var(--well-faint);
+}
+.wr-metrics {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 8px;
+}
+.wr-metrics.triple {
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.wj-reviews .meal {
+	--wr-color: var(--well-food);
+}
+.wj-reviews .water {
+	--wr-color: var(--well-blue);
+}
+.wj-reviews .sleep {
+	--wr-color: light-dark(#5c4c9f, #c2b9ff);
+}
+.wr-metric {
+	display: grid;
+	align-content: start;
+	gap: 2px;
+	padding: clamp(10px, 1.2cqi, 16px);
+	color: var(--wr-color);
+	border: 1px solid var(--well-faint);
+	border-radius: 8px;
+	text-align: left;
+	background: var(--surface);
+	cursor: pointer;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.wr-metric[aria-pressed='true'] {
+	background:
+		linear-gradient(90deg, transparent 80%, color-mix(in srgb, var(--wr-color) 7%, transparent)),
+		color-mix(in srgb, var(--wr-color) 4%, var(--surface));
+	border-color: color-mix(in srgb, var(--wr-color) 66%, var(--surface));
+}
+.wr-metric span {
+	font-weight: 620;
+	font-size: 0.81rem;
+}
+.wr-metric b {
+	color: var(--ink);
+	font: 730 clamp(1.05rem, 2cqi, 1.55rem)/1.21 var(--display);
+	margin-block: 4px;
+}
+.wr-overline strong,
+.wr-meal-line b {
+	color: var(--ink);
+}
+.wr-series {
+	gap: 5px;
+	padding: 10px 0 0;
+}
+.wr-series .wj-link {
+	justify-self: start;
+}
+.wr-series .wr-overline b {
+	color: var(--wr-color);
+}
+.wr-plot {
+	position: relative;
+	display: flex;
+	height: clamp(72px, 9cqi, 118px);
+	border-block-end: 1px solid var(--well-faint);
+	background: repeating-linear-gradient(
+		0deg,
+		transparent 0 calc(25% - 1px),
+		var(--well-faint) calc(25% - 1px) 25%
+	);
+}
+.wr-plot > div {
+	flex: 1;
+	display: flex;
+	justify-content: center;
+	align-items: flex-end;
+}
+.wr-plot .here {
+	background: color-mix(in srgb, var(--wr-color) 9%, transparent);
+	outline: 1px solid color-mix(in srgb, var(--wr-color) 33%, transparent);
+	outline-offset: -1px;
+	border-radius: 3px 3px 0 0;
+}
+.wr-plot span {
+	width: min(66%, 46px);
+	min-height: 3px;
+	border-radius: 2px 2px 0 0;
+	background: color-mix(in srgb, var(--wr-color) 52%, var(--surface));
+}
+.wr-plot .here span {
+	background: var(--wr-color);
+}
+.wr-plot .missing span {
+	background: none;
+	border-bottom: 2px dashed var(--muted);
+	margin-bottom: 3px;
+}
+.wr-plot input[type='range'] {
+	position: absolute;
+	inset: 0;
+	margin: 0;
+	width: 100%;
+	height: 100%;
+	opacity: 0;
+	cursor: crosshair;
+	touch-action: pan-y;
+}
+.wr-plot:focus-within {
+	outline: 2px solid var(--wr-color);
+	outline-offset: 3px;
+}
+.wr-sheet textarea {
+	width: 100%;
+	resize: vertical;
+	font-size: 0.92rem;
+	line-height: 1.6;
+}
+.wr-consent {
+	background: var(--well-print);
+	border-left: 2px solid var(--well-leaf);
+	padding: 12px 14px;
+	display: grid;
+	gap: 5px;
+}
+.wr-consent div {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 14px;
+	align-items: baseline;
+}
+.wr-consent strong {
+	font: 600 0.82rem/1.44 var(--mono);
+}
+.wr-generate {
+	justify-self: start;
+}
+.wr-sheet .wr-summary {
+	padding: 0 0 0 14px;
+	border-left: 3px solid var(--well-leaf);
+	font-size: 1.02rem;
+	line-height: 1.8;
+}
+.wr-reading {
+	gap: 1.22rem;
+	line-height: 1.73;
+}
+.wr-reading :is(p, li),
+.wr-summary {
+	white-space: pre-line;
+}
+.wr-sheet .wr-reading section {
+	gap: 5px;
+}
+.wr-reading .wr-actions {
+	background: var(--well-print);
+	border-radius: 7px;
+	padding: 14px;
+}
+.wr-reading ol {
+	margin: 0;
+	padding-inline-start: 1.4rem;
+}
+.wr-reading li::marker {
+	color: var(--well-leaf);
+	font-weight: 650;
+}
+.wr-reading .wj-link[data-delete-review] {
+	color: var(--error);
+}
+.wr-archive {
+	padding: clamp(14px, 1.5cqi, 20px);
+	gap: 14px;
+}
+.wr-archive h2 {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+.wr-index {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+}
+.wr-index button {
+	cursor: pointer;
+	display: grid;
+	text-align: left;
+	color: var(--ink);
+	background: transparent;
+	border: 0;
+	border-block-start: 1px dashed var(--well-faint);
+	gap: 3px;
+	padding: 0.75rem 0.45rem;
+	overflow-wrap: anywhere;
+	font-size: 0.83rem;
+}
+.wr-index button small {
+	font-size: 0.76rem;
+}
+.wr-index button.active {
+	background: color-mix(in srgb, var(--well-leaf) 7%, var(--surface));
+	box-shadow: inset 3px 0 var(--well-leaf);
+}
+@media (hover: hover) {
+	.wr-index button:not(:disabled):hover {
+		background: var(--well-print);
+	}
+	.wr-metric:not(:disabled):hover {
+		border-color: var(--wr-color);
+	}
+}
+@container wellness (max-width:55rem) {
+	.wj-reviews {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.wj .wr-heading .wr-jump {
+		display: inline-flex;
+	}
+	.wr-index {
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+		gap: 5px;
+	}
+}
+@container wellness (max-width:35rem) {
+	.wr-periods {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+	}
+	.wr-metrics.triple {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.wr-metrics.triple .wr-metric {
+		grid-template-columns: auto minmax(0, 1fr);
+		align-items: center;
+		gap: 3px 6px;
+	}
+	.wr-metrics.triple .wr-metric :is(b, small:last-child) {
+		text-align: right;
+	}
+	.wr-metric {
+		padding: 9px;
+	}
+	.wr-metric small {
+		font-size: 0.73rem;
+	}
+	.wr-metric b {
+		margin: 0;
+	}
+	.wr-sheet .wr-selection label:not(.wr-sleep-choice) {
+		justify-content: space-between;
+		flex: auto;
+	}
+	.wr-sheet :is(input[type='date'], textarea) {
+		font-size: 1rem;
+	}
+	.wr-sheet .wr-selection .wr-date {
+		width: 100%;
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr) auto auto;
+	}
+	.wr-date input {
+		width: 100%;
+	}
+	.wr-sheet .wr-generate {
+		justify-self: stretch;
+	}
+	.wr-series .wr-overline:last-of-type small:nth-child(2) {
+		order: 1;
+		width: 100%;
+		text-align: center;
+	}
+	.wr-index button {
+		min-height: 44px;
+	}
+}
+@container wellness (max-width:24rem) {
+	.wr-sheet {
+		padding: 12px;
+	}
+	.wr-sheet .wr-selection .wr-date {
+		grid-template-columns: auto minmax(0, 1fr) auto;
+	}
+	.wr-sheet .wr-date .wj-chip {
+		grid-column: 1 / -1;
+	}
+	.wr-metric span {
+		font-size: 0.76rem;
+		gap: 3px;
+	}
+	.wr-metrics.triple .wr-metric {
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+	}
+}

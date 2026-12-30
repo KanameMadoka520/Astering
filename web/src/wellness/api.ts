@@ -1,6 +1,7 @@
 import * as sdk from '@sdk/sdk.gen'
 import type { WellnessEntriesData, WellnessFeed } from '@sdk/types.gen'
 import type { Session } from '../core/session'
+import type { SleepEdit, SleepNew } from './types'
 import { rasterPreview } from '../core/animatedImage'
 
 const root = ['wellness'] as const
@@ -74,4 +75,73 @@ export async function picture(session: Session, id: number, signal: AbortSignal)
 export function changed(session: Session) {
 	session.check()
 	void session.cache.invalidateQueries({ queryKey: root })
+}
+
+export function sleepPage(session: Session, range: { start: string; end: string }) {
+	return {
+		...live,
+		queryKey: [...root, 'sleep', range],
+		queryFn: async ({ signal }: { signal: AbortSignal }) => {
+			const { data } = await sdk.wellnessSleep({ client: session.client, query: range, signal })
+			current(session, signal)
+			return data
+		},
+	}
+}
+export async function createSleep(session: Session, body: SleepNew) {
+	const { data } = await sdk.wellnessCreateSleep({ client: session.client, body })
+	session.check()
+	return data
+}
+export async function updateSleep(session: Session, id: number, body: SleepEdit) {
+	const { data } = await sdk.wellnessUpdateSleep({ client: session.client, path: { id }, body })
+	session.check()
+	return data
+}
+export async function removeSleep(session: Session, id: number, revision: number) {
+	await sdk.wellnessRemoveSleep({ client: session.client, path: { id }, query: { revision } })
+	session.check()
+}
+export function reviewPreview(
+	session: Session,
+	range: { date_from: string; date_until: string; include_sleep: boolean },
+	enabled: boolean,
+) {
+	return {
+		...live,
+		queryKey: [...root, 'review-preview', range],
+		enabled,
+		queryFn: async ({ signal }: { signal: AbortSignal }) => {
+			const { data } = await sdk.wellnessPreview({ client: session.client, signal, query: range })
+			current(session, signal)
+			return data
+		},
+	}
+}
+export function reviewHistory(session: Session, before?: number) {
+	return {
+		...live,
+		queryKey: [...root, 'reviews', before],
+		queryFn: async ({ signal }: { signal: AbortSignal }) => {
+			const { data } = await sdk.wellnessReviews({
+				client: session.client,
+				signal,
+				query: { before_id: before },
+			})
+			current(session, signal)
+			return data
+		},
+	}
+}
+export function reviewDetail(session: Session, id: number) {
+	return {
+		...live,
+		queryKey: [...root, 'review', id],
+		enabled: id > 0,
+		queryFn: async ({ signal }: { signal: AbortSignal }) => {
+			const { data } = await sdk.wellnessReview({ client: session.client, path: { id }, signal })
+			current(session, signal)
+			return data
+		},
+	}
 }

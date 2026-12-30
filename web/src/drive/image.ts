@@ -1,3 +1,4 @@
+import { isCameraPhoto } from '../core/cameraPhoto'
 import { keepAnimatedOriginal } from '../core/animatedImage'
 import { imageInput } from './model'
 export const isBitmap = (file: File) => file.type === 'image/bmp'
@@ -6,7 +7,7 @@ export async function encode(file: File, choice: ImageChoice, signal: AbortSigna
 	const bitmapLimit = isBitmap(file) ? choice.bmpPixelLimit : undefined
 	if ((!choice.webp && !bitmapLimit) || !imageInput(file)) return file
 	signal.throwIfAborted()
-	if (await keepAnimatedOriginal(file)) return file
+	if ((await isCameraPhoto(file)) || (await keepAnimatedOriginal(file))) return file
 	signal.throwIfAborted()
 	const bitmap = await createImageBitmap(file)
 	try {

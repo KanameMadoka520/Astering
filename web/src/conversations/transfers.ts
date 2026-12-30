@@ -1,3 +1,4 @@
+import { maxPhotoBytes } from '../core/cameraPhoto'
 const maxBytes = 32 * 1024 * 1024
 export const limit = 16
 export const convertible = (f: File) => /^image\/(jpeg|png|bmp)$/i.test(f.type)
@@ -17,7 +18,10 @@ export interface Item {
 export function batch(files: File[]): Item[] {
 	return files.map((file) => ({
 		file,
-		phase: file.size && file.size <= maxBytes ? 'ready' : 'invalid',
+		phase:
+			file.size && file.size <= (/^image\//i.test(file.type) ? maxPhotoBytes : maxBytes)
+				? 'ready'
+				: 'invalid',
 		loaded: 0,
 		total: file.size,
 		rate: 0,

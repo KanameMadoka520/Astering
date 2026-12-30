@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { cameraAccept, cameraCandidate } from '../core/cameraPhoto'
 	import Deferred from '../shell/Deferred.svelte'
 	import { openView } from '../core/viewLoader'
 	import { Failure } from '../core/session'
@@ -60,8 +61,8 @@
 	const failedPhotos = new SvelteMap<HTMLElement, FailedPhoto>()
 	const isMissing = (reason: unknown) => reason instanceof Failure && reason.status === 404
 	let hasMissing = $derived([...failedPhotos.values()].some((photo) => photo.missing))
-	const formats = 'image/jpeg,image/png,image/apng,image/webp,image/gif,image/bmp'
-	const localImage = (file: File) => isBitmap(file) || isCompassImageType(file.type)
+	const formats = 'image/jpeg,image/png,image/apng,image/webp,image/gif,image/bmp,' + cameraAccept
+	const localImage = (file: File) => isBitmap(file) || isCompassImageType(file.type) || cameraCandidate(file)
 	let anchor: number | undefined
 	$effect(() => {
 		working = loading || picker || !!files.length
@@ -125,7 +126,9 @@
 			return
 		if (!matchesReplacement(target) || disabled || working) return targetChanged()
 		if (!localImage(file)) {
-			error = zh ? '请选择 JPEG、PNG、WebP、GIF 或 BMP 图片。' : 'Choose a JPEG, PNG, WebP, GIF or BMP image.'
+			error = zh
+				? '请选择 JPEG、PNG、WebP、GIF、BMP 或 HEIC / HEIF 图片。'
+				: 'Choose a JPEG, PNG, WebP, GIF, BMP or HEIC / HEIF image.'
 			return
 		}
 		error = ''
@@ -433,6 +436,7 @@
 				{session}
 				{lang}
 				{files}
+				imagesOnly
 				bmpPixelLimit={COMPASS_IMAGE_LIMITS.pixels}
 				onclose={closeUpload}
 			/>{/snippet}

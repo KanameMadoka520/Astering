@@ -38,6 +38,7 @@ PNG = drive["png"]()
 PEER = r"""
 from http.server import HTTPServer
 from pathlib import Path
+from base64 import b64decode
 import json
 import runpy
 import ssl
@@ -68,7 +69,10 @@ class WellnessPeer(common["Peer"]):
             assert side == "owner"
             text, image = content
             assert text["type"] == "text" and image["type"] == "image_url"
-            assert image["image_url"]["url"].startswith("data:image/")
+            header, data = image["image_url"]["url"].split(",", 1)
+            assert header == "data:image/jpeg;base64"
+            decoded = b64decode(data, validate=True)
+            assert decoded.startswith(bytes.fromhex("ffd8ff")) and decoded.endswith(bytes.fromhex("ffd9"))
             content = text["text"]
         meal = json.loads(content)
         assert meal["meal"] == "lunch"
@@ -207,7 +211,11 @@ def configure(journal, username, key, supports_image, *, assistant=True):
     )
     result = journal.json(SETTINGS)
     expected = {"model": MODELS[username], "supports_image": supports_image} if assistant else None
-    assert result["model"] == expected
+    metadata = result["model"]
+    if assistant:
+        binding = metadata.pop("binding")
+        assert len(binding) == 64 and len(bytes.fromhex(binding)) == 32
+    assert metadata == expected
 
 
 def grant(journal, user, username, permit_analysis, *, previous=None, status=204):
@@ -327,10 +335,14 @@ def comments(owner, peer, admin, user_ids, keys, when, manual, estimated, events
     admin.request(f"{COMMENTS}/{written['id']}", method="DELETE", status=404)
 
     grant(owner, reader, "reader", True, previous=False)
+    old_binding = owner.json(SETTINGS)["model"]["binding"]
+    configure(owner, "mapper", keys["mapper"], supports_image=False)
+    analyze(owner, manual, command(manual,"zh") | {"model_binding": old_binding}, status=409)
+    configure(owner, "mapper", keys["mapper"], supports_image=True)
     analyze(peer, estimated, command(estimated, "en"), status=422)
     assert events() == ["ready"]
     configure(peer, "reader", keys["reader"], supports_image=False)
-    owner_job = command(manual, "zh")
+    owner_job = command(manual, "zh") | {"model_binding": owner.json(SETTINGS)["model"]["binding"]}
     owner_answer = analyze(owner, manual, owner_job)
     assert analyze(owner, manual, owner_job) == owner_answer
     peer_job = command(estimated, "en")
@@ -377,6 +389,7 @@ def comments(owner, peer, admin, user_ids, keys, when, manual, estimated, events
     assert row_ids(admin.json(path)["items"]) == {owner_answer["id"]}
     owner.request(f"{ROOT}/shares/{visitor}", method="DELETE", status=204)
     peer.request(f"{COMMENTS}/{written['id']}", method="DELETE", status=204)
+    peer.json(path, text, status=409)
     assert written["id"] not in row_ids(peer.json(COMMENTS)["items"])
     assert written["id"] not in row_ids(
         next(row for row in owner.listed("mine", when) if row["id"] == manual["id"])["comments"]
@@ -498,11 +511,12 @@ def exercise(base, user_ids, keys, events, mode):
         assert owner.summary(when, when)[0]["water_count"] == 0
         assert owner.summary(tomorrow, tomorrow)[0]["water_ml"] == 480
         owner.request(water_path, method="DELETE", params={"revision": revised["revision"]}, status=204)
+        owner.json(ENTRIES, water, status=409)
         assert owner.summary(tomorrow, tomorrow) == []
         print("PASS revision-guarded edits, calendar-day moves and deletion")
 
 
-def main():
+def main(exercise=exercise):
     os.umask(0o077)
     verify_lab()
     with database("a") as db, TemporaryDirectory() as work:

@@ -566,7 +566,7 @@
 						</div>
 						{#if run}
 							{#if run.steps?.length}<Phases {renderer} {nav} {run} {zh} prefs={$prefs} />{/if}
-							<Evidence {nav} {run} {zh} />
+							<Evidence {session} {nav} {run} {zh} />
 							{#if run.reply}<renderer.default
 									text={run.reply}
 									onReadable={chat.unread && turn.id === newest ? replyDisplayed : undefined}

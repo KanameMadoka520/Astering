@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { toolCaption } from './approval'
 	import { grantRecord } from './delegation'
 	import ReportButton from './ReportButton.svelte'
 	import { cache, created, measured, tokenCount } from './report'
@@ -109,7 +110,7 @@
 				{#each item.actions ?? [] as call}
 					<details>
 						<summary>
-							{call.tool} · {call.success ? (zh ? '完成' : 'Completed') : zh ? '失败' : 'Failed'}
+							{toolCaption(call.tool, zh)} · {call.success ? (zh ? '完成' : 'Completed') : zh ? '失败' : 'Failed'}
 						</summary>
 						<pre>{call.result ?? '—'}</pre>
 					</details>
@@ -291,12 +292,12 @@
 			</details>
 		{/each}
 		{#each run.operations ?? [] as op}
-			<p>{op.tool} · {op.status}{op.error_code ? ' · ' + op.error_code : ''}</p>
+			<p>{op.external ? op.tool : toolCaption(op.tool, zh)} · {op.status}{op.error_code ? ' · ' + op.error_code : ''}</p>
 		{/each}
 		{#each run.actions ?? [] as call}
 			<details>
 				<summary>
-					{call.tool} · {call.success ? (zh ? '完成' : 'Completed') : zh ? '失败' : 'Failed'} · {seconds(
+					{toolCaption(call.tool, zh)} · {call.success ? (zh ? '完成' : 'Completed') : zh ? '失败' : 'Failed'} · {seconds(
 						call.duration_ms,
 					)}
 				</summary>

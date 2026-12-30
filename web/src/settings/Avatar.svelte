@@ -4,6 +4,8 @@
 	import { Camera, ImageUp, Upload, X } from '@lucide/svelte'
 	import type { Context } from './model'
 	import { avatar, changeAvatar, uploadAvatar, message } from './service'
+	import { cameraAccept, cameraHelp, photoLimitText } from '../core/cameraPhoto'
+	import { cameraPreview, photoFailure } from '../core/photoPreview'
 	import { keepAnimatedOriginal } from '../core/animatedImage'
 	import { picture, square } from './crop'
 	import { size } from '../drive/model'
@@ -91,24 +93,27 @@
 			busy = false
 		}
 	}
-	function choose(node: HTMLInputElement) {
+	async function choose(node: HTMLInputElement) {
 		const next = node.files?.[0]
 		node.value = ''
-		if (!next) return
-		clear()
+		if (!next || busy) return
+		busy = true
 		issue = ''
 		done = false
-		if (!/^image\/(?:a?png|webp|jpeg|gif|bmp)$/i.test(next.type) || next.size > 50 * 1024 * 1024) {
-			issue = zh
-				? '请选 50 MiB 以内的 PNG、WebP、JPEG、GIF 或 BMP。'
-				: 'Choose a PNG, WebP, JPEG, GIF or BMP up to 50 MiB.'
-			return
+		try {
+			const image = await cameraPreview(session, next, life.signal, 2048)
+			if (!/^image\/(?:a?png|webp|jpeg|gif|bmp)$/i.test(image.type)) throw new TypeError()
+			const original = await keepAnimatedOriginal(image)
+			if (life.signal.aborted || session.signal.aborted) return
+			clear()
+			selected = image
+			local = URL.createObjectURL(image)
+			animated = original
+		} catch (error) {
+			if (!life.signal.aborted && !session.signal.aborted) issue = photoFailure(error, zh)
+		} finally {
+			busy = false
 		}
-		selected = next
-		local = URL.createObjectURL(next)
-		void keepAnimatedOriginal(next).then((original) => {
-			if (!life.signal.aborted && selected === next) animated = original
-		})
 	}
 	async function save() {
 		if (!valid) return
@@ -189,10 +194,11 @@
 							type="file"
 							aria-label={fileAction}
 							aria-describedby={selected ? 'avatar-selected-file' : undefined}
-							accept="image/png,image/apng,image/webp,image/jpeg,image/gif,image/bmp"
+							accept={'image/png,image/apng,image/webp,image/jpeg,image/gif,image/bmp,' + cameraAccept}
 							onchange={(e) => choose(e.currentTarget)}
 						/>
 					</label>
+					<p class="hint">{photoLimitText(zh)} {cameraHelp(zh)}</p>
 					{#if selected}
 						<div class="selection">
 							<strong id="avatar-selected-file">{selected.name} · {size(selected.size)}</strong><button

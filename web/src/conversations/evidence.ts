@@ -3,6 +3,8 @@ import { projectID } from '../filters/model'
 import type { RunResult } from '@sdk/types.gen'
 import type { Session } from '../core/session'
 import { taskDeletionKey } from './taskDeletion'
+import { wellnessChangeKey, wellnessLog, wellnessWrites, type WellnessRevision } from './wellnessChanges'
+import { parseCalendarDate } from '../calendar/calendar'
 import { noteDeletionKey } from './noteDeletion'
 import { notifyNotebook } from '../notes/sync'
 import {
@@ -18,7 +20,29 @@ import {
 type Reply = { question: string; answer: string }
 export function evidence(run: RunResult) {
 	const questions: Reply[] = []
+	const reviews = new Map<number, { id: number; from: string; until: string }>()
 	for (const action of run.actions ?? []) {
+		if (action.tool === 'get_wellness_review' && action.success && action.result_ref) {
+			const args = snapshot(action.arguments)
+			const item = snapshot(action.result)
+			const from = parseCalendarDate(item?.date_from)
+			const until = parseCalendarDate(item?.date_until)
+			if (
+				item &&
+				positive(item.review_id) &&
+				item.review_id === args?.id &&
+				item.id === args.id &&
+				from &&
+				until &&
+				from <= until &&
+				!item.error &&
+				!item.error_code &&
+				!run.operations?.some((op) => op.id === action.result_ref)
+			) {
+				reviews.set(item.id, { id: item.id, from, until })
+			}
+			continue
+		}
 		if (action.tool !== 'ask_user' || action.success !== true) continue
 		try {
 			const args = JSON.parse(action.arguments ?? '')
@@ -30,7 +54,12 @@ export function evidence(run: RunResult) {
 		}
 	}
 	const entries = receipts(run)
-	return { questions, entries, images: entries.filter((v) => v.kind === 'image') }
+	return {
+		questions,
+		reviews: [...reviews.values()],
+		entries,
+		images: entries.filter((v) => v.kind === 'image'),
+	}
 }
 const compassWrites = new Set([
 	'create_compass_space',
@@ -78,6 +107,10 @@ const regional = new Set(['board', 'columns', 'views', 'project-versions'])
 // server re-establishes the caller's access to every piece of freshly read data.
 export function affectedResources(run: RunResult) {
 	const { images, entries } = evidence(run)
+	const wellness = entries.filter((entry) => entry.kind === 'wellness')
+	const sleep = wellness.some((entry) => entry.sleep)
+	const meals = wellness.filter((entry) => !entry.sleep)
+	const mealIds = new Set(meals.flatMap((entry) => entry.logs.map((log) => log.id)))
 	const noteIds = new Set(entries.filter((entry) => entry.kind === 'note').map((entry) => entry.id))
 	// Individual Compass reads need the committed entry and space from the same receipt.
 	const compassEntries = entries.filter((entry) => entry.kind === 'compass')
@@ -166,6 +199,7 @@ export function affectedResources(run: RunResult) {
 		!linked &&
 		!projects.size &&
 		!metadata &&
+		!wellness.length &&
 		!notes &&
 		!compass &&
 		!labels &&
@@ -182,6 +216,14 @@ export function affectedResources(run: RunResult) {
 		return !positive(filter.project_id) || projects.has(filter.project_id)
 	}
 	return ({ queryKey: [key, id, entity] }: { queryKey: readonly unknown[] }) =>
+		(key === 'wellness' &&
+			((wellness.length > 0 && id === 'review-preview') ||
+				(sleep && id === 'sleep') ||
+				(meals.length > 0 &&
+					(id === 'feed' ||
+						id === 'days' ||
+						id === 'my-comments' ||
+						(id === 'comments' && positive(entity) && mealIds.has(entity)))))) ||
 		((covers.size > 0 || metadata) && key === 'projects') ||
 		((key === 'backdrop' || key === 'background-editor') && covers.has(Number(id))) ||
 		((linked || images.length > 0) && key === 'drive') ||
@@ -204,7 +246,10 @@ export function affectedResources(run: RunResult) {
 		(projects.size > 0 && key === 'upcoming') ||
 		(key === 'calendar-tasks' && affectsCalendar(id)) ||
 		(key === 'saved-filter' && typeof id === 'number' && positive(id) && projects.has(projectID(id))) ||
-		((key === 'board' || key === 'views') && positive(id) && positive(entity) && orderedViews.has(`${id}/${entity}`)) ||
+		((key === 'board' || key === 'views') &&
+			positive(id) &&
+			positive(entity) &&
+			orderedViews.has(`${id}/${entity}`)) ||
 		(regional.has(String(key)) && projects.has(Number(id))) ||
 		(projects.size > 0 && (key === 'board' || key === 'views') && typeof id === 'number' && id < 0) ||
 		(taskDetails.has(String(key)) && tasks.has(Number(id)))
@@ -217,6 +262,17 @@ export async function syncActions(session: Session, run: RunResult) {
 	let noteChanged = false
 	if (!session.guest) {
 		for (const entry of receipts(run)) {
+			if (entry.kind === 'wellness' && entry.change !== 'created') {
+				const [log] = entry.logs
+				// Only notify mounted editors. Their unsaved text stays local and keeps its original revision.
+				session.cache.setQueriesData<WellnessRevision>(
+					{ queryKey: wellnessChangeKey(entry.sleep, log.id), exact: true },
+					(prior) =>
+						prior && (prior.deleted || prior.revision > log.revision)
+							? prior
+							: { revision: log.revision, deleted: entry.change === 'deleted' },
+				)
+			}
 			if (entry.kind !== 'note') continue
 			noteChanged = true
 			if (entry.change === 'deleted') {
@@ -230,6 +286,36 @@ export async function syncActions(session: Session, run: RunResult) {
 	if (session.signal.aborted) return
 	if (noteChanged) notifyNotebook(session)
 	await session.cache.invalidateQueries({ predicate })
+}
+
+export function wellnessPlan(op: import('@sdk/types.gen').Operation) {
+	if (op.external || op.project_ids?.length || !op.tool || !wellnessWrites.has(op.tool)) return
+	const sleep = op.tool.endsWith('_sleep')
+	const adding = op.tool.startsWith('log_')
+	const deleting = op.tool.startsWith('delete_')
+	const args = snapshot(op.arguments)
+	const prior = snapshot(op.before)
+	const next = snapshot(op.after)
+	if (!args || !next) return
+	const before = prior && !adding ? wellnessLog(prior, sleep) : undefined
+	if (
+		!adding &&
+		(!before ||
+			!positive(args.id) ||
+			args.id !== prior?.id ||
+			!positive(args.expected_revision) ||
+			args.expected_revision !== prior.revision)
+	)
+		return
+	const after = deleting ? undefined : wellnessLog(next, sleep, true)
+	if (deleting ? next.deleted !== true || next.id !== args.id : !after) return
+	if (after && args.kind != null && args.kind !== after.kind) return
+	if (args.attachment_id != null || next.attachment_id != null) {
+		if (!hash(args.attachment_id) || next.attachment_id !== args.attachment_id || next.has_photo !== true)
+			return
+	}
+	if (!adding && next.id != null && next.id !== args.id) return
+	return { before, after, sleep, deleting }
 }
 
 export function deletionPlan(op: import('@sdk/types.gen').Operation) {

@@ -134,6 +134,7 @@ impl AssistantOptions {
             (&mut m.project_tasks, "write"),
             (&mut m.compass, "off"),
             (&mut m.notes, "off"),
+            (&mut m.wellness, "off"),
         ] {
             match field.as_str() {
                 "" => *field = default.into(),
@@ -166,7 +167,7 @@ impl AssistantOptions {
                 .mcp_server_ids
                 .iter()
                 .all(|id| !id.trim().is_empty() && id.len() <= 80 && seen.insert(id))
-            && [&m.project_tasks, &m.compass, &m.notes]
+            && [&m.project_tasks, &m.compass, &m.notes, &m.wellness]
                 .iter()
                 .all(|s| matches!(s.as_str(), "" | "off" | "read" | "write"))
     }

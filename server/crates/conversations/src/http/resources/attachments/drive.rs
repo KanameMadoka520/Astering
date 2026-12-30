@@ -37,32 +37,21 @@ impl Access {
         id: Uuid,
         file: &ChatAttachment,
         pending: Option<&mut PendingUpload>,
+        original: Option<(i64, i64)>,
     ) -> Result<()> {
         let mut tx = self.guard()?;
         let uid = self.principal.user_id.get();
         let fid = file.drive_file_id;
         Handle::current().block_on(async {
+            // A re-encoded import needs access to its source until publication.
+            // Only the derivative gets a chat pin and a revision change.
+            if let Some((source, size)) = original {
+                lock_available(&mut tx, uid, source, size).await?;
+            }
             if pending.is_some() {
                 insert_blob(&mut tx, uid, file).await?;
             }
-            // An existing drive file may be trashed or revoked while its bytes
-            // are being validated. Recheck under lock before adding the pin.
-            let trashed = sqlx::query_scalar::<_, bool>(
-                "SELECT COALESCE(d.trashed_at>TIMESTAMP '1971-01-01',false)
-                 FROM drive_files d JOIN files f ON f.id=d.file_id
-                 WHERE d.file_id=$1 AND d.owner_id=$2 AND NOT d.purging AND f.size=$3
-                 FOR UPDATE OF d",
-            )
-            .bind(fid)
-            .bind(uid)
-            .bind(file.size)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(|_| Error::Storage)?
-            .ok_or(Error::Missing)?;
-            if trashed {
-                return Err(Error::Trashed);
-            }
+            lock_available(&mut tx, uid, fid, file.size).await?;
             sqlx::query(
                 "UPDATE drive_files SET revision=revision+1 WHERE file_id=$1 AND owner_id=$2",
             )
@@ -103,6 +92,32 @@ impl Access {
             tx.commit().await
         }).map_err(|_|Error::Storage)
     }
+}
+
+// Ownership or trash state can change while a file is being read or decoded.
+async fn lock_available(
+    tx: &mut Transaction<'_, Postgres>,
+    uid: i64,
+    fid: i64,
+    size: i64,
+) -> Result<()> {
+    let trashed = sqlx::query_scalar::<_, bool>(
+        "SELECT COALESCE(d.trashed_at>TIMESTAMP '1971-01-01',false)
+                 FROM drive_files d JOIN files f ON f.id=d.file_id
+                 WHERE d.file_id=$1 AND d.owner_id=$2 AND NOT d.purging AND f.size=$3
+                 FOR UPDATE OF d",
+    )
+    .bind(fid)
+    .bind(uid)
+    .bind(size)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|_| Error::Storage)?
+    .ok_or(Error::Missing)?;
+    if trashed {
+        return Err(Error::Trashed);
+    }
+    Ok(())
 }
 
 async fn insert_blob(

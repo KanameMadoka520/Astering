@@ -46,7 +46,7 @@ def isolated(root):
               END LOOP;
             END $$;""")
         assert sql("SELECT current_schema()")==schema
-        for change in ("0013_compass_audience", "0014_wellness"):
+        for change in ("0013_compass_audience", "0014_wellness", "0015_wellness_rest"):
             body = (migrations/f"{change}.up.sql").read_text().replace("public.", "")
             sql("BEGIN;" + body + " COMMIT;")
         url=f"postgres://lab:{os.environ['LAB_PASSWORD']}@{os.environ['LAB_PG']}:5432/identity?options=-csearch_path%3D{schema}"

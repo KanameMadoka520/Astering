@@ -87,7 +87,7 @@ impl ModelSession {
 
     pub(super) fn speech_binding(&self, id: &str, fingerprint: &Digest) -> String {
         let tag = hmac::sign(
-            &self.directory.0.speech_binding_key,
+            &self.directory.0.model_binding_key,
             &self.speech_binding_message(id, fingerprint),
         );
         let mut encoded = String::with_capacity(64);
@@ -123,7 +123,7 @@ impl ModelSession {
                     .map_err(|_| Error::Changed)?;
             }
             hmac::verify(
-                &self.directory.0.speech_binding_key,
+                &self.directory.0.model_binding_key,
                 &self.speech_binding_message(id, &fingerprint),
                 &tag,
             )

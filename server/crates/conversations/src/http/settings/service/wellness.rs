@@ -1,3 +1,4 @@
+mod review;
 use super::*;
 use astering_agent_runtime::Picture;
 
@@ -43,6 +44,7 @@ pub struct MealAnalysisInput<'a> {
 
 #[derive(Debug, Serialize)]
 pub struct WellnessModel {
+    pub binding: String,
     pub model: String,
     pub supports_image: bool,
 }
@@ -97,12 +99,50 @@ impl ModelSession {
         self.catalog(Some(String::new())).await?.wellness_choice()
     }
 
+    // Bind what the person saw to the actual recipient, including a shared
+    // grant's resolved destination, without revealing endpoint or key material.
+    fn wellness_binding(&self, choice: &Selection, preferences: i64) -> String {
+        let material = serde_json::json!([
+            "astering-wellness-choice-v1",
+            self.principal.user_id.get(),
+            choice.id,
+            choice.provider.protocol(),
+            choice.provider.model(),
+            choice.destination.as_ref(),
+            choice.image,
+            preferences
+        ]);
+        let tag = ring::hmac::sign(
+            &self.directory.0.model_binding_key,
+            material.to_string().as_bytes(),
+        );
+        use std::fmt::Write as _;
+        let mut encoded = String::with_capacity(64);
+        for byte in tag.as_ref() {
+            write!(encoded, "{byte:02x}").expect("fixed size string");
+        }
+        encoded
+    }
+
+    fn verify_wellness_choice(
+        &self,
+        choice: &Selection,
+        binding: &str,
+        preferences: i64,
+    ) -> Result<()> {
+        if binding != self.wellness_binding(choice, preferences) {
+            return Err(Error::Changed);
+        }
+        Ok(())
+    }
+
     /// Check the authenticated account's default without calling any provider.
-    pub async fn wellness_model(&self) -> Result<Option<WellnessModel>> {
+    pub async fn wellness_model(&self, preferences: i64) -> Result<Option<WellnessModel>> {
         Ok(self
             .wellness_selection()
             .await?
             .map(|choice| WellnessModel {
+                binding: self.wellness_binding(&choice, preferences),
                 model: choice.provider.model().to_owned(),
                 supports_image: choice.image,
             }))
@@ -113,6 +153,7 @@ impl ModelSession {
     pub async fn analyze_meal<F, Fut>(
         &self,
         input: MealAnalysisInput<'_>,
+        expected: Option<(&str, i64)>,
         authorize: F,
     ) -> Result<MealAnalysis>
     where
@@ -120,6 +161,10 @@ impl ModelSession {
         Fut: Future<Output = Result<()>>,
     {
         let selection = self.wellness_selection().await?.ok_or(Error::NoAssistant)?;
+        // v3.1 clients did not send a binding. All new clients include it.
+        if let Some((binding, prefs)) = expected {
+            self.verify_wellness_choice(&selection, binding, prefs)?;
+        }
         let mut model = TextModel::selected(self, selection);
         model.binding = Binding::DefaultAssistant;
         let preference = input

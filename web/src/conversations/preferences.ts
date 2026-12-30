@@ -25,6 +25,7 @@ export function edit(profile: AssistantProfile): Scenario {
 				project_tasks: o?.tool_modules?.project_tasks ?? (o?.mode === 'write' ? 'write' : 'read'),
 				compass: o?.tool_modules?.compass ?? 'off',
 				notes: o?.tool_modules?.notes ?? 'off',
+				wellness: o?.tool_modules?.wellness ?? 'off',
 			},
 			write_project_ids: [...(o?.write_project_ids ?? [])],
 			search_mode: o?.search_mode ?? 'auto',
@@ -39,7 +40,7 @@ export function edit(profile: AssistantProfile): Scenario {
 		restrict: !!o?.write_project_ids?.length,
 	} satisfies Scenario
 }
-export function normalize(draft: Scenario) {
+export function normalize(draft: Scenario, automation = false) {
 	const o = draft.options
 	const inRange = (n: number, min: number, max: number) => Number.isInteger(n) && n >= min && n <= max
 	if (
@@ -52,6 +53,7 @@ export function normalize(draft: Scenario) {
 	if (draft.restrict && (!o.write_project_ids.length || o.write_project_ids.length > 50)) return
 	return {
 		...o,
+		tool_modules: automation ? { ...o.tool_modules, wellness: 'off' as const } : o.tool_modules,
 		write_project_ids: draft.restrict ? [...o.write_project_ids] : [],
 		allow_delete: o.mode === 'write' && o.allow_delete,
 	}

@@ -1,12 +1,16 @@
 <script lang="ts">
+	import { createQuery } from '@tanstack/svelte-query'
+	import { wellnessChangeKey, type WellnessRevision } from '../conversations/wellnessChanges'
 	import { onDestroy, untrack } from 'svelte'
-	import { wellnessCreate, wellnessUpdate } from '@sdk/sdk.gen'
+	import { wellnessCreate, wellnessCreatePhoto, wellnessUpdate, wellnessUpdatePhoto } from '@sdk/sdk.gen'
 	import type { WellnessEntry, WellnessNew } from '@sdk/types.gen'
 	import { Camera, Check, X, LockKeyhole, UsersRound, RefreshCw } from '@lucide/svelte'
 	import { creationKey } from '../core/creation'
 	import Modal from '../drive/Modal.svelte'
 	import { mealKinds } from './trends'
-	import { preparePicture, encodePicture } from './photos'
+	import { photoFailure } from '../core/photoPreview'
+	import { preparePicture } from './photos'
+	import { cameraAccept, cameraHelp, photoLimitText } from '../core/cameraPhoto'
 	import { explain, label, timeIn } from './model'
 	import type { Journal } from './types'
 	import Photo from './Photo.svelte'
@@ -28,6 +32,14 @@
 		saved: (date: string) => void
 	} = $props()
 	const original = untrack(() => entry)
+	const latest = createQuery<WellnessRevision>(() => ({
+		queryKey: wellnessChangeKey(false, original?.id ?? 0),
+		enabled: false,
+		gcTime: 0,
+	}))
+	let stale = $derived(
+		!!original && !!latest.data && (latest.data.deleted || latest.data.revision > original.revision),
+	)
 	const water = untrack(() => kind === 'water')
 	let zh = $derived(journal.lang === 'zh-CN')
 	let zone = $derived(journal.settings.timezone)
@@ -49,6 +61,7 @@
 	let dirty = $state(false)
 	let showDiscard = $state(false)
 	let attempt: WellnessNew | undefined
+	let attemptPhoto: Blob | undefined
 	const existing = $derived(!!original?.has_photo && !clear)
 	const title = $derived(water ? (zh ? '饮水打卡' : 'Log water') : zh ? '记录一餐' : 'Log a meal')
 	function requestClose() {
@@ -78,32 +91,24 @@
 		if (!selection) return
 		photoLife.abort()
 		photoLife = new AbortController()
-		const { signal } = photoLife
+		const signal = AbortSignal.any([photoLife.signal, journal.session.signal])
 		loading = true
 		error = ''
 		try {
-			const data = await preparePicture(selection, signal)
+			const data = await preparePicture(journal.session, selection, signal)
 			signal.throwIfAborted()
 			image = data
 			clear = false
 			dirty = true
 		} catch (e) {
-			if (!signal.aborted)
-				error =
-					e instanceof RangeError
-						? zh
-							? '图片太大。静态原图需在 24 MiB 内，动图需在 2 MiB 内。'
-							: 'Choose a still photo under 24 MiB or an animation under 2 MiB.'
-						: zh
-							? '此图片无法读取，请选择 JPEG、PNG、WebP 或 GIF。'
-							: 'Choose a readable JPEG, PNG, WebP or GIF.'
+			if (!signal.aborted) error = photoFailure(e, zh)
 		} finally {
 			if (!signal.aborted) loading = false
 		}
 	}
 	async function submit(event: SubmitEvent) {
 		event.preventDefault()
-		if (busy || loading) return
+		if (busy || loading || stale) return
 		if (!water && !description.trim() && !image && !existing) {
 			error = zh ? '请写下吃了什么，或添加照片。' : 'Add a photo or describe your meal.'
 			return
@@ -122,22 +127,32 @@
 				local_time: date + 'T' + time,
 				water_ml: water ? ml : 0,
 				kcal: water ? null : (kcal ?? null),
-				photo: image ? await encodePicture(image) : undefined,
-				clear_photo: !!original?.has_photo && clear,
 			}
 			session.check()
+			if (stale) return
 			if (original) {
-				await wellnessUpdate({
-					client: session.client,
-					path: { id: original.id },
-					body: { ...body, revision: original.revision },
-				})
+				const options = { client: session.client, path: { id: original.id } }
+				const entry = { ...body, revision: original.revision }
+				if (image)
+					await wellnessUpdatePhoto({ ...options, body: { entry: JSON.stringify(entry), file: image } })
+				else
+					await wellnessUpdate({ ...options, body: { ...entry, clear_photo: !!original.has_photo && clear } })
 			} else {
-				// Repeat a lost submission with the same receipt, but never reuse
-				// it for a different date, photo or amount.
-				if (!attempt || Object.entries(body).some(([k, v]) => attempt?.[k as keyof WellnessNew] !== v))
+				// Repeat a lost submission only while the fields and selected photo stay unchanged.
+				if (
+					!attempt ||
+					attemptPhoto !== image ||
+					Object.entries(body).some(([k, v]) => attempt?.[k as keyof WellnessNew] !== v)
+				) {
 					attempt = { ...body, client_id: creationKey() }
-				await wellnessCreate({ client: session.client, body: attempt })
+					attemptPhoto = image
+				}
+				if (image)
+					await wellnessCreatePhoto({
+						client: session.client,
+						body: { entry: JSON.stringify(attempt), file: image },
+					})
+				else await wellnessCreate({ client: session.client, body: attempt })
 			}
 			session.check()
 			dirty = false
@@ -231,7 +246,7 @@
 							type="file"
 							hidden
 							bind:this={file}
-							accept="image/jpeg,image/png,image/webp,image/gif,image/apng,image/avif,image/heic,image/heif"
+							accept={'image/jpeg,image/png,image/webp,image/gif,image/apng,image/avif,' + cameraAccept}
 							onchange={choose}
 						/>
 						{#if preview}<img src={preview} alt={zh ? '待保存的餐食照片' : 'New meal photo'} />
@@ -258,6 +273,7 @@
 								</button>
 								{#if preview || existing}<button
 										class="wj-link"
+										disabled={loading}
 										type="button"
 										onclick={() => {
 											image = undefined
@@ -270,8 +286,10 @@
 							</div>
 							<small>
 								{zh
-									? '静态照片自动缩小，动图保留原件（最多 2 MiB）。'
-									: 'Still photos are resized. Animations stay original up to 2 MiB.'}
+									? '静态照片自动缩小，动图保留原件。'
+									: 'Still photos are resized. Animations stay original.'}
+								{photoLimitText(zh)}
+								{cameraHelp(zh)}
 							</small>
 						</div>
 					</div>
@@ -315,13 +333,23 @@
 							: 'Existing comments stay. Earlier estimates will stop counting toward totals.'}
 					</small>{/if}
 			</fieldset>
-			{#if error}<p class="wj-feedback error" role="alert">{error}</p>{/if}
+			{#if stale}
+				<p class="wj-feedback error" role="alert">
+					{latest.data?.deleted
+						? zh
+							? '阿罗娜已删除这条记录。草稿仍在，请先复制需要的内容。'
+							: 'Arona deleted this entry. Your draft is still here. Copy what you need before closing.'
+						: zh
+							? '阿罗娜已修改这条记录。请复制需要的内容，重新打开最新记录后再编辑。'
+							: 'Arona changed this entry. Copy what you need, then reopen the updated log.'}
+				</p>
+			{:else if error}<p class="wj-feedback error" role="alert">{error}</p>{/if}
 		</form>
 	{/if}
 	{#snippet footer()}
 		{#if !showDiscard}
 			<button class="wj-btn" onclick={requestClose} disabled={busy}>{zh ? '取消' : 'Cancel'}</button>
-			<button class="wj-btn solid" type="submit" form="wj-editor" disabled={busy || loading}>
+			<button class="wj-btn solid" type="submit" form="wj-editor" disabled={busy || loading || stale}>
 				{#if busy}<RefreshCw class="wj-spin" size={16} />{zh ? '正在保存…' : 'Saving…'}{:else}<Check
 						size={17}
 					/>{zh ? '保存打卡' : 'Save entry'}{/if}

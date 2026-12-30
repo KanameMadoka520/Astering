@@ -99,6 +99,7 @@
 				path: { id: entry.id },
 				body: {
 					client_id: retryAnalysis.key,
+					model_binding: settings.model.binding,
 					revision: entry.revision,
 					language: zh ? 'zh' : 'en',
 				},

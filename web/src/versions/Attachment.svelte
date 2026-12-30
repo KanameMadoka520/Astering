@@ -3,6 +3,7 @@
 	import { onDestroy } from 'svelte'
 	import { Download, Image, EyeOff } from '@lucide/svelte'
 	import type { Session } from '../core/session'
+	import { savedCameraPreview } from '../core/photoPreview'
 	import { downloadBlob } from '../drive/service'
 	import type { Scope } from './model'
 	import { file, errorText } from './service'
@@ -43,7 +44,13 @@
 			else if (/^image\/(?:png|jpeg|gif|webp|avif|bmp)(?:;|$)/i.test(blob.type)) {
 				loaded = blob
 				src = URL.createObjectURL(blob)
-			} else error = zh ? '该文件不支持预览，可以下载。' : 'Preview unavailable. Download the file instead.'
+			} else {
+				loaded = blob
+				const photo = await savedCameraPreview(session, blob, name, controller.signal).catch(() => undefined)
+				if (controller.signal.aborted || session.signal.aborted) return
+				if (photo) src = URL.createObjectURL(photo)
+				else error = zh ? '该文件不支持预览，可以下载。' : 'Preview unavailable. Download the file instead.'
+			}
 		} catch (e) {
 			if (!controller.signal.aborted) error = errorText(e, zh)
 		} finally {

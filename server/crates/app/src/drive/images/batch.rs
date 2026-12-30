@@ -1,7 +1,7 @@
 //! A directory viewport often needs several images at once. Authorize a small
 //! group in one transaction. Each part still comes from the same bounded
 //! decoder as the single-file endpoint, never from an original upload.
-use super::{Thumbnail, thumbnail};
+use super::{Representation, Thumbnail, thumbnail};
 use crate::drive::*;
 use axum::{
     body::{Body, Bytes},
@@ -71,7 +71,7 @@ pub(in crate::drive) async fn get_many(
         let id = row.file.id;
         // Serial within a group. Concurrent requests share the existing
         // image slot and waiter limits, including for remote originals.
-        match thumbnail(&app.0.drive, row.file, width, false).await {
+        match thumbnail(&app.0.drive, row.file, width, Representation::Preview).await {
             Ok((tag, thumb)) => images.push((id, tag, thumb)),
             Err(Problem::Request(StatusCode::SERVICE_UNAVAILABLE, _, _)) if images.is_empty() => {
                 return Err(BUSY);

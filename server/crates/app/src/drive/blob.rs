@@ -19,6 +19,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio_util::io::ReaderStream;
 
 pub(super) const SIZES: [&str; 4] = ["sm", "md", "lg", "xl"];
+pub(super) const MIME_PREFIX: usize = 8192;
 pub(super) const DIR: OFlags = OFlags::RDONLY
     .union(OFlags::DIRECTORY)
     .union(OFlags::NOFOLLOW)
@@ -35,6 +36,9 @@ pub(super) fn valid_name(name: &str) -> bool {
 }
 
 pub(crate) fn mime(sample: &[u8]) -> &'static str {
+    if astering_conversations::camera::is_heic(&sample[..sample.len().min(MIME_PREFIX)]) {
+        return "image/heic";
+    }
     if let Some(kind) = infer::get(sample) {
         return kind.mime_type();
     }
@@ -44,11 +48,16 @@ pub(crate) fn mime(sample: &[u8]) -> &'static str {
     "application/octet-stream"
 }
 
+pub(super) fn camera_image(mime: &str) -> bool {
+    matches!(mime, "image/heic" | "image/heif")
+}
+
 pub(super) fn raster(mime: &str) -> bool {
-    matches!(
-        mime,
-        "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/bmp" | "image/tiff"
-    )
+    camera_image(mime)
+        || matches!(
+            mime,
+            "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/bmp" | "image/tiff"
+        )
 }
 
 pub(super) struct Pending {
@@ -322,10 +331,13 @@ pub(super) async fn local(store: &Store, metadata: &File) -> Result<Opened> {
     let (id, size) = (metadata.id, metadata.size);
     tokio::task::spawn_blocking(move || {
         let (mut file, m) = original(&root, id, size)?;
-        let mut sample = [0u8; 64];
-        let n = file.read(&mut sample).map_err(|_| MISSING)?;
+        let mut sample = Vec::with_capacity(MIME_PREFIX);
+        (&mut file)
+            .take(MIME_PREFIX as u64)
+            .read_to_end(&mut sample)
+            .map_err(|_| MISSING)?;
         std::io::Seek::rewind(&mut file).map_err(|_| MISSING)?;
-        let detected = mime(&sample[..n]);
+        let detected = mime(&sample);
         // Original IDs are immutable. Include file identity and ctime so disk
         // repair or a copy restored over the same ID cannot reuse an old ETag.
         let etag = format!(

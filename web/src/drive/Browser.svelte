@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { cameraAccept, cameraCandidate, cameraHint } from '../core/cameraPhoto'
 	import { localize } from '../i18n/messages.svelte'
 	import Deferred from '../shell/Deferred.svelte'
 	import { openView } from '../core/viewLoader'
@@ -154,7 +155,11 @@
 	let eligible = $derived(
 		records.filter(
 			(item) =>
-				!item.purging && trashed(item) === trash && (!filter.images || item.file.mime?.startsWith('image/')),
+				!item.purging &&
+				trashed(item) === trash &&
+				(!filter.images ||
+					item.file.mime?.startsWith('image/') ||
+					cameraHint(item.file.mime, item.file.name)),
 		),
 	)
 	let selectedIds = $derived(new Set(selected.map((item) => item.file_id)))
@@ -377,7 +382,9 @@
 	}
 	function stage(newFiles: File[]) {
 		if (!canUpload || busy || detail || batch || files) return
-		const valid = images ? newFiles.filter((f) => f.type.startsWith('image/')) : newFiles
+		const valid = images
+			? newFiles.filter((f) => f.type.startsWith('image/') || cameraCandidate(f))
+			: newFiles
 		if (valid.length) {
 			clearTimeout(timer)
 			files = valid
@@ -456,7 +463,7 @@
 					hidden
 					bind:this={fileInput}
 					multiple
-					accept={images ? 'image/*' : undefined}
+					accept={images ? 'image/*,' + cameraAccept : undefined}
 					onchange={(e) => {
 						stage(Array.from(e.currentTarget.files ?? []))
 						e.currentTarget.value = ''
@@ -824,6 +831,7 @@
 						{session}
 						{lang}
 						files={files!}
+						imagesOnly={images}
 						onclose={(uploaded) => {
 							files = undefined
 							if (uploaded.length) clear()

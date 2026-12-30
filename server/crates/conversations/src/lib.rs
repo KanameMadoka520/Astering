@@ -12,6 +12,8 @@ mod tests;
 #[cfg(feature = "http")]
 pub mod animated_image;
 #[cfg(feature = "http")]
+pub mod camera;
+#[cfg(feature = "http")]
 mod detail;
 #[cfg(feature = "http")]
 mod http;
@@ -195,7 +197,7 @@ struct Inner {
     base: PathBuf,
     key: Key,
     #[cfg(feature = "http")]
-    speech_binding_key: ring::hmac::Key,
+    model_binding_key: ring::hmac::Key,
     #[cfg(feature = "http")]
     push_key: Key,
     max_page: usize,
@@ -277,7 +279,7 @@ impl Directory {
             base: base.to_owned(),
             key: Key::from_secret(service_secret)?,
             #[cfg(feature = "http")]
-            speech_binding_key: ring::hmac::Key::new(
+            model_binding_key: ring::hmac::Key::new(
                 ring::hmac::HMAC_SHA256,
                 service_secret.as_bytes(),
             ),

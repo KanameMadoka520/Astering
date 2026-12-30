@@ -3,12 +3,18 @@
 	import { onMount, tick } from 'svelte'
 	import { Download, Minimize2, X, ZoomIn } from '@lucide/svelte'
 	import type { Session } from '../core/session'
-	import { original, downloadBlob, guard } from './service'
+	import { rasterPreview } from '../core/animatedImage'
+	import { original, preview, download, downloadBlob, guard } from './service'
 	import { size, type Entry } from './model'
 	import { imageBytes, focusOffset } from './original'
 
-	let { item, session, zh, close }: { item: Entry; session: Session; zh: boolean; close: () => void } =
-		$props()
+	let {
+		item,
+		session,
+		zh,
+		close,
+		camera,
+	}: { camera: boolean; item: Entry; session: Session; zh: boolean; close: () => void } = $props()
 	let dialog: HTMLDialogElement
 	let pan: HTMLDivElement
 	let src = $state('')
@@ -17,6 +23,8 @@
 		height = $state(0)
 	let zoomed = $state(false)
 	let file = $state.raw<Blob>()
+	let downloading = $state(false),
+		downloadFailed = $state(false)
 	const lifetime = new AbortController()
 	let zoomLabel = $derived(zoomed ? (zh ? '适应窗口' : 'Fit') : zh ? '原始尺寸' : 'Actual size')
 
@@ -35,6 +43,15 @@
 		failed = false
 		const signal = AbortSignal.any([lifetime.signal, session.signal])
 		try {
+			if (camera) {
+				// HEIC originals stay in Drive. Enlarge the authorized preview and
+				// only fetch the original when the user explicitly downloads it.
+				const photo = await preview(session, item.file_id, signal, 'xl')
+				guard(session, signal)
+				if (!rasterPreview(photo)) throw new TypeError()
+				src = URL.createObjectURL(photo)
+				return
+			}
 			const bytes = await original(session, item, signal)
 			guard(session, signal)
 			const image = await imageBytes(bytes, item)
@@ -43,6 +60,20 @@
 			src = URL.createObjectURL(image)
 		} catch {
 			if (!signal.aborted) reject()
+		}
+	}
+	async function save() {
+		if (file) return downloadBlob(session, file, item.file.name)
+		if (!camera || downloading) return
+		downloading = true
+		downloadFailed = false
+		const signal = AbortSignal.any([lifetime.signal, session.signal])
+		try {
+			await download(session, item, signal)
+		} catch {
+			if (!signal.aborted) downloadFailed = true
+		} finally {
+			downloading = false
 		}
 	}
 	onMount(() => {
@@ -79,22 +110,26 @@
 <dialog
 	class="original drive-ui"
 	bind:this={dialog}
-	aria-label={zh ? '查看原图' : 'View original'}
+	aria-label={camera ? (zh ? '查看预览' : 'View preview') : zh ? '查看原图' : 'View original'}
 	oncancel={(e) => {
 		e.preventDefault()
 		close()
 	}}
 >
 	<header>
-		<button class="icon-key" aria-label={zh ? '关闭原图' : 'Close original'} onclick={close}>
+		<button
+			class="icon-key"
+			aria-label={camera ? (zh ? '关闭预览' : 'Close preview') : zh ? '关闭原图' : 'Close original'}
+			onclick={close}
+		>
 			<X size={21} />
 		</button>
 		<bdi title={item.file.name}>{item.file.name}</bdi>
 		<button
 			class="icon-key"
-			disabled={!file || !width}
+			disabled={downloading || (!camera && (!file || !width))}
 			aria-label={zh ? '下载文件' : 'Download'}
-			onclick={() => file && downloadBlob(session, file, item.file.name)}
+			onclick={save}
 		>
 			<Download size={19} />
 		</button>
@@ -124,20 +159,35 @@
 		{:else if failed}
 			<div class="state">
 				<p role="alert">
-					{zh
-						? '暂时无法显示原图。可以重试，或返回详情下载文件。'
-						: 'Could not show the original. Retry or download it from Details.'}
+					{camera
+						? zh
+							? '暂时无法预览，可以下载原件。'
+							: 'Preview unavailable. Download the original.'
+						: zh
+							? '暂时无法显示原图。可以重试，或返回详情下载文件。'
+							: 'Could not show the original. Retry or download it from Details.'}
 				</p>
-				<button class="action frame" onclick={load}>{localize('sharing.retry', zh ? '重试' : 'Retry')}</button>
+				<button class="action frame" onclick={load}>
+					{localize('sharing.retry', zh ? '重试' : 'Retry')}
+				</button>
 			</div>
 		{:else}
-			<div class="state" role="status">{zh ? '正在读取原图…' : 'Loading original…'}</div>
+			<div class="state" role="status">
+				{camera ? (zh ? '正在读取预览…' : 'Loading preview…') : zh ? '正在读取原图…' : 'Loading original…'}
+			</div>
 		{/if}
 	</div>
 	<footer>
 		<span>
-			{#if width}{width} × {height} ·
-			{/if}{size(item.file.size)}
+			{#if downloadFailed}<span role="alert">{zh ? '下载失败，请重试。' : 'Download failed. Retry.'}</span>
+			{:else}
+				{#if camera}{zh ? '预览' : 'Preview'}
+				{/if}
+				{#if width}{width} × {height} ·
+				{/if}
+				{#if camera}{zh ? '原件' : 'Original'}
+				{/if}{size(item.file.size)}
+			{/if}
 		</span>
 		<button class="action" onclick={() => toggle()} disabled={!width} aria-pressed={zoomed}>
 			{#if zoomed}<Minimize2 size={16} />{:else}<ZoomIn size={17} />{/if}{zoomLabel}

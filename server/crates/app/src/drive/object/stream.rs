@@ -32,7 +32,7 @@ pub(super) fn checked(
 
 async fn prefix(reply: &mut reqwest::Response, length: u64) -> Result<Bytes> {
     let mut bytes = Vec::new();
-    while bytes.len() < length.min(64) as usize {
+    while bytes.len() < length.min(blob::MIME_PREFIX as u64) as usize {
         let data = reply.chunk().await.map_err(|_| BUSY)?.ok_or(BUSY)?;
         if data.len() as u64 + bytes.len() as u64 > length {
             return Err(BUSY);
@@ -67,16 +67,17 @@ impl Bucket {
         .await
         .map_err(|_| BUSY)?
         .map_err(|_| BUSY)?;
-        // For partial or conditional reads, inspect at most 64 bytes for MIME
-        // and the object revision. Never trust an extension or a database MIME.
-        let probe = if size > 64
+        // Inspect a bounded prefix for MIME and the object revision. Never
+        // trust an extension or a database MIME for partial or cached reads.
+        let prefix_limit = blob::MIME_PREFIX as u64;
+        let probe = if size > prefix_limit
             && (headers.contains_key(header::RANGE)
                 || headers.contains_key(header::IF_NONE_MATCH)
                 || headers.contains_key(header::IF_MODIFIED_SINCE)
                 || headers.contains_key(header::IF_MATCH)
                 || headers.contains_key(header::IF_UNMODIFIED_SINCE))
         {
-            Some((0, 63))
+            Some((0, prefix_limit - 1))
         } else {
             None
         };
@@ -88,7 +89,8 @@ impl Bucket {
             return Err(MISSING);
         }
         let revision = checked(&reply, size, probe)?;
-        let sample = prefix(&mut reply, if probe.is_some() { 64 } else { size }).await?;
+        let length = if probe.is_some() { prefix_limit } else { size };
+        let sample = prefix(&mut reply, length).await?;
         let tag = format!(
             "object-v1-{}-{:x}",
             item.id,

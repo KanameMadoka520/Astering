@@ -19,8 +19,8 @@ pub(crate) struct Backdrop {
 }
 /// Proof of an exact content-addressed image in the authenticated actor's
 /// current conversation. No constructor, serialization, path or original
-/// Drive bytes cross the domain boundary. For authorized background import only
-/// we supply a validated raster if the file is not already in Drive.
+/// Drive paths cross the domain boundary. Only an explicit meal import
+/// carries the sent image for re-encoding into an independent diary photo.
 pub struct ChatImage {
     pub(crate) actor: i64,
     pub(crate) file: i64,
@@ -28,8 +28,14 @@ pub struct ChatImage {
     pub(crate) mime: String,
     pub(crate) size: i64,
     pub(crate) backdrop: Option<Backdrop>,
+    pub(crate) wellness: Option<Vec<u8>>,
 }
 impl ChatImage {
+    pub fn wellness_bytes(&self, actor: &Principal, hash: &str) -> Option<&[u8]> {
+        self.matches(actor, hash)
+            .then_some(self.wellness.as_deref())
+            .flatten()
+    }
     pub fn provenance(
         &self,
         actor: &Principal,

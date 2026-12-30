@@ -441,6 +441,11 @@ fn legacy_tool_contracts() {
     let mut names = BTreeSet::new();
     let mut gaps = Vec::new();
     for tool in &*catalog::TOOLS {
+        // The diary module first appeared after the archived .81 contract.
+        if tool.module == Module::Wellness {
+            assert!(!old.contains_key(tool.name.as_str()));
+            continue;
+        }
         let name = tool.name.as_str();
         assert!(names.insert(name), "{name}");
         let legacy = old[name];

@@ -24,6 +24,7 @@
 	import Modal from './Modal.svelte'
 	import Thumb from './Thumb.svelte'
 	import Original from './Original.svelte'
+	import { cameraHint } from '../core/cameraPhoto'
 	import { canOpen } from './original'
 	let viewing = $state(false)
 	let {
@@ -42,6 +43,7 @@
 		onclose: () => void
 	} = $props()
 	let zh = $derived(lang === 'zh-CN')
+	let camera = $derived(!item.purging && cameraHint(item.file.mime, item.file.name))
 	let owner = $derived(session.user.name || session.user.username || '#' + session.user.id)
 	let zone = $derived(zoneFor(session.user.settings?.timezone))
 	let trash = $derived(trashed(item))
@@ -179,7 +181,7 @@
 	kicker={'FILE / ' + String(item.file_id).padStart(6, '0') + ' · REV ' + item.revision}
 >
 	<div class="summary">
-		{#if mode === 'detail' && canOpen(item)}
+		{#if mode === 'detail' && (canOpen(item) || camera)}
 			<button
 				class="sample open"
 				disabled={busy || downloading}
@@ -187,7 +189,15 @@
 				onclick={() => (viewing = true)}
 			>
 				<Thumb {session} {item} full />
-				<span class="expand"><Expand size={14} />{zh ? '查看原图' : 'View original'}</span>
+				<span class="expand">
+					<Expand size={14} />{camera
+						? zh
+							? '查看预览'
+							: 'View preview'
+						: zh
+							? '查看原图'
+							: 'View original'}
+				</span>
 			</button>
 		{:else}
 			<div class="sample"><Thumb {session} {item} full /></div>
@@ -403,7 +413,7 @@
 	{/snippet}
 </Modal>
 {#if viewing}
-	<Original {session} {item} {zh} close={() => (viewing = false)} />
+	<Original {camera} {session} {item} {zh} close={() => (viewing = false)} />
 {/if}
 
 <style>

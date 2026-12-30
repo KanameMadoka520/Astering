@@ -21,6 +21,7 @@ use crate::{
     query::Page,
     tasks,
     versions::agent as checkpoints,
+    wellness,
 };
 use astering_conversations::{
     Call, Definition, Effect, Module, Options, Plan, ToolError, Tools, async_trait,
@@ -77,6 +78,7 @@ impl Tools for Application {
         Ok(catalog::TOOLS
             .iter()
             .filter(|tool| enabled(&tool.name) && options.allows(tool))
+            .filter(|tool| tool.module != Module::Wellness || !actor.is_automation())
             .cloned()
             .collect())
     }
@@ -85,6 +87,25 @@ impl Tools for Application {
             return Err(ToolError::Denied);
         }
         let args = catalog::arguments(call)?;
+        if wellness::agent::writes(&call.function.name) {
+            return wellness::agent::prepare(
+                self,
+                &Actor(actor.clone()),
+                &call.function.name,
+                &args,
+                None,
+            )
+            .await;
+        }
+        if wellness::sleep_agent::writes(&call.function.name) {
+            return wellness::sleep_agent::prepare(
+                self,
+                &Actor(actor.clone()),
+                &call.function.name,
+                &args,
+            )
+            .await;
+        }
         if batch::writes(&call.function.name) {
             return batch::prepare(self, &Actor(actor.clone()), &call.function.name, &args).await;
         }
@@ -149,6 +170,16 @@ impl Tools for Application {
         call: &Call,
         source: Option<&astering_conversations::ChatImage>,
     ) -> ToolResult<Plan> {
+        if wellness::agent::writes(&call.function.name) {
+            return wellness::agent::prepare(
+                self,
+                &Actor(actor.clone()),
+                &call.function.name,
+                &catalog::arguments(call)?,
+                source,
+            )
+            .await;
+        }
         if background::write(&call.function.name) {
             return background::prepare(self, actor, call, source).await;
         }
@@ -162,6 +193,18 @@ impl Tools for Application {
         plan: &Plan,
         op: Uuid,
     ) -> ToolResult<Value> {
+        if wellness::agent::writes(&call.function.name) {
+            return wellness::agent::execute(
+                self,
+                &Actor(actor.clone()),
+                &call.function.name,
+                &catalog::arguments(call)?,
+                source,
+                plan,
+                op,
+            )
+            .await;
+        }
         if background::write(&call.function.name) {
             return background::execute(self, actor, call, source, plan, op).await;
         }
@@ -178,6 +221,29 @@ impl Tools for Application {
             return Err(ToolError::Denied);
         }
         let args = catalog::arguments(call)?;
+        if wellness::agent::writes(&call.function.name) {
+            return wellness::agent::execute(
+                self,
+                &Actor(actor.clone()),
+                &call.function.name,
+                &args,
+                None,
+                plan,
+                op,
+            )
+            .await;
+        }
+        if wellness::sleep_agent::writes(&call.function.name) {
+            return wellness::sleep_agent::execute(
+                self,
+                &Actor(actor.clone()),
+                &call.function.name,
+                &args,
+                plan,
+                op,
+            )
+            .await;
+        }
         if batch::writes(&call.function.name) {
             return batch::execute(
                 self,
@@ -299,6 +365,21 @@ async fn read_authorized(
         )
         .await
         .map_err(map_error)?
+    } else if wellness::agent::reads(name) {
+        wellness::agent::inspect(app, &Actor(actor.clone()), name, &args)
+            .await
+            .map_err(map_error)?
+    } else if name == "list_wellness_sleep" {
+        wellness::sleep_agent::inspect(app, &Actor(actor.clone()), name, &args)
+            .await
+            .map_err(map_error)?
+    } else if matches!(
+        name,
+        "list_wellness_reviews" | "get_wellness_review" | "get_wellness_report_data"
+    ) {
+        wellness::reviews::inspect(app, &Actor(actor.clone()), name, &args)
+            .await
+            .map_err(map_error)?
     } else if notes::agent::reads(name) {
         notes::agent::inspect(app, &Actor(actor.clone()), name, &args)
             .await

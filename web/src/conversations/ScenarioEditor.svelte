@@ -55,7 +55,7 @@
 	let edited = $derived(!!openingBaseline && openingBaseline !== serialized)
 	let scenarios = $derived(templateList(prefs ?? {}, zh))
 	let custom = $derived(selected.startsWith('custom-') && scenarios.some((x) => x.id === selected))
-	let valid = $derived(normalize(draft))
+	let valid = $derived(normalize(draft, automation))
 	let current = $derived(prefs?.default_profile || 'ask')
 	let writer = $derived(draft.options.mode === 'write')
 	let list = $derived(models(services.data))
@@ -84,6 +84,7 @@
 		['project_tasks', zh ? '项目与任务' : 'Projects & tasks'],
 		['notes', zh ? '个人笔记' : 'Notes'],
 		['compass', zh ? '星图' : 'Compass'],
+		['wellness', zh ? '休养生息' : 'Wellness'],
 	] as const)
 	let budgets = $derived([
 		['max_rounds', zh ? '请求轮数' : 'Requests', 1, 40],
@@ -319,7 +320,7 @@
 			</fieldset>
 			<fieldset disabled={busy}>
 				<legend>02　{zh ? '工具与数据范围' : 'Tools & scope'}</legend>
-				{#each labels as [field, name] (field)}
+				{#each labels.filter(([key]) => !automation || key !== 'wellness') as [field, name] (field)}
 					<label class="ap-module">
 						{name}
 						<select bind:value={draft.options.tool_modules[field]} data-module={field}>
@@ -331,6 +332,22 @@
 						</select>
 					</label>
 				{/each}
+				{#if automation}
+					<small>{zh ? '计划任务不会使用模板中的休养生息权限。' : 'Schedules cannot use a scenario’s Wellness access.'}</small>
+				{:else}
+					<small>
+						{zh
+							? '休养生息仅限你的饮食、饮水、睡眠和复盘。读写可新增和修改打卡，删除还需单独授权。好友和分享设置不受影响。'
+							: 'Wellness covers your meals, water, sleep and reviews. Write access adds and edits logs. Deletion needs separate permission. Friends and sharing settings stay unchanged.'}
+					</small>
+					{#if writer && draft.options.tool_modules.wellness === 'write'}
+						<small>
+							{draft.options.approval === 'unattended'
+								? zh ? '打卡会直接保存，沿用当前分享范围。' : 'Logs are saved immediately with your current sharing settings.'
+								: zh ? '每次打卡变更都需确认，保存后沿用当前分享范围。' : 'Review each log change before saving. Your sharing settings apply.'}
+						</small>
+					{/if}
+				{/if}
 				<label>
 					{zh ? '当前项目（提供上下文）' : 'Context project'}
 					<select bind:value={draft.options.project_id}>
@@ -454,7 +471,7 @@
 							? '不使用旧模板中的 MCP 连接，保存时也不会带上它们。请在当前对话中勾选。'
 							: 'MCP selections from older profiles are ignored and omitted when saving. Select connections in the chat.'}
 					</small>{/if}
-				<Prompt {session} {zh} options={draft.options} />
+				{#if valid}<Prompt {session} {zh} options={valid} />{/if}
 			</fieldset>
 			<fieldset disabled={busy}>
 				<legend>04　{zh ? '个人模板' : 'Personal scenarios'} · {prefs.profiles?.length ?? 0}/20</legend>

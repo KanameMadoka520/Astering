@@ -40,8 +40,8 @@ pub(super) async fn visible(
         if !row.has_operation {
             continue;
         }
-        if tool.module == Module::Notes {
-            // Personal notes have no team grants and the thread is bound
+        if matches!(tool.module, Module::Notes | Module::Wellness) {
+            // Notes and personal journal tools have no team grants and the thread is bound
             // to its owner before any historical references are considered.
             allowed[i] = true;
             continue;
@@ -76,7 +76,7 @@ pub(super) async fn visible(
                     .await
                     .is_ok()
             }
-            Module::Notes => false,
+            Module::Notes | Module::Wellness => false,
         };
     }
     drop(snapshot);

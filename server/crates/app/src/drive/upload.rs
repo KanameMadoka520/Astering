@@ -50,25 +50,30 @@ async fn stage(app: &Application, mut field: Field<'_>) -> Result<Staged> {
         .await?;
     let mut pending = blob::Pending::create(&app.0.drive, id).await?;
     let mut size = 0usize;
-    let mut header = Vec::with_capacity(8192);
+    let mut limit = app.0.drive.limit;
+    let mut header = Vec::with_capacity(blob::MIME_PREFIX);
     while let Some(chunk) = field.chunk().await.map_err(multipart)? {
         size = size.checked_add(chunk.len()).ok_or(LARGE)?;
-        if size > app.0.drive.limit {
-            continue;
+        if header.len() < blob::MIME_PREFIX {
+            header.extend_from_slice(&chunk[..(blob::MIME_PREFIX - header.len()).min(chunk.len())]);
+            if header.len() == blob::MIME_PREFIX {
+                limit = app.0.drive.file_upload_limit(blob::mime(&header));
+            }
         }
-        if header.len() < 8192 {
-            header.extend_from_slice(&chunk[..(8192 - header.len()).min(chunk.len())])
+        if size > limit {
+            continue;
         }
         pending.write(&chunk).await?;
     }
-    if size > app.0.drive.limit {
+    let mime = blob::mime(&header);
+    if size > app.0.drive.file_upload_limit(mime) {
         return Err(LARGE);
     }
     pending.sync().await?;
     let file = File {
         id,
         name,
-        mime: blob::mime(&header).into(),
+        mime: mime.into(),
         size: size as i64,
         created: Some(Utc::now().naive_utc()),
     };
@@ -218,12 +223,13 @@ pub(super) async fn picture(
     .await?;
     let (replacement, hash) = images::prepare(&app.0.drive, &item.file, preserve, usage).await?;
     if let Some(data) = replacement {
-        if data.len() > app.0.drive.limit {
+        let mime = blob::mime(&data);
+        if data.len() > app.0.drive.file_upload_limit(mime) {
             return Err(LARGE);
         }
         item.pending.replace(&data).await?;
         item.file.size = data.len() as i64;
-        item.file.mime = blob::mime(&data).into();
+        item.file.mime = mime.into();
     }
     if matches!(usage, images::Use::Avatar) {
         item.file.name = avatar_filename(&item.file.mime)?;
@@ -234,6 +240,7 @@ pub(super) async fn picture(
 
 pub(super) fn avatar_filename(mime: &str) -> Result<String> {
     let ext = match mime {
+        "image/heic" | "image/heif" => "heic",
         "image/jpeg" => "jpg",
         "image/png" => "png",
         "image/webp" => "webp",

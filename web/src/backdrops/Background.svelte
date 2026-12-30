@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { localize } from '../i18n/messages.svelte'
+	import { cameraAccept, cameraHelp, photoLimitText } from '../core/cameraPhoto'
+	import { cameraPreview, photoFailure } from '../core/photoPreview'
 	import { keepAnimatedOriginal } from '../core/animatedImage'
 	import { openView } from '../core/viewLoader'
 	import { onMount, tick } from 'svelte'
@@ -141,12 +143,20 @@
 			})
 		void tick().then(() => previewBox?.scrollIntoView({ block: 'nearest' }))
 	}
-	function file(input: HTMLInputElement) {
+	async function file(input: HTMLInputElement) {
 		const selected = input.files?.[0]
 		input.value = ''
 		const before = record.data
-		if (selected && before && allowed && !recovery && !locked)
-			choose({ kind: 'upload', file: selected, webp: false }, selected, before)
+		if (!selected || !before || !allowed || recovery || locked) return
+		waiting = true
+		try {
+			const photo = await cameraPreview(session, selected, life.signal, 2560)
+			if (allowed) choose({ kind: 'upload', file: photo, webp: false }, photo, before)
+		} catch (error) {
+			if (!life.signal.aborted && !session.signal.aborted) issue = photoFailure(error, zh)
+		} finally {
+			waiting = false
+		}
 	}
 	async function fromDrive(items: DriveFile[]) {
 		const before = record.data
@@ -421,9 +431,7 @@
 										' · ' +
 										size(rate) +
 										'/s'
-									: localize('misc.saving', zh
-										? '正在保存…'
-										: 'Saving…')}
+									: localize('misc.saving', zh ? '正在保存…' : 'Saving…')}
 						</span>
 						{#if operation && source?.kind === 'upload'}<button
 								class="action frame"
@@ -475,7 +483,10 @@
 								disabled={locked || recovery}
 								onclick={() => (erase = record.data)}
 							>
-								<Trash2 size={16} />{localize('project.background.remove', zh ? '移除背景' : 'Remove background')}
+								<Trash2 size={16} />{localize(
+									'project.background.remove',
+									zh ? '移除背景' : 'Remove background',
+								)}
 							</button>
 						{/if}
 					</div>
@@ -503,7 +514,7 @@
 								hidden
 								aria-label={zh ? '图片文件' : 'Image file'}
 								type="file"
-								accept="image/png,image/apng,image/jpeg,image/gif,image/bmp,image/webp"
+								accept={'image/png,image/apng,image/jpeg,image/gif,image/bmp,image/webp,' + cameraAccept}
 								bind:this={ownFile}
 								onchange={(e) => file(e.currentTarget)}
 							/>
@@ -512,8 +523,10 @@
 							</button>
 						</div>
 						<p class="hint">
-							PNG · JPEG · WebP · GIF · BMP {#if info.data?.max_file_size}
+							PNG · JPEG · WebP · GIF · BMP · HEIC / HEIF {#if info.data?.max_file_size}
 								/ {info.data.max_file_size}{/if}
+							{photoLimitText(zh)}
+							{cameraHelp(zh)}
 						</p>
 						<h2>{zh ? '预设图样' : 'Artwork collection'}</h2>
 						<div class="plates">

@@ -145,7 +145,7 @@ try {
 	assert.equal(payload.connection_id, 'arona-alternate')
 	assert.equal(payload.mode, 'write')
 	assert.equal(payload.approval, 'review')
-	assert.deepEqual(payload.tool_modules, { project_tasks: 'read', compass: 'read', notes: 'off' })
+	assert.deepEqual(payload.tool_modules, { project_tasks: 'read', compass: 'read', notes: 'off', wellness: 'off' })
 	assert.deepEqual(payload.mcp_server_ids, ['arona-layout-remote'])
 	await expect(page.getByText(hold, { exact: true })).toBeVisible()
 	await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()

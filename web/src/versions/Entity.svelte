@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { cameraHint } from '../core/cameraPhoto'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { entity } from './service'
 	import { knownField, formatValue, fieldName } from './labels'
@@ -85,12 +86,13 @@
 			</div>
 		{/if}
 		{#if path.kind === 'attachment' && positive(saved?.file_id)}
+			{const filename = $derived(String(saved.name || saved.file_name || '#' + saved.file_id))}
 			<Attachment
 				{session}
 				scope={path}
 				id={saved.file_id}
-				name={String(saved.name || saved.file_name || '#' + saved.file_id)}
-				image={String(saved.mime).startsWith('image/')}
+				name={filename}
+				image={String(saved.mime).startsWith('image/') || cameraHint(String(saved.mime ?? ''), filename)}
 				{zh}
 			/>
 		{/if}

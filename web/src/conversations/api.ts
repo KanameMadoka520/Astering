@@ -4,6 +4,7 @@ import type { StopTarget } from './precondition'
 import { clearComposition } from './composition.svelte'
 import { markRead, status } from './companion'
 import { follow, forgetObserver, ledgerFor, type Receipts } from './observer'
+import { wellnessWrites } from './wellnessChanges'
 import { syncActions } from './evidence'
 import { syncRunSnapshots } from '../versions/refresh'
 import * as sdk from '@sdk/sdk.gen'
@@ -408,6 +409,7 @@ function reconcile(session: Session, ledger: Receipts, data?: RunResult) {
 		result.operations?.some(
 			(op) =>
 				op.tool &&
+				!wellnessWrites.has(op.tool) &&
 				!op.tool.includes('compass') &&
 				!op.tool.endsWith('_note') &&
 				op.tool !== 'save_chat_image_to_drive',

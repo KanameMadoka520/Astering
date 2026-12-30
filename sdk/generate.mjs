@@ -17,11 +17,14 @@ if (process.env.ASTERING_SDK_KEEP_V81 === '1') {
 	}
 	const schemas = specification.components.schemas
 	const nativeSchemas = native.components.schemas
+	const preview = native.paths['/ai/prompt'].get.parameters.find((p) => p.name === 'wellness')
+	if (preview) specification.paths['/ai/prompt'].get.parameters.push(preview)
 	for (const [name, definition] of Object.entries(nativeSchemas)) {
 		if (name.startsWith('Wellness')) schemas[name] = definition
 	}
 	for (const [schema, properties] of [
 		['Connection', ['fallback_keys']],
+		['ToolModules', ['wellness']],
 		['CompassEntryBody', ['audience', 'can_manage_audience', 'restricted']],
 	]) {
 		for (const name of properties) {

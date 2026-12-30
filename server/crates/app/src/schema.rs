@@ -63,6 +63,12 @@ const CHANGES: &[Change] = &[
         "astering_wellness_shares",
         "astering_wellness_comments",
     ),
+    change!(
+        "0015_wellness_rest",
+        "astering_wellness_sleep",
+        "astering_wellness_reviews",
+        "astering_wellness_operations",
+    ),
 ];
 
 pub(super) const LATEST: usize = CHANGES.len();
@@ -175,12 +181,14 @@ pub(super) async fn serving(db: &sqlx::PgPool) -> bool {
            AND has_table_privilege('public.astering_compass_audiences', 'DELETE')
            AND to_regprocedure('public.astering_compass_entry_visible(bigint,bigint,bigint)') IS NOT NULL
            AND NOT EXISTS (
-               SELECT FROM unnest(ARRAY['entries', 'photos', 'settings', 'shares', 'comments']) AS t(name)
+               SELECT FROM unnest(ARRAY['entries', 'photos', 'settings', 'shares', 'comments', 'sleep', 'reviews', 'operations']) AS t(name)
                CROSS JOIN unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']) AS p(privilege)
                WHERE NOT has_table_privilege('public.astering_wellness_' || t.name, p.privilege)
            )
            AND has_sequence_privilege('public.astering_wellness_entries_id_seq', 'USAGE')
            AND has_sequence_privilege('public.astering_wellness_comments_id_seq', 'USAGE')
+           AND has_sequence_privilege('public.astering_wellness_sleep_id_seq', 'USAGE')
+           AND has_sequence_privilege('public.astering_wellness_reviews_id_seq', 'USAGE')
            AND (",
         include_str!("schema/access.sql"),
         ")
@@ -345,6 +353,7 @@ async fn revert(db: &mut PgConnection, from: usize) -> Check<()> {
                     | "0010_compass_creations"
                     | "0012_task_creations"
                     | "0014_wellness"
+                    | "0015_wellness_rest"
             )
         {
             execute(db, down).await?;

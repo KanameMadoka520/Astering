@@ -282,6 +282,18 @@ pub(in crate::drive) async fn display(
     item: File,
     headers: HeaderMap,
 ) -> Result<Response> {
+    if camera_image(&item.mime) {
+        let mut reply = images::camera_display(store, item, headers).await?;
+        reply.headers_mut().insert(
+            header::CONTENT_DISPOSITION,
+            HeaderValue::from_static("inline"),
+        );
+        reply.headers_mut().insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static("default-src 'none'; sandbox"),
+        );
+        return Ok(reply);
+    }
     let mut reply = download(store, item, headers).await?;
     if let Some(value) = reply.headers_mut().get_mut(header::CONTENT_DISPOSITION) {
         *value = HeaderValue::from_static("inline");

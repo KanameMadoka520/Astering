@@ -30,7 +30,11 @@ pub(super) fn image_write(name: &str) -> bool {
     sources::write(name)
         || matches!(
             name,
-            "insert_chat_image" | "update_task_description_image" | "remove_task_description_image"
+            "insert_chat_image"
+                | "update_task_description_image"
+                | "remove_task_description_image"
+                | "log_wellness"
+                | "update_wellness_entry"
         )
 }
 impl Worker {
@@ -41,6 +45,10 @@ impl Worker {
         if sources::write(&call.function.name) {
             return self.background_source(call).await;
         }
+        let wellness = matches!(
+            call.function.name.as_str(),
+            "log_wellness" | "update_wellness_entry"
+        );
         let args = call.args()?;
         let Some(key) = args.get("attachment_id") else {
             return Ok(None);
@@ -53,7 +61,7 @@ impl Worker {
         let actor = self.lease.owner.0;
         self.lease
             .read_chat(move |inner, files, access, chat| {
-                let (item, _) =
+                let (item, content) =
                     resources::attachments::sent_file(inner, files, access, chat, &hash)?;
                 if item.drive_file_id <= 0
                     || !matches!(
@@ -70,6 +78,7 @@ impl Worker {
                     mime: item.mime,
                     size: item.size,
                     backdrop: None,
+                    wellness: wellness.then_some(content),
                 }))
             })
             .await

@@ -84,7 +84,7 @@ export function profiles(settings: Settings | undefined, zh: boolean): Assistant
 		mode: 'read',
 		approval: 'smart',
 		search_mode: 'auto',
-		tool_modules: { project_tasks: 'read', compass: 'off', notes: 'off' },
+		tool_modules: { project_tasks: 'read', compass: 'off', notes: 'off', wellness: 'off' },
 		max_rounds: 8,
 		max_operations: 20,
 		timeout_seconds: 120,
@@ -146,6 +146,7 @@ export function canRestoreProfile(
 		project_tasks: profile?.tool_modules?.project_tasks !== 'off',
 		compass: !!profile?.tool_modules?.compass && profile.tool_modules.compass !== 'off',
 		notes: !!profile?.tool_modules?.notes && profile.tool_modules.notes !== 'off',
+		wellness: !!profile?.tool_modules?.wellness && profile.tool_modules.wellness !== 'off',
 	})
 	const requested = access(options)
 	const baseline = access(account)
@@ -164,7 +165,7 @@ export function chatOnly(zh: boolean): AssistantProfile {
 			allow_delete: false,
 			search_mode: 'off',
 			enable_subagents: false,
-			tool_modules: { project_tasks: 'off', compass: 'off', notes: 'off' },
+			tool_modules: { project_tasks: 'off', compass: 'off', notes: 'off', wellness: 'off' },
 		},
 	}
 }

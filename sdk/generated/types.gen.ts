@@ -8787,6 +8787,10 @@ export type ToolModules = {
      * Project and task tools. Omission preserves legacy access under the global mode.
      */
     project_tasks?: 'off' | 'read' | 'write';
+    /**
+     * Access to my own wellness journal in interactive conversations. Off by default.
+     */
+    wellness?: 'off' | 'read' | 'write';
 };
 
 export type TotpDisableBodyBody = {
@@ -9602,6 +9606,10 @@ export type Webhook = {
 export type WellnessAnalyze = {
     client_id: string;
     language: 'zh' | 'en';
+    /**
+     * Pass the binding displayed in wellness settings. Optional only for pre-3.2 clients.
+     */
+    model_binding?: string;
     revision: number;
 };
 
@@ -9650,7 +9658,7 @@ export type WellnessEdit = {
      */
     local_time: string;
     /**
-     * Base64 encoded JPEG, PNG, GIF or WebP, up to 2 MiB.
+     * Base64 JPEG, PNG, GIF, WebP or HEIC, up to 30 MiB decoded. Prefer multipart photo-entries.
      */
     photo?: string;
     revision: number;
@@ -9674,6 +9682,31 @@ export type WellnessEntry = {
     owner_id: number;
     revision: number;
     username: string;
+    water_ml: number;
+};
+
+export type WellnessFacts = {
+    breakfast: number;
+    date_from: string;
+    date_until: string;
+    days: number;
+    dinner: number;
+    kcal_count: number;
+    kcal_high: number | null;
+    kcal_low: number | null;
+    lunch: number;
+    meal_count: number;
+    meal_days: number;
+    nap_minutes: number;
+    night_minutes: number;
+    quality: number | null;
+    recorded_days: number;
+    sleep_count: number;
+    sleep_days: number;
+    sleep_minutes: number;
+    snack: number;
+    water_count: number;
+    water_days: number;
     water_ml: number;
 };
 
@@ -9710,6 +9743,7 @@ export type WellnessMine = {
 };
 
 export type WellnessModel = {
+    binding: string;
     model: string;
     supports_image: boolean;
 };
@@ -9725,7 +9759,7 @@ export type WellnessNew = {
      */
     local_time: string;
     /**
-     * Base64 encoded JPEG, PNG, GIF or WebP, up to 2 MiB.
+     * Base64 JPEG, PNG, GIF, WebP or HEIC, up to 30 MiB decoded. Prefer multipart photo-entries.
      */
     photo?: string;
     water_ml?: number;
@@ -9755,9 +9789,62 @@ export type WellnessPreferences = {
     water_goal: number;
 };
 
+export type WellnessPreview = {
+    facts: WellnessSnapshot;
+    source_digest: string;
+};
+
 export type WellnessReceipt = {
     id: number;
     revision: number;
+};
+
+export type WellnessReport = {
+    actions: Array<string>;
+    hydration: string;
+    meals: string;
+    outlook: string;
+    sleep: string;
+    summary: string;
+};
+
+export type WellnessReview = {
+    created_at: string;
+    date_from: string;
+    date_until: string;
+    facts: WellnessSnapshot;
+    id: number;
+    include_sleep: boolean;
+    model: string;
+    period: 'day' | 'week' | 'month' | 'quarter' | 'year' | 'custom';
+    report: WellnessReport;
+};
+
+export type WellnessReviewInput = {
+    client_id: string;
+    date_from: string;
+    date_until: string;
+    focus?: string;
+    include_sleep: boolean;
+    language: 'zh' | 'en';
+    model_binding: string;
+    period: 'day' | 'week' | 'month' | 'quarter' | 'year' | 'custom';
+    source_digest: string;
+};
+
+export type WellnessReviewList = {
+    items: Array<WellnessReviewMeta>;
+    more: boolean;
+};
+
+export type WellnessReviewMeta = {
+    created_at: string;
+    date_from: string;
+    date_until: string;
+    id: number;
+    include_sleep: boolean;
+    model: string;
+    period: 'day' | 'week' | 'month' | 'quarter' | 'year' | 'custom';
 };
 
 export type WellnessRevision = {
@@ -9770,6 +9857,78 @@ export type WellnessSettings = {
     preferences: WellnessPreferences;
     timezone: string;
     today: string;
+};
+
+export type WellnessSleepDay = {
+    count: number;
+    day: string;
+    duration_minutes: number;
+    nap_minutes: number;
+    night_minutes: number;
+    quality: number | null;
+};
+
+export type WellnessSleepEdit = {
+    description?: string;
+    /**
+     * Account wall time, YYYY-MM-DDTHH:mm.
+     */
+    end_local: string;
+    kind: 'night' | 'nap' | 'other';
+    quality?: number | null;
+    revision: number;
+    /**
+     * Account wall time, YYYY-MM-DDTHH:mm.
+     */
+    start_local: string;
+};
+
+export type WellnessSleepItem = {
+    description: string;
+    duration_minutes: number;
+    /**
+     * Account wall time, YYYY-MM-DDTHH:mm.
+     */
+    end_local: string;
+    id: number;
+    kind: 'night' | 'nap' | 'other';
+    local_day: string;
+    quality: number | null;
+    revision: number;
+    /**
+     * Account wall time, YYYY-MM-DDTHH:mm.
+     */
+    start_local: string;
+    timezone: string;
+};
+
+export type WellnessSleepNew = {
+    client_id: string;
+    description?: string;
+    /**
+     * Account wall time, YYYY-MM-DDTHH:mm.
+     */
+    end_local: string;
+    kind: 'night' | 'nap' | 'other';
+    quality?: number | null;
+    /**
+     * Account wall time, YYYY-MM-DDTHH:mm.
+     */
+    start_local: string;
+};
+
+export type WellnessSleepPage = {
+    days: Array<WellnessSleepDay>;
+    items: Array<WellnessSleepItem>;
+};
+
+export type WellnessSnapshot = {
+    current: WellnessFacts;
+    include_sleep: boolean;
+    points: Array<WellnessFacts>;
+    previous: WellnessFacts;
+    sample_count: number;
+    water_goal: number;
 };
 
 export type WellnessSummary = {
@@ -15660,6 +15819,10 @@ export type TcyAiPromptData = {
          * Selected personal notes capability; off by default; writes always require review.
          */
         notes?: 'off' | 'read' | 'write';
+        /**
+         * Access to my own wellness journal in interactive conversations. Off by default.
+         */
+        wellness?: 'off' | 'read' | 'write';
     };
     url: '/ai/prompt';
 };
@@ -25322,6 +25485,41 @@ export type CompassSpacesAudienceOptionsResponses = {
 
 export type CompassSpacesAudienceOptionsResponse = CompassSpacesAudienceOptionsResponses[keyof CompassSpacesAudienceOptionsResponses];
 
+export type ConvertCameraPhotoData = {
+    body: {
+        /**
+         * One photo, up to 30 MiB.
+         */
+        file: Blob | File;
+    };
+    path?: never;
+    query?: {
+        /**
+         * Maximum JPEG edge in pixels. Defaults to 4096, never upscales.
+         */
+        max_edge?: number;
+    };
+    url: '/media/convert-photo';
+};
+
+export type ConvertCameraPhotoErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type ConvertCameraPhotoError = ConvertCameraPhotoErrors[keyof ConvertCameraPhotoErrors];
+
+export type ConvertCameraPhotoResponses = {
+    /**
+     * Converted photo
+     */
+    200: Blob | File;
+};
+
+export type ConvertCameraPhotoResponse = ConvertCameraPhotoResponses[keyof ConvertCameraPhotoResponses];
+
 export type SystemTestMailData = {
     body: {
         recipient: string;
@@ -25678,6 +25876,211 @@ export type WellnessLookupResponses = {
 
 export type WellnessLookupResponse = WellnessLookupResponses[keyof WellnessLookupResponses];
 
+export type WellnessCreatePhotoData = {
+    body: {
+        /**
+         * WellnessNew as JSON, excluding photo and clear_photo.
+         */
+        entry: string;
+        /**
+         * One photo, up to 30 MiB.
+         */
+        file: Blob | File;
+    };
+    path?: never;
+    query?: never;
+    url: '/wellness/photo-entries';
+};
+
+export type WellnessCreatePhotoErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type WellnessCreatePhotoError = WellnessCreatePhotoErrors[keyof WellnessCreatePhotoErrors];
+
+export type WellnessCreatePhotoResponses = {
+    /**
+     * OK
+     */
+    201: WellnessReceipt;
+};
+
+export type WellnessCreatePhotoResponse = WellnessCreatePhotoResponses[keyof WellnessCreatePhotoResponses];
+
+export type WellnessUpdatePhotoData = {
+    body: {
+        /**
+         * WellnessEdit as JSON, excluding photo and clear_photo.
+         */
+        entry: string;
+        /**
+         * One photo, up to 30 MiB.
+         */
+        file: Blob | File;
+    };
+    path: {
+        id: number;
+    };
+    query?: never;
+    url: '/wellness/photo-entries/{id}';
+};
+
+export type WellnessUpdatePhotoErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type WellnessUpdatePhotoError = WellnessUpdatePhotoErrors[keyof WellnessUpdatePhotoErrors];
+
+export type WellnessUpdatePhotoResponses = {
+    /**
+     * OK
+     */
+    200: WellnessReceipt;
+};
+
+export type WellnessUpdatePhotoResponse = WellnessUpdatePhotoResponses[keyof WellnessUpdatePhotoResponses];
+
+export type WellnessReviewsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        before_id?: number;
+    };
+    url: '/wellness/reviews';
+};
+
+export type WellnessReviewsErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type WellnessReviewsError = WellnessReviewsErrors[keyof WellnessReviewsErrors];
+
+export type WellnessReviewsResponses = {
+    /**
+     * OK
+     */
+    200: WellnessReviewList;
+};
+
+export type WellnessReviewsResponse = WellnessReviewsResponses[keyof WellnessReviewsResponses];
+
+export type WellnessGenerateReviewData = {
+    body: WellnessReviewInput;
+    path?: never;
+    query?: never;
+    url: '/wellness/reviews';
+};
+
+export type WellnessGenerateReviewErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type WellnessGenerateReviewError = WellnessGenerateReviewErrors[keyof WellnessGenerateReviewErrors];
+
+export type WellnessGenerateReviewResponses = {
+    /**
+     * OK
+     */
+    201: WellnessId;
+};
+
+export type WellnessGenerateReviewResponse = WellnessGenerateReviewResponses[keyof WellnessGenerateReviewResponses];
+
+export type WellnessPreviewData = {
+    body?: never;
+    path?: never;
+    query: {
+        date_from: string;
+        date_until: string;
+        include_sleep: boolean;
+    };
+    url: '/wellness/reviews/preview';
+};
+
+export type WellnessPreviewErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type WellnessPreviewError = WellnessPreviewErrors[keyof WellnessPreviewErrors];
+
+export type WellnessPreviewResponses = {
+    /**
+     * OK
+     */
+    200: WellnessPreview;
+};
+
+export type WellnessPreviewResponse = WellnessPreviewResponses[keyof WellnessPreviewResponses];
+
+export type WellnessRemoveReviewData = {
+    body?: never;
+    path: {
+        id: number;
+    };
+    query?: never;
+    url: '/wellness/reviews/{id}';
+};
+
+export type WellnessRemoveReviewErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type WellnessRemoveReviewError = WellnessRemoveReviewErrors[keyof WellnessRemoveReviewErrors];
+
+export type WellnessRemoveReviewResponses = {
+    /**
+     * No content
+     */
+    204: void;
+};
+
+export type WellnessRemoveReviewResponse = WellnessRemoveReviewResponses[keyof WellnessRemoveReviewResponses];
+
+export type WellnessReviewData = {
+    body?: never;
+    path: {
+        id: number;
+    };
+    query?: never;
+    url: '/wellness/reviews/{id}';
+};
+
+export type WellnessReviewErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type WellnessReviewError = WellnessReviewErrors[keyof WellnessReviewErrors];
+
+export type WellnessReviewResponses = {
+    /**
+     * OK
+     */
+    200: WellnessReview;
+};
+
+export type WellnessReviewResponse = WellnessReviewResponses[keyof WellnessReviewResponses];
+
 export type WellnessSettingsData = {
     body?: never;
     path?: never;
@@ -25781,6 +26184,115 @@ export type WellnessGrantResponses = {
 };
 
 export type WellnessGrantResponse = WellnessGrantResponses[keyof WellnessGrantResponses];
+
+export type WellnessSleepData = {
+    body?: never;
+    path?: never;
+    query: {
+        start: string;
+        end: string;
+    };
+    url: '/wellness/sleep';
+};
+
+export type WellnessSleepErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type WellnessSleepError = WellnessSleepErrors[keyof WellnessSleepErrors];
+
+export type WellnessSleepResponses = {
+    /**
+     * OK
+     */
+    200: WellnessSleepPage;
+};
+
+export type WellnessSleepResponse = WellnessSleepResponses[keyof WellnessSleepResponses];
+
+export type WellnessCreateSleepData = {
+    body: WellnessSleepNew;
+    path?: never;
+    query?: never;
+    url: '/wellness/sleep';
+};
+
+export type WellnessCreateSleepErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type WellnessCreateSleepError = WellnessCreateSleepErrors[keyof WellnessCreateSleepErrors];
+
+export type WellnessCreateSleepResponses = {
+    /**
+     * OK
+     */
+    201: WellnessReceipt;
+};
+
+export type WellnessCreateSleepResponse = WellnessCreateSleepResponses[keyof WellnessCreateSleepResponses];
+
+export type WellnessRemoveSleepData = {
+    body?: never;
+    path: {
+        id: number;
+    };
+    query: {
+        revision: number;
+    };
+    url: '/wellness/sleep/{id}';
+};
+
+export type WellnessRemoveSleepErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type WellnessRemoveSleepError = WellnessRemoveSleepErrors[keyof WellnessRemoveSleepErrors];
+
+export type WellnessRemoveSleepResponses = {
+    /**
+     * No content
+     */
+    204: void;
+};
+
+export type WellnessRemoveSleepResponse = WellnessRemoveSleepResponses[keyof WellnessRemoveSleepResponses];
+
+export type WellnessUpdateSleepData = {
+    body: WellnessSleepEdit;
+    path: {
+        id: number;
+    };
+    query?: never;
+    url: '/wellness/sleep/{id}';
+};
+
+export type WellnessUpdateSleepErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type WellnessUpdateSleepError = WellnessUpdateSleepErrors[keyof WellnessUpdateSleepErrors];
+
+export type WellnessUpdateSleepResponses = {
+    /**
+     * OK
+     */
+    200: WellnessReceipt;
+};
+
+export type WellnessUpdateSleepResponse = WellnessUpdateSleepResponses[keyof WellnessUpdateSleepResponses];
 
 export type WellnessSummaryData = {
     body?: never;
