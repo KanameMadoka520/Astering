@@ -66,10 +66,17 @@ export function feed(session: Session, query: WellnessEntriesData['query']) {
 }
 
 export async function picture(session: Session, id: number, signal: AbortSignal) {
-	const { data } = await sdk.wellnessPhoto({ client: session.client, signal, path: { id }, parseAs: 'blob' })
+	const { data, response } = await sdk.wellnessPhoto({
+		client: session.client,
+		signal,
+		path: { id },
+		parseAs: 'blob',
+		cache: 'no-cache',
+	})
 	current(session, signal)
 	if (!rasterPreview(data)) throw new Error('Invalid image')
-	return data
+	const tag = response.headers.get('ETag')
+	return { data, tag: tag && /^"[^"]+"$/.test(tag) ? tag : null }
 }
 
 export function changed(session: Session) {

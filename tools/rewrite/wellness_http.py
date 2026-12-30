@@ -502,6 +502,16 @@ def exercise(base, user_ids, keys, events, mode):
         print("PASS civil date ranges, missing estimates and deduplicated meal/water accounting")
 
         revoked(owner, peer, user_ids, when, manual, estimated, owner_answers, peer_answer, conditional, events, mode)
+        # Text edits advance the entry revision, but do not replace the image.
+        original = owner.request(meal_path + "/photo")
+        photo_tag = {"If-None-Match": original.headers["ETag"]}
+        edit = edit_body(planned, manual["revision"], description="Updated description")
+        del edit["photo"]
+        updated = owner.json(meal_path, edit, method="PUT")
+        assert updated["revision"] > manual["revision"]
+        owner.request(meal_path + "/photo", headers=photo_tag, status=304)
+        peer.request(meal_path + "/photo", headers=photo_tag, status=404)
+        print("PASS unchanged photo after a text edit and fresh authorization before 304")
         water_path = f"{ENTRIES}/{hydration['id']}"
         changed = edit_body(water, hydration["revision"], water_ml=480, local_time=f"{tomorrow}T10:15")
         revised = owner.json(water_path, changed, method="PUT")

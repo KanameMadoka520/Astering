@@ -293,35 +293,38 @@ pub(super) async fn read(
     headers: HeaderMap,
 ) -> Result<Response> {
     let mut tx = begin(&app, &actor).await?;
-    let (_, revision) = access(&mut tx, actor.id(), id, false).await?;
-    let tag = format!("\"wellness-{}-{id}-{revision}\"", actor.id());
-    let response = if crate::query::matches_etag(&headers, header::IF_NONE_MATCH, &tag, true) {
-        sqlx::query_scalar::<_, i64>(
-            "SELECT entry_id FROM astering_wellness_photos WHERE entry_id=$1",
-        )
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or(MISSING)?;
+    access(&mut tx, actor.id(), id, false).await?;
+    let content = sqlx::query_scalar::<_, Vec<u8>>(
+        "SELECT content FROM astering_wellness_photos WHERE entry_id=$1",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(MISSING)?;
+    tx.commit().await?;
+    let viewer = actor.id();
+    blocking(move || photo_response(&headers, viewer, id, content)).await
+}
+
+fn photo_response(headers: &HeaderMap, viewer: i64, id: i64, content: Vec<u8>) -> Result<Response> {
+    let mime = media(&content)?;
+    let mut digest = Sha256::new();
+    digest.update(viewer.to_be_bytes());
+    digest.update(id.to_be_bytes());
+    digest.update(&content);
+    let tag = format!("\"wellness-photo-v1-{:x}\"", digest.finalize());
+    let response = if crate::query::matches_etag(headers, header::IF_NONE_MATCH, &tag, true) {
         StatusCode::NOT_MODIFIED.into_response()
     } else {
-        let content = sqlx::query_scalar::<_, Vec<u8>>(
-            "SELECT content FROM astering_wellness_photos WHERE entry_id=$1",
-        )
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or(MISSING)?;
         (
             [
-                (header::CONTENT_TYPE, media(&content)?),
+                (header::CONTENT_TYPE, mime),
                 (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
             ],
             content,
         )
             .into_response()
     };
-    tx.commit().await?;
     Ok((
         [
             (header::ETAG, tag.as_str()),
@@ -336,6 +339,41 @@ pub(super) async fn read(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn conditional_photo_requires_matching_bytes_in_the_same_viewer_and_entry() {
+        let photo = b"\xff\xd8\xff\x01".to_vec();
+        let replaced = b"\xff\xd8\xff\x02".to_vec();
+        let mut headers = HeaderMap::new();
+        let first = photo_response(&headers, 12, 34, photo.clone()).unwrap();
+        assert_eq!(first.status(), StatusCode::OK);
+        assert_eq!(first.headers()[header::CONTENT_TYPE], "image/jpeg");
+        headers.insert(header::IF_NONE_MATCH, first.headers()[header::ETAG].clone());
+
+        let unchanged = photo_response(&headers, 12, 34, photo.clone()).unwrap();
+        assert_eq!(unchanged.status(), StatusCode::NOT_MODIFIED);
+        assert_eq!(
+            unchanged.headers()[header::ETAG],
+            first.headers()[header::ETAG]
+        );
+        assert_eq!(
+            unchanged.headers()[header::CACHE_CONTROL],
+            "private, no-cache"
+        );
+        assert_eq!(unchanged.headers()[header::VARY], "Authorization, Cookie");
+
+        for (viewer, entry, content) in
+            [(12, 34, replaced), (13, 34, photo.clone()), (12, 35, photo)]
+        {
+            let changed = photo_response(&headers, viewer, entry, content).unwrap();
+            assert_eq!(changed.status(), StatusCode::OK);
+            assert_ne!(
+                changed.headers()[header::ETAG],
+                first.headers()[header::ETAG]
+            );
+        }
+    }
+
     #[tokio::test]
     async fn malformed_and_oversized_images_are_rejected() {
         for value in [

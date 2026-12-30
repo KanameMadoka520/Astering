@@ -17,6 +17,30 @@
 	let loaded = $state(false)
 	let node: HTMLDivElement
 	let requested = $state(false)
+	const photoId = $derived(entry.has_photo ? entry.id : undefined)
+	const revision = $derived(entry.revision)
+	let tag: string | null = null
+
+	function release() {
+		if (url) URL.revokeObjectURL(url)
+		url = ''
+		loaded = false
+		tag = null
+		expanded = false
+	}
+
+	// Scope the displayed image separately from revision-triggered requests.
+	$effect.pre(() => {
+		const { signal } = session
+		failed = false
+		if (photoId === undefined || signal.aborted) return
+		signal.addEventListener('abort', release, { once: true })
+		return () => {
+			signal.removeEventListener('abort', release)
+			release()
+		}
+	})
+
 	$effect(() => {
 		const element = node
 		if (!('IntersectionObserver' in window)) {
@@ -36,27 +60,35 @@
 		return () => observer.disconnect()
 	})
 	$effect(() => {
-		if (!requested) return
-		void generation
-		void entry.revision
+		const owner = session
+		const id = photoId
+		const version = revision
+		const attempt = generation
+		if (!requested || id === undefined || owner.signal.aborted) return
 		const life = new AbortController()
-		let src = ''
+		const current = () =>
+			!life.signal.aborted &&
+			!owner.signal.aborted &&
+			owner === session &&
+			id === photoId &&
+			version === revision &&
+			attempt === generation
 		failed = false
-		url = ''
-		loaded = false
-		void picture(session, entry.id, life.signal)
-			.then((data) => {
-				if (life.signal.aborted) return
-				src = URL.createObjectURL(data)
-				url = src
+		void picture(owner, id, life.signal)
+			.then((photo) => {
+				if (!current() || (url && photo.tag && tag === photo.tag)) return
+				const next = URL.createObjectURL(photo.data)
+				if (url) URL.revokeObjectURL(url)
+				tag = photo.tag
+				loaded = false
+				url = next
 			})
 			.catch(() => {
-				if (!life.signal.aborted) failed = true
+				if (!current()) return
+				release()
+				failed = true
 			})
-		return () => {
-			life.abort()
-			if (src) URL.revokeObjectURL(src)
-		}
+		return () => life.abort()
 	})
 	const alt = $derived(zh ? '餐食照片' : 'Meal photo')
 </script>
@@ -72,7 +104,22 @@
 			onclick={() => (expanded = true)}
 			aria-label={zh ? '放大餐食照片' : 'Enlarge meal photo'}
 		>
-			<img src={url} {alt} decoding="async" onload={() => (loaded = true)} onerror={() => (failed = true)} />
+			{#key url}
+				{const src = $derived(url)}
+				<img
+					{src}
+					{alt}
+					decoding="async"
+					onload={() => {
+						if (url === src) loaded = true
+					}}
+					onerror={() => {
+						if (url !== src) return
+						release()
+						failed = true
+					}}
+				/>
+			{/key}
 			<Expand size={14} />
 		</button>
 	{:else}
