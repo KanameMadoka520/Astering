@@ -175,6 +175,16 @@ try {
 	assert.equal(turns.length, 1)
 	assert.equal(turns[0].prompt, prompt)
 	assert.equal(turns[0].status, 'completed')
+	const options = turns[0].result.configuration
+	assert.equal(options.mode, 'write')
+	assert.equal(options.approval, 'unattended')
+	assert.equal(options.allow_delete, true)
+	assert.equal(options.search_mode, 'auto')
+	assert.equal(options.enable_subagents, true)
+	assert.deepEqual(options.tool_modules, {
+		project_tasks: 'write', compass: 'write', notes: 'write', wellness: 'write',
+	})
+	await expect(page.locator('[data-profile-restricted]')).toHaveCount(0)
 	if (transcriptLazy) await expect(page.locator('button.ar-title small')).toHaveText(/^1 turn · /)
 	await expect(tip).toHaveCount(0)
 	assert.equal(sends, 1)

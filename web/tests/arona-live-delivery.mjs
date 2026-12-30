@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
-import { api, base, browser, chats, english, evidence, login, sameOrigin, users } from './arona-flow-lab.mjs'
+import { api, base, browser, chats, chooseProfile, english, evidence, login, sameOrigin, users } from './arona-flow-lab.mjs'
 
 const context = await browser.newContext({
 	baseURL: base,
@@ -86,6 +86,7 @@ try {
 	console.log(
 		'PASS model settings HTTP 403 reports safe metadata, then Reload models recovers the normal composer',
 	)
+	await chooseProfile(page, 'ask')
 	await writeFile(mode, 'hold-steer')
 	await field.fill(prompt)
 	await send.click()

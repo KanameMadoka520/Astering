@@ -30,10 +30,10 @@ const second = await context.newPage()
 const issues = []
 const stages = []
 const preferences = api + '/ai/preferences'
-const wide = { project_tasks: 'write', notes: 'read', compass: 'write' }
-const selectedModules = direct ? { project_tasks: 'read', notes: 'read', compass: 'read' } : wide
+const wide = { project_tasks: 'write', notes: 'read', compass: 'write', wellness: 'off' }
+const selectedModules = direct ? { project_tasks: 'read', notes: 'read', compass: 'read', wellness: 'off' } : wide
 const narrow = { ...wide, project_tasks: 'off' }
-const closed = { project_tasks: 'off', notes: 'off', compass: 'off' }
+const closed = { project_tasks: 'off', notes: 'off', compass: 'off', wellness: 'off' }
 const scenario = 'custom-module-revision'
 const form = (page) => page.locator('input[autocomplete=username]')
 const field = (page) => page.locator('.ar-composer textarea')
@@ -127,7 +127,13 @@ try {
 			const compass = selection('Compass', '星图')
 			const notes = selection('Notes', '个人笔记')
 			await trigger.press('Enter')
+			const preset = configuration.getByRole('combobox', { name: label('Profile', '工作模板'), exact: true })
+			await expect(preset).toHaveValue('full')
+			await expect(configuration.locator('[data-delegate]')).toBeChecked()
+			await preset.selectOption('ask')
+			await expect(configuration.locator('[data-delegate]')).not.toBeChecked()
 			await openTools.press('Enter')
+			await expect(scenarioPanel.locator('[data-scenario]')).toHaveValue('ask')
 			await expect(project).toHaveValue('read')
 			await expect(compass).toHaveValue('off')
 			await expect(notes).toHaveValue('off')
@@ -159,7 +165,7 @@ try {
 			await expect(trigger).toBeFocused()
 			await expect(field(probe)).toHaveValue(draft)
 			console.log(
-				'PASS default read/off/off, independent localized tool changes, Escape and draft retention',
+				'PASS full default, explicit Ask read/off/off, independent localized tool changes, Escape and draft retention',
 				label('en', 'zh-CN'),
 			)
 		} finally {
@@ -185,6 +191,20 @@ try {
 			(response) =>
 				new URL(response.url()).pathname === preferences && response.request().method() === 'POST',
 		)
+	// Keep the first tab on a real, older directory response until its POST.
+	// Otherwise a preferences event can resolve the race before the server sees it.
+	const directory = base + api + '/ai/settings'
+	const snapshot = await context.request.get(directory, { headers })
+	assert.equal(snapshot.status(), 200)
+	assert.equal((await snapshot.json()).preferences.revision, before.revision)
+	const stalePath = direct ? `${chats}/${oldChat.id}/messages` : preferences
+	let hold = true
+	await main.route(directory, (route) =>
+		hold && route.request().method() === 'GET' ? route.fulfill({ response: snapshot }) : route.fallback(),
+	)
+	main.on('request', (request) => {
+		if (request.method() === 'POST' && new URL(request.url()).pathname === stalePath) hold = false
+	})
 	const detail = `${chats}/${oldChat.id}`
 	const requestText = (kind) =>
 		`Scope ${kind} note ${note.id} revision ${note.revision} space ${space.id} project ${project.id}.`
@@ -200,10 +220,10 @@ try {
 			.poll(() =>
 				main.evaluate((id) => {
 					const entry = JSON.parse(sessionStorage.getItem('astering.arona.profile.v1') ?? '{}')
-					return entry.chats?.[id]
+					return entry.chats?.[id] ?? null
 				}, oldChat.id),
 			)
-			.toBe(false)
+			.toBeNull()
 		await enter(second, nextChat)
 		await open(second)
 		for (const name of Object.keys(closed)) await module(second, name).selectOption('off')
@@ -223,9 +243,15 @@ try {
 		assert.equal((await posted).status(), 409)
 		assert.equal((await call(detail)).turns?.length ?? 0, 0)
 		await expect(field(main)).toHaveValue(requestText('drift'))
-		await expect(main.locator('[data-profile-restricted]')).toContainText(
-			'Workspace tools and web search are disabled.',
-		)
+		await expect(main.getByText(/The profile or model changed. Nothing sent./)).toBeVisible()
+		await expect(main.locator('[data-profile-restricted]')).toHaveCount(0)
+		await button(main, 'Choose profile and model').click()
+		const preset = config(main).getByRole('combobox', { name: 'Profile', exact: true })
+		await preset.selectOption('chat')
+		await expect(preset).toHaveValue('chat')
+		await expect(config(main).locator('[data-mcp-pick],[data-delegate],[data-search-mode]')).toHaveCount(0)
+		await button(config(main), 'Done').click()
+		await expect(field(main)).toHaveValue(requestText('drift'))
 		await main.screenshot({ path: join(evidence, 'module-stale-chat-only.png') })
 		await button(main, 'Send').click()
 		await expect(main.getByText('The drift scope check finished.', { exact: true })).toBeVisible()

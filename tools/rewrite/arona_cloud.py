@@ -70,8 +70,8 @@ def main():
                 subprocess.run(["node", "tests/arona_cloud.mjs"], cwd=ROOT / "web",
                                env=browser_env(lab, engine), timeout=180, check=True, text=True,
                                input=json.dumps(payload))
-                assert events() == ["ready", "initial shared reply", "newly granted reply"]
-                print("PASS isolated model received exactly the two intended turns", flush=True)
+                assert events() == ["ready"] + ["initial shared reply", "newly granted reply"] * 2
+                print("PASS isolated model received exactly four intended turns across built-in and custom defaults", flush=True)
 
 
 if __name__ == "__main__":

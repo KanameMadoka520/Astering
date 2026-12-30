@@ -76,9 +76,9 @@ try {
 		max_operations: 18,
 		timeout_seconds: 45,
 	}
-	const mixed = { notes: 'read', compass: 'write', project_tasks: 'off' }
-	const tasks = { notes: 'off', compass: 'off', project_tasks: 'write' }
-	const closed = { notes: 'off', compass: 'off', project_tasks: 'off' }
+	const mixed = { notes: 'read', compass: 'write', project_tasks: 'off', wellness: 'off' }
+	const tasks = { notes: 'off', compass: 'off', project_tasks: 'write', wellness: 'off' }
+	const closed = { notes: 'off', compass: 'off', project_tasks: 'off', wellness: 'off' }
 	const restrictedProfile = {
 		id: 'custom-closed',
 		name: 'No tools or search',
@@ -259,13 +259,31 @@ try {
 	await page.reload()
 	await setup()
 	const reduced = page.locator('[data-profile-restricted]')
-	await expect(reduced).toContainText('Workspace tools and web search are disabled.')
+	await expect(reduced).toHaveCount(0)
+	await expect(await config()).toHaveValue('custom-unattended')
+	await model.getByRole('button', { name: 'Close', exact: true }).click()
 	assert.equal((await last()).result.configuration.approval, 'unattended')
-	assert.equal((await call(prefs)).default_profile, 'ask')
+	const current = await call(prefs)
+	assert.equal(current.default_profile, 'ask')
+
+	stages.push('remove the active saved profile and require a new selection')
+	await call(prefs, {
+		revision: current.revision,
+		default_profile: current.default_profile,
+		profiles: current.profiles.filter((item) => item.id !== 'custom-unattended'),
+	})
+	await page.reload()
+	await setup()
+	await expect(reduced).toBeVisible()
+	await expect(page.locator('.ar-profile strong')).toHaveText('Choose profile')
+	const preserved = 'Do not send this draft to a different profile.'
+	await input.fill(preserved)
+	await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeDisabled()
+	assert.equal(policies.length, 5)
 	const recoverProfile = reduced.getByRole('button', { name: 'Choose a profile', exact: true })
 	const closeProfile = model.getByRole('button', { name: 'Close', exact: true })
 	const profileSelector = model.getByRole('combobox', { name: 'Profile', exact: true })
-	stages.push('keyboard first open from the narrowed-profile warning')
+	stages.push('keyboard first open from the missing-profile warning')
 	await expect(
 		page.locator('dialog.ar-config:not(.ar-operation) select'),
 		'restricted config starts unmounted',
@@ -279,28 +297,29 @@ try {
 		recoverProfile,
 		'Escape restores focus while the warning button is still present',
 	).toBeFocused()
-	await reduced.getByRole('button', { name: 'Choose a profile' }).click()
-	await expect(model.getByRole('combobox', { name: 'Profile', exact: true })).toHaveValue('')
-	await expect(model.locator('[data-mcp-pick],[data-delegate],[data-search-mode]')).toHaveCount(0)
-	await model.getByRole('button', { name: 'Close', exact: true }).click()
-	await send('reload')
-	const afterReload = await completed('reload')
-	assert.deepEqual(afterReload.result.configuration.tool_modules, closed)
-	assert.equal(afterReload.result.configuration.search_mode, 'off')
-
-	stages.push('close after explicit recovery removes the original trigger')
+	stages.push('choose chat-only explicitly and restore focus after the warning disappears')
 	await recoverProfile.press('Enter')
-	await profileSelector.selectOption(restrictedProfile.id)
-	await expect(
-		reduced,
-		'explicitly selecting a safe profile removes the warning and its trigger',
-	).toHaveCount(0)
+	await expect(profileSelector).toHaveValue('')
+	await expect(profileSelector.locator('option[value="custom-unattended"]')).toHaveCount(0)
+	await profileSelector.selectOption('chat')
+	await expect(profileSelector).toHaveValue('chat')
+	await expect(reduced).toHaveCount(0)
+	await expect(model.locator('[data-mcp-pick],[data-delegate],[data-search-mode]')).toHaveCount(0)
 	await model.getByRole('button', { name: 'Done', exact: true }).press('Enter')
 	await expect(model, 'Done closes the configuration after recovery').toBeHidden()
 	await expect(
 		page.locator('.ar-profile:focus, .ar-composer textarea:focus'),
 		'closing after the warning button disappears moves focus to the available profile button or composer',
 	).toHaveCount(1)
+	await expect(input).toHaveValue(preserved)
+	await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled()
+	assert.equal(policies.length, 5)
+	await send('reload')
+	const afterReload = await completed('reload')
+	assert.deepEqual(afterReload.result.configuration.tool_modules, closed)
+	assert.equal(afterReload.result.configuration.search_mode, 'off')
+	assert.equal(afterReload.result.configuration.allow_delete, false)
+	assert.notEqual(afterReload.result.configuration.enable_subagents, true)
 
 	await choose(stable)
 	await expect(await config()).toHaveValue('ask')
@@ -319,6 +338,14 @@ try {
 	assert.equal(retained.result.configuration.max_rounds, 24)
 	assert.deepEqual(retained.result.configuration.tool_modules, closed)
 
+	stages.push('explicitly isolate a turn before the next saved profile revision')
+	await config()
+	await profileSelector.selectOption('chat')
+	await expect(model.locator('[data-mcp-pick],[data-delegate],[data-search-mode]')).toHaveCount(0)
+	await closeProfile.click()
+	await send('drift')
+	assert.deepEqual((await completed('drift', stable)).result.configuration.tool_modules, closed)
+	await select(restrictedProfile.id)
 	const beforeDrift = await call(prefs)
 	await call(prefs, {
 		revision: beforeDrift.revision,
@@ -331,13 +358,21 @@ try {
 	})
 	await page.reload()
 	await setup()
-	await expect(reduced).toContainText('Workspace tools and web search are disabled.')
-	await send('drift')
-	assert.deepEqual((await completed('drift', stable)).result.configuration.tool_modules, closed)
-	await select(restrictedProfile.id)
+	stages.push('follow the revised named profile without picking it again')
+	await expect(reduced).toHaveCount(0)
+	await expect(await config()).toHaveValue(restrictedProfile.id)
+	await model.locator('[data-scenarios]').click()
+	await expect(editor.locator('[data-scenario]')).toHaveValue(restrictedProfile.id)
+	await expect(editor.locator('[data-module=project_tasks]')).toHaveValue('read')
+	for (const module of ['notes', 'compass', 'wellness'])
+		await expect(editor.locator('[data-module=' + module + ']')).toHaveValue('off')
+	await editor.getByRole('button', { name: 'Close', exact: true }).last().click()
+	await closeProfile.click()
 	await expect(reduced).toHaveCount(0)
 	await send('read')
-	assert.equal((await completed('read', stable)).result.configuration.tool_modules.project_tasks, 'read')
+	const latest = (await completed('read', stable)).result.configuration
+	assert.equal(latest.max_rounds, 24)
+	assert.deepEqual(latest.tool_modules, { ...closed, project_tasks: 'read' })
 	assert.deepEqual(
 		policies.map(({ mode, approval }) => [mode, approval]),
 		[
@@ -389,7 +424,7 @@ try {
 	assert.equal(await entry(copy), null)
 	assert.deepEqual(problems, [])
 	console.log(
-		'PASS real tool scope, approval policies, per-chat reload, explicit recovery after preference drift, and copied-tab account isolation',
+		'PASS real tool scope, approval policies, named profile reload and edits, recovery after deletion, and copied-tab account isolation',
 		390,
 	)
 } catch (error) {

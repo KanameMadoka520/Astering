@@ -19,6 +19,15 @@ export async function login(context, user) {
 	return { Authorization: `Bearer ${token}` }
 }
 
+export async function chooseProfile(page, id, surface = page) {
+	await surface.getByRole('button', { name: 'Choose profile and model', exact: true }).click()
+	const config = page.getByRole('dialog', { name: 'Profile and model', exact: true })
+	const select = config.getByRole('combobox', { name: 'Profile', exact: true })
+	await select.selectOption(id)
+	assert.equal(await select.inputValue(), id)
+	await config.getByRole('button', { name: 'Done', exact: true }).click()
+}
+
 export async function model(context, headers) {
 	const connection = await context.request.post(api + '/ai/settings', {
 		headers,

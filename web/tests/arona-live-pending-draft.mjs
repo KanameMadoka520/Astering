@@ -6,6 +6,7 @@ import {
 	base,
 	browser,
 	chats,
+	chooseProfile,
 	engine,
 	english,
 	evidence,
@@ -75,6 +76,7 @@ try {
 		await page.locator('#password').fill(users[0].password)
 		await page.locator('button[type=submit]').click()
 	}
+	await chooseProfile(page, 'ask')
 	await writeFile(mode, 'hold-steer')
 	await field.fill(prompt)
 	await button('Send').click()

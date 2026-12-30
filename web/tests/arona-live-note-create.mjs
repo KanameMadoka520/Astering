@@ -7,6 +7,7 @@ import {
 	base,
 	browser,
 	chats,
+	chooseProfile,
 	engine,
 	english,
 	evidence,
@@ -82,6 +83,7 @@ try {
 		assert.ok(!`${omitted.system_prompt}\n${omitted.tool_schema}`.includes(tool), `disabled catalogue check ${tool}`)
 	}
 	await open.click()
+	await chooseProfile(page, 'ask', dock)
 	await dock.locator('.ar-composer textarea').fill('Create the disabled fixture note.')
 	const create = page.waitForResponse((response) => new URL(response.url()).pathname === chats
 		&& response.request().method() === 'POST')
@@ -110,7 +112,7 @@ try {
 	await expect(empty).toBeVisible()
 	assert.equal((await call(notes)).total, 0)
 	await page.screenshot({ path: join(evidence, 'first-note-module-off.png') })
-	console.log('PASS new draft keeps Notes off in the browser, prompt catalogue, and direct Rust tool checks', engine, width)
+	console.log('PASS explicit Ask profile keeps Notes off in the browser, prompt catalogue, and direct Rust tool checks', engine, width)
 
 	const chat = await call(chats, { title: 'First note approval' })
 	const detail = `${chats}/${chat.id}`

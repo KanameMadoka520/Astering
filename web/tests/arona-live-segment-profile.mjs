@@ -64,7 +64,14 @@ try {
 
 	stages.push('save both switches and an exact budget without applying the scenario')
 	const defaultId = (await read(preferences)).default_profile
-	await reopen()
+	assert.equal(defaultId, 'full')
+	await page.getByRole('button', { name: 'Choose profile and model' }).click()
+	const preset = profile.getByRole('combobox', { name: 'Profile', exact: true })
+	await expect(preset).toHaveValue('full')
+	await expect(profile.locator('[data-delegate]')).toBeChecked()
+	await preset.selectOption('ask')
+	await profile.locator('[data-scenarios]').click()
+	await expect(select).toHaveValue('ask')
 	await expect(parallel).not.toBeChecked()
 	await expect(pause).not.toBeChecked()
 	await parallel.check()
@@ -86,6 +93,7 @@ try {
 	await expect(scenarios).toBeHidden()
 	await page.reload()
 	await reopen()
+	await expect(select).toHaveValue('ask')
 	await expect(parallel).not.toBeChecked()
 	await expect(pause).not.toBeChecked()
 	await select.selectOption(template.id)
@@ -141,7 +149,7 @@ try {
 	assert.equal(done.turns[0].result.segment_count, 2)
 	assert.deepEqual(done.turns[0].result.subagents, savedRun.result.subagents)
 
-	stages.push('remove the unused template without changing the saved run')
+	stages.push('remove the selected template without changing the saved run')
 	await reopen()
 	await select.selectOption(template.id)
 	await scenarios.locator('[data-remove]').click()

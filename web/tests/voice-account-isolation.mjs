@@ -289,18 +289,8 @@ try {
 	await openChat(first)
 	await expect(field).toHaveValue('')
 	await expect(page.getByText(publicA, { exact: true })).toBeVisible()
-	// A reopened history cannot inherit writes from the account default.
-	// Re-authorize the scoped template before testing real tool approval.
-	const restricted = page.locator('[data-profile-restricted]')
-	await expect(restricted).toContainText('Chat only')
-	await interact(button(restricted, 'Choose a profile'))
-	const config = page.locator('.ar-config[open]')
-	const select = config.locator('select:has(option[value="custom-account-switch"])')
-	await select.selectOption('custom-account-switch')
-	await expect(select.locator('option:checked')).toHaveText('North review')
-	await interact(button(config, 'Done'))
-	await expect(config).toHaveCount(0)
-	await expect(restricted).toHaveCount(0)
+	// A reopened history uses this account's explicit review template.
+	await expect(page.locator('[data-profile-restricted]')).toHaveCount(0)
 	await expect(page.locator('.ar-profile')).toContainText('North review')
 	await field.fill(update)
 	await expect(button(page, 'Send')).toBeEnabled()

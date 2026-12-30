@@ -35,6 +35,11 @@ async function client(user) {
 async function setup() {
 	const owner = await client(users[0])
 	const reader = await client(users[1])
+	for (const call of [owner, reader]) {
+		const initial = await call(preferences)
+		assert.equal(initial.default_profile, 'full')
+		assert.equal(initial.profiles?.length ?? 0, 0)
+	}
 	const { connection_id, version } = (await owner(settings)).share_controls[0]
 	const grant = await owner(api + '/ai/connection-shares', {
 		connection_id,
@@ -54,6 +59,8 @@ async function setup() {
 		expected_id: '',
 		connection_id: shared.id,
 	})
+	await builtins(reader, shared.id)
+	assert.equal((await owner(preferences)).default_profile, 'full')
 	for (const [call, connection] of [
 		[owner, connection_id],
 		[reader, shared.id],
@@ -84,7 +91,7 @@ async function setup() {
 	return { reader, owner, shared: shared.id }
 }
 
-async function device(width) {
+async function device(width, custom = true) {
 	const mobile = width < 600
 	const context = await browser.newContext({
 		baseURL: base,
@@ -120,7 +127,7 @@ async function device(width) {
 	await page.locator('input[autocomplete=username]').fill(users[1].username)
 	await page.locator('#password').fill(users[1].password)
 	await page.locator('button[type=submit]').click()
-	await expect(profile(page)).toContainText(original)
+	if (custom) await expect(profile(page)).toContainText(original)
 	await expect(profile(page)).toContainText('Isolated model')
 	await expect.poll(() => ready).toBeGreaterThan(0)
 	return { page, subscriptions: () => ready, count: (event) => counts.get(event) || 0 }
@@ -140,7 +147,7 @@ async function scenarios(page, connection) {
 	return editor
 }
 
-async function send(page, reader, shared, prompt, number) {
+async function send(page, reader, shared, prompt, number, preset = key) {
 	await composer(page).fill(prompt)
 	const pending = page.waitForResponse(
 		(response) =>
@@ -153,22 +160,99 @@ async function send(page, reader, shared, prompt, number) {
 	assert.equal(result.status(), 201)
 	const body = result.request().postDataJSON()
 	assert.equal(body.connection_id, shared)
-	assert.equal(body.mode, 'write')
-	assert.equal(body.approval, 'unattended')
+	const chat = preset === 'chat'
+	const scope = chat ? 'off' : 'write'
+	assert.equal(body.mode, chat ? 'read' : 'write')
+	assert.equal(body.approval, chat ? 'review' : 'unattended')
+	assert.equal(body.search_mode, chat ? 'off' : 'auto')
 	assert.deepEqual(body.tool_modules, {
-		project_tasks: 'write',
-		compass: 'write',
-		notes: 'write',
-		wellness: 'off',
+		project_tasks: scope,
+		compass: scope,
+		notes: scope,
+		wellness: preset === 'full' ? 'write' : 'off',
 	})
-	assert.ok(body.allow_delete && body.enable_subagents && !body.mcp_server_ids?.length)
-	assert.equal(body.max_operations, 100)
-	assert.equal(body.max_rounds, 40)
-	assert.equal(body.timeout_seconds, 600)
+	assert.equal(body.allow_delete, !chat)
+	assert.equal(body.enable_subagents, !chat)
+	assert.ok(!body.mcp_server_ids?.length)
+	if (!chat) {
+		assert.equal(body.max_operations, 100)
+		assert.equal(body.max_rounds, 40)
+		assert.equal(body.timeout_seconds, 600)
+	}
 	const path = new URL(result.url()).pathname.slice(0, -'/messages'.length)
 	await expect.poll(async () => (await reader(path)).turns?.[number - 1]?.status).toBe('completed')
-	await expect(profile(page)).toContainText(original)
+	await expect(profile(page)).toBeVisible()
+	if (preset === key) await expect(profile(page)).toContainText(original)
 	return path.split('/').at(-1)
+}
+
+async function checkPreset(page, id) {
+	await profile(page).click()
+	const config = page.locator('.ar-config[open]')
+	const picker = config.locator('select').filter({ has: page.locator('option[value=full]') })
+	await expect(picker).toHaveValue(id)
+	for (const value of ['chat', 'ask', 'plan', 'assist', 'batch'])
+		await expect(picker.locator('option[value="' + value + '"]')).toHaveCount(1)
+	await page.keyboard.press('Escape')
+	await expect(config).toHaveCount(0)
+}
+
+async function builtins(reader, shared) {
+	const desktop = (await device(1366, false)).page
+	const phone = await device(390, false)
+	const mobile = phone.page
+	await checkPreset(desktop, 'full')
+	await checkPreset(mobile, 'full')
+	const id = await send(desktop, reader, shared, 'Confirm the first shared reply.', 1, 'full')
+	await profile(desktop).click()
+	await desktop.locator('.ar-config[open] [data-scenarios]').click()
+	const editor = desktop.locator('.ar-scenarios[open]')
+	const selector = editor.locator('[data-scenario]')
+	await expect(selector).toHaveValue('full')
+	async function makeDefault(value) {
+		const previous = phone.count(required[1])
+		await selector.selectOption(value)
+		const pending = desktop.waitForResponse(
+			(response) => response.url() === base + preferences && response.request().method() === 'POST',
+		)
+		await editor.locator('[data-default]').click()
+		assert.equal((await pending).status(), 200)
+		await expect(selector.locator('option:checked')).toContainText('★')
+		await expect.poll(() => phone.count(required[1])).toBeGreaterThan(previous)
+		assert.equal((await reader(preferences)).default_profile, value)
+	}
+	await makeDefault('chat')
+	await checkPreset(mobile, 'chat')
+	const previous = phone.subscriptions()
+	await mobile.goto('/ai?chat=' + id)
+	await expect.poll(phone.subscriptions).toBeGreaterThan(previous)
+	await checkPreset(mobile, 'chat')
+	assert.equal(
+		await send(mobile, reader, shared, 'Keep this draft until I choose the new grant.', 2, 'chat'),
+		id,
+	)
+	await makeDefault('full')
+	await mobile.reload()
+	await checkPreset(mobile, 'full')
+	await profile(mobile).click()
+	const config = mobile.locator('.ar-config[open]')
+	const picker = config.locator('select').filter({ has: mobile.locator('option[value=full]') })
+	await picker.selectOption('chat')
+	await expect(config.locator('[data-delegate]')).toHaveCount(0)
+	await mobile.keyboard.press('Escape')
+	await mobile.reload()
+	await checkPreset(mobile, 'chat')
+	await profile(mobile).click()
+	await config.locator('[data-follow-account]').click()
+	await expect(picker).toHaveValue('full')
+	await expect(config.locator('[data-delegate]')).toBeChecked()
+	await mobile.keyboard.press('Escape')
+	await mobile.reload()
+	await checkPreset(mobile, 'full')
+	assert.equal((await reader(chats + '/' + id)).turns.length, 2)
+	await mobile.context().close()
+	await desktop.context().close()
+	console.log('PASS empty preferences use full, chat-only applies to history, switching back restores full')
 }
 
 try {
@@ -218,15 +302,14 @@ try {
 	await expect(composer(mobile)).toHaveValue(unsent)
 	await composer(mobile).fill('')
 	await mobile.goto('/ai?chat=' + history)
-	await expect(mobile.locator('[data-profile-restricted]')).toBeVisible()
-	await expect(profile(mobile).locator('strong')).toHaveText(/Chat only|仅对话/)
+	await expect(profile(mobile)).toContainText(updated)
+	await expect(mobile.locator('[data-profile-restricted]')).toHaveCount(0)
+	await checkPreset(mobile, key)
 	const fresh = await reader(chats, { title: 'After cloud changes' })
 	await mobile.goto('/ai?chat=' + fresh.id)
 	await expect(profile(mobile)).toContainText(updated)
 	await expect(details(await scenarios(mobile, shared))).toBeChecked()
-	console.log(
-		'PASS prior conversation did not inherit writes and a fresh mobile chat uses the updated template',
-	)
+	console.log('PASS both history and fresh mobile chats follow the updated custom default')
 
 	const previous = phone.subscriptions()
 	await mobile.goto('/user/settings/ai')
