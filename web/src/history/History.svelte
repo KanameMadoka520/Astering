@@ -18,7 +18,7 @@
 	import { projectTimeline, projectHistory } from '@sdk/sdk.gen'
 	import type { Project, Lang } from '../board/types'
 	import type { Session } from '../core/session'
-	import { projectURL, type Navigation } from '../core/navigation.svelte'
+	import type { Navigation } from '../core/navigation.svelte'
 	import Issue from '../shell/Issue.svelte'
 	import YearMap from './Map.svelte'
 	import Lanes from './Lanes.svelte'
@@ -216,8 +216,8 @@
 		}, 300)
 	}
 	function projectLink(id: number) {
-		const project = available.find((p) => p.id === id)
-		return project ? projectURL(project) : '/projects/' + id
+		// The project route resolves the last authorized view and the account default.
+		return '/projects/' + id
 	}
 	function go(event: MouseEvent, url: string) {
 		if (

@@ -151,6 +151,70 @@ async function terrainView(account, day, id, mobile) {
 	await expect(projects).toHaveValue(String(id))
 }
 
+async function projectNavigation(owner, reader) {
+	const title = 'History project view navigation'
+	const task = 'Read the inspection record'
+	const project = await owner.json('/projects', { title })
+	const root = `/projects/${project.id}`
+	const { views } = await owner.json(root)
+	const available = Object.fromEntries(views.map((view) => [view.view_kind, view.id]))
+	await owner.json(root + '/tasks', { title: task, due_date: utcDeadline })
+	await owner.json(root + '/users', { username: 'reader', permission: 0 })
+	await owner.json(root + '/completion', { completed: true })
+	for (const [user, timezone, defaultView] of [
+		[owner, 'UTC', 'table'],
+		[reader, 'Asia/Shanghai', null],
+	]) {
+		const saved = await user.request(
+			'/user/settings/general',
+			{ timezone, frontend_settings: { default_view: defaultView } },
+			'PATCH',
+		)
+		assert.ok(saved.ok() || saved.status() === 304)
+		assert.equal((await user.json('/user')).settings.frontend_settings?.default_view ?? null, defaultView)
+	}
+	const historyPath = (year, tab) => `${journey}?` + new URLSearchParams({ year, tab, project: project.id })
+	const projectRecord = (page) =>
+		page.locator(legacy ? '.project-history' : '.history').getByRole('link', { name: title, exact: true })
+	const target = (view) => new RegExp(`${root}/${view}$`)
+	const { page } = owner
+
+	step('schedule-opens-account-default-view')
+	const schedule = historyPath(2040, 'timeline')
+	const record = projectRecord(page)
+	await visit(page, schedule, record)
+	await record.press('Enter')
+	await expect(page).toHaveURL(target(available.table))
+	await expect(page.getByRole('table').getByText(task, { exact: true })).toBeVisible()
+	if (legacy) await page.locator(`.switch-view-nav a[href="${root}/${available.list}"]`).click()
+	else
+		await page
+			.getByRole('combobox', { name: 'Project view', exact: true })
+			.selectOption(String(available.list))
+	await expect(page).toHaveURL(target(available.list))
+	await expect(page.getByText(task, { exact: true }).first()).toBeVisible()
+
+	step('milestone-opens-last-selected-view-and-returns-to-record')
+	const milestones = historyPath(new Date().getUTCFullYear(), 'lifecycle')
+	await visit(page, milestones, record)
+	const milestoneUrl = page.url()
+	await record.click()
+	await expect(page).toHaveURL(target(available.list))
+	await expect(page.getByText(task, { exact: true }).first()).toBeVisible()
+	await page.goBack()
+	await expect(page).toHaveURL(milestoneUrl)
+	await expect(record).toBeVisible()
+	if (!legacy) await expect(record).toBeFocused()
+
+	step('shared-project-link-without-view-preferences')
+	const readerRecord = projectRecord(reader.page)
+	await visit(reader.page, schedule, readerRecord)
+	await readerRecord.tap()
+	await expect(reader.page).toHaveURL(target(legacy ? views[0].id : available.kanban))
+	await expect(reader.page.getByText(task, { exact: true }).first()).toBeVisible()
+	report('History project links open the account default, last selected view and ordinary fallback.')
+}
+
 await witness(async () => {
 	step('create-boundary-and-undated-projects')
 	const owner = await actor('mapper', { zone: 'America/New_York' })
@@ -209,9 +273,11 @@ await witness(async () => {
 			user.page.getByText(legacy ? /No project-level status changes in 2040/ : 'No records in this range.'),
 		).toBeVisible()
 		await shot(user.page, `empty-milestones-${total}`, legacy ? '.project-history' : '.history')
-		await user.context.close()
 	}
 	report(
 		'The same deadline falls on Dec 31 for the owner and Jan 1 for the reader, without a fabricated span. Empty milestones retain each account’s accessible project count.',
 	)
+	await projectNavigation(owner, reader)
+	await owner.context.close()
+	await reader.context.close()
 })
