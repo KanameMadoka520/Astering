@@ -5,7 +5,16 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { chromium, expect as baseExpect } from '@playwright/test'
 
-const { home, version, password, output, width, probe, layout = false } = JSON.parse(readFileSync(0, 'utf8'))
+const {
+	home,
+	version,
+	password,
+	output,
+	width,
+	probe,
+	layout = false,
+	race = false,
+} = JSON.parse(readFileSync(0, 'utf8'))
 assert.match(home, /^https:\/\/127\.0\.0\.1:\d+$/)
 const expect = baseExpect.configure({ timeout: 11000 })
 const legacy = version === 'legacy'
@@ -13,8 +22,9 @@ const zh = width === 390 && !layout
 const lang = zh ? 'zh-CN' : 'en'
 const browser = await chromium.launch()
 
-async function actor(mode) {
+async function actor(mode, deviceLabel) {
 	const context = await browser.newContext({
+		...(deviceLabel && { userAgent: deviceLabel }),
 		locale: lang,
 		ignoreHTTPSErrors: true,
 		viewport: { width, height: layout ? { 320: 740, 390: 844, 844: 390 }[width] : zh ? 844 : 1000 },
@@ -396,6 +406,21 @@ try {
 	if (layout) {
 		const { androidLayout } = await import('./android-layout.mjs')
 		await androidLayout(await actor('supported'), { width, home, legacy, output })
+	} else if (race) {
+		assert.ok(!legacy && !probe, 'Native remote sign-out requires a current candidate')
+		const { androidDeviceSignout } = await import('./android-device-signout.mjs')
+		await androidDeviceSignout({
+			actor,
+			accountMenu,
+			commands,
+			home,
+			output,
+			popup,
+			notify,
+			eventFor,
+			settled,
+			zh,
+		})
 	} else {
 		await notifications()
 		if (!legacy && !probe && width === 390) await switchIdentity()
