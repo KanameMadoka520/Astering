@@ -75,3 +75,22 @@ printf '%s\n' "$status" > "$run.exit"
 `asset-bridge-340` 四例通过。用同一候选包的页面重跑，`cutover-draft-340qb`、`cutover-history-340qb` 和 `automation-run-cutover-340qb` 退出 0。三次都包含旧版 446 份和新版去重后 299 份静态资源，共 55,390,036 字节。真实 Nginx 为全部词表和表情返回 JSON MIME、nosniff、Vary、缓存策略，identity 及 gzip 还原后逐字节相同，缺失返回 404。三组分别覆盖草稿、窗口与完整历史切换、跨版本重试自动化。已打开的页签仍可能在回退后请求未用过的词表，保持资源并集直到这些页签退出。
 
 直接访问候选时，公开词表通过同源、无凭据的 HTTP 缓存请求。私有 JSON 不进入 Service Worker，也不因扩展名被延长缓存。`lang-login-340qb-*` 读取法语词表的 Resource Timing。Chromium 与 Firefox 首次报告传输 17,720 字节，再选和刷新为 0。WebKit 的无持久化上下文在三个阶段均传输约 17.8 KB。`dic-340-baseline` 与 `dic-340-fingerprint` 各用同一 Nginx 计数，对比原缓存头和只为法语带指纹资源设置一年 immutable 的临时试验。两组在包含重试和切换的整段脚本各出现五次 200，未观察到后者减少请求。没有扩大常规部署缓存范围，不据此推断真机 Safari。
+
+## 自用包 358 补验　2026 年 12 月 30 日
+
+实测使用 3.0 运行提交 `3fbcffdfa973`、`opt357` 和 `pw358arelease`。启动前后比对后端二进制和前端逐文件清单。每个流程使用相互独立的数据库副本、文件根、反向代理和浏览器上下文。不使用生产数据。实体安卓仍见[真机待验项](ANDROID-DEVICE.md)。
+
+- 首次 7 项通过 6 项。WebKit 的附件场景在旧版登录后的第二次整页跳转遇到浏览器请求错误。单项重测又发现 WebKit 的 `route.fetch()` 对原生 Blob 上传返回 422。用内存中的同一张 203 字节表单独立对照，WebKit 原生与 Chromium 两种方式均送达 203 字节，WebKit 经过转发后服务器收到空正文，日志为 `transport358b`。首次启动这个探针时本地 WebKit 导航失败，使用浏览器测试工具相同的代理解析环境后完成四项对照。
+- 过渡测试 `touch-cutover358-t` 等到旧版工作台显示再跳转，WebKit 两项仍在旧版跳转过程中失败。原请求缺少精确响应，不能追溯具体原因。新脚本直接访问受保护的任务链接，由旧版完成登录后的导航。成功判断仍要求旧任务描述正确，且未捕获的浏览器错误列表为空。
+- `touch-cutover358-u` 在新脚本覆盖的 5 个场景全部通过。Chromium 与 WebKit 各复核编辑草稿和回执丢失。真实描述保存均依次返回 503、409、200、503、200。WebKit 在原生上传的回调处暂留结果，Chromium 仍使用网络转发和中止。两个浏览器都需等真实 201、服务器只有一份附件和浏览器只发出一次 POST，再在另一次维护 503 后令应用收到错误。回退后核对附件编号与全部字节。Chromium 另测了 .81 上传 384 KiB 文件至 4% 时暂停服务，没有残留附件。用户显式重选后回退，读到唯一一份完整文件。
+- `cutover-mobile-358r-chromium-voice` 与 `cutover-mobile-358r-chromium-session` 使用独立脚本，首次均通过。模拟语音对端给不同时间段返回相同短句，依据编号、接收的音频、时间及正文次数核对只补传一次。已发给识别端但未确认的文字仍可能缺失，保留人工检查提示。会话用例在旧版启动按只读页面提示重载一次，实际验证闲置到期、维护期间续期失败及主动撤销后不再获准访问。
+
+复验时为每组设置独立目录名。指定测试构建，载入本机 Playwright 环境。下面以 WebKit 丢失回执为例，其他组合见上文。
+
+```bash
+export ASTERING_TEST_PROFILE=opt357 ASTERING_LAB_DIR="$L"
+out="$L/cutover-mobile-verify-$(date +%s)"
+flock "$L/interactive.lock" flock "$L/port13456.lock" tools/rewrite/lab run \
+  nice -n15 python3 -Bu tools/rewrite/browser_cutover_mobile.py \
+  "$L/board/bundles/pw358arelease" "$out" --engine webkit --scenario upload
+```
