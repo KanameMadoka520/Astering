@@ -1,5 +1,12 @@
 # Astering 3.0 交接
 
+**2026 年 12 月 30 日 08:25 手机横屏与版本回退**　最新自用运行包对应 `81f68bdb73dd`。详见[实测和限制](CANDIDATE-353.zh-CN.md)、[中文指南](OPERATOR-GUIDE.zh-CN.md)和[移动端检查](ANDROID-BROWSER-PARITY.md)。生产站点继续使用 .81。长时负载已取消，无须补跑。
+
+- `pw353c-web`、`dist353a`、`stage-353a` 和 `prepare353` 已核对。初次准备离线元数据时缺少本机索引，改用完整的本机 Cargo 缓存后成功。服务端沿用 `opt351` 二进制及对应 SDK、多数据库记录。浏览器测试使用从运行归档解出的 `pw353arelease`，私有依赖清单的 SHA-256 为 `4693d4dd388134321df26fbee208b137c84f08b2b5a25dc4de91585543d2e0d1`。部署包不包含该清单。
+- `mobile-353r-check` 13 组，`release353-exercise` 5 组，`release353-shared` 4 组，以及 `psql-check353` 均通过。`cutover-draft-353r` 同源切换和回退保留真实 Service Worker，8 项核对通过。首屏和交互见 `release353-bytes` 与 `assistive-perf-353qa`。离线报告 `review353-run` 的 9 种浏览器与宽度组合均通过。
+- 本次清理核对了旧构建、可再生成的编译缓存、20 份已压缩且实测可还原的旧测试程序及重复网页文件。按磁盘分配量合计净回收约 11.36 GiB。保留操作日志、压缩档、校验值、已交付的试用包和全部备份。
+- E037、E146 保留[安卓真机待验](ANDROID-DEVICE.md)。正式切换前另核对最新一致性备份的恢复、实际代理和外发对账。未替换生产版本，未公开发布。
+
 **2026 年 12 月 30 日 07:54 弱网下继续操作和阅读**　自用运行包对应 `349febc290dc`。详见[本包核对、实测和限制](CANDIDATE-352.zh-CN.md)、[中文指南](OPERATOR-GUIDE.zh-CN.md)和[英文指南](OPERATOR-GUIDE.en.md)。线上仍为 .81。长时负载已按要求取消，不作为后续等待条件。
 
 - 本轮离线重建网页，核对 `pw352i-web`、`dist352a`、`stage-352a`、`prepare352` 和原服务程序的 SHA-256。验证了 `release352-exercise`、`release352-shared`、`psql-check352` 及运行包间的个人 ZIP 接续。未重新编译源码树与二进制均相同的服务端，完整 SDK 与多库证据仍绑定 `796b01208861`。
