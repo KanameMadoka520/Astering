@@ -8,7 +8,10 @@ import org.junit.Test;
 public final class AndroidUpdatePolicyTest {
     private JSONObject release(int version) throws Exception {
         String tag = "v2.7.1-aster." + version;
-        String name = "astering-" + tag + "-android.apk";
+        return release(tag, "astering-" + tag + "-android.apk");
+    }
+
+    private JSONObject release(String tag, String name) throws Exception {
         JSONObject apk = new JSONObject().put("name", name).put("state", "uploaded")
             .put("size", 264000000).put("digest", "sha256:" + "a".repeat(64))
             .put("browser_download_url", "https://github.com/KanameMadoka520/Astering/releases/download/" + tag + "/" + name);
@@ -28,6 +31,33 @@ public final class AndroidUpdatePolicyTest {
 
     @Test public void installedAndOlderVersionsNeverTriggerUpdate() throws Exception {
         assertNull(AndroidUpdatePolicy.newest(new JSONArray().put(release(66)).put(release(65)), 66));
+    }
+
+    @Test public void androidCompatibilityReleaseOffersThreeToLegacyClient() throws Exception {
+        String tag = "v3.0.0-aster.82";
+        String name = "astering-" + tag + "-android.apk";
+        JSONObject primary = release("v3.0.0", name);
+        JSONObject compatibility = release(tag, name);
+        assertNull(AndroidUpdatePolicy.newest(new JSONArray().put(primary), 78));
+        AndroidUpdatePolicy.Update update = AndroidUpdatePolicy.newest(
+            new JSONArray().put(primary).put(compatibility), 78);
+        assertNotNull(update);
+        assertEquals(82, update.code());
+        assertEquals("3.0.0-aster.82", update.version());
+        assertEquals(name, update.name());
+        assertEquals("https://github.com/KanameMadoka520/Astering/releases/download/" + tag + "/" + name, update.url());
+    }
+
+    @Test public void threeClientChecksNextAndroidRelease() throws Exception {
+        String current = "v3.0.0-aster.82";
+        String next = "v3.0.1-aster.83";
+        JSONObject installed = release(current, "astering-" + current + "-android.apk");
+        JSONObject future = release(next, "astering-" + next + "-android.apk");
+        assertNull(AndroidUpdatePolicy.newest(new JSONArray().put(installed), 82));
+        AndroidUpdatePolicy.Update update = AndroidUpdatePolicy.newest(new JSONArray().put(future).put(installed), 82);
+        assertNotNull(update);
+        assertEquals(83, update.code());
+        assertEquals("3.0.1-aster.83", update.version());
     }
 
     @Test public void draftsPrereleasesAndUnknownReleaseStatesAreIgnored() throws Exception {
