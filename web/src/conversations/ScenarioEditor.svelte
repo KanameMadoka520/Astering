@@ -9,7 +9,7 @@
 	import type { Navigation } from '../core/navigation.svelte'
 	import { projectIndex } from '../core/projects'
 	import { settings } from './api'
-	import { models, unsupported } from './live'
+	import { defaultChatProfile, models, unsupported } from './live'
 	import { modal } from './model-settings'
 	import { edit, normalize, replace, templateList, without, type Scenario } from './preferences'
 	import { persist, readPreferences } from './profile-io'
@@ -66,7 +66,7 @@
 		prefs = latest
 		untrack(() => choose(find(selected)))
 	})
-	let current = $derived(prefs?.default_profile || 'ask')
+	let current = $derived(prefs?.default_profile || defaultChatProfile)
 	let writer = $derived(draft.options.mode === 'write')
 	let list = $derived(models(services.data))
 	let projectList = $derived((projects.data ?? []).filter((p) => p.id && p.id > 0 && !p.is_archived))
@@ -104,7 +104,7 @@
 	] as const)
 	const find = (id: string) => scenarios.find((item) => item.id === id) ?? scenarios[0]!
 	function choose(source: AssistantProfile, customized?: AssistantProfile) {
-		selected = source.id || 'ask'
+		selected = source.id || defaultChatProfile
 		draft = edit(customized ?? source)
 		templateBaseline = JSON.stringify(edit(source))
 		openingBaseline = JSON.stringify(draft)
@@ -163,7 +163,7 @@
 			const data = await persist(session, next, signal)
 			signal.throwIfAborted()
 			prefs = data
-			choose(find(action === 'remove' ? 'ask' : id))
+			choose(find(action === 'remove' ? data.default_profile || defaultChatProfile : id))
 			status =
 				action === 'remove'
 					? zh
@@ -232,7 +232,12 @@
 >
 	<header>
 		<SlidersHorizontal size={19} /><strong>{zh ? '场景与偏好' : 'Scenarios and preferences'}</strong>
-		<button class="icon-key" aria-label={localize('misc.close', zh ? '关闭' : 'Close')} disabled={busy} onclick={close}>
+		<button
+			class="icon-key"
+			aria-label={localize('misc.close', zh ? '关闭' : 'Close')}
+			disabled={busy}
+			onclick={close}
+		>
 			<X size={20} />
 		</button>
 	</header>
@@ -270,6 +275,23 @@
 							: 'Make default'}
 				</button>
 			</div>
+			{#if !changed && selected === defaultChatProfile}
+				<p class="ap-hint" data-full-scope>
+					{zh
+						? automation
+							? '自动执行账号有权操作的项目、任务、笔记和星图，可删除。MCP 连接需要单独选择。'
+							: '可直接读写和删除你有权操作的项目、任务、笔记、星图及休养生息记录。MCP 连接需要单独选择。'
+						: automation
+							? 'Can edit or delete accessible projects, tasks, notes and Compass entries without review. Pick MCP connections separately.'
+							: 'Can edit or delete accessible projects, tasks, notes, Compass and wellness entries without review. Pick MCP connections separately.'}
+				</p>
+			{:else if !changed && selected === 'chat'}
+				<p class="ap-hint">
+					{zh
+						? '只处理对话和你发送的附件，不读取工作区，不联网搜索。'
+						: 'Use only the conversation and attachments you send. No workspace tools or web search.'}
+				</p>
+			{/if}
 			<fieldset disabled={busy}>
 				<legend>01　{zh ? '模型与执行方式' : 'Model & execution'}</legend>
 				<label>
@@ -343,7 +365,11 @@
 					</label>
 				{/each}
 				{#if automation}
-					<small>{zh ? '计划任务不会使用模板中的休养生息权限。' : 'Schedules cannot use a scenario’s Wellness access.'}</small>
+					<small>
+						{zh
+							? '计划任务不会使用模板中的休养生息权限。'
+							: 'Schedules cannot use a scenario’s Wellness access.'}
+					</small>
 				{:else}
 					<small>
 						{zh
@@ -353,8 +379,12 @@
 					{#if writer && draft.options.tool_modules.wellness === 'write'}
 						<small>
 							{draft.options.approval === 'unattended'
-								? zh ? '打卡会直接保存，沿用当前分享范围。' : 'Logs are saved immediately with your current sharing settings.'
-								: zh ? '每次打卡变更都需确认，保存后沿用当前分享范围。' : 'Review each log change before saving. Your sharing settings apply.'}
+								? zh
+									? '打卡会直接保存，沿用当前分享范围。'
+									: 'Logs are saved immediately with your current sharing settings.'
+								: zh
+									? '每次打卡变更都需确认，保存后沿用当前分享范围。'
+									: 'Review each log change before saving. Your sharing settings apply.'}
 						</small>
 					{/if}
 				{/if}
@@ -519,7 +549,9 @@
 							: 'Remove this scenario on all devices? Sent messages are unaffected.'}
 					</p>
 					<div class="ap-row">
-						<button class="action" onclick={() => (removing = false)}>{localize('misc.cancel', zh ? '取消' : 'Cancel')}</button>
+						<button class="action" onclick={() => (removing = false)}>
+							{localize('misc.cancel', zh ? '取消' : 'Cancel')}
+						</button>
 						<button
 							class="action solid"
 							data-confirm-remove
@@ -536,9 +568,12 @@
 	<footer>
 		{#if error}<p role="alert">{error}</p>
 		{:else if retry && prefs}<p role="alert">
-				{localize('preferenceSync.modelConflict', zh
-					? '另一台设备更新了模板。已保留当前编辑，请先复制需要的内容，再重新读取。'
-					: 'Scenarios changed on another device. Your edits are still here. Copy what you need before reloading.')}
+				{localize(
+					'preferenceSync.modelConflict',
+					zh
+						? '另一台设备更新了模板。已保留当前编辑，请先复制需要的内容，再重新读取。'
+						: 'Scenarios changed on another device. Your edits are still here. Copy what you need before reloading.',
+				)}
 			</p>
 		{:else if status}<p role="status">{status}</p>
 		{:else if !valid}<p role="alert">
@@ -555,11 +590,18 @@
 			{#if retry}<button class="action" disabled={busy} onclick={() => load(true)}>
 					<RotateCw size={15} />{zh ? '重新读取' : 'Reload'}
 				</button>{/if}
-			<button class="action" disabled={busy} onclick={close}>{localize('misc.close', zh ? '关闭' : 'Close')}</button>
+			<button class="action" disabled={busy} onclick={close}>
+				{localize('misc.close', zh ? '关闭' : 'Close')}
+			</button>
 			{#if onapply}<button
 					class="action primary"
 					data-apply
-					disabled={busy || retry || !prefs || !valid || missingModel || unsupported(draft.options, canSearch)}
+					disabled={busy ||
+						retry ||
+						!prefs ||
+						!valid ||
+						missingModel ||
+						unsupported(draft.options, canSearch)}
 					onclick={apply}
 				>
 					{automation

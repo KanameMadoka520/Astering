@@ -28,7 +28,7 @@ function read(owner: string): Entry {
 			}
 		}
 		const entry = empty(owner)
-		// Reserve space for the smaller fail-closed record before applying a choice.
+		// Discard the prior login's choices before using this tab.
 		write(entry)
 		return entry
 	} catch {
@@ -56,7 +56,7 @@ function scope(session: Session) {
 
 const validChat = (id: string) => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)
 const validProfile = (id: unknown): id is string =>
-	typeof id === 'string' && /^(?:ask|plan|assist|batch|custom-[A-Za-z0-9_-]{1,72})$/.test(id)
+	typeof id === 'string' && /^(?:full|chat|ask|plan|assist|batch|custom-[A-Za-z0-9_-]{1,72})$/.test(id)
 
 export async function savedChatProfile(session: Session, chat: string): Promise<ChatProfile | null> {
 	if (!validChat(chat)) return null
@@ -70,8 +70,8 @@ export async function savedChatProfile(session: Session, chat: string): Promise<
 	return false
 }
 
-// Store only the ID and revision of a saved read-only profile. The false
-// marker keeps tools disabled when the live choice cannot safely be restored.
+// Store a named override, never model credentials, tool grants or a temporary
+// edit. An unusable legacy reference falls back to the signed-in account.
 export async function saveChatProfile(session: Session, chat: string, choice: ChatProfile | null) {
 	if (!validChat(chat)) return
 	const owner = await scope(session)
@@ -85,7 +85,7 @@ export async function saveChatProfile(session: Session, chat: string, choice: Ch
 		try {
 			write(empty(owner, true))
 		} catch {
-			// If storage is inaccessible, reads will use chat-only until it recovers.
+			// An unavailable session store leaves the account default in effect.
 		}
 	}
 }

@@ -1,5 +1,5 @@
 import type { AssistantPreferences, AssistantOptions, AssistantProfile, ToolModules } from '@sdk/types.gen'
-import { profiles } from './live'
+import { defaultChatProfile, profiles } from './live'
 
 export interface Scenario {
 	name: string
@@ -74,7 +74,7 @@ export function replace(current: AssistantPreferences, id: string, draft: Scenar
 export function without(current: AssistantPreferences, id: string) {
 	return {
 		revision: current.revision,
-		default_profile: current.default_profile === id ? 'ask' : current.default_profile,
+		default_profile: current.default_profile === id ? defaultChatProfile : current.default_profile,
 		profiles: (current.profiles ?? []).filter((p) => p.id !== id),
 	}
 }

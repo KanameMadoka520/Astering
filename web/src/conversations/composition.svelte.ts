@@ -28,18 +28,22 @@ class Composition {
 	profileRevision = $state<number>()
 	connection = $state('')
 	initialConnection = $state('')
+	initialProfile = $state('')
 	applied = $state.raw<AssistantProfile>()
 	nextGroup = $state<boolean>()
 	grant = $state.raw<ChildGrant>()
 	remotes = $state<string[]>([])
 	remoteStamps = $state.raw<Revisions>([])
 	nextSearch = $state<AssistantOptions['search_mode']>()
-	bindSelection(id: string, revision: number, connection: string) {
-		if (!this.preset) {
-			this.preset = id
-			this.profileRevision = revision
-		}
+	// Pin the displayed model and template while composing. This is not a
+	// manual override and must never stick to a reopened conversation.
+	bindSelection(id: string, connection: string) {
+		if (!this.preset && !this.initialProfile) this.initialProfile = id
 		if (!this.initialConnection) this.initialConnection = connection
+	}
+	releaseSelection() {
+		this.initialProfile = ''
+		this.initialConnection = ''
 	}
 	get empty() {
 		return (

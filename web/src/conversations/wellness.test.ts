@@ -5,7 +5,7 @@ import type { Session } from '../core/session'
 import { composition } from './composition.svelte'
 import { bindPanel, panelFor } from './companion'
 import { affectedResources, evidence, syncActions, wellnessPlan } from './evidence'
-import { canRestoreProfile, chatOnly, profiles, selectedProfile } from './live'
+import { profiles, selectedProfile } from './live'
 import { edit, normalize } from './preferences'
 import { approvalTitle } from './approval'
 import { receipts } from './receipts'
@@ -25,15 +25,16 @@ const owner = (controller = new AbortController()) =>
 const id = '12345678-0000-0000-0000-123456789abc'
 const day = '2026-03-08'
 describe('explicit journal permission', () => {
-	it('is off for existing scenarios and is not inherited by schedules or a newly restored tab', () => {
+	it('is writable in full access and is not inherited by schedules or other presets', () => {
 		const custom = edit({ options: { mode: 'write' } })
 		expect(custom.options.tool_modules.wellness).toBe('off')
-		for (const item of [...profiles(undefined, true), chatOnly(false)])
-			expect(item.options?.tool_modules?.wellness).toBe('off')
+		for (const item of profiles(undefined, true))
+			expect(item.options?.tool_modules?.wellness).toBe(item.id === 'full' ? 'write' : 'off')
 		custom.options.tool_modules.wellness = 'write'
 		expect(normalize(custom, true)?.tool_modules.wellness).toBe('off')
 		expect(normalize(custom)?.tool_modules.wellness).toBe('write')
-		expect(canRestoreProfile({ mode: 'read', tool_modules: { wellness: 'read' } }, {})).toBe(false)
+		const full = edit(profiles(undefined, true)[0])
+		expect(normalize(full, true)?.tool_modules.wellness).toBe('off')
 	})
 	it('opens a fresh draft on the selected model with review and no other grants', async () => {
 		const session = owner()

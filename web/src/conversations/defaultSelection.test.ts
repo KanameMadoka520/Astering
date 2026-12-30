@@ -3,7 +3,7 @@ import { QueryClient } from '@tanstack/svelte-query'
 import type { Session } from '../core/session'
 import type { AssistantProfile, Settings, SharedConnection } from '@sdk/types.gen'
 import { composition, promote } from './composition.svelte'
-import { models, profileRestricted, profiles, selectedModel, selectedProfile } from './live'
+import { models, preferredProfile, profiles, selectedModel, selectedProfile } from './live'
 import { settings, settingsKey } from './modelQuery'
 import { persist } from './profile-io'
 import { changeDefault } from './model-settings'
@@ -34,24 +34,30 @@ const data: Settings = {
 	preferences: { revision: 3, default_profile: writer.id, profiles: [writer] },
 }
 
-it('uses the saved template and recipient model in a new chat, keeping the selection only in this live composer', () => {
+it('uses the saved template and recipient model in a new chat, following the account default on reopen', () => {
 	const session = owner()
 	const fresh = composition(session, '', 'new message')
 	const profile = selectedProfile(profiles(data, false), fresh.preset, data.preferences?.default_profile)
 	const model = selectedModel(models(data), fresh.connection, profile?.options?.connection_id, data.assistant)
 	expect(profile).toBe(writer)
 	expect(model?.id).toBe('shared-mine')
-	expect(profileRestricted(profile, writer, null, fresh, 3, false)).toBe(false)
-	fresh.bindSelection(profile!.id!, 3, model!.id)
+	fresh.bindSelection(profile!.id!, model!.id)
 	const live = promote(session, 'created')
 	expect(live).toBe(fresh)
-	expect(profileRestricted(profile, writer, false, live, 3, true)).toBe(false)
 	expect(live.initialConnection).toBe('shared-mine')
-	expect(profileRestricted(profile, writer, null, live, 4, true)).toBe(true)
+	expect(live.initialProfile).toBe('custom-gpt')
+	live.releaseSelection()
+	expect(live.initialProfile).toBe('')
+	expect(live.initialConnection).toBe('')
 	const restored = composition(owner(), 'created')
-	expect(profileRestricted(writer, writer, null, restored, 3, true)).toBe(true)
-	expect(profileRestricted(writer, writer, { id: writer.id!, revision: 3 }, restored, 3, true)).toBe(true)
-	expect(profileRestricted(writer, writer, false, restored, 3, false)).toBe(true)
+	const choices = profiles(data, false)
+	for (const saved of [null, false, undefined] as const) {
+		const desired = preferredProfile(restored.preset, saved)
+		expect(selectedProfile(choices, desired, data.preferences?.default_profile)).toBe(writer)
+		expect(selectedProfile(choices, desired)?.id).toBe('full')
+	}
+	expect(preferredProfile('', { id: 'chat' })).toBe('chat')
+	expect(preferredProfile('full', { id: 'chat' })).toBe('full')
 	expect(restored.text).toBe('')
 })
 

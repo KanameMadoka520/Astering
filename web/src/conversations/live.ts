@@ -1,4 +1,3 @@
-import type { ChatProfile } from '../core/chatProfiles'
 import { applyConversationPatch, isStreamRecord, streamRevision } from './patch'
 import type { Conversation, ChatTurn, AssistantOptions, AssistantProfile, Settings } from '@sdk/types.gen'
 
@@ -80,6 +79,8 @@ export function models(settings: Settings | undefined) {
 			),
 		}))
 }
+export const defaultChatProfile = 'full'
+
 export function profiles(settings: Settings | undefined, zh: boolean): AssistantProfile[] {
 	const read: AssistantOptions = {
 		mode: 'read',
@@ -100,6 +101,24 @@ export function profiles(settings: Settings | undefined, zh: boolean): Assistant
 		timeout_seconds: 180,
 	}
 	return [
+		{
+			id: defaultChatProfile,
+			name: zh ? '全权限' : 'Full access',
+			options: {
+				mode: 'write',
+				approval: 'unattended',
+				allow_delete: true,
+				tool_modules: { project_tasks: 'write', compass: 'write', notes: 'write', wellness: 'write' },
+				search_mode: 'auto',
+				enable_subagents: true,
+				max_rounds: 40,
+				max_operations: 100,
+				timeout_seconds: 600,
+				token_budget: 0,
+				stop_at_segment_limit: false,
+			},
+		},
+		chatOnly(zh),
 		{ id: 'ask', name: zh ? '查询与建议' : 'Ask', options: read },
 		{ id: 'plan', name: zh ? '计划并逐项审核' : 'Review each change', options: write },
 		{
@@ -123,7 +142,7 @@ export function selectedProfile(
 	accountDefault?: string,
 	changes?: AssistantProfile,
 ): AssistantProfile | undefined {
-	const id = requested || accountDefault || 'ask'
+	const id = requested || accountDefault || defaultChatProfile
 	const selected = choices.find((item) => item.id === id)
 	return selected && changes?.id === id ? changes : selected
 }
@@ -133,43 +152,11 @@ export function chatOptions(options: AssistantOptions | undefined, remotes: read
 	return { ...options, mcp_server_ids: [...remotes] }
 }
 
-export function canRestoreProfile(
-	options: AssistantOptions | undefined,
-	account: AssistantOptions | undefined,
-) {
-	if (!options || options.mode === 'write' || options.approval === 'unattended' || options.enable_subagents)
-		return false
-	if (options.search_mode === 'required' || (options.search_mode !== 'off' && account?.search_mode === 'off'))
-		return false
-	// Copying a tab can copy session storage. A saved reference can retain
-	// restrictions, but never activate modules that the account default closes.
-	const access = (profile: AssistantOptions | undefined) => ({
-		project_tasks: profile?.tool_modules?.project_tasks !== 'off',
-		compass: !!profile?.tool_modules?.compass && profile.tool_modules.compass !== 'off',
-		notes: !!profile?.tool_modules?.notes && profile.tool_modules.notes !== 'off',
-		wellness: !!profile?.tool_modules?.wellness && profile.tool_modules.wellness !== 'off',
-	})
-	const requested = access(options)
-	const baseline = access(account)
-	return (Object.keys(requested) as (keyof typeof requested)[]).every(
-		(key) => !requested[key] || baseline[key],
-	)
-}
-
-export function profileRestricted(
-	candidate: AssistantProfile | undefined,
-	account: AssistantProfile | undefined,
-	stored: ChatProfile | null | undefined,
-	active: { preset: string; profileRevision?: number },
-	revision: number,
-	hasHistory: boolean,
-) {
-	if (!candidate) return true
-	if (active.preset) return active.profileRevision !== undefined && active.profileRevision !== revision
-	if (stored === false) return true
-	if (stored) return stored.revision !== revision || !canRestoreProfile(candidate.options, account?.options)
-	// A new account default is not evidence that tools were enabled in a prior conversation.
-	return hasHistory && !canRestoreProfile(candidate.options, undefined)
+// A legacy false marker meant that a draft could not be restored. It
+// never meant that the user chose chat-only. Only a named choice overrides
+// the account default, regardless of the age or turn count of a chat.
+export function preferredProfile(active: string, stored: { id: string } | false | null | undefined) {
+	return active || (stored ? stored.id : '')
 }
 
 export function selectedModel(
@@ -184,7 +171,7 @@ export function selectedModel(
 
 export function chatOnly(zh: boolean): AssistantProfile {
 	return {
-		id: '',
+		id: 'chat',
 		name: zh ? '仅对话' : 'Chat only',
 		options: {
 			mode: 'read',

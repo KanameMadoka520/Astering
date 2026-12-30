@@ -1,7 +1,4 @@
-import type { AssistantProfile } from '@sdk/types.gen'
-
-// Mirror .81's four quick starts. Choosing a prompt only prepares an editable
-// draft. A plan always previews writes and keeps the selected scope and limits.
+// Suggested prompts only fill the draft. Always keep the selected profile.
 export const starts = [
 	{
 		id: 'today',
@@ -22,7 +19,6 @@ export const starts = [
 	{
 		id: 'break-down',
 		label: ['拆解目标', 'Break down a goal'],
-		plan: true,
 		prompt: [
 			'帮我把以下目标拆成具体的任务，并建议各自的截止时间。我的目标是',
 			'Break this goal into concrete tasks with suggested due dates. My goal is to ',
@@ -31,27 +27,13 @@ export const starts = [
 	{
 		id: 'create',
 		label: ['新建任务', 'Create a task'],
-		plan: true,
 		prompt: [
 			'帮我新建任务「整理本周工作总结」，截止时间是本周五下午六点。',
 			'Create a task to write this week’s work summary, due this Friday at 6 PM.',
 		],
 	},
-] satisfies { id: string; label: string[]; prompt: string[]; plan?: boolean }[]
+] satisfies { id: string; label: string[]; prompt: string[] }[]
 export type Start = (typeof starts)[number]
-
-export function suggestedPlan(profile: AssistantProfile, plan: AssistantProfile): AssistantProfile {
-	return {
-		...plan,
-		options: {
-			...plan.options,
-			...profile.options,
-			mode: 'write',
-			approval: 'review',
-			allow_delete: false,
-		},
-	}
-}
 
 export function outgoing(text: string, attachments: number, zh: boolean) {
 	return (

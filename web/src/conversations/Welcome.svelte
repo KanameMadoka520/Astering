@@ -69,7 +69,6 @@
 					{const Icon = $derived(icons[index])}
 					<button data-cue={cue.id} disabled={busy || !enabled} onclick={() => choose(cue)}>
 						<Icon size={17} /><span>{cue.label[zh ? 0 : 1]}</span>
-						{#if cue.plan}<small>{zh ? '逐项审核' : 'Review each'}</small>{/if}
 					</button>
 				{/each}
 			</div>

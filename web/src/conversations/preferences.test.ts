@@ -73,7 +73,7 @@ describe('scenario edits', () => {
 		}
 	})
 	it('falls back to read only when removing the default', () => {
-		expect(without(initial, 'custom-1')).toEqual({ revision: 8, default_profile: 'ask', profiles: [] })
+		expect(without(initial, 'custom-1')).toEqual({ revision: 8, default_profile: 'full', profiles: [] })
 		expect(without({ ...initial, default_profile: 'plan' }, 'custom-1').default_profile).toBe('plan')
 	})
 })

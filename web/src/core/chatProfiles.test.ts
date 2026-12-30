@@ -31,7 +31,15 @@ describe('chat profile recovery', () => {
 	})
 	afterEach(() => vi.unstubAllGlobals())
 
-	it('keeps only safe profile references and chat-only markers scoped to the login and conversation', async () => {
+	it.each(['full', 'chat'])('keeps a named %s choice across a tab reload', async (id) => {
+		const { session } = actor('first')
+		await saveChatProfile(session, chat, { id, revision: 1 })
+		expect(await savedChatProfile(actor('first').session, chat)).toEqual({ id, revision: 1 })
+		await saveChatProfile(session, chat, null)
+		expect(await savedChatProfile(session, chat)).toBeNull()
+	})
+
+	it('keeps only profile references and legacy markers scoped to the login and conversation', async () => {
 		const { session } = actor('first')
 		await saveChatProfile(session, chat, profile)
 		await saveChatProfile(session, otherChat, false)

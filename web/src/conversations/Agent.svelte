@@ -24,18 +24,17 @@
 	import { ArrowUp, Check, ChevronDown, Pause, RotateCw, Square, X } from '@lucide/svelte'
 	import { flushSync, onDestroy, onMount, tick, untrack, type Snippet } from 'svelte'
 	import Welcome from './Welcome.svelte'
-	import { suggestedPlan, outgoing, type Start } from './welcome'
+	import { outgoing, type Start } from './welcome'
 	import type { Navigation } from '../core/navigation.svelte'
 	import type { AssistantOptions, AssistantProfile, Conversation, ReviewInputWritable } from '@sdk/types.gen'
 	import { Failure, type Session } from '../core/session'
 	import {
-		canRestoreProfile,
-		chatOnly,
+		defaultChatProfile,
 		chatOptions,
 		models,
 		profiles,
 		selectedProfile,
-		profileRestricted,
+		preferredProfile,
 		selectedModel,
 		unsupported,
 	} from './live'
@@ -110,21 +109,19 @@
 		}
 	})
 	let revision = $derived(services.data?.preferences?.revision ?? 0)
-	let accountProfile = $derived(selectedProfile(choices, '', services.data?.preferences?.default_profile))
-	let requested = $derived(draft.preset || (stored ? stored.id : ''))
-	let candidate = $derived(
+	let requested = $derived(preferredProfile(draft.preset || draft.initialProfile, stored))
+	let profile = $derived(
 		selectedProfile(choices, requested, services.data?.preferences?.default_profile, draft.applied),
 	)
-	let restricted = $derived(
-		!!services.data && profileRestricted(candidate, accountProfile, stored, draft, revision, totalTurns > 0),
-	)
-	let profile = $derived(restricted ? chatOnly(zh) : candidate)
-	let options = $derived(chatOptions(profile?.options, restricted ? [] : draft.remotes))
+	let unavailable = $derived(!!services.data && !profile)
+	let conversationOnly = $derived(profile?.id === 'chat' && !draft.applied)
+	let withoutTools = $derived(unavailable || conversationOnly)
+	let options = $derived(chatOptions(profile?.options, withoutTools ? [] : draft.remotes))
 	let wellness = $derived(options.tool_modules?.wellness ?? 'off')
 	let wellnessWrite = $derived(options.mode === 'write' && wellness === 'write')
 	let context = $derived(pageHints(nav, options.project_id, options.tool_modules))
-	let group = $derived(!restricted && (draft.nextGroup ?? options.enable_subagents ?? false))
-	let policy = $derived(restricted ? 'off' : (draft.nextSearch ?? options.search_mode ?? 'auto'))
+	let group = $derived(!withoutTools && (draft.nextGroup ?? options.enable_subagents ?? false))
+	let policy = $derived(withoutTools ? 'off' : (draft.nextSearch ?? options.search_mode ?? 'auto'))
 	let model = $derived(
 		profile &&
 			selectedModel(
@@ -134,20 +131,18 @@
 				services.data?.assistant,
 			),
 	)
-	// Keep the initial selection in the in-memory composer across promotion to a real chat.
-	// Never infer a live grant from a restored tab or an older conversation.
+	// A draft holds the displayed provider until it is sent or cleared. With
+	// no explicit override, the next turn follows the synced account default.
 	$effect(() => {
-		if (
-			!totalTurns &&
-			!services.isFetching &&
-			stored === null &&
-			(draft.text || chat.draft_attachments?.length) &&
-			model &&
-			profile?.id
-		)
-			draft.bindSelection(profile.id, revision, model.id)
+		if (draft.pending || draft.attempt) return
+		if (!draft.text && !chat.draft_attachments?.length) {
+			draft.releaseSelection()
+			return
+		}
+		if (!services.isFetching && stored !== undefined && model && profile?.id)
+			draft.bindSelection(profile.id, model.id)
 	})
-	let stamps = $derived(precondition(services.data, restricted ? [] : draft.remoteStamps))
+	let stamps = $derived(precondition(services.data, withoutTools ? [] : draft.remoteStamps))
 	let last = $derived(chat.turns?.at(-1))
 	let running = $derived(last?.status === 'running' ? last.id : undefined)
 	let watching = $derived(chat.compacting ? last?.id : running)
@@ -158,12 +153,12 @@
 			: new Map<string, SourceImage>(),
 	)
 	let childStale = $derived(
-		!restricted &&
+		!withoutTools &&
 			!!draft.grant &&
 			(!group ||
 				conflict(draft.grant, childStamp, childImages, draft.remoteStamps, !!model?.images, draft.remotes)),
 	)
-	let grants = $derived(!restricted ? draft.grant?.scope : undefined)
+	let grants = $derived(!withoutTools ? draft.grant?.scope : undefined)
 	let fileIds = $derived(sentIds(chat, grants))
 	let canCompact = $derived(
 		!watching &&
@@ -270,7 +265,7 @@
 			stored !== undefined &&
 			(draft.text.trim().length > 0 || (!running && fileIds.length > 0)) &&
 			(running
-				? !restricted && !draft.queue.full
+				? !unavailable && !draft.queue.full
 				: !!model && !full && !unsupportedProfile && !incompatible && !childStale && fileIds.length <= 16),
 	)
 	let alive = true
@@ -526,7 +521,7 @@
 		const trigger = configTrigger
 		configTrigger = undefined
 		if (!alive || session.signal.aborted || !visible || lock || !trigger) return
-		// Choosing a model or a safe profile can remove the welcome/warning button.
+		// Choosing a model or profile can remove the welcome or unavailable notice.
 		const target = trigger.isConnected && !trigger.disabled ? trigger : profileButton
 		if (target?.isConnected && !target.disabled) target.focus({ preventScroll: true })
 		else focusComposer()
@@ -540,27 +535,36 @@
 		})
 	}
 	function chooseProfile(item: AssistantProfile, temporary: boolean, version: number) {
-		if (restricted) {
-			draft.remotes = []
-			draft.remoteStamps = []
-		}
 		draft.preset = item.id ?? ''
 		draft.profileRevision = version
 		draft.applied = temporary ? item : undefined
+		resetOverrides()
+		void rememberProfile(session, id, item, temporary ? undefined : version)
+	}
+	function resetOverrides() {
+		draft.releaseSelection()
+		if (withoutTools) {
+			draft.remotes = []
+			draft.remoteStamps = []
+		}
 		draft.nextGroup = undefined
 		draft.grant = undefined
 		draft.nextSearch = undefined
 		draft.connection = ''
-		draft.initialConnection = ''
-		void rememberProfile(session, id, item, temporary ? undefined : version)
+	}
+	function followAccount() {
+		draft.preset = ''
+		draft.profileRevision = undefined
+		draft.applied = undefined
+		stored = null
+		resetOverrides()
+		void saveChatProfile(session, id, null)
 	}
 	function rememberProfile(owner: Session, chatId: string, item: AssistantProfile, version?: number) {
 		return saveChatProfile(
 			owner,
 			chatId,
-			item.id && version !== undefined && canRestoreProfile(item.options, accountProfile?.options)
-				? { id: item.id, revision: version }
-				: false,
+			item.id && version !== undefined ? { id: item.id, revision: version } : null,
 		)
 	}
 	function confirmMessage(request: string | undefined) {
@@ -679,11 +683,6 @@
 	}
 	function choose(value: Start) {
 		if (lock || draft.text || chat.turns?.length || !list.length) return
-		if (value.plan) {
-			const plan = choices.find((item) => item.id === 'plan')
-			if (!plan || !profile) return
-			chooseProfile(suggestedPlan(profile, plan), true, revision)
-		}
 		draft.text = value.prompt[zh ? 0 : 1]
 		box?.focus()
 		void tick().then(() => {
@@ -702,7 +701,7 @@
 			}
 			return
 		}
-		if (!totalTurns && profile?.id) draft.bindSelection(profile.id, revision, model!.id)
+		if (profile?.id) draft.bindSelection(profile.id, model!.id)
 		const body = {
 			...options,
 			...context,
@@ -1065,15 +1064,11 @@
 		</div>
 		{#if draft.text}<LimitDraft {zh} text={draft.text} />{/if}
 	{:else}
-		{#if !chat.compacting && restricted}
+		{#if !chat.compacting && unavailable}
 			<div class="ar-warning" role="status" data-profile-restricted>
-				{running
-					? zh
-						? '模板权限已收窄。当前回复结束后，可继续仅对话。'
-						: 'Profile access was reduced. You can chat without tools after the current reply.'
-					: zh
-						? '当前仅对话，已关闭业务工具和联网搜索。'
-						: 'Chat only. Workspace tools and web search are disabled.'}
+				{zh
+					? '原模板已不可用，请选择其他模板。'
+					: 'This profile is no longer available. Choose another profile.'}
 				<button class="action" disabled={lock} onclick={(event) => openConfiguration(event.currentTarget)}>
 					{zh ? '重新选择模板' : 'Choose a profile'}
 				</button>
@@ -1110,14 +1105,28 @@
 						{zh ? '子代理' : 'Subagents'} · MCP × {grants.mcp_server_ids.length} · {zh ? '图片' : 'Images'} × {grants
 							.image_ids.length}
 					</strong>{/if}
-				{#if wellness !== 'off'}
+				{#if wellness !== 'off' && (profile?.id !== defaultChatProfile || draft.applied)}
 					<span data-wellness-scope>
-						{zh ? '休养生息' : 'Wellness'} · {wellnessWrite ? (zh ? '读写' : 'Read & write') : (zh ? '只读' : 'Read only')}
+						{zh ? '休养生息' : 'Wellness'} · {wellnessWrite
+							? zh
+								? '读写'
+								: 'Read & write'
+							: zh
+								? '只读'
+								: 'Read only'}
 					</span>
 				{/if}
 				{#if context.project_id}<span>{zh ? '当前项目' : 'Project'} #{context.project_id}</span>{/if}
 				{#if options.approval === 'unattended' && options.mode === 'write'}
-					<strong>{zh ? '无需逐项审核' : 'Unattended writes'}</strong>
+					<strong>
+						{options.allow_delete
+							? zh
+								? '可直接修改和删除'
+								: 'Edit and delete without review'
+							: zh
+								? '无需逐项审核'
+								: 'Unattended writes'}
+					</strong>
 				{/if}
 				<ChevronDown size={14} />
 			</button>
@@ -1183,12 +1192,13 @@
 					{:else}
 						<button
 							class="ar-profile"
+							title={[profile?.name, model?.name].filter(Boolean).join(' · ')}
 							bind:this={profileButton}
 							disabled={lock}
 							onclick={(event) => openConfiguration(event.currentTarget)}
 							aria-label={zh ? '选择模板和模型' : 'Choose profile and model'}
 						>
-							<strong>{profile?.name}</strong><span>
+							<strong>{profile?.name || (zh ? '选择模板' : 'Choose profile')}</strong><span>
 								{options.mcp_server_ids.length
 									? 'MCP × ' + options.mcp_server_ids.length + ' · '
 									: ''}{policy === 'required'
@@ -1283,10 +1293,22 @@
 				if (item) chooseProfile(item, false, revision)
 			}}
 		>
-			{#if draft.applied || !profile?.id}<option value="" disabled>{profile?.name ?? ''}</option>{/if}
+			{#if draft.applied || !profile?.id}<option value="" disabled>
+					{profile?.name || (zh ? '选择模板' : 'Choose profile')}
+				</option>{/if}
 			{#each choices as item (item.id)}<option value={item.id}>{item.name}</option>{/each}
 		</select>
 	</label>
+	{#if draft.preset || stored || draft.connection}
+		<button
+			class="action"
+			disabled={lock || stored === undefined}
+			data-follow-account
+			onclick={followAccount}
+		>
+			{zh ? '恢复账号默认模板和模型' : 'Use account profile and model'}
+		</button>
+	{/if}
 	{#if profile?.options?.mcp_server_ids?.length}
 		<p data-mcp-legacy>
 			{zh
@@ -1305,27 +1327,41 @@
 	>
 		{zh ? '场景、权限与偏好…' : 'Scenarios, permissions and preferences…'}
 	</button>
-	<p>
-		{options.mode !== 'write'
-			? zh
-				? '只查询和建议，不修改数据。'
-				: 'Read and propose changes only.'
-			: options.approval === 'review'
+	{#if conversationOnly}
+		<p>
+			{zh
+				? '只处理对话和你发送的附件，不调用工作区工具、MCP、联网搜索或子代理。'
+				: 'Use only the conversation and attachments you send. No workspace tools, MCP, web search or subagents.'}
+		</p>
+	{:else if profile?.id === defaultChatProfile && !draft.applied}
+		<p>
+			{zh
+				? '可直接读写和删除你有权操作的项目、任务、笔记、星图及休养生息记录。MCP 连接需要单独选择。'
+				: 'Can edit or delete accessible projects, tasks, notes, Compass and wellness entries without review. Pick MCP connections separately.'}
+		</p>
+	{:else if profile}
+		<p>
+			{options.mode !== 'write'
 				? zh
-					? '每次修改前都需要你确认。'
-					: 'Review each proposed change.'
-				: options.approval === 'unattended'
+					? '只查询和建议，不修改数据。'
+					: 'Read and propose changes only.'
+				: options.approval === 'review'
 					? zh
-						? '自动执行模板允许的操作，不再逐项询问。'
-						: 'Allowed changes run without review.'
-					: options.approval === 'auto'
+						? '每次修改前都需要你确认。'
+						: 'Review each proposed change.'
+					: options.approval === 'unattended'
 						? zh
-							? '普通修改自动执行，删除和通知需确认。'
-							: 'Ordinary edits run automatically. Review deletions and notifications.'
-						: zh
-							? '普通修改自动执行，批量、删除和通知需确认。'
-							: 'Review batches, deletions and notifications.'}
-	</p>
+							? '自动执行模板允许的操作，不再逐项询问。'
+							: 'Allowed changes run without review.'
+						: options.approval === 'auto'
+							? zh
+								? '普通修改自动执行，删除和通知需确认。'
+								: 'Ordinary edits run automatically. Review deletions and notifications.'
+							: zh
+								? '普通修改自动执行，批量、删除和通知需确认。'
+								: 'Review batches, deletions and notifications.'}
+		</p>
+	{/if}
 	{#if wellness !== 'off'}
 		<p>
 			{zh
@@ -1369,7 +1405,7 @@
 					: 'Text only'}
 		</p>
 	{/if}
-	{#if !restricted}<McpPicker
+	{#if !withoutTools}<McpPicker
 			bind:this={external}
 			{session}
 			{zh}

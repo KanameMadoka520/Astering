@@ -402,11 +402,6 @@
 .ar-starts svg {
 	flex-shrink: 0;
 }
-.ar-starts small {
-	margin-left: auto;
-	font-size: 0.73rem;
-	font-weight: 500;
-}
 .ar-starts button:enabled:is(:hover, :focus-visible) {
 	background: color-mix(in srgb, var(--accent) 12%, var(--surface));
 	border-color: var(--ink);
@@ -453,10 +448,6 @@
 	}
 	.ar-starts button span {
 		flex: 1;
-	}
-	.ar-starts small {
-		width: 100%;
-		padding-left: 23px;
 	}
 	.ar-recent {
 		gap: 6px;
@@ -1172,6 +1163,9 @@
 	.ar-profile {
 		font-size: 0.76rem;
 		gap: 3px;
+	}
+	.ar-profile strong {
+		max-width: 62%;
 	}
 	.ar-waiting {
 		font-size: 0.8rem;

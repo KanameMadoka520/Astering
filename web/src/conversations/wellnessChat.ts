@@ -17,8 +17,8 @@ export async function newWellnessChat(
 	const name = zh ? '休养生息' : 'Wellness'
 	const id = await create(session, name + ' · ' + day)
 	if (!isConversationId(id)) throw new Error('invalid_conversation')
-	// As with a temporary composer profile, reloading cannot restore write permission.
-	await saveChatProfile(session, id, false)
+	// Keep this temporary log entry scoped to the current editor.
+	await saveChatProfile(session, id, null)
 	if (!active() || session.signal.aborted) return
 	const draft = composition(session, id)
 	if (!draft.empty) throw new Error('draft_changed')
