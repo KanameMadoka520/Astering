@@ -34,8 +34,8 @@
 			height="32"
 			fill="currentColor"
 		>
-			<path d="M24 209 124 47H195L69 209ZM132 143l57-43 43 109h-53l-25-66Z" />
-			<path fill="var(--blue)" d="M216 44 222 60 238 66 222 72 216 88 210 72 194 66 210 60Z" />
+			<path d="M16 216 114 40H162L96 160 139 142 119 178 78 194 66 216ZM144 120 170 74 232 216H182Z" />
+			<path fill="#0284c7" d="M210 24 218 48 242 56 218 64 210 88 202 64 178 56 202 48Z" />
 		</svg>
 		{#if source}
 			{#key source}
@@ -75,6 +75,14 @@
 </span>
 
 <style>
+	@media screen and (forced-colors: none) {
+		.mark svg {
+			color: light-dark(#191919, #38bdf8);
+		}
+		.mark svg path:last-child {
+			fill: light-dark(#0284c7, #e0f2fe);
+		}
+	}
 	.name {
 		position: absolute;
 		width: 1px;

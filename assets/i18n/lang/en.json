@@ -1075,9 +1075,9 @@
       "appearance": {
         "title": "Color Scheme",
         "colorScheme": {
-          "light": "Light",
+          "light": "Light Side of the Moon",
           "system": "System",
-          "dark": "Dark",
+          "dark": "Dark Side of the Moon",
           "starlight": "Starlight",
           "starlightDescription": "A dark sky with quiet, static stars. Your project and Compass backgrounds stay in front."
         }

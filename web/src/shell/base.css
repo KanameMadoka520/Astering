@@ -60,6 +60,40 @@
 	--muted: #bac9d7;
 	--blue: #86eaff;
 }
+@media screen and (width > 840px) and (hover: hover) and (pointer: fine) and (forced-colors: none) {
+	:root {
+		--scrollbar-track: color-mix(in srgb, var(--surface) 72%, var(--line));
+		--scrollbar-thumb: color-mix(in srgb, var(--muted) 83%, var(--surface));
+		--desktop-scrollbar-width: auto;
+		--desktop-scrollbar-colors: var(--scrollbar-thumb) var(--scrollbar-track);
+		scrollbar-color: var(--desktop-scrollbar-colors);
+	}
+	@supports selector(::-webkit-scrollbar) {
+		:root {
+			/* Non-auto standard colors suppress the scrollbar pseudo-elements. */
+			--desktop-scrollbar-colors: auto;
+		}
+		::-webkit-scrollbar {
+			width: 12px;
+			height: 12px;
+		}
+		::-webkit-scrollbar-track,
+		::-webkit-scrollbar-corner {
+			background: var(--scrollbar-track);
+		}
+		::-webkit-scrollbar-thumb {
+			background: var(--scrollbar-thumb) padding-box;
+			border: 2px solid transparent;
+			border-radius: 6px;
+		}
+		::-webkit-scrollbar-thumb:hover {
+			background-color: var(--ink);
+		}
+		::-webkit-scrollbar-thumb:active {
+			background-color: var(--blue);
+		}
+	}
+}
 /* Fixed-size vector plates share a single cacheable asset. Paint only the
    exposed paper, never an overlay on controls or the user's photographs. */
 @media screen and (forced-colors: none) {

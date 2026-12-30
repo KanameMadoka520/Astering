@@ -781,8 +781,8 @@
 		scroll-padding: 7px;
 		padding-top: 5px;
 		padding-bottom: calc(3rem + env(safe-area-inset-bottom, 0px));
-		scrollbar-width: thin;
-		scrollbar-color: var(--line) transparent;
+		scrollbar-width: var(--desktop-scrollbar-width, thin);
+		scrollbar-color: var(--desktop-scrollbar-colors, var(--line) transparent);
 	}
 	.viewport:focus-visible {
 		outline-offset: -2px;

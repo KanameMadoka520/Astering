@@ -141,7 +141,7 @@
 	overflow: auto;
 	overscroll-behavior: contain;
 	flex: 1;
-	scrollbar-width: thin;
+	scrollbar-width: var(--desktop-scrollbar-width, thin);
 	padding: 6px 8px;
 }
 .ar-placeholder {
@@ -526,7 +526,7 @@
 	overflow: auto;
 	overscroll-behavior-y: contain;
 	overflow-anchor: none;
-	scrollbar-width: thin;
+	scrollbar-width: var(--desktop-scrollbar-width, thin);
 }
 .ar-viewport:focus-visible {
 	outline-offset: -2px;

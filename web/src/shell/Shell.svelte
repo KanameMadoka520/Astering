@@ -5,6 +5,7 @@
 	import { hasChatDrafts } from '../core/chatGuard'
 	import { pages, isPage } from './pages'
 	import PageOpening from './PageOpening.svelte'
+	import PageSilhouette, { silhouetteFor } from './PageSilhouette.svelte'
 	import Activity from '../instruments/Activity.svelte'
 	import AddHome from '../instruments/AddHome.svelte'
 	import Confirmation from '../notifications/Confirmation.svelte'
@@ -278,6 +279,7 @@
 	// tree, private filters and ticking badges still live only in an open rail.
 	// Never keep a duplicate phone rail when switching to the desktop layout.
 	const mobile = new MediaQuery('max-width: 840px')
+	const silhouette = $derived(!session.guest && !mobile.current && !masked ? silhouetteFor(route.name) : undefined)
 	const phone = new MediaQuery('max-width: 767px')
 	let showLinks = $state(false)
 	let usedPhoneMenu = $state(false)
@@ -342,9 +344,15 @@
 	let name = $derived(masked ? '•••' : session.user.name || session.user.username || '')
 	let themes = $derived([
 		['auto', localize('user.settings.appearance.colorScheme.system', zh ? '跟随系统' : 'System')],
-		['light', localize('user.settings.appearance.colorScheme.light', zh ? '浅色' : 'Light')],
-		['dark', localize('user.settings.appearance.colorScheme.dark', zh ? '深色' : 'Dark')],
-		['stars', zh ? '星辰' : 'Starlight'],
+		[
+			'light',
+			localize('user.settings.appearance.colorScheme.light', zh ? '月之亮面' : 'Light Side of the Moon'),
+		],
+		[
+			'dark',
+			localize('user.settings.appearance.colorScheme.dark', zh ? '月之暗面' : 'Dark Side of the Moon'),
+		],
+		['stars', localize('user.settings.appearance.colorScheme.starlight', zh ? '星辰' : 'Starlight')],
 	] as const)
 	let labels = $derived({
 		home: localize('navigation.overview', zh ? '工作台' : 'Workspace'),
@@ -1035,7 +1043,10 @@
 	{#if !session.guest}
 		<RailSize {session} {zh} visible={expanded && !mobile.current && !masked} bind:width={railWidth} />
 	{/if}
-	<main id="main-content" tabindex="-1" bind:this={main}>
+	<main id="main-content" tabindex="-1" class={{ illustrated: !!silhouette }} bind:this={main}>
+		{#if silhouette}
+			{#key silhouette}<PageSilhouette scene={silhouette} />{/key}
+		{/if}
 		{#if route.name === 'missing' && !session.guest}
 			{#await openView('shell/NotFound', () => import('./NotFound.svelte'))}
 				<div role="status" class="stage">{zh ? '找不到这个页面' : 'Page not found'}</div>
@@ -1813,6 +1824,17 @@
 		min-width: 0;
 		overflow: hidden;
 	}
+	@media screen and (forced-colors: none) {
+		main.illustrated {
+			position: relative;
+			isolation: isolate;
+		}
+		main.illustrated > :global(.dispatch),
+		main.illustrated > :global(.cs),
+		main.illustrated > :global(.storage-ui) {
+			background-color: transparent;
+		}
+	}
 	.rail-error {
 		display: grid;
 		gap: 8px;
@@ -1838,7 +1860,7 @@
 		/* Preserve whole words in the compact English menu, even with a
 		   non-overlay scrollbar. The expanded list keeps its own width. */
 		width: max(90px, calc(5.3rem + 11px));
-		scrollbar-width: thin;
+		scrollbar-width: var(--desktop-scrollbar-width, thin);
 		padding-inline: 3px;
 	}
 	nav a {

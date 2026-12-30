@@ -297,7 +297,7 @@
 	width: 100%;
 	overflow: auto;
 	padding: 10px 5px;
-	scrollbar-width: thin;
+	scrollbar-width: var(--desktop-scrollbar-width, thin);
 }
 .wd-readout {
 	padding-block-start: 12px;

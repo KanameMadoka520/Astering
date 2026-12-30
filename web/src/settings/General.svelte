@@ -106,8 +106,8 @@
 	)
 	let accents = $derived([
 		localize('user.settings.appearance.colorScheme.system', zh ? '跟随系统' : 'System'),
-		localize('user.settings.appearance.colorScheme.light', zh ? '浅色' : 'Light'),
-		localize('user.settings.appearance.colorScheme.dark', zh ? '深色' : 'Dark'),
+		localize('user.settings.appearance.colorScheme.light', zh ? '月之亮面' : 'Light Side of the Moon'),
+		localize('user.settings.appearance.colorScheme.dark', zh ? '月之暗面' : 'Dark Side of the Moon'),
 		localize('user.settings.appearance.colorScheme.starlight', zh ? '星辰' : 'Starlight'),
 	])
 	const life = new AbortController()
