@@ -12,6 +12,8 @@ const context = await browser.newContext({
 })
 const page = await context.newPage()
 const mode = process.env.ARONA_PRIVATE_MODE
+const stopRace = process.env.ARONA_WRITE_RETRY_STOP_RACE === '1'
+const deliverStop = Promise.withResolvers()
 const title = 'Survey card saved before the model returned'
 const retryHint = 'The model response stopped. Completed changes remain.'
 const recovered = 'Continuing from the approved task.'
@@ -21,6 +23,7 @@ const issues = []
 const submissions = []
 const decisions = []
 const streamResponses = []
+let stopRequests = 0
 assert.ok(mode?.endsWith('/peer/mode'))
 page.setDefaultTimeout(13_000)
 page.on('pageerror', (error) => issues.push(error.name))
@@ -43,6 +46,7 @@ try {
 	assert.deepEqual(await taskIds(), [])
 	const conversation = await call(chats, { title: 'Recover a completed write' })
 	const detail = `${chats}/${conversation.id}`
+	const isStop = (url) => url.origin === base && url.pathname === detail + '/stop'
 	const record = () => call(detail)
 	const turn = async () => (await record()).turns.at(-1)
 	const preferences = api + '/ai/preferences'
@@ -55,12 +59,14 @@ try {
 			tool_modules: { notes: 'off', compass: 'off', project_tasks: 'write' },
 		} }],
 	})
-	page.on('request', (request) => {
+	function observeCommands(request) {
 		if (request.method() !== 'POST') return
 		const path = new URL(request.url()).pathname
 		if (path === detail + '/messages') submissions.push(request.postDataJSON())
 		if (path === detail + '/review') decisions.push(request.postDataJSON())
-	})
+		if (path === detail + '/stop') stopRequests++
+	}
+	page.on('request', observeCommands)
 	page.on('response', (response) => {
 		if (new URL(response.url()).pathname === detail + '/events')
 			streamResponses.push(response.headers()['content-type'])
@@ -115,29 +121,82 @@ try {
 	await expect(execution.locator('[data-scope="inflight"]')).toContainText('Request in progress')
 	assert.equal(await fits(), true)
 	await page.screenshot({ path: join(evidence, 'write-retry-approved-while-working.png') })
+	let delayedTarget
+	if (stopRace) {
+		await input.fill(draft)
+		await page.route(isStop, async (route) => {
+			// Hold the browser's real request with its original target across the retry.
+			await deliverStop.promise
+			await route.continue()
+		})
+		const [held] = await Promise.all([
+			page.waitForRequest((request) => request.method() === 'POST' && isStop(new URL(request.url()))),
+			page.getByRole('button', { name: 'Stop', exact: true }).click(),
+		])
+		assert.ok(await held.headerValue('x-astering-stop-target'), 'The original stop must carry a target')
+		delayedTarget = JSON.parse(await held.headerValue('x-astering-stop-target'))
+	}
 	await writeFile(mode, 'fail-after-write')
 	await expect.poll(async () => (await turn()).status).toBe('failed')
 	const failed = await turn()
 	assert.equal(failed.retryable, true)
 	assert.equal(failed.result.error_code, 'PROVIDER_HTTP_503')
 	await expect(page.getByText(retryHint, { exact: true })).toBeVisible()
-	await page.reload({ waitUntil: 'domcontentloaded' })
-	await expect(page.getByText(retryHint, { exact: true })).toBeVisible()
-	await expect(page.getByRole('button', { name: 'Retry', exact: true })).toBeEnabled()
+	let retryPage = page
+	if (stopRace) {
+		retryPage = await context.newPage()
+		retryPage.setDefaultTimeout(13_000)
+		retryPage.on('pageerror', (error) => issues.push(error.name))
+		retryPage.on('request', observeCommands)
+		await english(retryPage, users[0].uid)
+		await retryPage.goto(base + '/ai?chat=' + conversation.id, { waitUntil: 'domcontentloaded' })
+	} else {
+		await page.reload({ waitUntil: 'domcontentloaded' })
+	}
+	await expect(retryPage.getByText(retryHint, { exact: true })).toBeVisible()
+	const retry = retryPage.getByRole('button', { name: 'Retry', exact: true })
+	await expect(retry).toBeEnabled()
 	await showExecution()
 	await expect(verifiedOperation).toBeVisible()
 	assert.deepEqual(await taskIds(), [task.id])
 	assert.equal(await fits(), true)
-	await page.screenshot({ path: join(evidence, 'write-retry-failure-after-reload.png') })
+	await page.screenshot({
+		path: join(evidence, stopRace ? 'write-retry-stop-held.png' : 'write-retry-failure-after-reload.png'),
+	})
 
 	await writeFile(mode, 'resume-after-write')
-	await page.getByRole('button', { name: 'Retry', exact: true }).click()
-	await expect(article.getByText(recovered, { exact: true })).toBeVisible()
+	await retry.click()
+	await expect(retryPage.getByText(recovered, { exact: true })).toBeVisible()
+	if (stopRace) {
+		const retried = await turn()
+		assert.equal(retried.id, running.id)
+		assert.equal(retried.status, 'running')
+		const stopResponse = page.waitForResponse(
+			(response) => response.request().method() === 'POST' && isStop(new URL(response.url())),
+		)
+		deliverStop.resolve()
+		const stale = await stopResponse
+		if (stale.status() === 201) {
+			await expect.poll(async () => (await turn()).status).toBe('stopped')
+			assert.equal((await turn()).id, running.id)
+			console.log('REPRODUCED: delayed stop returned 201 and stopped the retry of the same turn', engine)
+		}
+		assert.equal(stale.status(), 409, 'A stale stop must never act on the retry of the same turn')
+		assert.ok(running.execution_id && retried.execution_id)
+		assert.deepEqual(delayedTarget, { running: { id: running.id, execution: running.execution_id } })
+		assert.notEqual(retried.execution_id, running.execution_id)
+		assert.ok(!('execution_id' in failed))
+		await expect(
+			page.getByText('The conversation moved on. Nothing was stopped. Check the latest reply.', { exact: true }),
+		).toBeVisible()
+		await expect(input).toHaveValue(draft)
+		assert.equal((await turn()).status, 'running')
+	}
 	await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
 	await expect(page.getByRole('button', { name: 'Retry', exact: true })).toHaveCount(0)
 	await expect(execution.locator('[data-scope="inflight"]')).toBeVisible()
 	await expect(verifiedOperation).toBeVisible()
-	await input.fill(draft)
+	if (!stopRace) await input.fill(draft)
 	assert.equal(await fits(), true)
 	await page.screenshot({ path: join(evidence, 'write-retry-running-with-draft.png') })
 	await writeFile(mode, 'finish-after-write')
@@ -147,6 +206,7 @@ try {
 	await expect(verifiedOperation).toHaveCount(1)
 	const saved = await record()
 	assert.equal(saved.turns.length, 1)
+	assert.ok(!('execution_id' in saved.turns[0]))
 	assert.equal(saved.turns[0].id, failed.id)
 	assert.equal(saved.turns[0].request_id, failed.request_id)
 	assert.equal(saved.turns[0].prompt, requested)
@@ -156,14 +216,19 @@ try {
 	assert.deepEqual(decisions.map(({ turn_id, decision, operation_id }) => [turn_id, decision, operation_id]), [
 		[failed.id, 'approve', op.id], [failed.id, 'retry', undefined],
 	])
+	assert.equal(stopRequests, stopRace ? 1 : 0)
 	assert.ok(streamResponses.some((type) => type?.startsWith('text/event-stream')))
 	assert.deepEqual(issues, [])
 	assert.equal(await fits(), true)
-	console.log('PASS approved card before real 503; reload and Retry keep one task, one turn and a separate draft at touch width', engine, width)
+	if (stopRace)
+		console.log('PASS delayed stop returned 409 and the same turn completed its retry with one task and the original draft', engine, width)
+	else
+		console.log('PASS approved card before real 503; reload and Retry keep one task, one turn and a separate draft at touch width', engine, width)
 } catch (error) {
 	await page.screenshot({ path: join(evidence, 'write-retry-failure.png') }).catch(() => {})
 	throw error
 } finally {
+	deliverStop.resolve()
 	await writeFile(mode, 'stop')
 	await browser.close()
 }

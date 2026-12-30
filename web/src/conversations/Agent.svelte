@@ -975,6 +975,14 @@
 			</div>
 		</div>
 	{/if}
+	{#if !chat.compacting && draft.text && (resume.stop || last?.status === 'awaiting_input' || operation || paused)}
+		{#key last?.id}
+			<details class="ar-held-draft">
+				<summary>{zh ? '已保留未发送的草稿' : 'Unsent draft saved here'}</summary>
+				<LimitDraft {zh} text={draft.text} />
+			</details>
+		{/key}
+	{/if}
 	{#if !chat.compacting && resume.stop}
 		<div class="ar-row ar-waiting">
 			<button class="action" disabled={lock} onclick={stop}>
@@ -1517,6 +1525,15 @@
 {/if}
 
 <style>
+	.ar-held-draft summary {
+		cursor: pointer;
+		padding: 0.55rem 0.75rem;
+		font-size: 0.9rem;
+		overflow-wrap: anywhere;
+	}
+	.ar-held-draft[open] {
+		margin-block-end: 4px;
+	}
 	.ar-paused {
 		flex-wrap: wrap;
 		row-gap: 4px;

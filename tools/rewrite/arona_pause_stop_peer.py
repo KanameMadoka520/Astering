@@ -16,6 +16,13 @@ class PauseStopPeer(common["Peer"]):
             print("explicit new turn", flush=True)
             self.reply(request, "The new turn completed.")
             return True
+        if prompt == "Keep the newer turn running in the second tab.":
+            print("new turn awaiting a reply", flush=True)
+            if not common["await_mode"]("finish-new-turn"):
+                self.send_error(504)
+                return True
+            self.reply(request, "The newer turn completed.")
+            return True
 
         match = re.fullmatch(r"(Propose a task|Read the project) in project (\d+)\.", prompt)
         if not match:

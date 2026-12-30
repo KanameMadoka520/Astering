@@ -7,6 +7,8 @@ import { api, base, browser, chats, engine, evidence, login, sameOrigin, users }
 const expect = baseExpect.configure({ timeout: 12_000 })
 const mode = process.env.ARONA_PRIVATE_MODE
 assert.ok(mode?.endsWith('/peer/mode'))
+const raceTarget = process.env.ARONA_PAUSE_STOP_RACE_TARGET
+assert.ok(!raceTarget || ['active', 'paused'].includes(raceTarget))
 const mobile = engine === 'webkit'
 const language = mobile ? 'zh-CN' : 'en'
 const viewport = { width: mobile ? 320 : 1440, height: 800 }
@@ -18,7 +20,7 @@ const context = await browser.newContext({
 	hasTouch: mobile,
 	serviceWorkers: 'block',
 })
-const outsider = await browser.newContext({ baseURL: base })
+const outsider = raceTarget ? undefined : await browser.newContext({ baseURL: base })
 const page = await context.newPage()
 const issues = []
 const mutations = []
@@ -29,6 +31,7 @@ const launcher = button(page, '打开阿罗娜浮窗', 'Open Arona panel')
 const dock = page.getByRole('dialog', { name: text('阿罗娜浮窗', 'Arona panel'), exact: true })
 const review = page.getByRole('dialog', { name: text('审核变更', 'Review changes'), exact: true })
 const finalDraft = 'Confirm the new turn after both pauses ended.'
+const olderDraft = 'Keep this draft when the other tab starts a newer turn.'
 page.setDefaultTimeout(12_000)
 page.on('pageerror', (error) => issues.push(error.name))
 
@@ -42,7 +45,7 @@ try {
 		{ uid: users[0].uid, language },
 	)
 	const headers = await login(context, users[0])
-	const foreign = await login(outsider, users[1])
+	const foreign = outsider ? await login(outsider, users[1]) : undefined
 	async function call(path, data) {
 		const response = await context.request.fetch(path, { headers, method: data ? 'POST' : 'GET', data })
 		assert.equal(response.status(), data && path !== api + '/ai/preferences' ? 201 : 200, path)
@@ -59,6 +62,7 @@ try {
 	const detail = `${chats}/${chat.id}`
 	const record = () => call(detail)
 	const last = async () => (await record()).turns.at(-1)
+	const matchesStop = (url) => url.origin === base && url.pathname === detail + '/stop'
 	const prefs = api + '/ai/preferences'
 	await call(prefs, {
 		revision: (await call(prefs)).revision,
@@ -109,6 +113,7 @@ try {
 		return last()
 	}
 	async function endTurn(scope, paused, preserved) {
+		await verifyHeldDraft(scope, preserved)
 		const unauthorized = await outsider.request.post(detail + '/stop', { headers: foreign })
 		assert.ok([403, 404].includes(unauthorized.status()))
 		assert.deepEqual(await last(), paused)
@@ -133,7 +138,7 @@ try {
 		})
 		const [stopped] = await Promise.all([
 			page.waitForResponse(
-				(response) => response.url() === base + detail + '/stop' && response.request().method() === 'POST',
+				(response) => matchesStop(new URL(response.url())) && response.request().method() === 'POST',
 			),
 			end.click(),
 		])
@@ -151,57 +156,166 @@ try {
 		assert.deepEqual(await tasks(), baseline)
 	}
 
+	async function verifyHeldDraft(scope, text) {
+		const preview = scope.locator('.ar-held-draft')
+		const summary = preview.locator('summary')
+		await expect(summary).toBeVisible()
+		await expect(preview.locator('textarea')).toBeHidden()
+		await summary.click()
+		await expect(preview.locator('textarea')).toHaveValue(text)
+		await expect(preview.locator('textarea')).not.toBeEditable()
+		await expect(button(preview, '复制草稿', 'Copy draft')).toBeEnabled()
+		await summary.click()
+		await expect(preview.locator('textarea')).toBeHidden()
+	}
+	async function raceWithNewerTurn(proposed, budgetPrompt) {
+		const newer = await context.newPage()
+		newer.setDefaultTimeout(12_000)
+		newer.on('pageerror', (error) => issues.push(error.name))
+		const newerCommands = []
+		newer.on('request', (request) => {
+			const path = new URL(request.url()).pathname
+			if (request.method() === 'POST' && path.startsWith(detail + '/'))
+				newerCommands.push(path.slice(detail.length))
+		})
+		await newer.goto(`${base}/ai?chat=${chat.id}`, { waitUntil: 'domcontentloaded' })
+		const newerEnd = button(newer, '结束本回合', 'End turn')
+		const olderEnd = button(dock, '结束本回合', 'End turn')
+		await expect(newerEnd).toBeEnabled()
+		const deliver = Promise.withResolvers()
+		await page.route(matchesStop, async (route) => {
+			// Simulate a delayed request without changing what the page sends.
+			await deliver.promise
+			await route.continue()
+		})
+		const stopped = (tab) =>
+			tab.waitForResponse(
+				(response) => matchesStop(new URL(response.url())) && response.request().method() === 'POST',
+			)
+		try {
+			const response = stopped(page)
+			await Promise.all([
+				page.waitForRequest((request) => request.method() === 'POST' && matchesStop(new URL(request.url()))),
+				olderEnd.click(),
+			])
+			const [freshStop] = await Promise.all([stopped(newer), newerEnd.click()])
+			assert.equal(freshStop.status(), 201)
+			await expect.poll(async () => (await last()).status).toBe('stopped')
+			assert.equal((await last()).id, proposed.id)
+
+			const targetIsPaused = raceTarget === 'paused'
+			const prompt = targetIsPaused ? budgetPrompt : 'Keep the newer turn running in the second tab.'
+			await editor(newer).fill(prompt)
+			await button(newer, '发送', 'Send').click()
+			await expect(button(newer, '插话', 'Steer')).toBeVisible()
+			if (targetIsPaused) {
+				await writeFile(mode, 'budget')
+				await expect(newerEnd).toBeEnabled()
+			}
+			const before = await last()
+			assert.equal(before.prompt, prompt)
+			assert.notEqual(before.id, proposed.id)
+			assert.equal(before.status, targetIsPaused ? 'paused' : 'running')
+			deliver.resolve()
+			const stale = await response
+			if (stale.status() === 201) {
+				await expect.poll(async () => (await last()).status).toBe('stopped')
+				assert.equal((await last()).id, before.id)
+				console.log('REPRODUCED: delayed stop for the older proposal stopped the newer', raceTarget, 'turn')
+			}
+			assert.equal(stale.status(), 409, 'A stale stop must never act on the newer turn')
+			assert.deepEqual(await last(), before)
+			if (targetIsPaused) {
+				await expect(button(dock, '继续执行', 'Continue')).toBeEnabled()
+				await verifyHeldDraft(dock, olderDraft)
+				const [confirmed] = await Promise.all([stopped(newer), newerEnd.click()])
+				assert.equal(confirmed.status(), 201)
+				await expect.poll(async () => (await last()).status).toBe('stopped')
+			} else {
+				await expect(button(dock, '插话', 'Steer')).toBeVisible()
+				await expect(editor(dock)).toBeEditable()
+				await expect(editor(dock)).toHaveValue(olderDraft)
+				await writeFile(mode, 'finish-new-turn')
+				await expect(newer.getByText('The newer turn completed.', { exact: true })).toBeVisible()
+				await expect.poll(async () => (await last()).status).toBe('completed')
+			}
+			assert.deepEqual(
+				(await record()).turns.map(({ id }) => id),
+				[proposed.id, before.id],
+			)
+			assert.deepEqual(await tasks(), baseline)
+			const isCommand = (path) => ['/messages', '/stop', '/review'].includes(path)
+			assert.deepEqual(mutations.filter(isCommand), ['/messages', '/stop'])
+			assert.deepEqual(
+				newerCommands.filter(isCommand),
+				targetIsPaused ? ['/stop', '/messages', '/stop'] : ['/stop', '/messages'],
+			)
+			assert.deepEqual(issues, [])
+			console.log('PASS stale stop rejected and newer turn retained', engine, raceTarget)
+		} finally {
+			deliver.resolve()
+			await newer.close()
+		}
+	}
 	const budgetPrompt = `Read the project in project ${project.id}.`
 	await editor(dock).fill(`Propose a task in project ${project.id}.`)
-	const proposed = await draftWhileRunning(dock, budgetPrompt, 'review', 'awaiting_approval')
+	const proposed = await draftWhileRunning(
+		dock,
+		raceTarget ? olderDraft : budgetPrompt,
+		'review',
+		'awaiting_approval',
+	)
 	assert.equal(proposed.result.pending.tool, 'create_task')
 	await expect(dock.locator('.ar-paused')).toContainText(mobile ? '新建任务' : 'Create task')
-	await button(dock, '查看变更', 'Review changes').click()
-	await expect(review.locator('code').filter({ hasText: /^create_task$/ })).toBeVisible()
-	await expect(button(review, '拒绝', 'Reject')).toBeEnabled()
-	await expect(button(review, '批准执行', 'Approve')).toBeEnabled()
-	await button(review, '关闭', 'Close').click()
-	await button(dock, '在完整页面打开', 'Open full page').click()
-	await expect(page).toHaveURL(new RegExp(`/ai\\?chat=${chat.id}`))
-	await endTurn(page, proposed, budgetPrompt)
+	if (raceTarget) await raceWithNewerTurn(proposed, budgetPrompt)
+	else {
+		await button(dock, '查看变更', 'Review changes').click()
+		await expect(review.locator('code').filter({ hasText: /^create_task$/ })).toBeVisible()
+		await expect(button(review, '拒绝', 'Reject')).toBeEnabled()
+		await expect(button(review, '批准执行', 'Approve')).toBeEnabled()
+		await button(review, '关闭', 'Close').click()
+		await button(dock, '在完整页面打开', 'Open full page').click()
+		await expect(page).toHaveURL(new RegExp(`/ai\\?chat=${chat.id}`))
+		await endTurn(page, proposed, budgetPrompt)
 
-	const paused = await draftWhileRunning(page, finalDraft, 'budget', 'paused')
-	assert.equal(paused.result.budget.rounds, 2)
-	assert.equal(paused.result.budget.round_limit, 2)
-	assert.ok(paused.result.actions.some(({ tool, success }) => tool === 'get_project' && success))
-	await page.goBack()
-	await expect(page).toHaveURL(base + boardRoute)
-	await launcher.click()
-	await expect(button(dock, '继续执行', 'Continue')).toBeEnabled()
-	await endTurn(dock, paused, finalDraft)
+		const paused = await draftWhileRunning(page, finalDraft, 'budget', 'paused')
+		assert.equal(paused.result.budget.rounds, 2)
+		assert.equal(paused.result.budget.round_limit, 2)
+		assert.ok(paused.result.actions.some(({ tool, success }) => tool === 'get_project' && success))
+		await page.goBack()
+		await expect(page).toHaveURL(base + boardRoute)
+		await launcher.click()
+		await expect(button(dock, '继续执行', 'Continue')).toBeEnabled()
+		await endTurn(dock, paused, finalDraft)
 
-	await button(dock, '发送', 'Send').click()
-	await expect(dock.getByText('The new turn completed.', { exact: true })).toBeVisible()
-	await expect.poll(async () => (await last()).status).toBe('completed')
-	const conversation = await record()
-	assert.deepEqual(
-		conversation.turns.map(({ status }) => status),
-		['stopped', 'stopped', 'completed'],
-	)
-	assert.deepEqual(
-		conversation.turns.slice(0, 2).map(({ id }) => id),
-		[proposed.id, paused.id],
-	)
-	assert.equal(conversation.turns.at(-1).prompt, finalDraft)
-	assert.deepEqual(mutations, ['/messages', '/stop', '/messages', '/stop', '/messages'])
-	assert.deepEqual(await tasks(), baseline)
-	assert.deepEqual(issues, [])
-	console.log(
-		'PASS ended approval and budget pauses, retained drafts across full and floating pages, then sent a new turn',
-		engine,
-		viewport.width,
-		language,
-	)
+		await button(dock, '发送', 'Send').click()
+		await expect(dock.getByText('The new turn completed.', { exact: true })).toBeVisible()
+		await expect.poll(async () => (await last()).status).toBe('completed')
+		const conversation = await record()
+		assert.deepEqual(
+			conversation.turns.map(({ status }) => status),
+			['stopped', 'stopped', 'completed'],
+		)
+		assert.deepEqual(
+			conversation.turns.slice(0, 2).map(({ id }) => id),
+			[proposed.id, paused.id],
+		)
+		assert.equal(conversation.turns.at(-1).prompt, finalDraft)
+		assert.deepEqual(mutations, ['/messages', '/stop', '/messages', '/stop', '/messages'])
+		assert.deepEqual(await tasks(), baseline)
+		assert.deepEqual(issues, [])
+		console.log(
+			'PASS ended approval and budget pauses, retained drafts across full and floating pages, then sent a new turn',
+			engine,
+			viewport.width,
+			language,
+		)
+	}
 } catch (error) {
 	await page.screenshot({ path: join(evidence, 'pause-stop-failure.png') }).catch(() => {})
 	throw error
 } finally {
 	await context.close()
-	await outsider.close()
+	await outsider?.close()
 	await browser.close()
 }

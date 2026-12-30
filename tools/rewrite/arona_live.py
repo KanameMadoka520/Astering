@@ -54,6 +54,8 @@ CHECKPOINTS = {
     "pause-stop": [
         "ready", "review discovery", "review proposal", "budget discovery", "budget read", "explicit new turn",
     ],
+    "pause-stop-race-active": ["ready", "review discovery", "review proposal", "new turn awaiting a reply"],
+    "pause-stop-race-paused": ["ready", "review discovery", "review proposal", "budget discovery", "budget read"],
     "site-menu": ["ready"],
     "first-visit": ["ready", "first visit chat received its draft"],
     "mobile-composition": ["ready", "alternate model received the complete reader draft"],
@@ -115,6 +117,10 @@ CHECKPOINTS = {
     ],
     "file-access": ["ready", "one owner-authorized history image reached the model"],
     "write-retry": [
+        "ready", "discovered real task creation", "proposed a reviewable task creation",
+        "received a single verified task creation before the failure", "resumed with the same verified task receipt",
+    ],
+    "write-retry-stop-race": [
         "ready", "discovered real task creation", "proposed a reviewable task creation",
         "received a single verified task creation before the failure", "resumed with the same verified task receipt",
     ],
@@ -340,7 +346,7 @@ def main(suite):
     if suite == "list-order" and os.environ.get("ARONA_LIST_ORDER_SCOPED") == "1":
         env["ARONA_LIST_ORDER_SCOPED"] = "1"
     language = os.environ.get("ARONA_LIST_ORDER_LANGUAGE", "en") if suite == "list-order" else "en"
-    if suite == "pause-stop" and engine == "webkit":
+    if suite.startswith("pause-stop") and engine == "webkit":
         language = "zh-CN"
     if speech_diagnostic:
         language = "zh-CN"
@@ -384,6 +390,8 @@ def main(suite):
                        "dictation-gestures": "voice-file",
                        "dictation-boundaries": "dock", "dock-geometry": "dock",
                        "cache-metrics": "output-speed", "usage-scopes": "output-speed", "mobile-composition": "chat-navigation", "column-budget": "column-delete",
+                       "pause-stop-race-active": "pause-stop", "pause-stop-race-paused": "pause-stop",
+                       "write-retry-stop-race": "write-retry",
                        "unread-overlays": "landscape"}.get(suite, suite)
         if model_suite in (
             "files", "pdf", "landscape", "scope", "sources", "dock", "aloud", "shared-chat",
@@ -517,6 +525,12 @@ def main(suite):
                     env["ARONA_PORTRAIT_OVERLAYS"] = "1"
                 elif suite == "dictation-timeline-dash":
                     script = "dictation-timeline"
+                elif suite.startswith("pause-stop-race-"):
+                    script = "pause-stop"
+                    env["ARONA_PAUSE_STOP_RACE_TARGET"] = suite.removeprefix("pause-stop-race-")
+                elif suite == "write-retry-stop-race":
+                    script = "write-retry"
+                    env["ARONA_WRITE_RETRY_STOP_RACE"] = "1"
                 scenario = f"tests/arona-live-{script}.mjs"
                 payload = json.dumps(dict(base=base, users=users, evidence=str(evidence), engine=engine))
                 try:
