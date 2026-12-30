@@ -201,6 +201,17 @@ impl Start {
                 _ => "note_unavailable",
             })
     }
+    async fn check_note(&self, app: &Application, actor: &Actor) -> StreamResult<()> {
+        if self.note_id > 0 {
+            notes::segments::check_recording(app, actor, self.note_id)
+                .await
+                .map_err(|e| match e {
+                    Problem::Auth(_) => "authentication",
+                    _ => "note_unavailable",
+                })?;
+        }
+        Ok(())
+    }
     fn mode(&self) -> SpeechMode {
         if self.note_id > 0 || self.action == "dictate" {
             SpeechMode::Note
@@ -357,6 +368,7 @@ async fn session(
         .accept_speech(actor.id())
         .await
         .map_err(|_| "rate_limited")?;
+    let mut membership = note.then(|| app.0.realtime.watch_note_members(actor.id()));
     if note {
         start.offset_ms = start.offset_ms.max(start.offset(app, &actor).await?);
     }
@@ -371,6 +383,7 @@ async fn session(
     };
     let mode = start.mode();
     let source = Source::new(app, &actor, &start).await?;
+    start.check_note(app, &actor).await?;
     stats.rate = source.rate(mode)?;
     let (sender, frames) = mpsc::channel(if note { 64 } else { 16 });
     let (events, mut receiver) = mpsc::channel(16);
@@ -378,6 +391,7 @@ async fn session(
     tokio::pin!(provider);
     let mut provider_done = false;
     let mut check = tokio::time::interval(Duration::from_secs(3));
+    check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     check.tick().await;
     let mut words = transcript::Transcript::default();
     let seconds = if start.action == "control" && !start.turns {
@@ -389,7 +403,16 @@ async fn session(
     tokio::pin!(deadline);
     while !provider_done || !receiver.is_empty() {
         tokio::select! {
+            biased;
             _=&mut deadline=>return Err(if stats.stopped.is_some(){"finalize_timeout"}else{"limit"}),
+            _=async {
+                if let Some(membership) = membership.as_mut() { membership.changed().await; }
+            }, if note => start.check_note(app,&actor).await?,
+            _=check.tick()=>{
+                start.check_note(app,&actor).await?;
+                if matches!(source,Source::Site(_)){source.check(app,&actor).await?;}
+                if note && stats.ready.is_some_and(|t|t.elapsed().as_secs()>510){return Err("limit")}
+            }
             // A failed authorization or cancelled provider invalidates queued
             // captions too. Only a successful completion may drain the queue.
             res=&mut provider, if !provider_done=>{res?;provider_done=true;}
@@ -398,6 +421,7 @@ async fn session(
                     SpeechEvent::Ready=>{
                         if stats.ready.is_some() {return Err("provider")}
                         source.check(app,&actor).await?;
+                        start.check_note(app,&actor).await?;
                         write(ws,source.ready(&start,&actor,stats)?).await?;
                         let ready=Instant::now();
                         stats.ready=Some(ready);
@@ -420,6 +444,10 @@ async fn session(
                                         stats.saved+=1;
                                         write(ws,json!({"type":"segment","id":delta.id,"segment":segment,"stats":state})).await?;
                                     }
+                                    Err(Problem::Auth(_)) => return Err("authentication"),
+                                    Err(Problem::Request(StatusCode::FORBIDDEN | StatusCode::NOT_FOUND, ..)) => {
+                                        return Err("note_unavailable");
+                                    }
                                     Err(_)=>{
                                         write(ws,json!({"type":"error","code":"save_failed","text":delta.text})).await?;
                                         return Err("save_failed")
@@ -440,20 +468,20 @@ async fn session(
                 if matches!(message,Message::Ping(_)|Message::Pong(_)){continue}
                 if matches!(message,Message::Close(_)){return Err("disconnected")}
                 let Some(frame)=stats.parse(message,&mut start,app,&actor).await? else{continue};
-                if !note && matches!(frame, SpeechFrame::Finish) {
-                    deadline.as_mut().reset(Instant::now() + Duration::from_secs(35));
+                if matches!(frame, SpeechFrame::Finish) {
+                    if note {
+                        start.check_note(app,&actor).await?;
+                    } else {
+                        deadline.as_mut().reset(Instant::now() + Duration::from_secs(35));
+                    }
                 }
                 sender.try_send(frame).map_err(|_|"limit")?;
-            }
-            _=check.tick()=>{
-                if note{start.offset(app,&actor).await?;}
-                if matches!(source,Source::Site(_)){source.check(app,&actor).await?;}
-                if note && stats.ready.is_some_and(|t|t.elapsed().as_secs()>510){return Err("limit")}
             }
         }
     }
     let stop = stats.stopped.ok_or("interrupted")?;
     source.check(app, &actor).await?;
+    start.check_note(app, &actor).await?;
     drop(stream_slot);
     drop(slot);
     let mut done = json!({"type":"done","request_id":stats.id});

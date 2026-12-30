@@ -49,8 +49,9 @@ pub(crate) async fn inspect(
             note: Note,
             total: i32,
         }
-        let row=sqlx::query_as::<_,Hit>(const_str::concat!("SELECT ", META, ",substring(content from $3 for $4) AS content,char_length(content) total FROM aster_notes WHERE id=$1 AND owner_id=$2"))
-             .bind(id).bind(actor.id()).bind(offset as i32+1).bind(limit as i32).fetch_optional(&app.0.pool).await?.ok_or(ABSENT)?;
+        let mut tx = collab::snapshot(app, actor).await?;
+        let row=sqlx::query_as::<_,Hit>(const_str::concat!("SELECT ", META, ",substring(content from $3 for $4) AS content,char_length(content) total FROM aster_notes WHERE id=$1 AND astering_note_role(id,owner_id,$2) IS NOT NULL"))
+             .bind(id).bind(actor.id()).bind(offset as i32+1).bind(limit as i32).fetch_optional(&mut *tx).await?.ok_or(ABSENT)?;
         let expected = args["expected_revision"].as_i64();
         if (offset > 0 || expected.is_some()) && expected != Some(row.note.revision) {
             return Err(CONFLICT);
@@ -60,8 +61,11 @@ pub(crate) async fn inspect(
         let next = total.min(offset + limit);
         let mut data = row.note;
         let text = std::mem::take(&mut data.content);
+        let mut info = data.json();
+        collab::decorate(&mut tx, actor.id(), std::slice::from_mut(&mut info)).await?;
+        tx.commit().await?;
         return Ok(
-            json!({"note_id":id,"note":data.json(),"content_page":{"text":text,"offset":offset,"next_offset":next,"total":total,"has_more":next<total}}),
+            json!({"note_id":id,"note":info,"content_page":{"text":text,"offset":offset,"next_offset":next,"total":total,"has_more":next<total}}),
         );
     }
     if name != "list_note_segments" {
@@ -89,7 +93,7 @@ pub(crate) async fn inspect(
     let mut items = Vec::new();
     for row in data["items"].as_array_mut().into_iter().flatten() {
         let preview = page(&take(row, "text"), 0, 1000);
-        items.push(json!({"id":row["id"],"note_id":id,"text":preview["text"],"text_chars":preview["total"],"next_text_offset":preview["next_offset"],
+        items.push(json!({"id":row["id"],"note_id":id,"author":row["author"],"text":preview["text"],"text_chars":preview["total"],"next_text_offset":preview["next_offset"],
          "text_truncated":preview["has_more"],"start_ms":row["start_ms"],"end_ms":row["end_ms"],"timing_estimated":row["timing_estimated"]==true,"created":row["created"]}));
     }
     Ok(
@@ -112,13 +116,17 @@ async fn locked(app: &Application, actor: &Actor, name: &str, args: &Value) -> R
     let mut title = String::new();
     let mut pinned = false;
     if name != "create_note" {
+        let owner = collab::access(&mut tx, note_id(id)?, actor.id(), true, true).await?;
+        if name == "delete_note" && actor.id() != owner {
+            return Err(Problem::denied());
+        }
         let mut note = sqlx::query_as::<_, Note>(const_str::concat!(
             "SELECT ",
             META,
             ",content FROM aster_notes WHERE id=$1 AND owner_id=$2 FOR UPDATE"
         ))
         .bind(note_id(id)?)
-        .bind(actor.id())
+        .bind(owner)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(ABSENT)?;
@@ -218,9 +226,11 @@ pub(crate) async fn execute(
     let mut result = json!({"note_id":id,"success":true,"verified":true,"operation_id":op});
     if let Some(edit) = edit {
         let mut item = if name == "create_note" {
-            create_in(&mut tx, actor.id(), edit).await
+            insert(&mut tx, actor.id(), edit, "assistant")
+                .await
+                .map(|row| row.json())
         } else {
-            write_article(&mut tx, actor.id(), id, edit).await
+            write_article(&mut tx, actor.id(), id, edit, "assistant").await
         }
         .map_err(crate::assistant::map_error)?;
         if let Some(fields) = item.as_object_mut() {
@@ -232,7 +242,8 @@ pub(crate) async fn execute(
         let revision = args["expected_revision"]
             .as_i64()
             .ok_or(ToolError::Invalid)?;
-        delete_in(&mut tx, actor.id(), id, revision)
+        // The plan also compares segment count under the same row lock.
+        delete_in(&mut tx, actor.id(), id, revision, None)
             .await
             .map_err(crate::assistant::map_error)?;
         result["revision"] = revision.into();

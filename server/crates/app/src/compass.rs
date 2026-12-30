@@ -3,6 +3,7 @@
 pub(crate) mod agent;
 mod audience;
 mod content;
+mod credit;
 mod entries;
 mod library;
 mod spaces;

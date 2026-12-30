@@ -67,7 +67,29 @@ impl Drop for Membership {
     }
 }
 
+pub(crate) struct NoteWatcher(Option<Membership>);
+impl NoteWatcher {
+    pub(crate) async fn changed(&mut self) {
+        while let Some(rx) = self.0.as_mut().and_then(|room| room.rx.as_mut()) {
+            match rx.recv().await {
+                Ok(Signal::NoteMembers | Signal::Session)
+                | Err(broadcast::error::RecvError::Lagged(_)) => return,
+                Err(broadcast::error::RecvError::Closed) => {
+                    self.0 = None;
+                    return;
+                }
+                Ok(_) => {}
+            }
+        }
+        // The socket also performs an independent, periodic rights check.
+        std::future::pending::<()>().await;
+    }
+}
+
 impl Hub {
+    pub(crate) fn watch_note_members(&self, user: i64) -> NoteWatcher {
+        NoteWatcher(self.join(user))
+    }
     pub(crate) async fn start(&self, app: &PgPool) -> Result<(), &'static str> {
         let present: bool =
             sqlx::query_scalar("SELECT to_regprocedure('astering_realtime_signal()') IS NOT NULL")
@@ -201,6 +223,8 @@ fn signal(payload: &str) -> Option<(i64, Signal)> {
         "u" => Signal::Preferences,
         "c" => Signal::ModelPreferences,
         "p" => Signal::ProjectAccess,
+        "b" => Signal::Notes,
+        "d" => Signal::NoteMembers,
         "n" => Signal::Notification(parts.next()?.parse::<i64>().ok().filter(|n| *n > 0)?),
         _ => return None,
     };
@@ -225,6 +249,9 @@ mod tests {
     use super::*;
     #[test]
     fn hints_never_accept_credentials_or_text() {
+        assert!(matches!(signal("b:17"), Some((17, Signal::Notes))));
+        assert!(matches!(signal("d:17"), Some((17, Signal::NoteMembers))));
+        assert!(signal("b:17:content").is_none());
         assert!(matches!(signal("p:17"), Some((17, Signal::ProjectAccess))));
         assert!(matches!(
             signal("n:7:5"),

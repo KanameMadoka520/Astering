@@ -49,6 +49,8 @@ pub(crate) struct Sentence {
     _created: Option<DateTime<FixedOffset>>,
     #[serde(rename = "article_appended")]
     _article_appended: Option<bool>,
+    #[serde(rename = "author")]
+    _author: Option<serde::de::IgnoredAny>,
 }
 
 #[derive(sqlx::FromRow, PartialEq, Eq)]
@@ -151,19 +153,50 @@ impl Capture {
         Ok(())
     }
 
-    pub(super) async fn rebase(&mut self, db: &mut PgConnection, note: i64) -> Result<()> {
-        if self.recording_id.is_empty() {
-            return Ok(());
+    pub(super) fn same_sentence(&self, saved: &Capture, placed: bool) -> bool {
+        if !placed {
+            return self == saved;
         }
-        let origin:i64=sqlx::query_scalar("SELECT COALESCE(
-                (SELECT start_ms-recording_offset_ms FROM aster_note_segments WHERE note_id=$1 AND recording_id=$2 ORDER BY id LIMIT 1),
-                (SELECT MAX(end_ms) FROM aster_note_segments WHERE note_id=$1),0)")
-            .bind(note).bind(&self.recording_id).fetch_one(db).await?;
-        if origin < 0 {
-            return Err(TIME);
-        }
+        self.client_id == saved.client_id
+            && self.text == saved.text
+            && self.end_ms - self.start_ms == saved.end_ms - saved.start_ms
+            && self.timing_estimated == saved.timing_estimated
+            && self.recording_id == saved.recording_id
+            && self.recording_started_at == saved.recording_started_at
+            && self.recording_offset_ms == saved.recording_offset_ms
+            && self.captured_at == saved.captured_at
+            && self.timezone == saved.timezone
+            && self.append_to_article == saved.append_to_article
+    }
+
+    pub(super) async fn place(
+        &mut self,
+        db: &mut PgConnection,
+        note: i64,
+        author: i64,
+        imported: bool,
+    ) -> Result<()> {
+        // The current note lock serializes placement across recorders. Keep
+        // the UTC clock and the recorder's own sample offsets independent.
+        let (end, origin): (i64, Option<i64>) = sqlx::query_as(
+            "SELECT COALESCE((SELECT MAX(end_ms) FROM aster_note_segments WHERE note_id=$1),0),
+                    (SELECT start_ms-recording_offset_ms FROM aster_note_segments
+                     WHERE note_id=$1 AND $2<>'' AND recording_id=$2
+                       AND (author_id=$3 OR (author_id=0 AND $3=(SELECT owner_id FROM aster_notes WHERE id=$1)))
+                     ORDER BY id DESC LIMIT 1)",
+        )
+        .bind(note)
+        .bind(&self.recording_id)
+        .bind(author)
+        .fetch_one(db)
+        .await?;
+        let proposed = if imported { end } else { self.start_ms };
+        let anchored = origin
+            .unwrap_or(if imported { end } else { 0 })
+            .checked_add(self.recording_offset_ms)
+            .ok_or(TIME)?;
         let duration = self.end_ms - self.start_ms;
-        self.start_ms = origin.checked_add(self.recording_offset_ms).ok_or(TIME)?;
+        self.start_ms = end.max(proposed).max(anchored);
         self.end_ms = self.start_ms.checked_add(duration).ok_or(TIME)?;
         Ok(())
     }
@@ -223,6 +256,18 @@ mod tests {
         let mut s = example();
         s.captured_at = s.recording_started_at;
         assert!(s.normalize().is_err());
+    }
+
+    #[test]
+    fn recorder_retries_compare_capture_time_and_duration_after_timeline_placement() {
+        let input = example().normalize().unwrap();
+        let mut saved = example().normalize().unwrap();
+        saved.start_ms += 300;
+        saved.end_ms += 300;
+        assert!(input.same_sentence(&saved, true));
+        assert!(!input.same_sentence(&saved, false));
+        saved.end_ms += 1;
+        assert!(!input.same_sentence(&saved, true));
     }
     #[test]
     fn reject_invalid_clocks_and_bytes() {

@@ -49,6 +49,7 @@ pub(crate) async fn isolated<F: std::future::Future<Output = ()> + Send + 'stati
         .connect_with(options.clone())
         .await
         .unwrap();
+    let test_schema = schema.clone();
     sqlx::QueryBuilder::<sqlx::Postgres>::new("CREATE SCHEMA ")
         .push(&schema)
         .build()
@@ -83,6 +84,8 @@ pub(crate) async fn isolated<F: std::future::Future<Output = ()> + Send + 'stati
             "aster_notes",
             "aster_note_segments",
             "aster_note_organizations",
+            "astering_note_members",
+            "astering_note_activity",
         ] {
             sqlx::QueryBuilder::<sqlx::Postgres>::new("CREATE TABLE ")
                 .push(table)
@@ -95,11 +98,13 @@ pub(crate) async fn isolated<F: std::future::Future<Output = ()> + Send + 'stati
                 .unwrap();
             if !matches!(
                 table,
-                "sessions" | "aster_account_devices" | "ai_connection_shares"
+                "sessions" | "aster_account_devices" | "ai_connection_shares" | "astering_note_members"
             ) {
+                let suffix = if table == "astering_note_activity" { "_id_seq" } else { "_seq" };
                 sqlx::QueryBuilder::<sqlx::Postgres>::new("CREATE SEQUENCE ")
                     .push(table)
-                    .push("_seq OWNED BY ")
+                    .push(suffix)
+                    .push(" OWNED BY ")
                     .push(table)
                     .push(".id")
                     .build()
@@ -110,13 +115,27 @@ pub(crate) async fn isolated<F: std::future::Future<Output = ()> + Send + 'stati
                     .push(table)
                     .push(" ALTER COLUMN id SET DEFAULT nextval('")
                     .push(table)
-                    .push("_seq')")
+                    .push(suffix)
+                    .push("')")
                     .build()
                     .execute(&app.0.pool)
                     .await
                     .unwrap();
             }
         }
+        let role: String = sqlx::query_scalar(
+            "SELECT pg_get_functiondef('public.astering_note_role(bigint,bigint,bigint)'::regprocedure)",
+        )
+        .fetch_one(&app.0.pool)
+        .await
+        .unwrap();
+        // The DDL is the installed fixture definition and the namespace is a UUID.
+        sqlx::raw_sql(sqlx::AssertSqlSafe(
+            role.replace("public.", &format!("{test_schema}.")),
+        ))
+            .execute(&app.0.pool)
+            .await
+            .unwrap();
         run(app.clone()).await;
         app.close().await;
     })

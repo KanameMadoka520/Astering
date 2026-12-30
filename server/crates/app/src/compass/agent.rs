@@ -153,11 +153,17 @@ pub(crate) async fn prepare(
                 return Err(STALE);
             }
             if name == "restore_compass_revision" {
-                let target = inspect(app, actor, "get_compass_revision", args, None).await?;
+                let mut target = inspect(app, actor, "get_compass_revision", args, None).await?;
                 after = fields(&target);
                 after["state"] = current["state"].clone();
                 after["pinned"] = current["pinned"].clone();
                 after["source_revision"] = args["revision"].clone();
+                if let Some(snapshot) = target.as_object_mut() {
+                    // A contributor's profile or membership can change while
+                    // the approved historical content remains the same.
+                    snapshot.remove("created_by");
+                    snapshot.remove("updated_by");
+                }
                 restore = format!("{:x}", Sha256::digest(target.to_string())).into();
             } else if args.as_object().is_none_or(|o| o.len() <= 2) {
                 return Err(Problem::invalid());

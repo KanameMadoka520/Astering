@@ -21,6 +21,7 @@
 - 团队条目的 `audience` 接受 `{member_ids, team_ids}` 或 null。作者或能访问文章的团队管理员可用网页登录后变更。两个数组均为空时仅作者可见，null 恢复整个空间可见，旧客户端更新时省略字段会保留已有设置。非管理者可读取 `restricted` 状态。
 - `/compass/entries/{entry}` 支持 GET、PUT、PATCH 和 DELETE。写入带 revision，过期返回 409 和 20101，客户端保留本地草稿。PATCH 支持对象合并和常用 JSON Patch 操作。无实质更改不增加版本。永久删除要求先移到 trashed，再发送 DELETE 并带 ?revision=N。普通成员无权永久删除。
 - `/compass/entries/{entry}/revisions` 仅返回版本目录。`/revisions/{revision}` 取完整快照，历史权限始终按当前成员资格和可见范围重算。在历史版本路径后加 /restore 并 POST expected_revision 恢复正文、标题等字段，保留目前的回收站或归档状态、置顶选择和可见范围。
+- 署名在响应中只读。条目使用 `created_by_id` 标识原作者，修订用 `updated_by_id` 标识保存账号。账号资料在当前空间可见时返回 `created_by` 或 `updated_by`，其中只有账号编号、显示名和账号名。新版本还保存 `actions`、`source` 和历史恢复的 `restored_from_revision`。这些字段随对应修订提交，旧修订仅返回已有可信记录。
 - 富文本图片保存为带 data-compass-image 的 img 标签。只能填正整数文件编号，单篇不超过 100 个不同编号。仅允许 PNG、JPEG、WebP 和 GIF。正文中 src、事件属性和不在白名单的标记会被移除，正文上限为 2 MiB。通过 `/compass/spaces/{space}/images/{file}` 按权限读取。图片使用 private, no-cache，Vary 包含 Authorization 和 Cookie。离开空间后即使提供正确 ETag 也不能读取。
 - 从当前正文里移除图片仍保留历史引用。仅永久删除文章或移除空间背景后才检查是否能解除最后一个挂载。原件归上传者网盘所有，其他成员不会因获得图片访问权而获得上传者网盘的权限。
 
@@ -35,6 +36,7 @@ export CARGO_BUILD_JOBS=2
 (cd server && nice -n 10 cargo clippy --locked -p astering --no-deps --all-targets -- -D warnings)
 tools/rewrite/lab run python3 -Bu server/crates/app/src/compass/interop.py
 tools/rewrite/lab run python3 -Bu server/crates/app/src/drive/interop.py
+tools/rewrite/lab run python3 -Bu tools/rewrite/compass_audience.py
 ```
 
 3 项单元测试、6 组星图集成场景和 9 组网盘回归测试通过。隔离 .81 和 Rust 服务共用一份合成数据库。检查了新旧双向读写、版本恢复、并发修改、个人和团队隔离、成员撤权后条件请求、图片校验、使用位置脱敏、历史和回收站阻止删除，以及解除最后引用。文件服务各自只使用临时目录，未做真实用户文件迁移或跨进程共享卷压力测试。

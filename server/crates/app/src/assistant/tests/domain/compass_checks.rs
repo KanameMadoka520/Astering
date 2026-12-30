@@ -116,6 +116,11 @@ pub(super) async fn run(app: Application) {
         .await
         .unwrap();
     assert_eq!(initial["content"], "<p>第一</p>");
+    assert_eq!(initial["created_by"]["id"], 73);
+    assert_eq!(initial["updated_by"]["id"], 73);
+    assert_eq!(initial["created_source"], "arona");
+    assert_eq!(initial["source"], "arona");
+    assert_eq!(initial["actions"], json!(["created"]));
     let next = json!({"id":entry,"revision":1,"title":"新标题","content":"<p>第二</p>","pinned":true,"state":"archived"});
     let changed = invoke(&app, &reader, "update_compass_entry", next.clone())
         .await
@@ -130,6 +135,11 @@ pub(super) async fn run(app: Application) {
         .await
         .unwrap();
     assert_eq!(history["total"], 2);
+    assert_eq!(history["items"][0]["source"], "arona");
+    assert_eq!(
+        history["items"][0]["actions"],
+        json!(["edited", "archived", "pinned"])
+    );
     let snapshot = json!({"id":entry,"revision":1});
     let old = invoke(&app, &reader, "get_compass_revision", snapshot.clone())
         .await
@@ -257,4 +267,10 @@ pub(super) async fn run(app: Application) {
         .unwrap();
     assert_eq!(still["content"], initial["content"]);
     assert_eq!(still["revision"], 3);
+    assert_eq!(still["created_by_id"], 73);
+    assert!(still.get("created_by").is_none());
+    assert_eq!(still["updated_by"]["id"], 72);
+    assert_eq!(still["actions"], json!(["restored_revision"]));
+    assert_eq!(still["source"], "arona");
+    assert_eq!(still["restored_from_revision"], 1);
 }

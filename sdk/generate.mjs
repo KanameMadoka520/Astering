@@ -20,19 +20,26 @@ if (process.env.ASTERING_SDK_KEEP_V81 === '1') {
 	const preview = native.paths['/ai/prompt'].get.parameters.find((p) => p.name === 'wellness')
 	if (preview) specification.paths['/ai/prompt'].get.parameters.push(preview)
 	for (const [name, definition] of Object.entries(nativeSchemas)) {
-		if (name.startsWith('Wellness')) schemas[name] = definition
+		if (name.startsWith('Wellness') || (name.startsWith('Note') && !schemas[name])) schemas[name] = definition
 	}
 	for (const [schema, properties] of [
 		['Connection', ['fallback_keys']],
 		['ToolModules', ['wellness']],
-		['CompassEntryBody', ['audience', 'can_manage_audience', 'restricted']],
+		['CompassEntryBody', ['audience', 'can_manage_audience', 'restricted', 'created_by', 'updated_by', 'actions', 'source', 'restored_from_revision', 'created_source']],
+		['CompassRevision', ['updated_by', 'actions', 'source', 'restored_from_revision']],
+		['AsterNote', ['owner', 'last_editor', 'role', 'shared', 'member_count', 'collab_version']],
+		['AsterNoteSegment', ['author']],
 	]) {
 		for (const name of properties) {
 			const definition = nativeSchemas[schema].properties[name]
 			if (definition) schemas[schema].properties[name] = definition
 		}
 	}
-	for (const name of ['CompassAudience', 'CompassAudienceOption', 'PaginatedCompassAudienceOption']) {
+	const scope = native.paths['/notes'].get.parameters.find((p) => p.name === 'scope')
+	if (scope) specification.paths['/notes'].get.parameters.push(scope)
+	const segments = native.paths['/notes/{id}'].delete.parameters.find((p) => p.name === 'expected_segments')
+	if (segments) specification.paths['/notes/{id}'].delete.parameters.push(segments)
+	for (const name of ['CompassContributor', 'CompassRevisionAction', 'CompassRevisionSource', 'CompassAudience', 'CompassAudienceOption', 'PaginatedCompassAudienceOption']) {
 		if (nativeSchemas[name]) schemas[name] = nativeSchemas[name]
 	}
 	const path = '/compass/entries/{entry}'

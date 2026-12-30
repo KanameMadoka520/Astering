@@ -29,7 +29,7 @@ pub(super) async fn once(
         return Ok(current);
     }
 
-    let note = insert(db, owner, edit).await?;
+    let note = insert(db, owner, edit, "created").await?;
     receipt.confirm(db, note.id).await?;
     Ok(note)
 }

@@ -24,6 +24,8 @@ enum Signal {
     Preferences,
     ModelPreferences,
     ProjectAccess,
+    Notes,
+    NoteMembers,
     Timer(&'static str, Arc<Value>),
 }
 
@@ -104,6 +106,8 @@ impl Signal {
             Self::Notification(_) => Some("notification.created"),
             Self::Connections => Some("ai.connections.changed"),
             Self::ProjectAccess => Some("project.access.changed"),
+            Self::Notes => Some("notes.changed"),
+            Self::NoteMembers => Some("notes.members.changed"),
             Self::Preferences => Some("user.preferences.changed"),
             Self::ModelPreferences => Some("ai.preferences.changed"),
             Self::Timer(name, _) => Some(name),
@@ -116,6 +120,8 @@ impl Signal {
         let data = match self {
             Self::Session => None,
             Self::Connections
+            | Self::Notes
+            | Self::NoteMembers
             | Self::ProjectAccess
             | Self::Preferences
             | Self::ModelPreferences => Some(json!({"user_id":user})),

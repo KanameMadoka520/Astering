@@ -103,12 +103,19 @@ pub(super) async fn run(
         );
     }
     let db_manifest = database::inspect(db).await?;
-    let checks = sqlx::query_as::<_, (String, i64)>(include_str!("checks.sql"))
+    let mut checks = sqlx::query_as::<_, (String, i64)>(include_str!("checks.sql"))
         .fetch_all(&mut *db)
         .await
         .map_err(|_| READ)?
         .into_iter()
         .collect::<BTreeMap<_, _>>();
+    if applied >= 16 {
+        let invalid=sqlx::query_scalar::<_,i64>("SELECT count(*) FROM aster_note_organizations o
+            WHERE NOT EXISTS (SELECT FROM aster_notes n WHERE n.id=o.note_id AND
+                (n.owner_id=o.owner_id OR EXISTS (SELECT FROM astering_note_members m WHERE m.note_id=n.id AND m.user_id=o.owner_id AND m.role='editor')))")
+            .fetch_one(&mut *db).await.map_err(|_| READ)?;
+        checks.insert("invalid_note_job_owners".into(), invalid);
+    }
     let damaged_versions = crate::versions::audit_versions(db)
         .await
         .map_err(|_| READ)?;

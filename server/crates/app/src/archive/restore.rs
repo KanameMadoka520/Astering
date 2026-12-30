@@ -193,8 +193,14 @@ async fn install(
     sqlx::query("DELETE FROM migration")
         .execute(&mut *db)
         .await?;
+    // These base relations gained columns at revision 16. Load them only
+    // after their new columns exist, before their referencing extension rows.
+    let extended = ["aster_notes", "aster_note_segments", "compass_revisions"];
     for (name, fields) in catalog() {
         if let Some(m) = manifest {
+            if m.revision >= 16 && extended.contains(&name) {
+                continue;
+            }
             read_table(db, zip, m, name).await?;
         } else {
             let item = zip.by_name(&format!("database/{name}.json"))?;
@@ -214,6 +220,11 @@ async fn install(
                 .map_err(Failure)?;
             // Replace only the bootstrap cursors in this newly created DB.
             sqlx::raw_sql("DELETE FROM astering_reminder_state; DELETE FROM astering_overdue_state; DELETE FROM aster_totp_replay;").execute(&mut *db).await?;
+            if m.revision >= 16 {
+                for table in extended {
+                    read_table(db, zip, m, table).await?;
+                }
+            }
             for table in schema::data_tables(m.revision) {
                 read_table(db, zip, m, table).await?;
             }

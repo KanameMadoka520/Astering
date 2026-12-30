@@ -851,7 +851,7 @@ pub(super) static TOOLS: LazyLock<Vec<Definition>> = LazyLock::new(|| {
         ),
         entry(
             "list_notes",
-            "个人笔记 · Search private notes. Date bounds in account timezone, start inclusive and end exclusive within 31 days. transcript_contains requires a recorded window.",
+            "笔记 · Search own and explicitly shared notes. Check role before editing. Date bounds in account timezone, start inclusive and end exclusive within 31 days. transcript_contains requires a recorded window.",
             &[
                 "query",
                 "page",
@@ -868,7 +868,7 @@ pub(super) static TOOLS: LazyLock<Vec<Definition>> = LazyLock::new(|| {
         ),
         entry(
             "get_note",
-            "读取笔记 · Read a Unicode page. Keep expected_revision from the first page when offset > 0. Read all pages before replacing an article.",
+            "读取笔记 · Read a Unicode page and your role. Keep expected_revision from the first page when offset > 0. Read all pages before replacing an article.",
             &["id", "offset", "max_chars", "expected_revision"],
             &["id"],
             false,
@@ -897,7 +897,7 @@ pub(super) static TOOLS: LazyLock<Vec<Definition>> = LazyLock::new(|| {
         ),
         entry(
             "update_note",
-            "编辑笔记 · Update only supplied fields using the current revision. content replaces, append_content appends exact text without a separator. Never edit transcript segments.",
+            "编辑笔记 · Owners and editors only. Use the current revision. Shared edits are visible to all members. content replaces, append_content appends exact text without a separator. Never edit transcript segments.",
             &[
                 "id",
                 "title",
@@ -911,7 +911,7 @@ pub(super) static TOOLS: LazyLock<Vec<Definition>> = LazyLock::new(|| {
         ),
         entry(
             "delete_note",
-            "永久删除笔记 · Irreversibly remove a whole private note, all transcript segments and organization jobs. Only on explicit user request.",
+            "永久删除笔记 · Owner only. Remove the entire note for everyone, including transcripts and organization jobs. Only on explicit user request.",
             &["id", "expected_revision"],
             &["id", "expected_revision"],
             true,

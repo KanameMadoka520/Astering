@@ -69,6 +69,11 @@ const CHANGES: &[Change] = &[
         "astering_wellness_reviews",
         "astering_wellness_operations",
     ),
+    change!(
+        "0016_shared_writing",
+        "astering_note_members",
+        "astering_note_activity"
+    ),
 ];
 
 pub(super) const LATEST: usize = CHANGES.len();
@@ -104,6 +109,9 @@ async fn execute(db: &mut PgConnection, s: impl sqlx::SqlSafeStr) -> Check<()> {
     sqlx::raw_sql(s).execute(db).await.map_err(|e| {
         if let Some(err) = e.as_database_error() {
             tracing::error!(sqlstate=?err.code(),"Schema statement rejected");
+            if err.code().as_deref() == Some("AW016") {
+                return "Rollback refused: preserve shared writing and attribution data";
+            }
             if matches!(err.code().as_deref(), Some("AW014" | "AW015")) {
                 return "Rollback refused: Wellness user data still exists";
             }
@@ -189,6 +197,13 @@ pub(super) async fn serving(db: &sqlx::PgPool) -> bool {
            AND has_sequence_privilege('public.astering_wellness_comments_id_seq', 'USAGE')
            AND has_sequence_privilege('public.astering_wellness_sleep_id_seq', 'USAGE')
            AND has_sequence_privilege('public.astering_wellness_reviews_id_seq', 'USAGE')
+           AND has_sequence_privilege('public.astering_note_activity_id_seq', 'USAGE')
+           AND NOT EXISTS (
+               SELECT FROM unnest(ARRAY['members','activity']) AS t(name)
+               CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE']) AS p(privilege)
+               WHERE NOT has_table_privilege('public.astering_note_' || t.name, p.privilege)
+           )
+           AND to_regprocedure('public.astering_note_role(bigint,bigint,bigint)') IS NOT NULL
            AND (",
         include_str!("schema/access.sql"),
         ")
@@ -243,6 +258,18 @@ async fn revision(db: &mut PgConnection) -> Check<usize> {
         };
         for companion in c.companions {
             if exists(db, companion).await? != present {
+                return Err(DRIFT);
+            }
+        }
+        if c.key == "0016_shared_writing" {
+            let (has_role,columns):(bool,i64)=sqlx::query_as(
+                "SELECT to_regprocedure('public.astering_note_role(bigint,bigint,bigint)') IS NOT NULL,
+                    (SELECT count(*) FROM pg_attribute WHERE NOT attisdropped AND
+                    ((attrelid='public.aster_notes'::regclass AND attname IN ('collab_version','last_editor_id')) OR
+                     (attrelid='public.aster_note_segments'::regclass AND attname='author_id') OR
+                     (attrelid='public.compass_revisions'::regclass AND attname IN ('actions','source','restored_from_revision'))))")
+                .fetch_one(&mut *db).await.map_err(|_| READ)?;
+            if has_role != present || columns != if present { 6 } else { 0 } {
                 return Err(DRIFT);
             }
         }
@@ -354,6 +381,7 @@ async fn revert(db: &mut PgConnection, from: usize) -> Check<()> {
                     | "0012_task_creations"
                     | "0014_wellness"
                     | "0015_wellness_rest"
+                    | "0016_shared_writing"
             )
         {
             execute(db, down).await?;

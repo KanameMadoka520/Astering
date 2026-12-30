@@ -871,6 +871,12 @@ export type AsterNote = {
      * Last editorial save or transcript append.
      */
     readonly updated?: string;
+    readonly owner?: NoteContributor;
+    readonly last_editor?: NoteContributor;
+    readonly role?: 'owner' | 'editor' | 'viewer';
+    readonly shared?: boolean;
+    readonly member_count?: number;
+    readonly collab_version?: number;
 };
 
 export type AsterNoteImportReceipt = {
@@ -1090,6 +1096,7 @@ export type AsterNoteSegment = {
      * True when the provider lacked precise timestamps and recording offsets were estimated.
      */
     timing_estimated?: boolean;
+    readonly author?: NoteContributor;
 };
 
 export type AsterNoteSegmentPage = {
@@ -2336,6 +2343,30 @@ export type CompassEntryBody = {
      * This entry has a selected audience. Recipient IDs are omitted from responses to viewers who cannot manage the audience.
      */
     readonly restricted?: boolean;
+    /**
+     * The entry's original creator, when their profile is available within the space.
+     */
+    readonly created_by?: CompassContributor;
+    /**
+     * The account that saved this revision, when their profile is available within the space.
+     */
+    readonly updated_by?: CompassContributor;
+    /**
+     * Changes made by this revision, when known.
+     */
+    readonly actions?: Array<CompassRevisionAction>;
+    /**
+     * How the saving account made this revision, when recorded.
+     */
+    readonly source?: CompassRevisionSource;
+    /**
+     * The content revision selected for this historical restore.
+     */
+    readonly restored_from_revision?: number;
+    /**
+     * How the entry was first created, when recorded.
+     */
+    readonly created_source?: CompassRevisionSource;
 };
 
 export type CompassRevision = {
@@ -2375,6 +2406,22 @@ export type CompassRevision = {
      * Author of the saved version.
      */
     readonly updated_by_id?: number;
+    /**
+     * The account that saved this revision, when their profile is available within the space.
+     */
+    readonly updated_by?: CompassContributor;
+    /**
+     * Changes made by this revision, when known.
+     */
+    readonly actions?: Array<CompassRevisionAction>;
+    /**
+     * How the saving account made this revision, when recorded.
+     */
+    readonly source?: CompassRevisionSource;
+    /**
+     * The content revision selected for this historical restore.
+     */
+    readonly restored_from_revision?: number;
 };
 
 export type CompassSpaceBody = {
@@ -9603,6 +9650,132 @@ export type Webhook = {
     readonly user_id?: number;
 };
 
+export type NoteActivity = {
+    added: number;
+    after?: string;
+    appended?: boolean;
+    author: NoteContributor;
+    before?: string;
+    created: string;
+    id: number;
+    kind: 'created' | 'edit' | 'voice' | 'import' | 'assistant' | 'grant' | 'revoke' | 'leave';
+    pin_changed?: boolean;
+    removed: number;
+    revision: number;
+    role?: 'viewer' | 'editor';
+    segment_id?: number;
+    subject?: NoteContributor;
+    title_changed?: boolean;
+};
+
+export type NoteActivityPage = {
+    has_more: boolean;
+    items: Array<NoteActivity>;
+    next_cursor?: number;
+};
+
+export type NoteCollaboration = {
+    members: Array<NoteMember>;
+    role: 'owner' | 'editor' | 'viewer';
+    version: number;
+};
+
+export type NoteContributor = {
+    id: number;
+    name: string;
+    username: string;
+};
+
+export type NoteDelta = {
+    append?: string;
+    author_id: number;
+    changes: Array<NoteSplice>;
+    client_id?: string;
+    pinned?: boolean;
+    revision: number;
+    title?: string;
+};
+
+export type NoteEditResult = {
+    content_bytes: number;
+    excerpt: string;
+    pinned: boolean;
+    revision: number;
+    title: string;
+    updated: string;
+};
+
+export type NoteLeave = {
+    expected_version: number;
+};
+
+export type NoteMember = {
+    joined_at: string;
+    role: 'owner' | 'editor' | 'viewer';
+    user: NoteContributor;
+};
+
+export type NoteMembershipChange = {
+    expected_version: number;
+    role: 'viewer' | 'editor' | 'remove';
+    user_id?: number;
+    username: string;
+};
+
+export type NotePatch = {
+    changes: Array<NoteSplice>;
+    client_id: string;
+    expected_revision: number;
+    pinned?: boolean;
+    title?: string;
+};
+
+export type NotePeer = {
+    anchor?: number;
+    editing: boolean;
+    head?: number;
+    revision: number;
+    user: NoteContributor;
+};
+
+export type NotePresence = {
+    peers: Array<NotePeer>;
+    revision: number;
+    segment_count: number;
+    version: number;
+};
+
+export type NotePresenceUpdate = {
+    anchor?: number;
+    editing?: boolean;
+    head?: number;
+    leave?: boolean;
+    revision: number;
+    session: string;
+};
+
+export type NoteSplice = {
+    from: number;
+    insert: string;
+    to: number;
+};
+
+export type NoteUpdates = {
+    changes: Array<NoteDelta>;
+    content_bytes: number;
+    excerpt: string;
+    last_editor?: NoteContributor;
+    member_count: number;
+    reset: boolean;
+    revision: number;
+    role: 'owner' | 'editor' | 'viewer';
+    segment_count: number;
+    shared: boolean;
+    transcript_bytes: number;
+    updated: string;
+    version: number;
+};
+
 export type WellnessAnalyze = {
     client_id: string;
     language: 'zh' | 'en';
@@ -9940,6 +10113,22 @@ export type WellnessText = {
     client_id: string;
     revision: number;
 };
+
+export type CompassContributor = {
+    id: number;
+    /**
+     * The contributor's visible display name.
+     */
+    name?: string;
+    /**
+     * The contributor's visible account name.
+     */
+    username?: string;
+};
+
+export type CompassRevisionAction = 'created' | 'edited' | 'archived' | 'trashed' | 'restored_to_library' | 'pinned' | 'unpinned' | 'audience_changed' | 'restored_revision';
+
+export type CompassRevisionSource = 'account' | 'api_token' | 'arona';
 
 export type CompassAudience = {
     member_ids: Array<number>;
@@ -10883,6 +11072,10 @@ export type CompassEntryBodyWritable = {
      * Omit on an update to preserve the audience. Null restores whole-space access. An object restricts the entry and its history to the author and selected current space members, including members of selected groups who also belong to the space team. Two empty arrays mean author-only. Changing the audience requires a user session and an author or space administrator who can already see the entry.
      */
     audience?: CompassAudience | null;
+};
+
+export type CompassRevisionWritable = {
+    [key: string]: never;
 };
 
 export type CompassSpaceBodyWritable = {
@@ -11839,7 +12032,7 @@ export type PaginatedCompassEntryBodyWritable = {
 };
 
 export type PaginatedCompassRevisionWritable = {
-    items?: Array<unknown> | null;
+    items?: Array<CompassRevisionWritable> | null;
     page?: number;
     per_page?: number;
     total?: number;
@@ -18053,6 +18246,7 @@ export type NotesListData = {
          * Optional pin filter. Omit to return pinned and unpinned notes.
          */
         pinned?: 'true' | 'false';
+        scope?: 'all' | 'mine' | 'shared' | 'incoming';
     };
     url: '/notes';
 };
@@ -18160,6 +18354,10 @@ export type NotesDeleteData = {
          * Optional editorial version guard. A positive stale revision returns 409; omitted preserves normal owner deletion.
          */
         expected_revision?: number;
+        /**
+         * Abort if another contributor appended a transcript since confirmation.
+         */
+        expected_segments?: number;
     };
     url: '/notes/{id}';
 };
@@ -25519,6 +25717,200 @@ export type ConvertCameraPhotoResponses = {
 };
 
 export type ConvertCameraPhotoResponse = ConvertCameraPhotoResponses[keyof ConvertCameraPhotoResponses];
+
+export type NoteActivityData = {
+    body?: never;
+    path: {
+        id: number;
+    };
+    query?: {
+        before?: number;
+        per_page?: number;
+    };
+    url: '/notes/{id}/activity';
+};
+
+export type NoteActivityErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type NoteActivityError = NoteActivityErrors[keyof NoteActivityErrors];
+
+export type NoteActivityResponses = {
+    /**
+     * OK
+     */
+    200: NoteActivityPage;
+};
+
+export type NoteActivityResponse = NoteActivityResponses[keyof NoteActivityResponses];
+
+export type NoteCollaborationData = {
+    body?: never;
+    path: {
+        id: number;
+    };
+    query?: never;
+    url: '/notes/{id}/collaboration';
+};
+
+export type NoteCollaborationErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type NoteCollaborationError = NoteCollaborationErrors[keyof NoteCollaborationErrors];
+
+export type NoteCollaborationResponses = {
+    /**
+     * OK
+     */
+    200: NoteCollaboration;
+};
+
+export type NoteCollaborationResponse = NoteCollaborationResponses[keyof NoteCollaborationResponses];
+
+export type NoteEditData = {
+    body: NotePatch;
+    path: {
+        id: number;
+    };
+    query?: never;
+    url: '/notes/{id}/edits';
+};
+
+export type NoteEditErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type NoteEditError = NoteEditErrors[keyof NoteEditErrors];
+
+export type NoteEditResponses = {
+    /**
+     * OK
+     */
+    200: NoteEditResult;
+};
+
+export type NoteEditResponse = NoteEditResponses[keyof NoteEditResponses];
+
+export type NoteCollaborationLeaveData = {
+    body: NoteLeave;
+    path: {
+        id: number;
+    };
+    query?: never;
+    url: '/notes/{id}/leave';
+};
+
+export type NoteCollaborationLeaveErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type NoteCollaborationLeaveError = NoteCollaborationLeaveErrors[keyof NoteCollaborationLeaveErrors];
+
+export type NoteCollaborationLeaveResponses = {
+    /**
+     * Left the document
+     */
+    204: void;
+};
+
+export type NoteCollaborationLeaveResponse = NoteCollaborationLeaveResponses[keyof NoteCollaborationLeaveResponses];
+
+export type NoteMemberUpdateData = {
+    body: NoteMembershipChange;
+    path: {
+        id: number;
+    };
+    query?: never;
+    url: '/notes/{id}/members';
+};
+
+export type NoteMemberUpdateErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type NoteMemberUpdateError = NoteMemberUpdateErrors[keyof NoteMemberUpdateErrors];
+
+export type NoteMemberUpdateResponses = {
+    /**
+     * OK
+     */
+    200: NoteCollaboration;
+};
+
+export type NoteMemberUpdateResponse = NoteMemberUpdateResponses[keyof NoteMemberUpdateResponses];
+
+export type NotePresenceData = {
+    body: NotePresenceUpdate;
+    path: {
+        id: number;
+    };
+    query?: never;
+    url: '/notes/{id}/presence';
+};
+
+export type NotePresenceErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type NotePresenceError = NotePresenceErrors[keyof NotePresenceErrors];
+
+export type NotePresenceResponses = {
+    /**
+     * OK
+     */
+    200: NotePresence;
+};
+
+export type NotePresenceResponse = NotePresenceResponses[keyof NotePresenceResponses];
+
+export type NoteUpdatesData = {
+    body?: never;
+    path: {
+        id: number;
+    };
+    query: {
+        since: number;
+    };
+    url: '/notes/{id}/updates';
+};
+
+export type NoteUpdatesErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type NoteUpdatesError = NoteUpdatesErrors[keyof NoteUpdatesErrors];
+
+export type NoteUpdatesResponses = {
+    /**
+     * OK
+     */
+    200: NoteUpdates;
+};
+
+export type NoteUpdatesResponse = NoteUpdatesResponses[keyof NoteUpdatesResponses];
 
 export type SystemTestMailData = {
     body: {

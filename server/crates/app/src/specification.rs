@@ -17,6 +17,7 @@ use tokio::sync::OnceCell;
 mod admin;
 mod compass;
 mod native;
+mod notes;
 #[cfg(test)]
 mod tests;
 mod time;

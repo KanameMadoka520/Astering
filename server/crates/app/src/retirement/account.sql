@@ -38,7 +38,7 @@ invited AS (DELETE FROM user_invite_link_teams WHERE invite_link_id IN
 invites AS (DELETE FROM user_invite_links WHERE created_by_id=ANY($1)),
 messages AS (DELETE FROM notifications WHERE notifiable_id=ANY($1)),
 models AS (DELETE FROM ai_connection_shares WHERE owner_id=ANY($1) OR recipient_id=ANY($1)),
-organizers AS (DELETE FROM aster_note_organizations WHERE owner_id=ANY($1)),
+organizers AS (DELETE FROM aster_note_organizations WHERE owner_id=ANY($1) OR note_id IN (SELECT id FROM aster_notes WHERE owner_id=ANY($1))),
 transcripts AS (DELETE FROM aster_note_segments WHERE note_id IN (SELECT id FROM aster_notes WHERE owner_id=ANY($1))),
 notes AS (DELETE FROM aster_notes WHERE owner_id=ANY($1)),
 personal_spaces AS (SELECT id FROM compass_spaces WHERE team_id=0 AND owner_id=ANY($1)),

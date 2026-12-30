@@ -1,7 +1,6 @@
 //! Metadata-only projections for the library and revision list. Aggregate topic
 //! counters in PostgreSQL so large articles and snapshots never leave storage.
 use super::*;
-use sqlx::Row;
 
 pub(super) async fn list(
     State(app): State<Application>,
@@ -137,22 +136,22 @@ pub(super) async fn history_payload(
         .bind(id)
         .fetch_one(&mut *tx)
         .await?;
-    let rows = sqlx::query(
-        "SELECT id,entry_id,revision,title,kind,state,updated_by_id,created,content_bytes
-        FROM compass_revisions WHERE entry_id=$1 ORDER BY revision DESC LIMIT $2 OFFSET $3",
-    )
+    let rows = sqlx::query_as::<_, entries::Revision>(const_str::concat!(
+        "SELECT ",
+        entries::REVISION_META,
+        entries::REVISION_FROM,
+        " WHERE r.entry_id=$1 ORDER BY r.revision DESC LIMIT $2 OFFSET $3"
+    ))
     .bind(id)
     .bind(page.size)
     .bind(page.offset)
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
-    let items=rows.into_iter().map(|r|Ok(json!({
-        "id":r.try_get::<i64,_>("id")?,"entry_id":id,"revision":r.try_get::<i64,_>("revision")?,
-        "title":r.try_get::<String,_>("title")?,"kind":r.try_get::<String,_>("kind")?,"state":r.try_get::<String,_>("state")?,
-        "updated_by_id":r.try_get::<i64,_>("updated_by_id")?,"created":stamp(r.try_get("created")?),
-        "content_bytes":r.try_get::<i64,_>("content_bytes")?
-    }))).collect::<Result<_>>()?;
+    let items = rows
+        .iter()
+        .map(entries::Revision::summary)
+        .collect::<Result<_>>()?;
     Ok(page.response(&app, "PaginatedCompassRevision", items, total))
 }
 

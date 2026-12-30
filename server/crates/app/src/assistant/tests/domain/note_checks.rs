@@ -133,6 +133,58 @@ pub(super) async fn run(app: Application) {
     .await
     .unwrap();
     assert_eq!(last["items"][0]["id"], row["id"]);
+    // A project membership never confers note access. Once invited, even a
+    // previously prepared tool call must pass the current document role again.
+    let person = sqlx::query_scalar::<_, String>("SELECT username FROM users WHERE id=73")
+        .fetch_one(&app.0.pool)
+        .await
+        .unwrap();
+    let members = format!("/notes/{id}/members");
+    let grant = |role: &str, version: i64| json!({"username":person, "role":role, "expected_version":version});
+    api(&service, &token, "PUT", &members, grant("viewer", 1), 200).await;
+    assert_eq!(
+        invoke(&app, &reader, "get_note", json!({"id":id}))
+            .await
+            .unwrap()["note"]["role"],
+        "viewer"
+    );
+    let amendment = json!({"id":id,"expected_revision":rev+1,"append_content":"协作补记"});
+    let tool = request("update_note", amendment.clone());
+    assert!(app.prepare(&reader, &tool).await.is_err());
+    api(&service, &token, "PUT", &members, grant("editor", 2), 200).await;
+    assert!(app.prepare(&reader, &deletion).await.is_err());
+    let ready = app.prepare(&reader, &tool).await.unwrap();
+    api(&service, &token, "PUT", &members, grant("viewer", 3), 200).await;
+    assert!(
+        app.execute(&reader, &tool, &ready, Uuid::new_v4())
+            .await
+            .is_err()
+    );
+    api(&service, &token, "PUT", &members, grant("editor", 4), 200).await;
+    assert_eq!(
+        invoke(&app, &reader, "update_note", amendment)
+            .await
+            .unwrap()["note"]["revision"],
+        rev + 2
+    );
+    let history = sqlx::query_as::<_,(i64,i64)>("SELECT revision,author_id FROM astering_note_activity WHERE note_id=$1 AND kind='assistant' ORDER BY revision")
+        .bind(id).fetch_all(&app.0.pool).await.unwrap();
+    assert_eq!(history, vec![(1, 72), (2, 72), (3, 73)]);
+    api(
+        &service,
+        &token,
+        "PUT",
+        &members,
+        json!({"username":person,"user_id":73,"role":"remove","expected_version":5}),
+        200,
+    )
+    .await;
+    assert!(
+        invoke(&app, &reader, "get_note", json!({"id":id}))
+            .await
+            .is_err()
+    );
+    let remove = json!({"id":id,"expected_revision":rev+2});
     let mut approve = opts;
     approve["allow_delete"] = true.into();
     approve["approval"] = "smart".into();

@@ -123,6 +123,9 @@ pub(super) async fn read(db: &mut PgConnection, applied: usize) -> Check<Value> 
             "0013_compass_audience" => &[COMPASS_AUDIENCES],
             "0014_wellness" => &[WELLNESS],
             "0015_wellness_rest" => &[REST],
+            "0016_shared_writing" => &["SELECT (SELECT count(*) FROM astering_note_members) AS note_members,
+                (SELECT count(*) FROM astering_note_activity WHERE kind<>'created') AS writing_events,
+                (SELECT count(*) FROM compass_revisions WHERE actions IS NOT NULL) AS attributed_revisions"],
             _ => return Err(UNAVAILABLE),
         };
         for sql in checks {

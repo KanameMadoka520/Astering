@@ -193,6 +193,7 @@ async fn contract(app: Application) {
     let segment = read(&mut client, "segment").await;
     assert_eq!(segment["id"], partial["id"]);
     assert_eq!(segment["segment"]["text"], "语音转写");
+    assert_eq!(segment["segment"]["author"]["id"], 71);
     assert_eq!(segment["segment"]["article_appended"], true);
     assert_eq!(segment["segment"]["end_ms"], 90);
     assert_eq!(segment["stats"]["segment_count"], 1);
@@ -234,6 +235,178 @@ async fn contract(app: Application) {
             .await
             .unwrap();
     assert_eq!(count, 1);
+    server.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "uses the isolated conversations database and offline speech fixtures"]
+async fn shared_note_recording() {
+    isolated(shared_note).await
+}
+
+async fn shared_note(app: Application) {
+    let db = &app.0.pool;
+    let service = app.routes();
+    let owner = user(db, &service, 71).await;
+    let editor = user(db, &service, 74).await;
+    let viewer = user(db, &service, 73).await;
+    for (actor, prefix) in [(&owner, "owner"), (&editor, "editor")] {
+        api(
+            &service,
+            actor,
+            "POST",
+            "/ai/settings",
+            json!({"transcription":"live","connections":[
+                {"id":"live","base_url":format!("wss://{prefix}-asr.example.test"),"protocol":"dashscope-asr",
+                    "name":"Mic","kind":"transcription","model":"synthetic-asr"},
+                {"id":format!("{prefix}-model"),"base_url":"https://synthetic.example.test/v1",
+                    "name":"Organizer","kind":"chat","model":"synthetic","context_window":8192,"max_output_tokens":2048}
+            ]}),
+            200,
+        )
+        .await;
+    }
+    let note = api(
+        &service,
+        &owner,
+        "POST",
+        "/notes",
+        json!({"title":"Shared voice","content":"Shared article"}),
+        201,
+    )
+    .await;
+    let id = note["id"].as_i64().unwrap();
+    let member_path = format!("/notes/{id}/members");
+    let segments = format!("/notes/{id}/segments");
+    let organization = format!("/notes/{id}/organization");
+    let mut version = note["collab_version"].as_i64().unwrap();
+    for (uid, role) in [(74, "editor"), (73, "viewer")] {
+        version = api(
+            &service,
+            &owner,
+            "PUT",
+            &member_path,
+            json!({"username":format!("synthetic-{uid}"),"role":role,"expected_version":version}),
+            200,
+        )
+        .await["version"]
+            .as_i64()
+            .unwrap();
+    }
+    let (addr, server) = serve(&service).await;
+    let frame = |actor: &str| {
+        json!({"action":"start","token":&actor[7..],"connection_id":"live","note_id":id,
+            "recording_id":Uuid::new_v4().to_string(),"recording_started_at":"2026-03-01T10:00:00+08:00"})
+    };
+    let mut reader = connect(addr, "/notes/live").await;
+    send(&mut reader, frame(&viewer)).await;
+    assert_eq!(read(&mut reader, "error").await["code"], "note_unavailable");
+    let mut left = connect(addr, "/notes/live").await;
+    send(&mut left, frame(&owner)).await;
+    let mut right = connect(addr, "/notes/live").await;
+    send(&mut right, frame(&editor)).await;
+    for (client, prefix) in [(&mut left, "owner"), (&mut right, "editor")] {
+        let ready = read(client, "ready").await;
+        assert_eq!(ready["offset_ms"], 0);
+        assert!(
+            ready["endpoint"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("{prefix}-asr"))
+        );
+        audio(client).await;
+        read(client, "partial").await;
+    }
+    let mut end = 0;
+    for (client, uid) in [(&mut left, 71), (&mut right, 74)] {
+        send(client, json!({"action":"stop"})).await;
+        let record = read(client, "segment").await;
+        let segment = &record["segment"];
+        assert_eq!(segment["author"]["id"], uid);
+        assert!(segment["start_ms"].as_i64().unwrap() >= end);
+        assert_eq!(segment["recording_offset_ms"], 20);
+        assert_eq!(segment["captured_at"], "2026-03-01T02:00:00.020Z");
+        end = segment["end_ms"].as_i64().unwrap();
+        read(client, "done").await;
+    }
+    let listed = api(&service, &viewer, "GET", &segments, Value::Null, 200).await;
+    assert_eq!(listed["total"], 2);
+    assert_eq!(listed["items"][1]["author"]["username"], "synthetic-74");
+    let manual = json!({"client_id":Uuid::new_v4().to_string(),"text":"手写分句",
+        "start_ms":200,"end_ms":250,"author":{"id":71,"name":"forged","username":"forged"}});
+    api(&service, &viewer, "POST", &segments, manual.clone(), 403).await;
+    let saved = api(&service, &editor, "POST", &segments, manual.clone(), 201).await;
+    assert_eq!(saved["author"]["id"], 74);
+    let retry = api(&service, &editor, "POST", &segments, manual.clone(), 201).await;
+    assert_eq!(saved, retry);
+    let collision = api(&service, &owner, "POST", &segments, manual, 409).await;
+    assert_eq!(collision["detail"], "note_segment_conflict");
+
+    let import = format!("{segments}/import");
+    let mut offline = json!({"client_id":Uuid::new_v4().to_string(),"text":"离线分句",
+        "start_ms":100,"end_ms":150,"recording_id":Uuid::new_v4().to_string(),
+        "recording_started_at":"2026-03-01T10:00:00+08:00","recording_offset_ms":100});
+    api(&service, &viewer, "POST", &import, offline.clone(), 403).await;
+    let first = api(&service, &owner, "POST", &import, offline.clone(), 201).await;
+    assert_eq!(first["segment"]["start_ms"], 350);
+    offline["client_id"] = Uuid::new_v4().to_string().into();
+    let second = api(&service, &editor, "POST", &import, offline.clone(), 201).await;
+    assert_eq!(second["segment"]["start_ms"], 500);
+    assert_eq!(second["segment"]["author"]["id"], 74);
+    let again = api(&service, &editor, "POST", &import, offline.clone(), 201).await;
+    assert_eq!(second, again);
+
+    let source = json!({"source":"transcript","connection_id":"editor-model"});
+    api(&service, &owner, "POST", &organization, source.clone(), 400).await;
+    api(
+        &service,
+        &viewer,
+        "POST",
+        &organization,
+        source.clone(),
+        403,
+    )
+    .await;
+    let queued = api(&service, &editor, "POST", &organization, source, 201).await;
+    let job = queued["job"]["id"].as_i64().unwrap();
+    assert_eq!(
+        wait(&service, &editor, &organization, "completed").await["result"],
+        "整理结果"
+    );
+    assert!(api(&service, &owner, "GET", &organization, Value::Null, 200).await["job"].is_null());
+    let applied = api(
+        &service,
+        &editor,
+        "POST",
+        &format!("{organization}/{job}/apply"),
+        json!({"expected_revision":note["revision"],"mode":"append"}),
+        201,
+    )
+    .await;
+    assert_eq!(applied["content"], "Shared article\n\n整理结果");
+    assert_eq!(applied["last_editor"]["id"], 74);
+
+    let mut revoked = connect(addr, "/notes/live").await;
+    send(&mut revoked, frame(&editor)).await;
+    read(&mut revoked, "ready").await;
+    audio(&mut revoked).await;
+    read(&mut revoked, "partial").await;
+    api(
+        &service,
+        &owner,
+        "PUT",
+        &member_path,
+        json!({"username":"synthetic-74","role":"viewer","expected_version":version}),
+        200,
+    )
+    .await;
+    let closed = read(&mut revoked, "error").await;
+    assert_eq!(closed["code"], "note_unavailable");
+    assert!(closed["text"].is_null());
+    let listed = api(&service, &editor, "GET", &segments, Value::Null, 200).await;
+    assert_eq!(listed["total"], 5);
+    api(&service, &editor, "POST", &import, offline, 403).await;
+    api(&service, &editor, "GET", &organization, Value::Null, 403).await;
     server.abort();
 }
 

@@ -58,6 +58,18 @@ pub(super) struct Article {
     _transcript_bytes: Option<i64>,
     #[serde(rename = "matched_segment_id")]
     _matched_segment_id: Option<i64>,
+    #[serde(rename = "owner")]
+    _owner: Option<IgnoredAny>,
+    #[serde(rename = "last_editor")]
+    _last_editor: Option<IgnoredAny>,
+    #[serde(rename = "role")]
+    _role: Option<String>,
+    #[serde(rename = "shared")]
+    _shared: Option<bool>,
+    #[serde(rename = "collab_version")]
+    _collab_version: Option<i64>,
+    #[serde(rename = "member_count")]
+    _member_count: Option<i64>,
 }
 
 impl Article {

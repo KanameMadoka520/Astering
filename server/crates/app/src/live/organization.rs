@@ -89,7 +89,6 @@ impl Jobs {
 pub(super) struct Job {
     pub id: i64,
     pub note_id: i64,
-    pub owner_id: i64,
     pub source: String,
     pub connection_id: String,
     pub model: String,
@@ -134,25 +133,15 @@ impl Job {
     }
 }
 
-async fn owner(app: &Application, actor: &Actor, id: i64, write: bool) -> Result<Tx> {
+async fn editor(app: &Application, actor: &Actor, id: i64, lock: bool) -> Result<Tx> {
     if id <= 0 {
         return Err(Problem::invalid());
     }
     let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
-    const SELECT: &str = "SELECT id FROM aster_notes WHERE id=$1 AND owner_id=$2 ";
-    sqlx::query_scalar::<_, i64>(if write {
-        const_str::concat!(SELECT, "FOR UPDATE")
-    } else {
-        const_str::concat!(SELECT, "FOR SHARE")
-    })
-    .bind(id)
-    .bind(actor.id())
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or(notes::ABSENT)?;
+    notes::collab::access(&mut tx, id, actor.id(), true, lock).await?;
     Ok(tx)
 }
-const JOB_FIELDS:&str="id,note_id,owner_id,source,connection_id,model,source_revision,source_end_id,
+const JOB_FIELDS:&str="id,note_id,source,connection_id,model,source_revision,source_end_id,
     source_bytes,processed_bytes,storage_bytes,status,phase,completed_steps,level,attempt,input_tokens,
     output_tokens,usage_partial,result,error,created,updated";
 async fn fetch(
@@ -196,7 +185,7 @@ pub(super) async fn read(
     Extension(jobs): Extension<Jobs>,
     Route(id): Route<i64>,
 ) -> Result<Json<Value>> {
-    let mut tx = owner(&app, &actor, id, false).await?;
+    let mut tx = editor(&app, &actor, id, false).await?;
     let mut activity = json!({});
     if let Some(mut job) = fetch(&mut tx, actor.id(), id, 0, false).await? {
         let flight = lock(&jobs.0)
@@ -263,9 +252,10 @@ pub(super) async fn start(
     if id <= 0 || !matches!(source, "article" | "transcript") || connection.chars().count() > 80 {
         return Err(Problem::invalid());
     }
+    editor(&app, &actor, id, false).await?.commit().await?;
     let request = model(&app, &actor, connection).await?;
     let lease = jobs.reserve((actor.id(), id))?;
-    let mut tx = owner(&app, &actor, id, true).await?;
+    let mut tx = editor(&app, &actor, id, true).await?;
     let active = sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS(SELECT 1 FROM aster_note_organizations
         WHERE note_id=$1 AND owner_id=$2 AND status IN ('queued','running'))",
@@ -286,13 +276,13 @@ pub(super) async fn start(
       (owner_id,note_id,session_id,connection_id,model,source,source_revision,source_end_id,source_article,source_bytes,
        storage_bytes,processed_bytes,status,phase,completed_steps,level,attempt,input_tokens,output_tokens,usage_partial,
        result,error,work,created,updated)
-      SELECT owner_id,id,$3,$4,$5,$6,revision,
+      SELECT $1,id,$3,$4,$5,$6,revision,
         CASE WHEN $6='article' THEN 0 ELSE COALESCE((SELECT MAX(id) FROM aster_note_segments WHERE note_id=$2),0) END,
         CASE WHEN $6='article' THEN content ELSE '' END,CASE WHEN $6='article' THEN content_bytes ELSE transcript_bytes END,
         CASE WHEN $6='article' THEN content_bytes ELSE 0 END,0,'queued','map',0,0,1,0,0,false,'','','',
         date_trunc('second',statement_timestamp() AT TIME ZONE 'UTC'),
         date_trunc('second',statement_timestamp() AT TIME ZONE 'UTC')
-      FROM aster_notes WHERE owner_id=$1 AND id=$2 RETURNING *")
+      FROM aster_notes WHERE id=$2 RETURNING *")
         .bind(actor.id()).bind(id).bind(actor.0.session_id()).bind(request.id()).bind(request.model())
         .bind(source).fetch_one(&mut *tx).await?;
     if job.source_bytes <= 0 {
@@ -354,7 +344,7 @@ pub(super) async fn control(
     // Resolve the connection outside a transaction. The attempt and note
     // are checked again under the write lock before a retry is committed.
     let retry = if input.action == "retry" {
-        let mut tx = owner(&app, &actor, id, false).await?;
+        let mut tx = editor(&app, &actor, id, false).await?;
         let job = fetch(&mut tx, actor.id(), id, key, false)
             .await?
             .ok_or(ABSENT)?;
@@ -367,7 +357,7 @@ pub(super) async fn control(
     } else {
         None
     };
-    let mut tx = owner(&app, &actor, id, true).await?;
+    let mut tx = editor(&app, &actor, id, true).await?;
     let mut job = fetch(&mut tx, actor.id(), id, key, retry.is_some())
         .await?
         .ok_or(ABSENT)?;
@@ -470,7 +460,7 @@ pub(super) async fn apply(
     {
         return Err(Problem::invalid());
     }
-    let mut tx = owner(&app, &actor, id, true).await?;
+    let mut tx = editor(&app, &actor, id, true).await?;
     let job = fetch(&mut tx, actor.id(), id, key, false)
         .await?
         .filter(|j| j.status == "completed")
@@ -480,9 +470,8 @@ pub(super) async fn apply(
             "note_organization_not_completed",
         ))?;
     let (title, mut content, pinned) = sqlx::query_as::<_, (String, String, bool)>(
-        "SELECT title,content,pinned FROM aster_notes WHERE owner_id=$1 AND id=$2",
+        "SELECT title,content,pinned FROM aster_notes WHERE id=$1",
     )
-    .bind(actor.id())
     .bind(id)
     .fetch_one(&mut *tx)
     .await?;
@@ -502,7 +491,7 @@ pub(super) async fn apply(
         pinned,
         expected_revision: Some(input.expected_revision),
     };
-    let updated = notes::write_article(&mut tx, actor.id(), id, edit).await?;
+    let updated = notes::write_article(&mut tx, actor.id(), id, edit, "assistant").await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, app.envelope("AsterNote", updated)))
 }

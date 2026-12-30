@@ -214,7 +214,7 @@ impl Extras {
                     bytes += s.capture.text.len() as i64;
                 }
                 let mut q=sqlx::QueryBuilder::new("INSERT INTO aster_note_segments(note_id,client_id,text,start_ms,end_ms,timing_estimated,recording_id,
-                    recording_started_at,recording_offset_ms,captured_at,timezone,append_to_article,article_appended,created) ");
+                    recording_started_at,recording_offset_ms,captured_at,timezone,append_to_article,article_appended,created,author_id) ");
                 q.push_values(batch, |mut row, s| {
                     let c = &s.capture;
                     row.push_bind(id)
@@ -230,7 +230,8 @@ impl Extras {
                         .push_bind(&c.timezone)
                         .push_bind(c.append_to_article)
                         .push_bind(s.appended)
-                        .push_bind(s.created.unwrap_or_else(Utc::now).naive_utc());
+                        .push_bind(s.created.unwrap_or_else(Utc::now).naive_utc())
+                        .push_bind(uid);
                 });
                 q.build().execute(&mut *db).await?;
             }

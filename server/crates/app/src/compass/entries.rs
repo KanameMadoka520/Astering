@@ -83,14 +83,32 @@ impl Fields {
         }
         Ok((clean.ids, clean.excerpt))
     }
+
+    fn writing_changed(&self, before: &Self) -> bool {
+        self.title != before.title
+            || self.kind != before.kind
+            || self.subtitle != before.subtitle
+            || self.content != before.content
+            || self.quote != before.quote
+            || self.category != before.category
+            || self.tags != before.tags
+            || self.theme != before.theme
+    }
 }
 
-pub(super) const META:&str="id,space_id,kind,title,COALESCE(subtitle,'') subtitle,
+pub(super) const META: &str = const_str::concat!(
+    "id,space_id,kind,title,COALESCE(subtitle,'') subtitle,
     COALESCE(quote,'') AS quote,COALESCE(category,'') category,
     COALESCE(NULLIF(tags::text,'null'),'[]')::json tags,theme,pinned,state,revision,
     created,updated,created_by_id,updated_by_id,COALESCE(excerpt,'') excerpt,image_count,content_bytes,
     (SELECT a.audience FROM astering_compass_audiences a WHERE a.entry_id=compass_entries.id) AS audience,
-    EXISTS(SELECT FROM compass_spaces s WHERE s.id=compass_entries.space_id AND s.team_id>0) AS team_space";
+    EXISTS(SELECT FROM compass_spaces s WHERE s.id=compass_entries.space_id AND s.team_id>0) AS team_space,",
+    credit::CREATED_BY,
+    ",",
+    credit::ENTRY_EDITOR,
+    ",",
+    credit::ENTRY_CHANGE
+);
 
 #[derive(sqlx::FromRow)]
 pub(super) struct Entry {
@@ -100,6 +118,10 @@ pub(super) struct Entry {
     updated: NaiveDateTime,
     created_by_id: i64,
     updated_by_id: i64,
+    created_by: Option<Value>,
+    updated_by: Option<Value>,
+    created_source: Option<String>,
+    change: Option<DbJson<credit::Change>>,
     excerpt: String,
     image_count: i32,
     content_bytes: i64,
@@ -130,8 +152,26 @@ impl Entry {
 
     pub(super) fn json(&self, actor: &AccountActor, role: i32) -> Result<Value> {
         let mut data = self.raw_json(role)?;
+        self.project_creator(&mut data);
+        if let Some(editor) = &self.updated_by {
+            data["updated_by"] = editor.clone();
+        }
+        if let Some(change) = &self.change {
+            change.0.project(&mut data)?;
+        }
         self.visibility_json(&mut data, actor, role)?;
         Ok(data)
+    }
+
+    fn project_creator(&self, data: &mut Value) {
+        data["created_by_id"] = self.created_by_id.into();
+        data["created"] = stamp(Some(self.created)).into();
+        if let Some(creator) = &self.created_by {
+            data["created_by"] = creator.clone();
+        }
+        if let Some(source) = &self.created_source {
+            data["created_source"] = source.clone().into();
+        }
     }
 
     fn raw_json(&self, role: i32) -> Result<Value> {
@@ -165,27 +205,91 @@ async fn load(db: &mut PgConnection, sid: i64, id: i64, body: bool) -> Result<En
     .ok_or(ABSENT)
 }
 
-async fn revision(
-    db: &mut PgConnection,
-    sid: i64,
+#[derive(sqlx::FromRow)]
+pub(super) struct Revision {
     id: i64,
-    version: i64,
-    role: i32,
-) -> Result<Value> {
-    let snapshot = sqlx::query_scalar::<_, String>(
-        "SELECT snapshot FROM compass_revisions WHERE entry_id=$1 AND revision=$2",
-    )
+    entry_id: i64,
+    revision: i64,
+    title: String,
+    kind: String,
+    state: String,
+    updated_by_id: i64,
+    updated_by: Option<Value>,
+    created: NaiveDateTime,
+    content_bytes: i64,
+    #[sqlx(flatten)]
+    change: credit::Change,
+}
+
+impl Revision {
+    pub(super) fn summary(&self) -> Result<Value> {
+        let mut data = json!({
+            "id":self.id,"entry_id":self.entry_id,"revision":self.revision,
+            "title":self.title,"kind":self.kind,"state":self.state,
+            "created":stamp(Some(self.created)),"content_bytes":self.content_bytes
+        });
+        self.project_editor(&mut data)?;
+        Ok(data)
+    }
+
+    fn project_editor(&self, data: &mut Value) -> Result<()> {
+        data["updated_by_id"] = self.updated_by_id.into();
+        if let Some(editor) = &self.updated_by {
+            data["updated_by"] = editor.clone();
+        }
+        self.change.project(data)
+    }
+}
+
+pub(super) const REVISION_META: &str = const_str::concat!(
+    "r.id,r.entry_id,r.revision,r.title,r.kind,r.state,r.updated_by_id,r.created,r.content_bytes,
+    r.source,r.restored_from_revision,",
+    credit::REVISION_ACTIONS,
+    " AS actions,",
+    credit::REVISION_EDITOR
+);
+pub(super) const REVISION_FROM: &str =
+    " FROM compass_revisions r JOIN compass_entries ON compass_entries.id=r.entry_id";
+
+#[derive(sqlx::FromRow)]
+struct SavedRevision {
+    snapshot: String,
+    #[sqlx(flatten)]
+    details: Revision,
+}
+
+async fn revision(db: &mut PgConnection, entry: &Entry, version: i64) -> Result<Value> {
+    let id = entry.id;
+    let saved: SavedRevision = sqlx::query_as(const_str::concat!(
+        "SELECT r.snapshot,",
+        REVISION_META,
+        REVISION_FROM,
+        " WHERE r.entry_id=$1 AND r.revision=$2"
+    ))
     .bind(id)
     .bind(version)
     .fetch_optional(db)
     .await?
     .ok_or(ABSENT)?;
-    let mut row: Value = serde_json::from_str(&snapshot).map_err(|_| ABSENT)?;
-    if row["space_id"] != sid || row["id"] != id || row["revision"] != version {
+    let mut row: Value = serde_json::from_str(&saved.snapshot).map_err(|_| ABSENT)?;
+    if row["space_id"] != entry.space_id || row["id"] != id || row["revision"] != version {
         return Err(ABSENT);
     }
-    // Never use permissions captured by the author of the snapshot.
-    row["max_permission"] = role.into();
+    let data = row.as_object_mut().ok_or(ABSENT)?;
+    for field in [
+        "created_by",
+        "created_source",
+        "updated_by",
+        "actions",
+        "source",
+        "restored_from_revision",
+    ] {
+        data.remove(field);
+    }
+    // Attribute the event from the revision row, where the saving account and
+    // timestamp are recorded. The imported body snapshot can predate the event.
+    row["updated"] = stamp(Some(saved.details.created)).into();
+    saved.details.project_editor(&mut row)?;
     Ok(row)
 }
 
@@ -232,7 +336,10 @@ pub(super) async fn version_payload(
     let role = access(&mut tx, actor.id(), sid, false).await?;
     audience::visible(&mut tx, actor.id(), sid, id, false).await?;
     let entry = load(&mut tx, sid, id, false).await?;
-    let mut row = revision(&mut tx, sid, id, n, role).await?;
+    let mut row = revision(&mut tx, &entry, n).await?;
+    // Never use permissions or original authorship captured in the snapshot.
+    row["max_permission"] = role.into();
+    entry.project_creator(&mut row);
     entry.visibility_json(&mut row, &actor, role)?;
     tx.commit().await?;
     Ok(Json(row))
@@ -244,6 +351,60 @@ pub(super) enum Write {
     Patch(i64, Value),
     ToolPatch(i64, Value),
     Restore(i64, i64, i64),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Origin {
+    Account,
+    ApiToken,
+    Arona,
+}
+
+impl Origin {
+    fn from_account(actor: &AccountActor) -> Self {
+        match actor {
+            AccountActor::Human(_) => Self::Account,
+            AccountActor::Key(_) => Self::ApiToken,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Account => "account",
+            Self::ApiToken => "api_token",
+            Self::Arona => "arona",
+        }
+    }
+}
+
+fn actions(old: Option<&Entry>, new: &Fields, restored: Option<i64>) -> Vec<String> {
+    let Some(old) = old.map(|row| &row.fields) else {
+        return vec!["created".into()];
+    };
+    if restored.is_some() {
+        return vec!["restored_revision".into()];
+    }
+    let mut actions = Vec::new();
+    if new.writing_changed(old) {
+        actions.push("edited".into());
+    }
+    if new.state != old.state {
+        actions.push(
+            match new.state.as_str() {
+                "archived" => "archived",
+                "trashed" => "trashed",
+                _ => "restored_to_library",
+            }
+            .into(),
+        );
+    }
+    if new.pinned != old.pinned {
+        actions.push(if new.pinned { "pinned" } else { "unpinned" }.into());
+    }
+    if new.audience != old.audience {
+        actions.push("audience_changed".into());
+    }
+    actions
 }
 
 impl Write {
@@ -306,7 +467,7 @@ impl Write {
                 if expected != old.fields.revision {
                     return Err(STALE);
                 }
-                let row = revision(&mut tx, sid, id, n, role).await?;
+                let row = revision(&mut tx, &old, n).await?;
                 let mut fields: Fields = serde_json::from_value(row).map_err(|_| ABSENT)?;
                 fields.state = old.fields.state.clone();
                 fields.pinned = old.fields.pinned;
@@ -324,7 +485,8 @@ impl Write {
     }
 
     async fn save(self, app: &Application, actor: &AccountActor) -> Result<Json<Value>> {
-        self.persist(app, actor, true, None).await
+        self.persist(app, actor, Origin::from_account(actor), None)
+            .await
     }
     /// The agent can repeat references already visible within this space.
     /// The model may never turn an arbitrary Drive ID into a shared file.
@@ -333,16 +495,21 @@ impl Write {
         app: &Application,
         actor: &Actor,
     ) -> Result<Json<Value>> {
-        self.persist(app, &AccountActor::from(actor), false, None)
+        self.persist(app, &AccountActor::from(actor), Origin::Arona, None)
             .await
     }
     async fn persist(
         self,
         app: &Application,
         actor: &AccountActor,
-        allow_drive: bool,
+        origin: Origin,
         receipt: Option<crate::creation::Receipt>,
     ) -> Result<Json<Value>> {
+        let restored_from_revision = match &self {
+            Self::Restore(_, source, _) => Some(*source),
+            _ => None,
+        };
+        let allow_drive = origin != Origin::Arona;
         let (sid, old, mut f) = self.prepare(app, actor).await?;
         let (ids, excerpt) = f.normalize().await?;
         let target = old.as_ref().map(|row| row.id);
@@ -420,6 +587,7 @@ impl Write {
         }
         prepared.ensure(&mut tx, actor, sid, target, &ids).await?;
         let created = now();
+        let actions = actions(old.as_ref(), &f, restored_from_revision);
         let sql = if existing.is_some() {
             "UPDATE compass_entries SET kind=$2,title=$3,subtitle=$4,content=$5,quote=$6,category=$7,tags=$8,
                 tags_search=$9,theme=$10,pinned=$11,state=$12,updated=$13,updated_by_id=$14,excerpt=$15,
@@ -486,18 +654,29 @@ impl Write {
             .execute(&mut *tx)
             .await?;
         }
-        let row = load(&mut tx, sid, id, true).await?;
-        let result = row.json(actor, role)?;
+        let mut row = load(&mut tx, sid, id, true).await?;
         let mut historical = row.raw_json(role)?;
         historical
             .as_object_mut()
             .ok_or_else(Problem::invalid)?
             .remove("audience");
         let snapshot = serde_json::to_string(&historical).map_err(|_| Problem::invalid())?;
-        sqlx::query("INSERT INTO compass_revisions(entry_id,revision,title,kind,state,updated_by_id,created,content_bytes,snapshot)
-            SELECT id,revision,title,kind,state,updated_by_id,updated,content_bytes,$2
+        let source = origin.name();
+        sqlx::query("INSERT INTO compass_revisions(entry_id,revision,title,kind,state,updated_by_id,created,content_bytes,snapshot,
+            actions,source,restored_from_revision)
+            SELECT id,revision,title,kind,state,updated_by_id,updated,content_bytes,$2,$3,$4,$5
             FROM compass_entries WHERE id=$1")
-            .bind(id).bind(snapshot).execute(&mut *tx).await?;
+            .bind(id).bind(snapshot).bind(&actions).bind(source).bind(restored_from_revision)
+            .execute(&mut *tx).await?;
+        row.change = Some(DbJson(credit::Change {
+            actions: Some(actions),
+            source: Some(source.into()),
+            restored_from_revision,
+        }));
+        if old.is_none() {
+            row.created_source = Some(source.into());
+        }
+        let result = row.json(actor, role)?;
         if f.audience.is_none() {
             touch(&mut tx, sid, created).await?;
         }
@@ -530,7 +709,7 @@ pub(super) async fn create(
     Ok((
         StatusCode::CREATED,
         Write::Create(sid, Form::Entry.decode(fields)?)
-            .persist(&app, &actor, true, receipt)
+            .persist(&app, &actor, Origin::from_account(&actor), receipt)
             .await?,
     ))
 }

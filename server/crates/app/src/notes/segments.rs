@@ -8,6 +8,10 @@ struct Segment {
     note_id: i64,
     created: NaiveDateTime,
     article_appended: bool,
+    #[sqlx(rename = "signed_by")]
+    author_id: i64,
+    author_username: Option<String>,
+    author_name: Option<String>,
     #[sqlx(flatten)]
     capture: Capture,
 }
@@ -19,6 +23,13 @@ impl Segment {
             "start_ms":c.start_ms,"end_ms":c.end_ms,"created":stamp(Some(self.created)),
             "article_appended":self.article_appended});
         result["text"] = Value::String(c.text);
+        if let Some(username) = self.author_username {
+            result["author"] = collab::contributor(
+                self.author_id,
+                self.author_name.as_deref().unwrap_or_default(),
+                &username,
+            );
+        }
         if c.timing_estimated {
             result["timing_estimated"] = true.into()
         }
@@ -43,6 +54,12 @@ impl Segment {
         result
     }
 }
+
+// Only the pre-sharing owner-only writer can leave author_id at its legacy default.
+const SELECT: &str = "SELECT s.*,COALESCE(NULLIF(s.author_id,0),n.owner_id) AS signed_by,
+                             u.username AS author_username,u.name AS author_name
+                      FROM aster_note_segments s JOIN aster_notes n ON n.id=s.note_id
+                      LEFT JOIN users u ON u.id=COALESCE(NULLIF(s.author_id,0),n.owner_id)";
 
 #[derive(Deserialize)]
 pub(super) struct Cursor {
@@ -100,16 +117,13 @@ pub(super) async fn list(
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         .execute(&mut *tx)
         .await?;
-    let total = sqlx::query_scalar::<_, i64>(
-        "SELECT segment_count FROM aster_notes WHERE id=$1 AND owner_id=$2",
-    )
-    .bind(note_id(id)?)
-    .bind(actor.id())
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or(ABSENT)?;
+    collab::access(&mut tx, note_id(id)?, actor.id(), false, false).await?;
+    let total = sqlx::query_scalar::<_, i64>("SELECT segment_count FROM aster_notes WHERE id=$1")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
     const LOOKUP: &str =
-        "SELECT * FROM aster_note_segments WHERE note_id=$1 AND id>$2 ORDER BY id ";
+        const_str::concat!(SELECT, " WHERE s.note_id=$1 AND s.id>$2 ORDER BY s.id ");
     let mut rows = sqlx::query_as::<_, Segment>(if q.latest {
         const_str::concat!(LOOKUP, "DESC LIMIT $3")
     } else {
@@ -152,7 +166,14 @@ impl Stats {
 
 const STATS: &str = "revision,segment_count,transcript_bytes,updated,content_bytes,excerpt";
 
-/// Shared commit point for imported speech and future live-ASR final frames.
+#[derive(Clone, Copy)]
+enum Input {
+    Append,
+    Import,
+    Live,
+}
+
+/// Shared commit point for imported speech and live-ASR final frames.
 /// Return to the client only after the row, counters and optional article line
 /// commit together. Never pass an audio buffer to this layer.
 async fn persist(
@@ -160,33 +181,32 @@ async fn persist(
     actor: &Actor,
     id: i64,
     input: Sentence,
-    import: bool,
+    mode: Input,
 ) -> Result<(Segment, Stats)> {
     let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+    let owner = collab::access(&mut tx, note_id(id)?, actor.id(), true, true).await?;
     let stats = sqlx::query_as::<_, Stats>(const_str::concat!(
         "SELECT ",
         STATS,
-        " FROM aster_notes WHERE id=$1 AND owner_id=$2 FOR UPDATE"
+        " FROM aster_notes WHERE id=$1"
     ))
-    .bind(note_id(id)?)
-    .bind(actor.id())
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or(ABSENT)?;
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
     let mut c = input.normalize()?;
     c.validate_zone(&mut tx).await?;
-    if import {
-        c.rebase(&mut tx, id).await?
-    }
-    if let Some(old) = sqlx::query_as::<_, Segment>(
-        "SELECT * FROM aster_note_segments WHERE note_id=$1 AND client_id=$2",
-    )
+    let placed =
+        matches!(mode, Input::Live) || matches!(mode, Input::Import) && !c.recording_id.is_empty();
+    if let Some(old) = sqlx::query_as::<_, Segment>(const_str::concat!(
+        SELECT,
+        " WHERE s.note_id=$1 AND s.client_id=$2"
+    ))
     .bind(id)
     .bind(&c.client_id)
     .fetch_optional(&mut *tx)
     .await?
     {
-        if old.capture != c {
+        if old.author_id != actor.id() || !c.same_sentence(&old.capture, placed) {
             return Err(Problem::Request(
                 StatusCode::CONFLICT,
                 0,
@@ -195,6 +215,10 @@ async fn persist(
         }
         tx.commit().await?;
         return Ok((old, stats));
+    }
+    if placed {
+        c.place(&mut tx, id, actor.id(), matches!(mode, Input::Import))
+            .await?;
     }
     let mut line = String::new();
     if c.append_to_article {
@@ -206,12 +230,15 @@ async fn persist(
     let mirror = !line.is_empty();
     let created = now();
     let row=sqlx::query_as::<_,Segment>(
-        "INSERT INTO aster_note_segments(note_id,client_id,text,start_ms,end_ms,timing_estimated,recording_id,
-            recording_started_at,recording_offset_ms,captured_at,timezone,append_to_article,article_appended,created)
-            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *")
+        "WITH segment AS (
+            INSERT INTO aster_note_segments(note_id,client_id,text,start_ms,end_ms,timing_estimated,recording_id,
+                recording_started_at,recording_offset_ms,captured_at,timezone,append_to_article,article_appended,created,author_id)
+                VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING *
+         ) SELECT s.*,s.author_id AS signed_by,u.username AS author_username,u.name AS author_name
+           FROM segment s LEFT JOIN users u ON u.id=s.author_id")
         .bind(id).bind(&c.client_id).bind(&c.text).bind(c.start_ms).bind(c.end_ms).bind(c.timing_estimated)
         .bind(&c.recording_id).bind(c.recording_started_at).bind(c.recording_offset_ms).bind(c.captured_at)
-        .bind(&c.timezone).bind(c.append_to_article).bind(mirror).bind(created)
+        .bind(&c.timezone).bind(c.append_to_article).bind(mirror).bind(created).bind(actor.id())
         .fetch_one(&mut *tx).await?;
 
     // No article read on the wire. The accumulated excerpt already contains
@@ -229,7 +256,7 @@ async fn persist(
         const_str::concat!(UPDATE, GUARD)
     })
     .bind(id)
-    .bind(actor.id())
+    .bind(owner)
     .bind(c.text.len() as i64)
     .bind(created)
     .bind(stats.revision);
@@ -240,6 +267,16 @@ async fn persist(
             .bind(excerpt(&(stats.excerpt + &line)));
     }
     let stats = query.fetch_optional(&mut *tx).await?.ok_or(CONFLICT)?;
+    collab::speech(
+        &mut tx,
+        id,
+        actor.id(),
+        stats.revision,
+        row.id,
+        &line,
+        matches!(mode, Input::Import),
+    )
+    .await?;
     tx.commit().await?;
     Ok((row, stats))
 }
@@ -250,7 +287,7 @@ pub(super) async fn append(
     Key(id): Key,
     NamedJson(input): NamedJson<Sentence>,
 ) -> Result<(StatusCode, Json<Value>)> {
-    let (row, _) = persist(&app, &actor, id, input, false).await?;
+    let (row, _) = persist(&app, &actor, id, input, Input::Append).await?;
     Ok((StatusCode::CREATED, Json(row.json())))
 }
 
@@ -260,7 +297,7 @@ pub(super) async fn import(
     Key(id): Key,
     NamedJson(input): NamedJson<Sentence>,
 ) -> Result<(StatusCode, Json<Value>)> {
-    let (row, stats) = persist(&app, &actor, id, input, true).await?;
+    let (row, stats) = persist(&app, &actor, id, input, Input::Import).await?;
     let mut receipt = json!({"stats":stats.json()});
     receipt["segment"] = row.json();
     Ok((
@@ -276,7 +313,7 @@ pub(crate) async fn save_live(
     wire: Value,
 ) -> Result<(Value, Value)> {
     let sentence = serde_json::from_value(wire).map_err(|_| Problem::invalid())?;
-    let (segment, stats) = persist(app, actor, id, sentence, false).await?;
+    let (segment, stats) = persist(app, actor, id, sentence, Input::Live).await?;
     Ok((segment.json(), stats.json()))
 }
 pub(crate) async fn check_live(
@@ -289,14 +326,40 @@ pub(crate) async fn check_live(
         .map_err(|_| Problem::invalid())?
         .normalize()?;
     let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+    collab::access(&mut tx, note_id(id)?, actor.id(), true, false).await?;
     capture.validate_zone(&mut tx).await?;
-    let offset=sqlx::query_scalar("SELECT COALESCE((SELECT MAX(end_ms) FROM aster_note_segments WHERE note_id=n.id),0) FROM aster_notes n WHERE n.id=$1 AND n.owner_id=$2").bind(note_id(id)?).bind(actor.id()).fetch_optional(&mut *tx).await?.ok_or(ABSENT)?;
+    let offset = sqlx::query_scalar(
+        "SELECT COALESCE(MAX(end_ms),0) FROM aster_note_segments WHERE note_id=$1",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(offset)
 }
 
+pub(crate) async fn check_recording(app: &Application, actor: &Actor, id: i64) -> Result<()> {
+    let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+    collab::access(&mut tx, note_id(id)?, actor.id(), true, false).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 pub(super) async fn by_id(app: &Application, actor: &Actor, note: i64, id: i64) -> Result<Value> {
-    let item=sqlx::query_as::<_,Segment>("SELECT s.* FROM aster_note_segments s JOIN aster_notes n ON s.note_id=n.id WHERE n.id=$1 AND n.owner_id=$2 AND s.id=$3")
-        .bind(note).bind(actor.id()).bind(id).fetch_optional(&app.0.pool).await?.ok_or(ABSENT)?;
+    let mut tx = app.0.pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .execute(&mut *tx)
+        .await?;
+    collab::access(&mut tx, note_id(note)?, actor.id(), false, false).await?;
+    let item = sqlx::query_as::<_, Segment>(const_str::concat!(
+        SELECT,
+        " WHERE s.note_id=$1 AND s.id=$2"
+    ))
+    .bind(note)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(ABSENT)?;
+    tx.commit().await?;
     Ok(item.json())
 }

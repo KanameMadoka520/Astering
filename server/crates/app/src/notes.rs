@@ -1,8 +1,9 @@
-//! Personal Markdown and immutable final speech. Only an authenticated human
-//! session enters these routes. The .81 tables remain readable in both directions.
+//! Markdown documents and immutable final speech. Only an authenticated human
+//! session enters these routes. New documents are private until explicitly shared.
 use crate::object::NamedJson;
 pub(crate) mod agent;
 pub(crate) mod capture;
+pub(crate) mod collab;
 mod creation;
 mod input;
 mod search;
@@ -32,6 +33,7 @@ pub(crate) fn routes() -> Router<Application> {
     let article = DefaultBodyLimit::max(10 * 1024 * 1024);
     let sentence = DefaultBodyLimit::max(256 * 1024);
     Router::new()
+        .merge(collab::routes())
         .route("/notes", get(search::list).post(create).layer(article))
         .route(
             "/notes/with-receipt",
@@ -159,17 +161,21 @@ impl Note {
 }
 
 async fn read(State(app): State<Application>, actor: Actor, Key(id): Key) -> Result<Json<Value>> {
+    let mut tx = collab::snapshot(&app, &actor).await?;
     let item = sqlx::query_as::<_, Note>(const_str::concat!(
         "SELECT ",
         META,
-        ",content FROM aster_notes WHERE id=$1 AND owner_id=$2"
+        ",content FROM aster_notes WHERE id=$1 AND astering_note_role(id,owner_id,$2) IS NOT NULL"
     ))
     .bind(note_id(id)?)
     .bind(actor.id())
-    .fetch_optional(&app.0.pool)
+    .fetch_optional(&mut *tx)
     .await?
     .ok_or(ABSENT)?;
-    Ok(app.envelope("AsterNote", item.json()))
+    let mut data = item.json();
+    collab::decorate(&mut tx, actor.id(), std::slice::from_mut(&mut data)).await?;
+    tx.commit().await?;
+    Ok(app.envelope("AsterNote", data))
 }
 
 async fn create(
@@ -181,13 +187,14 @@ async fn create(
     let request = crate::creation::NOTE.request(actor.id(), &headers)?;
     let edit = body.edit()?;
     let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
-    let item = if let Some(receipt) = request {
+    let mut item = if let Some(receipt) = request {
         creation::once(&mut tx, actor.id(), receipt, edit)
             .await?
             .json()
     } else {
         create_in(&mut tx, actor.id(), edit).await?
     };
+    collab::decorate(&mut tx, actor.id(), std::slice::from_mut(&mut item)).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, app.envelope("AsterNote", item)))
 }
@@ -197,10 +204,15 @@ pub(crate) async fn create_in(
     mut edit: Edit,
 ) -> Result<Value> {
     edit.normalize()?;
-    Ok(insert(db, owner, edit).await?.json())
+    Ok(insert(db, owner, edit, "created").await?.json())
 }
 
-async fn insert(db: &mut sqlx::PgConnection, owner: i64, edit: Edit) -> Result<Note> {
+async fn insert(
+    db: &mut sqlx::PgConnection,
+    owner: i64,
+    edit: Edit,
+    kind: &'static str,
+) -> Result<Note> {
     let row = sqlx::query_as::<_, Note>(const_str::concat!(
         "INSERT INTO aster_notes(owner_id,title,content,pinned,revision,
         content_bytes,title_bytes,transcript_bytes,segment_count,excerpt,created,updated)
@@ -216,8 +228,9 @@ async fn insert(db: &mut sqlx::PgConnection, owner: i64, edit: Edit) -> Result<N
     .bind(edit.title.len() as i64)
     .bind(excerpt(&edit.content))
     .bind(now())
-    .fetch_one(db)
+    .fetch_one(&mut *db)
     .await?;
+    collab::created(db, row.id, owner, &edit.content, kind).await?;
     Ok(Note {
         content: edit.content,
         ..row
@@ -232,61 +245,26 @@ async fn update(
 ) -> Result<Json<Value>> {
     let edit = body.edit()?;
     let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
-    let data = write_article(&mut tx, actor.id(), id, edit).await?;
+    let data = write_article(&mut tx, actor.id(), id, edit, "edit").await?;
     tx.commit().await?;
     Ok(app.envelope("AsterNote", data))
 }
 
 pub(crate) async fn write_article(
     db: &mut sqlx::PgConnection,
-    owner: i64,
+    actor: i64,
     id: i64,
-    mut edit: Edit,
+    edit: Edit,
+    kind: &'static str,
 ) -> Result<Value> {
-    let mut row = sqlx::query_as::<_, Note>(const_str::concat!(
-        "SELECT ",
-        META,
-        ",content FROM aster_notes WHERE id=$1 AND owner_id=$2 FOR UPDATE"
-    ))
-    .bind(note_id(id)?)
-    .bind(owner)
-    .fetch_optional(&mut *db)
-    .await?
-    .ok_or(ABSENT)?;
-    if edit.expected_revision != Some(row.revision) {
-        return Err(CONFLICT);
-    }
-    edit.normalize()?;
-    if row.title != edit.title || row.content != edit.content || row.pinned != edit.pinned {
-        row = sqlx::query_as::<_, Note>(const_str::concat!(
-            "UPDATE aster_notes SET title=$3,content=$4,pinned=$5,
-                title_bytes=$6,content_bytes=$7,excerpt=$8,revision=revision+1,updated=$9
-                WHERE id=$1 AND owner_id=$2 AND revision=$10 RETURNING ",
-            META,
-            ",''::text AS content"
-        ))
-        .bind(id)
-        .bind(owner)
-        .bind(&edit.title)
-        .bind(&edit.content)
-        .bind(edit.pinned)
-        .bind(edit.title.len() as i64)
-        .bind(edit.content.len() as i64)
-        .bind(excerpt(&edit.content))
-        .bind(now())
-        .bind(row.revision)
-        .fetch_optional(&mut *db)
-        .await?
-        .ok_or(CONFLICT)?;
-        row.content = edit.content;
-    }
-    Ok(row.json())
+    collab::replace(db, actor, note_id(id)?, edit, kind).await
 }
 
 #[derive(Deserialize)]
 struct Delete {
     #[serde(default)]
     expected_revision: i64,
+    expected_segments: Option<i64>,
 }
 
 async fn remove(
@@ -296,17 +274,30 @@ async fn remove(
     query: std::result::Result<Query<Delete>, axum::extract::rejection::QueryRejection>,
 ) -> Result<StatusCode> {
     let Query(guard) = query.map_err(|_| Problem::invalid())?;
-    if guard.expected_revision < 0 {
+    if guard.expected_revision < 0 || guard.expected_segments.is_some_and(|count| count < 0) {
         return Err(Problem::invalid());
     }
     let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
-    delete_in(&mut tx, actor.id(), id, guard.expected_revision).await?;
+    delete_in(
+        &mut tx,
+        actor.id(),
+        id,
+        guard.expected_revision,
+        guard.expected_segments,
+    )
+    .await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
-async fn delete_in(db: &mut sqlx::PgConnection, owner: i64, id: i64, expected: i64) -> Result<()> {
-    let revision = sqlx::query_scalar::<_, i64>(
-        "SELECT revision FROM aster_notes
+async fn delete_in(
+    db: &mut sqlx::PgConnection,
+    owner: i64,
+    id: i64,
+    expected: i64,
+    expected_segments: Option<i64>,
+) -> Result<()> {
+    let (revision, count) = sqlx::query_as::<_, (i64, i64)>(
+        "SELECT revision,segment_count FROM aster_notes
         WHERE id=$1 AND owner_id=$2 FOR UPDATE",
     )
     .bind(note_id(id)?)
@@ -314,12 +305,13 @@ async fn delete_in(db: &mut sqlx::PgConnection, owner: i64, id: i64, expected: i
     .fetch_optional(&mut *db)
     .await?
     .ok_or(ABSENT)?;
-    if expected > 0 && expected != revision {
+    // A transcript may be appended without changing the article revision.
+    if (expected > 0 && expected != revision) || expected_segments.is_some_and(|n| n != count) {
         return Err(CONFLICT);
     }
-    sqlx::query("DELETE FROM aster_note_organizations WHERE note_id=$1 AND owner_id=$2")
+    collab::announce(db, id, Some(owner)).await?;
+    sqlx::query("DELETE FROM aster_note_organizations WHERE note_id=$1")
         .bind(id)
-        .bind(owner)
         .execute(&mut *db)
         .await?;
     sqlx::query("DELETE FROM aster_note_segments WHERE note_id=$1")

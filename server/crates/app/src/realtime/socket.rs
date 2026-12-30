@@ -26,7 +26,10 @@ const WRITE: Duration = Duration::from_secs(10);
 const PING: Duration = Duration::from_secs(30);
 const PROJECT_ACCESS: &str = "project.access.changed";
 const PREFERENCES: [&str; 2] = ["user.preferences.changed", "ai.preferences.changed"];
-const EVENTS: [&str; 8] = [
+const NOTES: [&str; 2] = ["notes.changed", "notes.members.changed"];
+const EVENTS: [&str; 10] = [
+    NOTES[0],
+    NOTES[1],
     PREFERENCES[0],
     PREFERENCES[1],
     PROJECT_ACCESS,
@@ -51,6 +54,8 @@ struct Request {
     watch_project_access: bool,
     #[serde(default)]
     watch_preferences: bool,
+    #[serde(default)]
+    watch_notes: bool,
 }
 
 // Authenticate before accessing any room. Install all subscriptions in the
@@ -260,6 +265,9 @@ async fn session(
                     }
                     if request.watch_preferences {
                         subscriptions.extend(PREFERENCES.map(str::to_owned));
+                    }
+                    if request.watch_notes {
+                        subscriptions.extend(NOTES.map(str::to_owned));
                     }
                     let mut auth = login(app, user).await?;
                     if !subscriptions.is_empty() {

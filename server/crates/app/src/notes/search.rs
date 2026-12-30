@@ -1,4 +1,4 @@
-//! Personal, bounded spoken lookup. The JSON result has no content, excerpts
+//! Bounded spoken lookup over the documents I can read. The JSON result has no content, excerpts
 //! or transcript text. A transcript phrase and capture time must match the
 //! very same segment, including in latest-recording mode.
 use super::*;
@@ -160,7 +160,11 @@ impl Lookup {
     }
 }
 
-const OWNED: &str = "n.owner_id=$1 AND ($2::boolean IS NULL OR n.pinned=$2)
+const SCOPE: &str = " AND ($4='all' OR ($4='mine' AND n.owner_id=$1)
+    OR ($4='incoming' AND n.owner_id<>$1)
+    OR ($4='shared' AND EXISTS (SELECT FROM astering_note_members m WHERE m.note_id=n.id)))";
+const READABLE: &str = "(n.owner_id=$1 OR (n.id IN (SELECT note_id FROM astering_note_members WHERE user_id=$1)
+    AND astering_note_role(n.id,n.owner_id,$1) IS NOT NULL)) AND ($2::boolean IS NULL OR n.pinned=$2)
     AND ($3::text='' OR n.title ILIKE '%'||$3||'%' OR n.content ILIKE '%'||$3||'%')";
 
 pub(crate) async fn list(
@@ -175,6 +179,11 @@ pub(crate) async fn list(
         "false" => Some(false),
         _ => return Err(Problem::invalid()),
     };
+    let scope = match page.get("scope") {
+        "" | "all" => "all",
+        value @ ("mine" | "shared" | "incoming") => value,
+        _ => return Err(Problem::invalid()),
+    };
     let search = page.get("q");
     if search.contains('\0') {
         return Err(Problem::invalid());
@@ -185,11 +194,13 @@ pub(crate) async fn list(
         .await?;
     let total = sqlx::query_scalar::<_, i64>(const_str::concat!(
         "SELECT count(*) FROM aster_notes n WHERE ",
-        OWNED
+        READABLE,
+        SCOPE
     ))
     .bind(actor.id())
     .bind(pinned)
     .bind(search)
+    .bind(scope)
     .fetch_one(&mut *tx)
     .await?;
     let rows = sqlx::query_as::<_, Note>(const_str::concat!(
@@ -197,23 +208,22 @@ pub(crate) async fn list(
         META,
         ",''::text AS content
         FROM aster_notes n WHERE ",
-        OWNED,
-        " ORDER BY pinned DESC,updated DESC,id DESC LIMIT $4 OFFSET $5"
+        READABLE,
+        SCOPE,
+        " ORDER BY pinned DESC,updated DESC,id DESC LIMIT $5 OFFSET $6"
     ))
     .bind(actor.id())
     .bind(pinned)
     .bind(search)
+    .bind(scope)
     .bind(page.size)
     .bind(page.offset)
     .fetch_all(&mut *tx)
     .await?;
+    let mut items = rows.into_iter().map(Note::json).collect::<Vec<_>>();
+    collab::decorate(&mut tx, actor.id(), &mut items).await?;
     tx.commit().await?;
-    Ok(page.response(
-        &app,
-        "PaginatedAsterNote",
-        rows.into_iter().map(Note::json).collect(),
-        total,
-    ))
+    Ok(page.response(&app, "PaginatedAsterNote", items, total))
 }
 
 #[derive(sqlx::FromRow)]
@@ -256,7 +266,7 @@ async fn hits(
     let (from, to) = q.bounds(db, app, actor).await?;
     let latest = q.time_field == "latest_recording";
     let segment = latest || q.recording() && q.bounded();
-    let mut predicate = OWNED.to_string();
+    let mut predicate = READABLE.to_string();
     if q.recording() {
         predicate.push_str(" AND n.segment_count>0")
     }
@@ -372,8 +382,7 @@ pub(super) async fn summaries(app: &Application, actor: &Actor, args: &Value) ->
         rows.first().map_or(0, |r| r.total)
     };
     let ids = rows.iter().map(|r| r.id).collect::<Vec<_>>();
-    let details=sqlx::query_as::<_,Note>(const_str::concat!("SELECT ", META, ",''::text AS content FROM aster_notes WHERE owner_id=$1 AND id=ANY($2) ORDER BY array_position($2,id)")).bind(actor.id()).bind(&ids).fetch_all(&mut *tx).await?;
-    tx.commit().await?;
+    let details=sqlx::query_as::<_,Note>(const_str::concat!("SELECT ", META, ",''::text AS content FROM aster_notes WHERE astering_note_role(id,owner_id,$1) IS NOT NULL AND id=ANY($2) ORDER BY array_position($2,id)")).bind(actor.id()).bind(&ids).fetch_all(&mut *tx).await?;
     if details.len() != rows.len() {
         return Err(CONFLICT);
     }
@@ -385,6 +394,8 @@ pub(super) async fn summaries(app: &Application, actor: &Actor, args: &Value) ->
         }
         items.push(item)
     }
+    collab::decorate(&mut tx, actor.id(), &mut items).await?;
+    tx.commit().await?;
     Ok(
         json!({"items":items,"total":total,"page":page,"per_page":per_page,"total_pages":(total+per_page-1)/per_page}),
     )

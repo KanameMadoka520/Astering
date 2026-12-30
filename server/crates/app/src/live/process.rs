@@ -78,12 +78,10 @@ impl Work {
         let mut processed = 0;
         while part.len() < max {
             let rows = sqlx::query_as::<_, (i64, String, Option<NaiveDateTime>)>(
-                "SELECT s.id,s.text,s.captured_at FROM aster_note_segments s
-                 JOIN aster_notes n ON s.note_id=n.id WHERE s.note_id=$1 AND n.owner_id=$2
-                   AND s.id>$3 AND s.id<=$4 ORDER BY s.id LIMIT 16",
+                "SELECT id,text,captured_at FROM aster_note_segments WHERE note_id=$1
+                   AND id>$2 AND id<=$3 ORDER BY id LIMIT 16",
             )
             .bind(job.note_id)
-            .bind(job.owner_id)
             .bind(self.source_cursor)
             .bind(job.source_end_id)
             .fetch_all(&app.0.pool)
@@ -170,17 +168,9 @@ async fn persist(app: &Application, actor: &Actor, job: &Job, work: &Work) -> Ou
         .begin_authorized(&actor.0)
         .await
         .map_err(|_| LOST)?;
-    let owner = sqlx::query_scalar::<_, i64>(
-        "SELECT id FROM aster_notes WHERE id=$1 AND owner_id=$2 FOR UPDATE",
-    )
-    .bind(job.note_id)
-    .bind(actor.id())
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(|_| CHECKPOINT)?;
-    if owner.is_none() {
-        return Err(LOST);
-    }
+    notes::collab::access(&mut tx, job.note_id, actor.id(), true, true)
+        .await
+        .map_err(|_| LOST)?;
     let n=sqlx::query("UPDATE aster_note_organizations SET status=$1,phase=$2,completed_steps=$3,level=$4,
           processed_bytes=$5,input_tokens=$6,output_tokens=$7,usage_partial=$8,result=$9,error=$10,
           work=$11,storage_bytes=$12,model=$13,updated=date_trunc('second',clock_timestamp() AT TIME ZONE 'UTC'),
@@ -200,14 +190,20 @@ async fn persist(app: &Application, actor: &Actor, job: &Job, work: &Work) -> Ou
 // Keep the poll for revoked work cheap. Only a long provider request with
 // no recent checkpoint updates the private job timestamp. No connection
 // is held between polls and neither article nor segment metadata changes.
-async fn current(app: &Application, actor: &Actor, job: &Job) -> Outcome<bool> {
-    sqlx::query_scalar("WITH live AS (
-        SELECT j.id FROM aster_note_organizations j
-        JOIN aster_notes n ON n.id=j.note_id AND n.owner_id=j.owner_id
-        JOIN sessions s ON s.id=j.session_id AND s.user_id=j.owner_id
-        JOIN users u ON u.id=s.user_id AND u.status=0 AND COALESCE(u.bot_owner_id,0)=0
-        WHERE j.id=$1 AND j.owner_id=$2 AND j.note_id=$3 AND j.attempt=$4
-        AND j.session_id=$5 AND j.status='running'
+async fn current(app: &Application, actor: &Actor, job: &Job) -> Outcome<()> {
+    let mut tx = app
+        .0
+        .auth
+        .begin_authorized(&actor.0)
+        .await
+        .map_err(|_| LOST)?;
+    notes::collab::access(&mut tx, job.note_id, actor.id(), true, false)
+        .await
+        .map_err(|_| LOST)?;
+    let active: bool = sqlx::query_scalar("WITH live AS (
+        SELECT id FROM aster_note_organizations
+        WHERE id=$1 AND owner_id=$2 AND note_id=$3 AND attempt=$4
+        AND session_id=$5 AND status='running'
     ), heartbeat AS (
         UPDATE aster_note_organizations SET updated=date_trunc('second',clock_timestamp() AT TIME ZONE 'UTC')
         WHERE id IN (SELECT id FROM live) AND owner_id=$2 AND note_id=$3 AND attempt=$4
@@ -215,7 +211,12 @@ async fn current(app: &Application, actor: &Actor, job: &Job) -> Outcome<bool> {
         AND updated < (clock_timestamp() AT TIME ZONE 'UTC')-interval '30 seconds'
     ) SELECT EXISTS(SELECT FROM live)")
         .bind(job.id).bind(actor.id()).bind(job.note_id).bind(job.attempt).bind(actor.0.session_id())
-        .fetch_one(&app.0.pool).await.map_err(|_|CHECKPOINT)
+        .fetch_one(&mut *tx).await.map_err(|_|CHECKPOINT)?;
+    tx.commit().await.map_err(|_| CHECKPOINT)?;
+    if !active {
+        return Err(LOST);
+    }
+    Ok(())
 }
 
 async fn infer(
@@ -225,6 +226,8 @@ async fn infer(
     model: &TextModel,
     part: String,
 ) -> Outcome<TextReply> {
+    let mut membership = app.0.realtime.watch_note_members(actor.id());
+    current(app, actor, job).await?;
     let system = if job.phase == "map" { MAP } else { REDUCE };
     let prompt = format!("<SOURCE>\n{part}\n</SOURCE>");
     let mut watcher = tokio::time::interval(Duration::from_secs(2));
@@ -247,8 +250,9 @@ async fn infer(
                 return Ok(reply)
             }
             _=watcher.tick()=>{
-                if !current(app,actor,job).await? {return Err(LOST)}
+                current(app,actor,job).await?;
             }
+            _=membership.changed()=>current(app,actor,job).await?,
         }
     }
 }

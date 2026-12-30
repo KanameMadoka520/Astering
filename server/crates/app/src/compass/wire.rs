@@ -33,6 +33,15 @@ impl Form {
                 Self::Entry,
                 "space_id" | "created_by_id" | "updated_by_id" | "image_count" | "content_bytes",
             ) => v.is_i64(),
+            (Self::Entry, "created_by" | "updated_by") => credit::contributor(v),
+            (Self::Entry, "created_source" | "source") => v.as_str().is_some_and(credit::source),
+            (Self::Entry, "restored_from_revision") => v.as_i64().is_some_and(|n| n > 0),
+            (Self::Entry, "actions") => v.as_array().is_some_and(|actions| {
+                actions.len() <= 9
+                    && actions
+                        .iter()
+                        .all(|v| v.as_str().is_some_and(credit::action))
+            }),
             (Self::Space, "background_focus_x" | "background_focus_y") => {
                 v.as_i64().is_some_and(|n| (0..=100).contains(&n))
             }

@@ -21,8 +21,52 @@ pub(super) fn describe(doc: &mut Value) -> Result<(), StatusCode> {
     let mut pagination = schemas["PaginatedCompassEntryBody"].clone();
     if !pagination["properties"].is_object()
         || !schemas["CompassEntryBody"]["properties"].is_object()
+        || !schemas["CompassRevision"]["properties"].is_object()
     {
         return Err(ERROR);
+    }
+    schemas["CompassContributor"] = json!({
+        "type":"object","additionalProperties":false,"required":["id"],
+        "properties":{
+            "id":{"type":"integer","format":"int64","minimum":1},
+            "name":{"type":"string","description":"The contributor's visible display name."},
+            "username":{"type":"string","description":"The contributor's visible account name."}
+        }
+    });
+    schemas["CompassRevisionAction"] = json!({
+        "type":"string",
+        "enum":["created","edited","archived","trashed","restored_to_library",
+            "pinned","unpinned","audience_changed","restored_revision"]
+    });
+    schemas["CompassRevisionSource"] = json!({
+        "type":"string","enum":["account","api_token","arona"]
+    });
+    schemas["CompassEntryBody"]["properties"]["created_by"] = json!({
+        "$ref":"#/components/schemas/CompassContributor","readOnly":true,
+        "description":"The entry's original creator, when their profile is available within the space."
+    });
+    schemas["CompassEntryBody"]["properties"]["created_source"] = json!({
+        "$ref":"#/components/schemas/CompassRevisionSource","readOnly":true,
+        "description":"How the entry was first created, when recorded."
+    });
+    for model in ["CompassEntryBody", "CompassRevision"] {
+        let fields = &mut schemas[model]["properties"];
+        fields["updated_by"] = json!({
+            "$ref":"#/components/schemas/CompassContributor","readOnly":true,
+            "description":"The account that saved this revision, when their profile is available within the space."
+        });
+        fields["actions"] = json!({
+            "type":"array","items":{"$ref":"#/components/schemas/CompassRevisionAction"},
+            "readOnly":true,"description":"Changes made by this revision, when known."
+        });
+        fields["source"] = json!({
+            "$ref":"#/components/schemas/CompassRevisionSource","readOnly":true,
+            "description":"How the saving account made this revision, when recorded."
+        });
+        fields["restored_from_revision"] = json!({
+            "type":"integer","format":"int64","minimum":1,"readOnly":true,
+            "description":"The content revision selected for this historical restore."
+        });
     }
     schemas["CompassEntryBody"]["properties"]["audience"] = audience.clone();
     schemas["CompassEntryBody"]["properties"]["can_manage_audience"] = json!({
