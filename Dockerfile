@@ -1,1 +1,1 @@
-Dockerfile.aster
+tools/rewrite/preview/Dockerfile

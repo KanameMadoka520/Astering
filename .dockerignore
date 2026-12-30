@@ -36,3 +36,6 @@ frontend/playwright-report/
 /server/target/
 /web/node_modules/
 /web/dist/
+deploy/standalone/.env
+deploy/standalone/.env.*
+deploy/standalone/*.secrets

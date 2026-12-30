@@ -1,0 +1,58 @@
+# Fresh PostgreSQL installation only. See README.md for checks and upgrades.
+name: astering-standalone
+services:
+  db:
+    image: postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${DB_BOOTSTRAP_PASSWORD:?run sh configure.sh}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?run sh configure.sh}
+    volumes:
+      - postgres:/var/lib/postgresql
+      - ./01-astering.sql:/docker-entrypoint-initdb.d/01-astering.sql:ro
+    healthcheck:
+      test: ["CMD", "psql", "-X", "-w", "-h", "127.0.0.1", "-U", "astering", "-d", "astering", "-c", "SELECT 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    stop_grace_period: 2m
+  app:
+    image: astering:v3.0.0
+    pull_policy: never
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${HTTP_PORT:-13458}:3456"
+    environment:
+      ASTERING_SERVICE_SECRET: ${SERVICE_SECRET:?run sh configure.sh}
+      ASTERING_SERVICE_PUBLICURL: ${PUBLIC_URL:-http://127.0.0.1:13458/}
+      ASTERING_SERVICE_ENABLEREGISTRATION: "false"
+      ASTERING_DATABASE_TYPE: postgres
+      ASTERING_DATABASE_HOST: db:5432
+      ASTERING_DATABASE_SCHEMA: public
+      ASTERING_DATABASE_DATABASE: astering
+      ASTERING_DATABASE_USER: astering
+      ASTERING_DATABASE_PASSWORD: ${APP_DB_PASSWORD:?run sh configure.sh}
+      ASTERING_SUPERADMIN_IDS: ${ASTERING_SUPERADMIN_IDS:-}
+      ASTERING_USAGE_ADMIN_IDS: ${ASTERING_USAGE_ADMIN_IDS:-}
+      ASTERING_SETTINGS_ADMIN_IDS: ${ASTERING_SETTINGS_ADMIN_IDS:-}
+      ASTERING_MAILER_ENABLED: "false"
+      ASTERING_WEBHOOKS_ENABLED: "false"
+      ASTERING_JOBS_AUTOMATIONS: "0"
+      ASTERING_JOBS_REMINDERS: "0"
+      ASTERING_JOBS_MAIL: "0"
+      ASTERING_JOBS_NOTIFICATION_MAIL: "0"
+      ASTERING_JOBS_BARK: "0"
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    tmpfs:
+      - /tmp:uid=10001,gid=10001,mode=0700,size=256m
+    volumes:
+      - files:/srv/astering/files
+    stop_grace_period: 30m
+volumes:
+  postgres:
+  files:

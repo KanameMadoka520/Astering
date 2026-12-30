@@ -1,8 +1,9 @@
-# The build context is assembled by image.sh. Only the binary and the static
-# client are copied, without a compiler, source checkout or environment file.
+# Use the extracted Linux runtime archive as context, or preview/image.sh
+# for a local build. The source checkout alone is not a runtime archive.
 FROM debian:trixie-slim@sha256:62bd423aeee912639ca8ee681c2b762cb3e25137e0a92b20be455898a9f034ad
 RUN mkdir -p /srv/astering/files && chown 10001:10001 /srv/astering/files && chmod 0700 /srv/astering/files
 COPY --chmod=0555 astering /usr/local/bin/astering
+COPY --chmod=0444 LICENSE /usr/share/doc/astering/LICENSE
 COPY site/ /srv/astering/site/
 ENV ASTERING_SERVICE_INTERFACE=0.0.0.0:3456 ASTERING_WEB_ROOT=/srv/astering/site ASTERING_FILES_BASEPATH=/srv/astering/files
 WORKDIR /srv/astering

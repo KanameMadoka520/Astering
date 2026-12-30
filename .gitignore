@@ -64,3 +64,6 @@ plans/
 /web/test-results/
 /web/playwright-report/
 /web/.svelte-kit/
+/deploy/standalone/.env
+/deploy/standalone/.env.*
+/deploy/standalone/*.secrets

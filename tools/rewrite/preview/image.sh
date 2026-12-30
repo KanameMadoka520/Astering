@@ -10,7 +10,7 @@ test -s web/dist/index.html
 test -d web/dist/assets
 tmp="$(mktemp -d)"
 trap 'rm -rf -- "$tmp"' EXIT
-cp tools/rewrite/preview/Dockerfile "$tmp"
+cp tools/rewrite/preview/Dockerfile LICENSE "$tmp"
 strip -s -o "$tmp/astering" "server/target/$profile/astering"
 mkdir "$tmp/site"
 cp -R web/dist/{assets,credits,images,index.html,favicon.ico,manifest.webmanifest,sw.js} "$tmp/site/"
