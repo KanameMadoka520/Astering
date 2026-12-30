@@ -24,6 +24,22 @@ METHODS = {"get", "post", "put", "patch", "delete"}
 NATIVE_OPERATIONS = {
     ("post", "/system/mail-settings/test"): "system-test-mail",
     ("get", "/compass/spaces/{space}/audience-options"): "compass-spaces-audience-options",
+    ("get", "/wellness/settings"): "wellness-settings",
+    ("put", "/wellness/settings"): "wellness-save",
+    ("post", "/wellness/people"): "wellness-lookup",
+    ("put", "/wellness/shares/{id}"): "wellness-grant",
+    ("delete", "/wellness/shares/{id}"): "wellness-revoke",
+    ("get", "/wellness/summary"): "wellness-summary",
+    ("get", "/wellness/entries"): "wellness-entries",
+    ("post", "/wellness/entries"): "wellness-create",
+    ("put", "/wellness/entries/{id}"): "wellness-update",
+    ("delete", "/wellness/entries/{id}"): "wellness-delete",
+    ("get", "/wellness/entries/{id}/photo"): "wellness-photo",
+    ("get", "/wellness/entries/{id}/comments"): "wellness-comments",
+    ("post", "/wellness/entries/{id}/comments"): "wellness-comment",
+    ("post", "/wellness/entries/{id}/analyze"): "wellness-analyze",
+    ("get", "/wellness/comments"): "wellness-history",
+    ("delete", "/wellness/comments/{id}"): "wellness-remove-comment",
 }
 
 
@@ -215,12 +231,12 @@ def sdk(binary, generate=False):
     assert doc["servers"] == [{"url": "/api/v2"}]
     expected = operations(SOURCE) | NATIVE_OPERATIONS
     assert operations(doc) == expected
-    assert len(set(operations(doc).values())) == 371
+    assert len(set(operations(doc).values())) == 387
     if generate:
         check_client(root, doc)
     json.dump(doc, sys.stdout, ensure_ascii=False, sort_keys=True, indent=2)
     print()
-    print("PASS 369 compatibility operations plus SMTP test and Compass audience options", file=sys.stderr)
+    print("PASS 369 compatibility operations plus SMTP test, Compass audience options and 16 Wellness operations", file=sys.stderr)
 
 
 def validate(spec, rule, value, label):
@@ -257,7 +273,7 @@ def published(host):
         assert current["openapi"] == version
         expected = {k: v for k, v in operations(SOURCE).items() if not withheld(k[1])}
         assert operations(current) == expected | NATIVE_OPERATIONS
-        assert len(operations(current)) == 357
+        assert len(operations(current)) == 373
         yaml_text = request(host, base + ".yaml")
         assert yaml_text.headers["Content-Type"].startswith("application/openapi+yaml")
         assert yaml.load(yaml_text.content, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)) == current
@@ -288,7 +304,7 @@ def published(host):
         asset = url + "/" + renderer + ".standalone.js"
         assert "https://" not in page and asset in page and "Vikunja" not in page
         assert len(request(host, asset).content) > 800000
-    print("PASS installed 357 operations, both OpenAPI dialects in JSON/YAML, v1 Swagger and local docs")
+    print("PASS installed 373 operations, both OpenAPI dialects in JSON/YAML, v1 Swagger and local docs")
     standalone(host, doc)
     return doc
 

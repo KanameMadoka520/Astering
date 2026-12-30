@@ -23,7 +23,10 @@ pub use astering_agent_runtime::{
     speech::{Delta as SpeechDelta, SpeechEvent, SpeechFrame, SpeechMode, Transcript},
 };
 #[cfg(feature = "http")]
-pub use http::settings::service::{ModelSession, SpeechModel, TextModel, TextReply};
+pub use http::settings::service::{
+    CalorieRange, MealAnalysis, MealAnalysisInput, MealLanguage, MealPhoto, MealPreset,
+    ModelSession, SpeechModel, TextModel, TextReply, WellnessModel,
+};
 #[cfg(feature = "http")]
 pub use http::tools::{ChatImage, HistoricalResult, Tools};
 #[cfg(feature = "http")]

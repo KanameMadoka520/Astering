@@ -2325,7 +2325,7 @@ export type CompassEntryBody = {
      */
     readonly updated_by_id?: number;
     /**
-     * Omit on an update to preserve the audience. Null restores whole-space access. An object restricts the entry and its history to the author and selected current space members, including members of selected groups who also belong to the space team. Two empty arrays mean author-only.
+     * Omit on an update to preserve the audience. Null restores whole-space access. An object restricts the entry and its history to the author and selected current space members, including members of selected groups who also belong to the space team. Two empty arrays mean author-only. Changing the audience requires a user session and an author or space administrator who can already see the entry.
      */
     audience?: CompassAudience | null;
     /**
@@ -9599,6 +9599,189 @@ export type Webhook = {
     readonly user_id?: number;
 };
 
+export type WellnessAnalyze = {
+    client_id: string;
+    language: 'zh' | 'en';
+    revision: number;
+};
+
+export type WellnessComment = {
+    body: string;
+    created_at: string;
+    entry_revision: number;
+    id: number;
+    initiator_id: number;
+    kcal_high: number | null;
+    kcal_low: number | null;
+    kind: 'text' | 'arona';
+    model: string;
+    name: string;
+    suggestion: string;
+    used_image: boolean;
+    username: string;
+};
+
+export type WellnessComments = {
+    items: Array<WellnessComment>;
+    more: boolean;
+};
+
+export type WellnessDay = {
+    breakfast: number;
+    day: string;
+    dinner: number;
+    kcal_count: number;
+    kcal_high: number | null;
+    kcal_low: number | null;
+    lunch: number;
+    meal_count: number;
+    snack: number;
+    water_count: number;
+    water_ml: number;
+};
+
+export type WellnessEdit = {
+    clear_photo?: boolean;
+    description?: string;
+    kcal?: number | null;
+    kind: 'breakfast' | 'lunch' | 'dinner' | 'snack' | 'water';
+    /**
+     * Account wall time, YYYY-MM-DDTHH:mm.
+     */
+    local_time: string;
+    /**
+     * Base64 encoded JPEG, PNG, GIF or WebP, up to 2 MiB.
+     */
+    photo?: string;
+    revision: number;
+    water_ml?: number;
+};
+
+export type WellnessEntry = {
+    can_analyze: boolean;
+    comments: Array<WellnessComment>;
+    description: string;
+    has_photo: boolean;
+    id: number;
+    kcal: number | null;
+    kcal_high: number | null;
+    kcal_low: number | null;
+    kind: 'breakfast' | 'lunch' | 'dinner' | 'snack' | 'water';
+    local_day: string;
+    logged_at: string;
+    more_comments: boolean;
+    name: string;
+    owner_id: number;
+    revision: number;
+    username: string;
+    water_ml: number;
+};
+
+export type WellnessFeed = {
+    items: Array<WellnessEntry>;
+    more: boolean;
+};
+
+export type WellnessGrant = {
+    allow_analysis: boolean;
+    previous: boolean | null;
+    username: string;
+};
+
+export type WellnessHistory = {
+    items: Array<WellnessMine>;
+    more: boolean;
+};
+
+export type WellnessId = {
+    id: number;
+};
+
+export type WellnessLookup = {
+    username: string;
+};
+
+export type WellnessMine = {
+    body: string | null;
+    created_at: string;
+    id: number;
+    kind: 'text' | 'arona';
+    model: string;
+};
+
+export type WellnessModel = {
+    model: string;
+    supports_image: boolean;
+};
+
+export type WellnessNew = {
+    clear_photo?: boolean;
+    client_id: string;
+    description?: string;
+    kcal?: number | null;
+    kind: 'breakfast' | 'lunch' | 'dinner' | 'snack' | 'water';
+    /**
+     * Account wall time, YYYY-MM-DDTHH:mm.
+     */
+    local_time: string;
+    /**
+     * Base64 encoded JPEG, PNG, GIF or WebP, up to 2 MiB.
+     */
+    photo?: string;
+    water_ml?: number;
+};
+
+export type WellnessPeer = {
+    id: number;
+    incoming: boolean | null;
+    name: string;
+    outgoing: boolean | null;
+    username: string;
+};
+
+export type WellnessPerson = {
+    id: number;
+    name: string;
+    username: string;
+};
+
+export type WellnessPreferences = {
+    preference: string;
+    preset: 'balanced' | 'energy' | 'protein' | 'variety' | 'custom';
+    revision: number;
+    /**
+     * Daily mL target, 0 to disable or 100 to 10000.
+     */
+    water_goal: number;
+};
+
+export type WellnessReceipt = {
+    id: number;
+    revision: number;
+};
+
+export type WellnessRevision = {
+    revision: number;
+};
+
+export type WellnessSettings = {
+    model: WellnessModel | null;
+    people: Array<WellnessPeer>;
+    preferences: WellnessPreferences;
+    timezone: string;
+    today: string;
+};
+
+export type WellnessSummary = {
+    days: Array<WellnessDay>;
+};
+
+export type WellnessText = {
+    body: string;
+    client_id: string;
+    revision: number;
+};
+
 export type CompassAudience = {
     member_ids: Array<number>;
     team_ids: Array<number>;
@@ -10538,7 +10721,7 @@ export type CompassEntryBodyWritable = {
      */
     title?: string;
     /**
-     * Omit on an update to preserve the audience. Null restores whole-space access. An object restricts the entry and its history to the author and selected current space members, including members of selected groups who also belong to the space team. Two empty arrays mean author-only.
+     * Omit on an update to preserve the audience. Null restores whole-space access. An object restricts the entry and its history to the author and selected current space members, including members of selected groups who also belong to the space team. Two empty arrays mean author-only. Changing the audience requires a user session and an author or space administrator who can already see the entry.
      */
     audience?: CompassAudience | null;
 };
@@ -25192,3 +25375,437 @@ export type SystemTestMailResponses = {
 };
 
 export type SystemTestMailResponse = SystemTestMailResponses[keyof SystemTestMailResponses];
+
+export type WellnessHistoryData = {
+    body?: never;
+    path?: never;
+    query?: {
+        before_id?: number;
+    };
+    url: '/wellness/comments';
+};
+
+export type WellnessHistoryErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type WellnessHistoryError = WellnessHistoryErrors[keyof WellnessHistoryErrors];
+
+export type WellnessHistoryResponses = {
+    /**
+     * OK
+     */
+    200: WellnessHistory;
+};
+
+export type WellnessHistoryResponse = WellnessHistoryResponses[keyof WellnessHistoryResponses];
+
+export type WellnessRemoveCommentData = {
+    body?: never;
+    path: {
+        id: number;
+    };
+    query?: never;
+    url: '/wellness/comments/{id}';
+};
+
+export type WellnessRemoveCommentErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type WellnessRemoveCommentError = WellnessRemoveCommentErrors[keyof WellnessRemoveCommentErrors];
+
+export type WellnessRemoveCommentResponses = {
+    /**
+     * No content
+     */
+    204: void;
+};
+
+export type WellnessRemoveCommentResponse = WellnessRemoveCommentResponses[keyof WellnessRemoveCommentResponses];
+
+export type WellnessEntriesData = {
+    body?: never;
+    path?: never;
+    query: {
+        scope: 'mine' | 'circle' | 'shared';
+        day?: string;
+        category?: 'food' | 'water';
+        owner_id?: number;
+        before_time?: string;
+        before_id?: number;
+    };
+    url: '/wellness/entries';
+};
+
+export type WellnessEntriesErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type WellnessEntriesError = WellnessEntriesErrors[keyof WellnessEntriesErrors];
+
+export type WellnessEntriesResponses = {
+    /**
+     * OK
+     */
+    200: WellnessFeed;
+};
+
+export type WellnessEntriesResponse = WellnessEntriesResponses[keyof WellnessEntriesResponses];
+
+export type WellnessCreateData = {
+    body: WellnessNew;
+    path?: never;
+    query?: never;
+    url: '/wellness/entries';
+};
+
+export type WellnessCreateErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type WellnessCreateError = WellnessCreateErrors[keyof WellnessCreateErrors];
+
+export type WellnessCreateResponses = {
+    /**
+     * OK
+     */
+    201: WellnessReceipt;
+};
+
+export type WellnessCreateResponse = WellnessCreateResponses[keyof WellnessCreateResponses];
+
+export type WellnessDeleteData = {
+    body?: never;
+    path: {
+        id: number;
+    };
+    query: {
+        revision: number;
+    };
+    url: '/wellness/entries/{id}';
+};
+
+export type WellnessDeleteErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type WellnessDeleteError = WellnessDeleteErrors[keyof WellnessDeleteErrors];
+
+export type WellnessDeleteResponses = {
+    /**
+     * No content
+     */
+    204: void;
+};
+
+export type WellnessDeleteResponse = WellnessDeleteResponses[keyof WellnessDeleteResponses];
+
+export type WellnessUpdateData = {
+    body: WellnessEdit;
+    path: {
+        id: number;
+    };
+    query?: never;
+    url: '/wellness/entries/{id}';
+};
+
+export type WellnessUpdateErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type WellnessUpdateError = WellnessUpdateErrors[keyof WellnessUpdateErrors];
+
+export type WellnessUpdateResponses = {
+    /**
+     * OK
+     */
+    200: WellnessReceipt;
+};
+
+export type WellnessUpdateResponse = WellnessUpdateResponses[keyof WellnessUpdateResponses];
+
+export type WellnessAnalyzeData = {
+    body: WellnessAnalyze;
+    path: {
+        id: number;
+    };
+    query?: never;
+    url: '/wellness/entries/{id}/analyze';
+};
+
+export type WellnessAnalyzeErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type WellnessAnalyzeError = WellnessAnalyzeErrors[keyof WellnessAnalyzeErrors];
+
+export type WellnessAnalyzeResponses = {
+    /**
+     * OK
+     */
+    201: WellnessId;
+};
+
+export type WellnessAnalyzeResponse = WellnessAnalyzeResponses[keyof WellnessAnalyzeResponses];
+
+export type WellnessCommentsData = {
+    body?: never;
+    path: {
+        id: number;
+    };
+    query?: {
+        before_id?: number;
+    };
+    url: '/wellness/entries/{id}/comments';
+};
+
+export type WellnessCommentsErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type WellnessCommentsError = WellnessCommentsErrors[keyof WellnessCommentsErrors];
+
+export type WellnessCommentsResponses = {
+    /**
+     * OK
+     */
+    200: WellnessComments;
+};
+
+export type WellnessCommentsResponse = WellnessCommentsResponses[keyof WellnessCommentsResponses];
+
+export type WellnessCommentData = {
+    body: WellnessText;
+    path: {
+        id: number;
+    };
+    query?: never;
+    url: '/wellness/entries/{id}/comments';
+};
+
+export type WellnessCommentErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type WellnessCommentError = WellnessCommentErrors[keyof WellnessCommentErrors];
+
+export type WellnessCommentResponses = {
+    /**
+     * OK
+     */
+    201: WellnessId;
+};
+
+export type WellnessCommentResponse = WellnessCommentResponses[keyof WellnessCommentResponses];
+
+export type WellnessPhotoData = {
+    body?: never;
+    path: {
+        id: number;
+    };
+    query?: never;
+    url: '/wellness/entries/{id}/photo';
+};
+
+export type WellnessPhotoErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type WellnessPhotoError = WellnessPhotoErrors[keyof WellnessPhotoErrors];
+
+export type WellnessPhotoResponses = {
+    /**
+     * Journal photo
+     */
+    200: Blob | File;
+};
+
+export type WellnessPhotoResponse = WellnessPhotoResponses[keyof WellnessPhotoResponses];
+
+export type WellnessLookupData = {
+    body: WellnessLookup;
+    path?: never;
+    query?: never;
+    url: '/wellness/people';
+};
+
+export type WellnessLookupErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type WellnessLookupError = WellnessLookupErrors[keyof WellnessLookupErrors];
+
+export type WellnessLookupResponses = {
+    /**
+     * OK
+     */
+    200: WellnessPerson;
+};
+
+export type WellnessLookupResponse = WellnessLookupResponses[keyof WellnessLookupResponses];
+
+export type WellnessSettingsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/wellness/settings';
+};
+
+export type WellnessSettingsErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type WellnessSettingsError = WellnessSettingsErrors[keyof WellnessSettingsErrors];
+
+export type WellnessSettingsResponses = {
+    /**
+     * OK
+     */
+    200: WellnessSettings;
+};
+
+export type WellnessSettingsResponse = WellnessSettingsResponses[keyof WellnessSettingsResponses];
+
+export type WellnessSaveData = {
+    body: WellnessPreferences;
+    path?: never;
+    query?: never;
+    url: '/wellness/settings';
+};
+
+export type WellnessSaveErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type WellnessSaveError = WellnessSaveErrors[keyof WellnessSaveErrors];
+
+export type WellnessSaveResponses = {
+    /**
+     * OK
+     */
+    200: WellnessRevision;
+};
+
+export type WellnessSaveResponse = WellnessSaveResponses[keyof WellnessSaveResponses];
+
+export type WellnessRevokeData = {
+    body?: never;
+    path: {
+        id: number;
+    };
+    query?: never;
+    url: '/wellness/shares/{id}';
+};
+
+export type WellnessRevokeErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type WellnessRevokeError = WellnessRevokeErrors[keyof WellnessRevokeErrors];
+
+export type WellnessRevokeResponses = {
+    /**
+     * No content
+     */
+    204: void;
+};
+
+export type WellnessRevokeResponse = WellnessRevokeResponses[keyof WellnessRevokeResponses];
+
+export type WellnessGrantData = {
+    body: WellnessGrant;
+    path: {
+        id: number;
+    };
+    query?: never;
+    url: '/wellness/shares/{id}';
+};
+
+export type WellnessGrantErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type WellnessGrantError = WellnessGrantErrors[keyof WellnessGrantErrors];
+
+export type WellnessGrantResponses = {
+    /**
+     * No content
+     */
+    204: void;
+};
+
+export type WellnessGrantResponse = WellnessGrantResponses[keyof WellnessGrantResponses];
+
+export type WellnessSummaryData = {
+    body?: never;
+    path?: never;
+    query: {
+        start: string;
+        end: string;
+    };
+    url: '/wellness/summary';
+};
+
+export type WellnessSummaryErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type WellnessSummaryError = WellnessSummaryErrors[keyof WellnessSummaryErrors];
+
+export type WellnessSummaryResponses = {
+    /**
+     * OK
+     */
+    200: WellnessSummary;
+};
+
+export type WellnessSummaryResponse = WellnessSummaryResponses[keyof WellnessSummaryResponses];

@@ -77,6 +77,7 @@ export function shortcuts(lang: Lang): Hit[] {
 		{ kind: 'jump', key: 'team', href: '/teams/new', title: zh ? '新建团队' : 'New team' },
 		{ kind: 'jump', key: 'agenda', href: '/calendar', title: zh ? '日历' : 'Calendar' },
 		{ kind: 'jump', key: 'notes', href: '/notes', title: zh ? '笔记' : 'Notes' },
+		{ kind: 'jump', key: 'wellness', href: '/wellness', title: zh ? '休养生息 · 饮食与喝水打卡' : 'Wellness · Meals and water' },
 		{ kind: 'jump', key: 'ai', href: '/ai', title: zh ? '阿罗娜' : 'Arona' },
 		{ kind: 'jump', key: 'history', href: '/projects/history', title: zh ? '项目时间线' : 'Project history' },
 		{ kind: 'jump', key: 'settings', href: '/user/settings', title: zh ? '个人设置' : 'Settings' },

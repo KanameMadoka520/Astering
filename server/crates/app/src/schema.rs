@@ -55,6 +55,14 @@ const CHANGES: &[Change] = &[
     change!("0011_project_access", "astering_project_access_signal()"),
     change!("0012_task_creations", "astering_task_creations"),
     change!("0013_compass_audience", "astering_compass_audiences"),
+    change!(
+        "0014_wellness",
+        "astering_wellness_entries",
+        "astering_wellness_photos",
+        "astering_wellness_settings",
+        "astering_wellness_shares",
+        "astering_wellness_comments",
+    ),
 ];
 
 pub(super) const LATEST: usize = CHANGES.len();
@@ -90,6 +98,9 @@ async fn execute(db: &mut PgConnection, s: impl sqlx::SqlSafeStr) -> Check<()> {
     sqlx::raw_sql(s).execute(db).await.map_err(|e| {
         if let Some(err) = e.as_database_error() {
             tracing::error!(sqlstate=?err.code(),"Schema statement rejected");
+            if err.code().as_deref() == Some("AW014") {
+                return "Rollback refused: Wellness user data still exists";
+            }
         }
         WRITE
     })?;
@@ -163,6 +174,13 @@ pub(super) async fn serving(db: &sqlx::PgPool) -> bool {
            AND has_table_privilege('public.astering_compass_audiences', 'UPDATE')
            AND has_table_privilege('public.astering_compass_audiences', 'DELETE')
            AND to_regprocedure('public.astering_compass_entry_visible(bigint,bigint,bigint)') IS NOT NULL
+           AND NOT EXISTS (
+               SELECT FROM unnest(ARRAY['entries', 'photos', 'settings', 'shares', 'comments']) AS t(name)
+               CROSS JOIN unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']) AS p(privilege)
+               WHERE NOT has_table_privilege('public.astering_wellness_' || t.name, p.privilege)
+           )
+           AND has_sequence_privilege('public.astering_wellness_entries_id_seq', 'USAGE')
+           AND has_sequence_privilege('public.astering_wellness_comments_id_seq', 'USAGE')
            AND (",
         include_str!("schema/access.sql"),
         ")
@@ -215,6 +233,11 @@ async fn revision(db: &mut PgConnection) -> Check<usize> {
         } else {
             exists(db, c.table).await?
         };
+        for companion in c.companions {
+            if exists(db, companion).await? != present {
+                return Err(DRIFT);
+            }
+        }
         if c.key == "0011_project_access" && present {
             let enabled: bool = sqlx::query_scalar(PROJECT_ACCESS)
                 .fetch_one(&mut *db)
@@ -312,8 +335,7 @@ async fn revert(db: &mut PgConnection, from: usize) -> Check<()> {
         // As in apply_range, the digest selects only a compiled dialect.
         let down = dialect.down(c);
         let down = sqlx::AssertSqlSafe(down.as_ref());
-        // The ledgers have their own locked expiry checks. Old entries do
-        // not block a rollback once every usable step has expired.
+        // These scripts check their own rollback conditions under locks.
         if c.table.ends_with("()")
             || matches!(
                 c.key,
@@ -322,6 +344,7 @@ async fn revert(db: &mut PgConnection, from: usize) -> Check<()> {
                     | "0009_note_creations"
                     | "0010_compass_creations"
                     | "0012_task_creations"
+                    | "0014_wellness"
             )
         {
             execute(db, down).await?;

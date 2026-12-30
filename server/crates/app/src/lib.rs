@@ -58,6 +58,7 @@ mod tokens;
 mod traffic;
 mod versions;
 mod webhooks;
+mod wellness;
 pub use config::Config;
 
 use crate::error::{Problem, Result};
@@ -333,6 +334,7 @@ impl Application {
             .merge(compass::routes())
             .merge(self.0.drive.routes())
             .merge(notes::routes())
+            .merge(wellness::routes())
             .merge(notifications::routes())
             .merge(bark::routes())
             .merge(webhooks::routes())

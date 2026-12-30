@@ -92,6 +92,12 @@ const COMPASS_AUDIENCES: &str =
     "SELECT count(*) AS compass_audiences FROM astering_compass_audiences";
 const TASKS: &str = "
     SELECT count(*) AS task_creations FROM astering_task_creations WHERE expires_at>now()";
+const WELLNESS: &str = "
+    SELECT (SELECT count(*) FROM astering_wellness_entries) AS wellness_entries,
+           (SELECT count(*) FROM astering_wellness_photos) AS wellness_photos,
+           (SELECT count(*) FROM astering_wellness_settings) AS wellness_settings,
+           (SELECT count(*) FROM astering_wellness_shares) AS wellness_shares,
+           (SELECT count(*) FROM astering_wellness_comments) AS wellness_comments";
 
 pub(super) async fn read(db: &mut PgConnection, applied: usize) -> Check<Value> {
     let work = counts(db, WORK).await?;
@@ -111,6 +117,7 @@ pub(super) async fn read(db: &mut PgConnection, applied: usize) -> Check<Value> 
             "0010_compass_creations" => &[COMPASS],
             "0012_task_creations" => &[TASKS],
             "0013_compass_audience" => &[COMPASS_AUDIENCES],
+            "0014_wellness" => &[WELLNESS],
             _ => return Err(UNAVAILABLE),
         };
         for sql in checks {

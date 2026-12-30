@@ -1,0 +1,651 @@
+.wellness-trends {
+	--trend-water: light-dark(#17637d, #75c9e6);
+	--trend-water-deep: light-dark(#0b4e66, #a5e3f6);
+	--trend-meal: light-dark(#9d4228, #f3a681);
+	--trend-rule: color-mix(in srgb, var(--line) 75%, var(--surface));
+	--trend-stock: color-mix(in srgb, var(--surface) 78%, var(--paper));
+	--trend-quiet: color-mix(in srgb, var(--dim) 60%, var(--surface));
+	width: min(100%, 64rem);
+	min-width: 0;
+	margin-inline: auto;
+	color: var(--ink);
+	display: grid;
+	gap: 1rem;
+	font-variant-numeric: tabular-nums;
+}
+
+.wellness-trends .trends-water {
+	--trend-ink: var(--trend-water);
+	--trend-solid: var(--trend-water-deep);
+}
+
+.wellness-trends .trends-meals {
+	--trend-ink: var(--trend-meal);
+	--trend-solid: var(--trend-meal);
+}
+
+.wellness-trends :is(.trends-head, .trends-chart-head, .trends-detail-date) {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.65rem 1rem;
+	flex-wrap: wrap;
+	min-width: 0;
+}
+
+.wellness-trends h2 {
+	margin: 0;
+	font-family: var(--display);
+	font-size: clamp(1.3rem, 3.8vw, 1.8rem);
+	line-height: 1.16;
+	letter-spacing: -0.035em;
+}
+
+.wellness-trends .trends-period {
+	margin: 0.3rem 0 0;
+	color: var(--muted);
+	font-size: 0.81rem;
+}
+
+.wellness-trends .trends-switch {
+	display: inline-flex;
+	gap: 0.2rem;
+	max-width: 100%;
+	min-width: 0;
+	padding: 0.2rem;
+	border: 1px solid var(--trend-rule);
+	border-radius: 0.6rem;
+	background: var(--trend-stock);
+}
+
+.wellness-trends .trends-switch button {
+	flex: 1 1 auto;
+	padding: 0.4rem clamp(0.35rem, 1.5vw, 0.85rem);
+	min-height: 2.3rem;
+	border-radius: 0.38rem;
+	font-size: 0.79rem;
+	line-height: 1.15;
+	color: var(--muted);
+	white-space: nowrap;
+}
+
+.wellness-trends .trends-switch button[aria-pressed='true'] {
+	background: var(--ink);
+	color: var(--paper);
+	font-weight: 650;
+}
+
+.wellness-trends :is(.trends-stats, .trends-detail, .trends-chart) {
+	margin: 0;
+	min-width: 0;
+	border: 1px solid var(--trend-rule);
+	border-radius: 0.72rem;
+	background: var(--surface);
+}
+
+.wellness-trends .trends-stats {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	overflow: hidden;
+	background:
+		linear-gradient(145deg, transparent 56%, color-mix(in srgb, var(--dim) 20%, transparent)),
+		var(--trend-stock);
+}
+
+.wellness-trends .trends-stat {
+	display: grid;
+	align-content: start;
+	gap: 0.3rem;
+	padding: 0.7rem 0.85rem;
+	border-block-start: 2px solid color-mix(in srgb, var(--trend-ink) 44%, var(--line));
+}
+
+.wellness-trends .trends-stat + .trends-stat {
+	border-inline-start: 1px solid var(--trend-rule);
+}
+
+.wellness-trends :is(dt, .trends-caption, .trends-subvalue) {
+	font-size: 0.76rem;
+	color: var(--muted);
+}
+
+.wellness-trends dd {
+	margin: 0;
+	min-width: 0;
+}
+
+.wellness-trends .trends-stat dd:first-of-type {
+	font-family: var(--display);
+	font-size: clamp(1.3rem, 3.65vw, 2rem);
+	color: var(--trend-ink);
+	font-weight: 650;
+	line-height: 1.1;
+}
+
+.wellness-trends .trends-stat small {
+	font-size: 0.56em;
+}
+
+.wellness-trends .trends-stat-note {
+	font-size: 0.71rem;
+	line-height: 1.35;
+	color: var(--muted);
+}
+
+.wellness-trends .trends-detail {
+	background: var(--trend-stock);
+}
+
+.wellness-trends .trends-detail-date {
+	justify-content: start;
+	padding: 0.3rem 0.65rem;
+	gap: 0.4rem;
+	border-block-end: 1px solid var(--trend-rule);
+}
+
+.wellness-trends .trends-day-nav {
+	display: flex;
+	gap: 0.15rem;
+}
+
+.wellness-trends .trends-day-nav button {
+	display: grid;
+	place-items: center;
+	width: 2.45rem;
+	min-height: 2.5rem;
+	border-radius: 0.35rem;
+	color: var(--muted);
+}
+
+.wellness-trends .trends-day-nav button[aria-disabled='true'] {
+	opacity: 0.45;
+	cursor: default;
+}
+
+.wellness-trends .trends-active-date {
+	flex: 1 1 7rem;
+	display: grid;
+	line-height: 1.28;
+	font-size: 0.87rem;
+	font-weight: 650;
+}
+
+.wellness-trends .trends-active-date small {
+	color: var(--muted);
+	font-size: 0.72rem;
+	font-weight: 400;
+}
+
+.wellness-trends .trends-open {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.3rem;
+	min-height: 2.5rem;
+	border-radius: 0.35rem;
+	padding: 0.25rem 0.45rem;
+	color: var(--blue);
+	font-size: 0.79rem;
+	font-weight: 650;
+}
+
+.wellness-trends .trends-detail-values {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	margin: 0;
+}
+
+.wellness-trends .trends-detail-values > div {
+	display: grid;
+	align-content: start;
+	gap: 0.22rem;
+	padding: 0.68rem 0.8rem;
+	overflow-wrap: anywhere;
+}
+
+.wellness-trends .trends-detail-values > div + div {
+	border-inline-start: 1px solid var(--trend-rule);
+}
+
+.wellness-trends .trends-detail-values dt {
+	display: flex;
+	align-items: center;
+	gap: 0.3rem;
+}
+
+.wellness-trends .trends-detail-values dt svg {
+	flex: none;
+	color: var(--trend-meal);
+}
+
+.wellness-trends .trends-detail-values > div:first-child dt svg {
+	color: var(--trend-water);
+}
+
+.wellness-trends .trends-detail-values dd:first-of-type {
+	font-weight: 670;
+	font-size: 0.9rem;
+}
+
+.wellness-trends .trends-charts {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+	gap: 1rem;
+}
+
+.wellness-trends .trends-charts > :first-child {
+	grid-column: 1 / -1;
+}
+
+.wellness-trends .trends-chart {
+	padding: 0.8rem 0.9rem;
+}
+
+.wellness-trends .trends-chart-head {
+	margin-block-end: 0.8rem;
+}
+
+.wellness-trends .trends-chart-head h3 {
+	display: flex;
+	gap: 0.45rem;
+	align-items: center;
+	margin: 0;
+	color: var(--trend-ink, var(--ink));
+	font-size: 0.95rem;
+	font-weight: 720;
+}
+
+.wellness-trends .trends-chart-head > span {
+	font-size: 0.73rem;
+	color: var(--muted);
+}
+
+.wellness-trends .trends-goal-key::before {
+	content: '';
+	display: inline-block;
+	width: 1.04rem;
+	vertical-align: 0.22em;
+	margin-inline-end: 0.35rem;
+	border-block-start: 1px dashed var(--trend-solid);
+}
+
+.wellness-trends .trends-plot {
+	display: grid;
+	grid-template-columns: 2.9rem minmax(0, 1fr);
+	grid-template-rows: 7.5rem 1.35rem;
+	gap: 0.35rem;
+	padding-block: 0.18rem 0;
+}
+
+.wellness-trends .trends-charts > :first-child .trends-plot {
+	grid-template-rows: clamp(6.75rem, 17vw, 9.5rem) 1.35rem;
+}
+
+.wellness-trends .trends-scale,
+.wellness-trends .trends-meal-labels {
+	display: flex;
+	flex-direction: column;
+	justify-content: space-between;
+	text-align: end;
+	font-family: var(--mono);
+	font-size: 0.64rem;
+	color: var(--muted);
+}
+
+.wellness-trends .trends-scale {
+	margin-block: -0.42rem;
+}
+
+.wellness-trends :is(.trends-plot-area, .trends-meal-area) {
+	position: relative;
+	min-width: 0;
+}
+
+.wellness-trends .trends-bars {
+	display: block;
+	width: 100%;
+	height: 100%;
+	overflow: visible;
+}
+
+.wellness-trends .trends-grid-line {
+	stroke: var(--trend-rule);
+}
+
+.wellness-trends .trends-goal-line {
+	stroke: var(--trend-solid);
+	stroke-dasharray: 4 3;
+}
+
+.wellness-trends .trends-water-bar {
+	fill: color-mix(in srgb, var(--trend-ink) 60%, var(--surface));
+}
+
+.wellness-trends .trends-water-bar.met {
+	fill: var(--trend-solid);
+}
+
+.wellness-trends .trends-energy-bar {
+	fill: var(--trend-ink);
+}
+
+.wellness-trends .trends-hit-grid,
+.wellness-trends .trends-meal-grid,
+.wellness-trends .trends-chart-dates {
+	display: grid;
+	grid-template-columns: repeat(var(--slots), minmax(0, 1fr));
+}
+
+.wellness-trends .trends-hit-grid {
+	position: absolute;
+	inset: 0;
+}
+
+.wellness-trends .trends-hit {
+	min-width: 0;
+	border-radius: 3px;
+	outline-offset: 0;
+}
+
+.wellness-trends .trends-hit[aria-pressed='true'] {
+	background: color-mix(in srgb, var(--trend-ink) 12%, transparent);
+	box-shadow: inset 0 -2px var(--trend-solid);
+}
+
+.wellness-trends .trends-chart-dates {
+	grid-column: 2;
+	align-items: center;
+	color: var(--muted);
+	font-family: var(--mono);
+	font-size: 0.57rem;
+}
+
+.wellness-trends .trends-chart-dates > span {
+	justify-self: center;
+	white-space: nowrap;
+}
+
+.wellness-trends .trends-chart-dates .first-mark {
+	justify-self: start;
+}
+
+.wellness-trends .trends-chart-dates .last-mark {
+	justify-self: end;
+}
+
+.wellness-trends .trends-meal-plot {
+	grid-template-columns: minmax(3.2rem, max-content) minmax(0, 1fr);
+}
+
+.wellness-trends .trends-meal-labels {
+	justify-content: space-around;
+	font-family: var(--font);
+	font-size: 0.74rem;
+	padding-inline-end: 0.3rem;
+}
+
+.wellness-trends .trends-meal-grid {
+	height: 100%;
+	grid-template-rows: repeat(4, 1fr);
+	background: repeating-linear-gradient(to bottom, var(--trend-rule) 0 1px, transparent 1px 25%);
+	border-block-end: 1px solid var(--trend-rule);
+}
+
+.wellness-trends .trends-meal-grid i {
+	align-self: center;
+	justify-self: center;
+	width: min(45%, 0.7rem);
+	aspect-ratio: 1;
+	border-radius: 50%;
+	background: var(--trend-quiet);
+}
+
+.wellness-trends .trends-meal-grid i.filled {
+	background: var(--trend-meal);
+}
+
+.wellness-trends .trends-caption {
+	margin: 0.38rem 0 0;
+	line-height: 1.4;
+}
+
+.wellness-trends .trends-calendar {
+	display: grid;
+	grid-template-columns: repeat(7, minmax(0, 1fr));
+	gap: clamp(0.14rem, 0.75vw, 0.45rem);
+}
+
+.wellness-trends .trends-week-label {
+	text-align: center;
+	font-size: 0.69rem;
+	color: var(--muted);
+	padding-block-end: 0.25rem;
+}
+
+.wellness-trends .trends-cal-day {
+	display: grid;
+	align-content: space-between;
+	gap: 0.26rem;
+	min-height: clamp(2.7rem, 8vw, 4.5rem);
+	padding: clamp(0.16rem, 0.75vw, 0.5rem);
+	background: var(--trend-stock);
+	text-align: start;
+	border: 1px solid var(--trend-rule);
+	border-radius: 0.38rem;
+}
+
+.wellness-trends .trends-cal-date {
+	font-family: var(--mono);
+	font-size: 0.69rem;
+}
+
+.wellness-trends :is(.trends-cal-day, .trends-heat-day)[aria-pressed='true'] {
+	outline: 2px solid var(--ink);
+	outline-offset: 1px;
+	z-index: 1;
+}
+
+.wellness-trends :is(.trends-cal-day, .trends-heat-day):focus-visible {
+	outline: 2px solid var(--blue);
+	outline-offset: 2px;
+	z-index: 2;
+}
+
+.wellness-trends :is(.trends-cal-day, .trends-heat-day).future {
+	background: repeating-linear-gradient(135deg, transparent 0 3px, var(--trend-quiet) 3px 4px);
+}
+
+.wellness-trends .trends-cal-water {
+	display: block;
+	height: 0.25rem;
+	border-radius: 1rem;
+	background: var(--trend-quiet);
+}
+
+.wellness-trends .trends-cal-water i {
+	display: block;
+	height: 100%;
+	border-radius: inherit;
+	background: color-mix(in srgb, var(--trend-water) 66%, var(--surface));
+}
+
+.wellness-trends .trends-cal-water i.met {
+	background: var(--trend-water-deep);
+}
+
+.wellness-trends .trends-cal-meals {
+	display: flex;
+	gap: min(0.2rem, 0.45vw);
+}
+
+.wellness-trends .trends-cal-meals i {
+	width: min(16%, 0.38rem);
+	aspect-ratio: 1;
+	background: var(--trend-quiet);
+	border-radius: 50%;
+}
+
+.wellness-trends .trends-cal-meals i.filled {
+	background: var(--trend-meal);
+}
+
+.wellness-trends .trends-heat-input {
+	display: flex;
+	align-items: center;
+	gap: 0.45rem;
+	font-size: 0.74rem;
+	color: var(--muted);
+}
+
+.wellness-trends .trends-heat-input input {
+	min-height: 2.5rem;
+	max-width: 100%;
+	border: 1px solid var(--trend-rule);
+	border-radius: 0.36rem;
+	padding-inline: 0.35rem;
+	background: var(--trend-stock);
+	color: var(--ink);
+}
+
+.wellness-trends .trends-heat-scroll {
+	overflow-x: auto;
+	padding: 0.25rem 0.25rem 0.5rem;
+	scrollbar-width: thin;
+	overscroll-behavior-inline: contain;
+}
+
+.wellness-trends .trends-heat {
+	display: grid;
+	grid-template-columns: 2rem repeat(var(--weeks), minmax(0.65rem, 1fr));
+	grid-template-rows: 1rem repeat(7, 1fr);
+	gap: 0.22rem;
+}
+
+.wellness-trends :is(.trends-month-label, .trends-heat-weekday) {
+	align-self: center;
+	color: var(--muted);
+	font-size: 0.66rem;
+	white-space: nowrap;
+}
+
+.wellness-trends .trends-month-label {
+	grid-row: 1;
+}
+
+.wellness-trends .trends-heat-weekday {
+	grid-column: 1;
+	position: sticky;
+	left: 0;
+	background: var(--surface);
+	z-index: 3;
+}
+
+.wellness-trends :is(.trends-heat-day, .trends-heat-key i) {
+	aspect-ratio: 1;
+	border-radius: 0.14rem;
+	min-width: 0;
+	background: var(--heat-fill, var(--trend-quiet));
+}
+
+.wellness-trends [data-level='1'] {
+	--heat-fill: color-mix(in srgb, var(--trend-ink) 30%, var(--surface));
+}
+
+.wellness-trends [data-level='2'] {
+	--heat-fill: color-mix(in srgb, var(--trend-ink) 52%, var(--surface));
+}
+
+.wellness-trends [data-level='3'] {
+	--heat-fill: color-mix(in srgb, var(--trend-ink) 76%, var(--surface));
+}
+
+.wellness-trends [data-level='4'] {
+	--heat-fill: var(--trend-solid);
+}
+
+.wellness-trends .trends-heat-key {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.35rem 0.7rem;
+	margin-block-start: 0.55rem;
+	color: var(--muted);
+	font-size: 0.69rem;
+}
+
+.wellness-trends .trends-heat-key span {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.23rem;
+}
+
+.wellness-trends .trends-heat-key i {
+	display: inline-block;
+	width: 0.65rem;
+	border: 1px solid color-mix(in srgb, var(--line) 58%, transparent);
+}
+
+@media (hover: hover) {
+	.wellness-trends :is(.trends-day-nav button:not([aria-disabled='true']), .trends-open):hover {
+		background: var(--trend-quiet);
+	}
+
+	.wellness-trends :is(.trends-hit, .trends-cal-day, .trends-heat-day):hover {
+		box-shadow: inset 0 0 0 1px var(--trend-ink, var(--muted));
+	}
+}
+
+@media (max-width: 740px) {
+	.wellness-trends .trends-charts {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+
+@media (max-width: 580px) {
+	.wellness-trends {
+		gap: 0.75rem;
+	}
+
+	.wellness-trends .trends-stats {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+
+	.wellness-trends .trends-stat:nth-child(3) {
+		border-inline-start: none;
+	}
+
+	.wellness-trends :is(.trends-chart, .trends-stat, .trends-detail-values > div) {
+		padding-inline: 0.56rem;
+	}
+
+	.wellness-trends .trends-head .trends-switch {
+		width: 100%;
+	}
+
+	.wellness-trends .trends-chart-dates {
+		font-size: 0.53rem;
+	}
+}
+
+@media (forced-colors: active) {
+	.wellness-trends :is(.trends-water-bar, .trends-energy-bar) {
+		fill: CanvasText;
+	}
+
+	.wellness-trends :is(.trends-goal-line, .trends-grid-line) {
+		stroke: GrayText;
+	}
+
+	.wellness-trends .trends-switch button[aria-pressed='true'] {
+		border: 1px solid Highlight;
+	}
+
+	.wellness-trends
+		:is(
+			.trends-meal-grid i.filled,
+			.trends-cal-water i,
+			.trends-cal-meals i.filled,
+			[data-level]:not([data-level='0'])
+		) {
+		forced-color-adjust: none;
+		background: Highlight;
+	}
+}

@@ -123,7 +123,7 @@ impl ModelSession {
             return Err(Error::Changed);
         }
         let mut model = TextModel::selected(self, choice);
-        model.voice_profile = Some(profile_id.to_owned());
+        model.binding = Binding::VoiceProfile(profile_id.to_owned());
         Ok((model, timeout))
     }
 

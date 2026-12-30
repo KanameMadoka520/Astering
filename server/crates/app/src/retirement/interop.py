@@ -46,8 +46,9 @@ def isolated(root):
               END LOOP;
             END $$;""")
         assert sql("SELECT current_schema()")==schema
-        compass = (migrations/"0013_compass_audience.up.sql").read_text().replace("public.", "")
-        sql("BEGIN;" + compass + " COMMIT;")
+        for change in ("0013_compass_audience", "0014_wellness"):
+            body = (migrations/f"{change}.up.sql").read_text().replace("public.", "")
+            sql("BEGIN;" + body + " COMMIT;")
         url=f"postgres://lab:{os.environ['LAB_PASSWORD']}@{os.environ['LAB_PG']}:5432/identity?options=-csearch_path%3D{schema}"
         def service(*,worker=False,fail=False,versions=False):
             return local(root,fail=fail,DATABASE_URL=url,ASTERING_JOBS_ACCOUNT_EXPIRY="1" if worker else "0",
@@ -157,6 +158,22 @@ def checks(root,service):
         other_file=root/".tcymc-ai"/f"{other}.enc"
         (mailbox/"unsafe").symlink_to(other_file)
 
+        sql(f"""INSERT INTO astering_wellness_settings(user_id) VALUES ({uid}),({other});
+            INSERT INTO astering_wellness_shares(owner_id,viewer_id)
+                VALUES ({uid},{other}),({other},{uid}),({other},{disabled});
+            INSERT INTO astering_wellness_entries(owner_id,client_id,kind,logged_at,local_day)
+                VALUES ({uid},'{uuid.uuid4()}','lunch',now(),current_date),
+                       ({other},'{uuid.uuid4()}','lunch',now(),current_date);
+            INSERT INTO astering_wellness_photos(entry_id,content)
+                SELECT id,decode('ffd8ffd9','hex') FROM astering_wellness_entries;
+            INSERT INTO astering_wellness_comments(entry_id,initiator_id,client_id,kind,body,entry_revision)
+                SELECT id,CASE WHEN owner_id={uid} THEN {other} ELSE {uid} END,
+                       CASE WHEN owner_id={uid} THEN '{uuid.uuid4()}' ELSE '{uuid.uuid4()}' END::uuid,
+                       'text','Cross-account fixture',revision FROM astering_wellness_entries;
+            INSERT INTO astering_wellness_comments(entry_id,initiator_id,client_id,kind,body,entry_revision)
+                SELECT id,{other},'{uuid.uuid4()}','text','Retained fixture',revision
+                FROM astering_wellness_entries WHERE owner_id={other};""")
+
         sql(f"""UPDATE users SET deletion_scheduled_at=clock_timestamp()-interval '2 days'
               WHERE id IN ({uid},{blocked},{sole},{retry});
               UPDATE users SET status=2 WHERE id={disabled};
@@ -179,6 +196,11 @@ def checks(root,service):
         assert sql(f"SELECT count(*) FROM users_projects WHERE user_id={uid}")=="0"
         assert sql(f"SELECT count(*) FROM aster_notes WHERE owner_id={uid}")=="0"
         assert sql(f"SELECT count(*) FROM compass_spaces WHERE owner_id={uid}")=="0"
+        assert sql("SELECT owner_id FROM astering_wellness_entries") == str(other)
+        assert sql("SELECT user_id FROM astering_wellness_settings") == str(other)
+        assert sql("SELECT viewer_id FROM astering_wellness_shares") == str(disabled)
+        assert sql("SELECT body FROM astering_wellness_comments") == "Retained fixture"
+        assert sql("SELECT count(*) FROM astering_wellness_photos") == "1"
         owner("/user",code=401)
         assert fault("/user").ok
         print("ok • competing workers, ineligible accounts and future schedules preserved, failed marker rolls back all database and disk effects")

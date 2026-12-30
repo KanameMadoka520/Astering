@@ -15,6 +15,7 @@
 		upcoming: 'dial',
 		timeTracking: 'dial',
 		notes: 'folio',
+		wellness: 'track',
 		compass: 'orbit',
 		ai: 'relay',
 		aiSettings: 'relay',

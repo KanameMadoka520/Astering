@@ -93,6 +93,7 @@
 				return [
 					['/tasks/by/upcoming', zh ? '近期任务' : 'Upcoming'],
 					['/projects/-1', zh ? '收藏任务' : 'Starred'],
+					['/wellness', zh ? '休养生息' : 'Wellness'],
 				]
 			case 'projects':
 				return [

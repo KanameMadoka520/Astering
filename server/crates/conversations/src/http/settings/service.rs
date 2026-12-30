@@ -2,12 +2,17 @@
 //! receives no credential, endpoint, user preference, implicit tool or history.
 pub(super) mod audio;
 mod voice;
+mod wellness;
 use super::*;
 use crate::Directory;
-use astering_agent_runtime::{Gateway, Message, Network};
+use astering_agent_runtime::{Answer, Gateway, Message, Network};
 use astering_identity::Identity;
 pub use audio::SpeechModel;
-use std::{sync::Arc, time::Duration};
+use std::{future::Future, sync::Arc, time::Duration};
+pub use wellness::{
+    CalorieRange, MealAnalysis, MealAnalysisInput, MealLanguage, MealPhoto, MealPreset,
+    WellnessModel,
+};
 
 #[derive(Clone)]
 pub struct ModelSession {
@@ -20,8 +25,7 @@ pub struct ModelSession {
 pub struct TextModel {
     auth: ModelSession,
     id: String,
-    // Some("") pins the account's default assistant, None is a direct model.
-    voice_profile: Option<String>,
+    binding: Binding,
     protocol: String,
     endpoint: String,
     destination: ring::digest::Digest,
@@ -29,6 +33,13 @@ pub struct TextModel {
     window: u64,
     output: u64,
     streaming: bool,
+    image: bool,
+}
+
+enum Binding {
+    Direct,
+    VoiceProfile(String),
+    DefaultAssistant,
 }
 
 pub struct TextReply {
@@ -94,7 +105,7 @@ impl TextModel {
         Self {
             auth: auth.clone(),
             id: selected.id,
-            voice_profile: None,
+            binding: Binding::Direct,
             model: p.model().into(),
             endpoint: p.endpoint().into(),
             destination: selected.destination,
@@ -102,6 +113,7 @@ impl TextModel {
             window: selected.window,
             output: p.max_output(),
             streaming: p.streaming(),
+            image: selected.image,
         }
     }
     pub fn id(&self) -> &str {
@@ -120,10 +132,17 @@ impl TextModel {
         self.output
     }
     async fn current(&self) -> Result<Selection> {
-        let catalog = self.auth.catalog(Some(self.id.clone())).await?;
-        let c = match &self.voice_profile {
-            Some(profile) => catalog.voice_choice(profile)?.0,
-            None => catalog.find(&self.id)?,
+        let default = matches!(self.binding, Binding::DefaultAssistant);
+        let key = if default {
+            String::new()
+        } else {
+            self.id.clone()
+        };
+        let catalog = self.auth.catalog(Some(key)).await?;
+        let c = match &self.binding {
+            Binding::VoiceProfile(profile) => catalog.voice_choice(profile)?.0,
+            Binding::Direct => catalog.find(&self.id)?,
+            Binding::DefaultAssistant => catalog.wellness_choice()?.ok_or(Error::Changed)?,
         };
         let p = &c.provider;
         if c.id != self.id
@@ -134,6 +153,7 @@ impl TextModel {
             || p.max_output() != self.output
             || c.window != self.window
             || p.streaming() != self.streaming
+            || (default && c.image != self.image)
         {
             return Err(Error::Changed);
         }
@@ -141,44 +161,64 @@ impl TextModel {
     }
 
     pub async fn organize(&self, instructions: &str, source: String) -> Result<TextReply> {
-        let mut selection = self.current().await?;
-        let credentials: Vec<_> = selection.credential_ids().map(str::to_owned).collect();
         let prompt = [
             Message::new("system", instructions),
             Message::new("user", source),
         ];
+        let reply = self
+            .request(&prompt, Error::Storage, || async { Ok(()) })
+            .await?;
+        Ok(TextReply {
+            text: reply.message.content,
+            model: reply.model,
+            input: reply.usage.input as i64,
+            output: reply.usage.output as i64,
+            partial: reply.usage.partial || !reply.usage.reported,
+        })
+    }
+
+    async fn request<F, Fut>(
+        &self,
+        prompt: &[Message],
+        upstream_error: Error,
+        authorize: F,
+    ) -> Result<Answer>
+    where
+        F: Fn() -> Fut,
+        Fut: Future<Output = Result<()>>,
+    {
+        let mut selection = self.current().await?;
+        let credentials: Vec<_> = selection.credential_ids().map(str::to_owned).collect();
         for id in credentials {
             let Some(provider) = selection.credential(&id) else {
                 continue;
             };
+            authorize().await?;
             let mut emitted = false;
             let result = {
                 let mut progress = |part: &str| emitted |= !part.is_empty();
-                let request = Network.request(provider, &prompt, &[], &mut progress);
+                let request = Network.request(provider, prompt, &[], &mut progress);
                 tokio::pin!(request);
                 loop {
                     tokio::select! {
                         result = &mut request => break result,
-                        _ = tokio::time::sleep(Duration::from_secs(2)) => { self.current().await?; }
+                        _ = tokio::time::sleep(Duration::from_secs(2)) => {
+                            self.current().await?;
+                            authorize().await?;
+                        }
                     }
                 }
             };
             selection = self.current().await?;
             let reply = match result {
                 Err(error) if retry_credential(error, emitted) => continue,
-                result => result.map_err(|_| Error::Storage)?,
+                result => result.map_err(|_| upstream_error)?,
             };
             if !reply.message.tool_calls.is_empty() {
                 return Err(Error::InvalidRecord);
             }
-            return Ok(TextReply {
-                text: reply.message.content,
-                model: reply.model,
-                input: reply.usage.input as i64,
-                output: reply.usage.output as i64,
-                partial: reply.usage.partial || !reply.usage.reported,
-            });
+            return Ok(reply);
         }
-        Err(Error::Storage)
+        Err(upstream_error)
     }
 }

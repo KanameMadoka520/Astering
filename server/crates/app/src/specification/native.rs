@@ -74,6 +74,7 @@ pub(super) fn catalog(source: &str) -> Result<Value, StatusCode> {
         }});
         time::describe(&mut doc)?;
         super::compass::describe(&mut doc)?;
+        super::wellness::describe(&mut doc);
         let run = &mut doc["components"]["schemas"]["Automation-runRequest"]["properties"];
         if !run["request_id"].is_object() {
             return Err(ERROR);

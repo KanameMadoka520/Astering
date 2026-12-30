@@ -15,6 +15,7 @@ export function route(raw: URL) {
 	if (entry) return entry
 	const paths = {
 		'/calendar': 'calendar',
+		'/wellness': 'wellness',
 		'/about': 'about',
 		'/time-tracking': 'timeTracking',
 		'/teams': 'teams',

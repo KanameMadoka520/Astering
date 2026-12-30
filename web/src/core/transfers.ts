@@ -36,6 +36,8 @@ const names = {
 	compass: ['星图', 'Star map'],
 	entry: ['星图条目', 'Star map entry'],
 	notes: ['笔记目录', 'Notes'],
+	wellness: ['饮食与饮水记录', 'Meals and hydration'],
+	mealAnalysis: ['阿罗娜餐食分析', 'Arona meal analysis'],
 	note: ['笔记', 'Note'],
 	settings: ['个人设置', 'Settings'],
 	accounts: ['成员列表', 'Accounts'],
@@ -95,6 +97,8 @@ export function resource(url: string): Label | undefined {
 	if (group === 'notes' && first === 'live-connections') return { kind: 'speech' }
 	if (group === 'user' && first === 'storage') return { kind: 'storage' }
 	if (group === 'notes') return { kind: item ? 'note' : 'notes', id: item }
+	if (group === 'wellness')
+		return { kind: second === 'photo' ? 'image' : second === 'analyze' ? 'mealAnalysis' : 'wellness' }
 	if (group === 'compass') {
 		if (first === 'images' || part === 'images' || second === 'images') return { kind: 'image' }
 		if (first === 'spaces' && second === 'entries') return { kind: 'content', id: id(part) }

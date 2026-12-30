@@ -17,6 +17,9 @@ if (process.env.ASTERING_SDK_KEEP_V81 === '1') {
 	}
 	const schemas = specification.components.schemas
 	const nativeSchemas = native.components.schemas
+	for (const [name, definition] of Object.entries(nativeSchemas)) {
+		if (name.startsWith('Wellness')) schemas[name] = definition
+	}
 	for (const [schema, properties] of [
 		['Connection', ['fallback_keys']],
 		['CompassEntryBody', ['audience', 'can_manage_audience', 'restricted']],

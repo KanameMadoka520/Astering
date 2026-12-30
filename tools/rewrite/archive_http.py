@@ -85,18 +85,52 @@ def compass_audience(db):
     """)
 
 
+WELLNESS_TABLES = ('entries', 'photos', 'settings', 'shares', 'comments')
+WELLNESS_SEQUENCES = ('entries_id_seq', 'comments_id_seq')
+
+
+def wellness(db):
+    assert db in created
+    out(*psql, db, '-c', """
+        WITH author AS (SELECT min(id) AS id FROM users), viewer AS (
+            INSERT INTO users(username,created,updated)
+            VALUES ('wellness_archive_viewer',now(),now()) RETURNING id
+        ), entry AS (
+            INSERT INTO astering_wellness_entries(owner_id,client_id,kind,description,kcal,logged_at,local_day)
+            SELECT id,'5f698f36-bf3d-4c44-92f0-661c9fb2260b','breakfast','Archive fixture',330,
+                   '2026-03-15 00:01:00+08','2026-03-15' FROM author RETURNING id
+        ), photo AS (
+            INSERT INTO astering_wellness_photos(entry_id,content)
+            SELECT id,decode('ffd8ff005c0a090d80fffeffd9','hex') FROM entry
+        ), settings AS (
+            INSERT INTO astering_wellness_settings(user_id,water_goal,preset,preference)
+            SELECT id,2000,'custom','Archive fixture' FROM author
+        ), shared AS (
+            INSERT INTO astering_wellness_shares(owner_id,viewer_id,allow_analysis)
+            SELECT author.id,viewer.id,true FROM author CROSS JOIN viewer
+        )
+        INSERT INTO astering_wellness_comments(entry_id,initiator_id,client_id,kind,body,entry_revision)
+        SELECT entry.id,viewer.id,'622d1c86-89a8-4581-9fd6-35ae1e475cd3','text','Archive fixture',1
+        FROM entry CROSS JOIN viewer;
+    """)
+
+
 def previous_revision(source, root, revision):
     # 7 predates receipt tables, 10 and 11 have identical data inventories
     # but different triggers. Keep all shared entries byte-for-byte identical.
     current = json.loads(source.read('MANIFEST.json'))
-    assert current['revision'] == 13
-    assert revision in (7, 10, 11, 12)
-    receipts = {'cleanup_receipts': 8, 'note_creations': 9, 'compass_creations': 10, 'task_creations': 12, 'compass_audiences': 13}
-    for relation in receipts:
+    assert current['revision'] == 14
+    assert revision in (7, 10, 11, 12, 13)
+    tables = {'cleanup_receipts': 8, 'note_creations': 9, 'compass_creations': 10,
+              'task_creations': 12, 'compass_audiences': 13,
+              **{f'wellness_{name}': 14 for name in WELLNESS_TABLES}}
+    for relation, since in tables.items():
         part = f'records/astering_{relation}.copy'
         assert source.read(part)
-        if revision < receipts[relation]:
+        if revision < since:
             del current['entries'][part]
+    for name in WELLNESS_SEQUENCES:
+        del current['sequences'][f'astering_wellness_{name}']
     current['revision'] = revision
     path = root/f'v{revision}.zip'
     with zipfile.ZipFile(path, 'x', compression=zipfile.ZIP_DEFLATED) as older:
@@ -110,12 +144,15 @@ def previous_revision(source, root, revision):
         watch = "SELECT to_regprocedure('public.astering_project_access_signal()') IS NOT NULL"
         assert out(*psql, older_db, '-c', count) == str(revision)
         assert out(*psql, older_db, '-c', watch) == ('t' if revision >= 11 else 'f')
+        for relation, since in tables.items():
+            exists = f"SELECT to_regclass('public.astering_{relation}') IS NOT NULL"
+            assert out(*psql, older_db, '-c', exists) == ('t' if revision >= since else 'f')
         cli(older_db, files, 'dump', '-p', str(root), '-f', 'partial', fail=True)
         assert not (root/'partial.zip').exists()
         cli(older_db, files, 'migrate', 'up')
-        assert out(*psql, older_db, '-c', count) == '13'
+        assert out(*psql, older_db, '-c', count) == '14'
         assert out(*psql, older_db, '-c', watch) == 't'
-        for relation, since in receipts.items():
+        for relation, since in tables.items():
             exists = f'SELECT EXISTS(SELECT FROM public.astering_{relation})'
             assert out(*psql, older_db, '-c', exists) == ('t' if revision >= since else 'f')
     print(f'Revision {revision} fixture restored and upgraded; incomplete dump refused', flush=True)
@@ -150,6 +187,7 @@ def exercise():
         (private/'sample').write_bytes(b'\x00\x01\x02\xf0')
         receipts(b)
         compass_audience(b)
+        wellness(b)
         expected=manifest(b,fb)
         dump_args=['dump','--path',str(root),'-f','native']
         unsafe = private / 'bad:name'
@@ -172,6 +210,7 @@ def exercise():
             previous_revision(source, root, 10)
             previous_revision(source, root, 11)
             previous_revision(source, root, 12)
+            previous_revision(source, root, 13)
             for attack in ['../out','files/../../out','records/tasks.copy','files/.records/archive/sample']:
                 bad=root/'bad.zip'
                 with zipfile.ZipFile(bad,'w',compression=zipfile.ZIP_DEFLATED) as z:
@@ -195,6 +234,12 @@ def exercise():
         cli(c,fc,'migrate','rollback-additions',fail=True)
         assert out(*psql, c, '-c', 'SELECT count(*) FROM astering_compass_audiences') == '1'
         out(*psql, c, '-c', 'DELETE FROM astering_compass_audiences')
+        assert out(*psql, c, '-c', "SELECT encode(content,'hex') FROM astering_wellness_photos") == 'ffd8ff005c0a090d80fffeffd9'
+        cli(c,fc,'migrate','rollback-additions',fail=True)
+        out(*psql, c, '-c', 'DELETE FROM astering_wellness_entries; DELETE FROM astering_wellness_shares')
+        cli(c,fc,'migrate','rollback-additions',fail=True)
+        assert out(*psql, c, '-c', 'SELECT count(*) FROM astering_wellness_settings') == '1'
+        out(*psql, c, '-c', 'DELETE FROM astering_wellness_settings')
         cli(c,fc,'migrate','rollback-additions')
         with old(c,fc) as base:
             check(base,[one,two])

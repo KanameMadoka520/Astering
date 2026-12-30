@@ -20,6 +20,7 @@ mod native;
 #[cfg(test)]
 mod tests;
 mod time;
+mod wellness;
 
 const CANONICAL: &str = include_str!("../../../contracts/sdk-v81.json");
 const SWAGGER: &str = include_str!("../../../../compat/v81/pkg/swagger/swagger.json");

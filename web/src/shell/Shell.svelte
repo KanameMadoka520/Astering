@@ -43,6 +43,7 @@
 		Workflow,
 		Orbit,
 		NotebookPen,
+		Sprout,
 		SlidersHorizontal,
 		Clock3,
 		ArrowRightLeft,
@@ -364,6 +365,7 @@
 		aiSettings: zh ? '模型与共享' : 'Models & sharing',
 		compass: zh ? '星图' : 'Compass',
 		notes: zh ? '笔记' : 'Notes',
+		wellness: zh ? '休养生息' : 'Wellness',
 		filters: localize('filters.title', zh ? '我的筛选' : 'Filters'),
 		automations: zh ? '自动化' : 'Automations',
 		calendar: zh ? '日历' : 'Calendar',
@@ -431,6 +433,7 @@
 					(route.name === 'caldav' && 'CalDAV') ||
 					(route.name === 'storage' && labels.storage) ||
 					(route.name === 'notes' && labels.notes) ||
+					(route.name === 'wellness' && labels.wellness) ||
 					(route.name === 'compass' && labels.compass) ||
 					(route.name === 'automations' && labels.automations) ||
 					(route.name === 'timeTracking' && (zh ? '工时追踪' : 'Time tracking')) ||
@@ -844,6 +847,17 @@
 	>
 		<NotebookPen size={20} />{labels.notes}
 	</a>
+	{#if !session.guest}
+		<a
+			class={{ current: route.name === 'wellness' }}
+			href="/wellness"
+			aria-current={route.name === 'wellness' ? 'page' : undefined}
+			onclick={(e) => go(e, '/wellness')}
+			title={labels.wellness}
+		>
+			<Sprout size={20} />{labels.wellness}
+		</a>
+	{/if}
 	<a
 		class={{ current: route.name === 'compass' }}
 		href="/compass"
@@ -1069,6 +1083,12 @@
 		{:else if route.name === 'notes'}
 			{#await pages['/notes']()}
 				<div role="status" class="stage">{zh ? '正在打开笔记…' : 'Opening notes…'}</div>
+			{:then page}
+				<page.default {session} {lang} {nav} />
+			{:catch}<ModuleIssue {zh} {nav} />{/await}
+		{:else if !session.guest && route.name === 'wellness'}
+			{#await pages['/wellness']()}
+				<div role="status" class="stage">{zh ? '正在打开休养生息…' : 'Opening wellness…'}</div>
 			{:then page}
 				<page.default {session} {lang} {nav} />
 			{:catch}<ModuleIssue {zh} {nav} />{/await}

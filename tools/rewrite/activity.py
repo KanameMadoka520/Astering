@@ -55,6 +55,8 @@ INSERT INTO astering_compass_creations(owner_id,request_id)
  SELECT min(id),'5564c2b9-082a-4ab7-9be5-08425c2a259e'::uuid FROM users;
 INSERT INTO astering_task_creations(actor_id,request_id,project_id,submission)
  SELECT min(id),'926c4fe3-7808-4213-a5a2-fd60bd2a3d92',1,decode(repeat('4e',32),'hex') FROM users;
+INSERT INTO astering_wellness_settings(user_id,preference)
+ SELECT min(id),'private_probe_x' FROM users;
 """
 
 HOLDS = set(
@@ -63,6 +65,7 @@ reminders account_cleanups webhooks_waiting webhooks_leased webhooks_expired
 mail_waiting mail_in_flight_or_unknown overdue_pending overdue_processed
 warnings_waiting warnings_in_flight_or_unknown warnings_finished
 sign_in_replay_windows cleanup_confirmations note_creations compass_creations task_creations compass_audiences
+wellness_entries wellness_photos wellness_settings wellness_shares wellness_comments
 """.split()
 )
 
@@ -123,13 +126,15 @@ def check(db, folder):
     )
     cli("up")
     current = cli()
-    assert current["schema_revision"] >= 13
+    assert current["schema_revision"] >= 14
     assert set(current["rollback_holds"]) == HOLDS
     sql(db, ADDITIONS)
     before = manifest(db, folder)
     live = cli()
     assert live["work"] == report["work"]
-    assert live["rollback_holds"] == {k: int(k != "compass_audiences") for k in HOLDS}, live["rollback_holds"]
+    empty_holds = {"compass_audiences", "wellness_entries", "wellness_photos",
+                   "wellness_shares", "wellness_comments"}
+    assert live["rollback_holds"] == {k: int(k not in empty_holds) for k in HOLDS}, live["rollback_holds"]
     cli("rollback-additions", error=True)
     assert manifest(db, folder) == before
     print(

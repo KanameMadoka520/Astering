@@ -76,6 +76,13 @@ def check():
                 finally:
                     sql(db, f"ALTER TABLE public.inactive_test_table RENAME TO {table}")
                 eventually(base, 200)
+            try:
+                sql(db, "ALTER TABLE public.astering_wellness_photos RENAME TO inactive_test_table")
+                eventually(base, 503)
+                cli("migrate", "status", fail=True)
+            finally:
+                sql(db, "ALTER TABLE public.inactive_test_table RENAME TO astering_wellness_photos")
+            eventually(base, 200)
             for table, trigger in (
                 ("users_projects", "astering_access_direct"),
                 ("team_members", "astering_access_members"),

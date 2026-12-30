@@ -32,6 +32,7 @@ export const pages = {
 	'/calendar': page('calendar/Calendar', () => import('../calendar/Calendar.svelte')),
 	'/time-tracking': page('time/Clock', () => import('../time/Clock.svelte')),
 	'/notes': page('notes/Notes', () => import('../notes/Notes.svelte')),
+	'/wellness': page('wellness/Wellness', () => import('../wellness/Wellness.svelte')),
 	'/compass': page('compass/Compass', () => import('../compass/Compass.svelte')),
 	'/projects/history': page('history/History', () => import('../history/History.svelte')),
 	'/ai': page('conversations/Conversations', () => import('../conversations/Conversations.svelte')),

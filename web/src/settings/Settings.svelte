@@ -57,6 +57,7 @@
 		['/user/settings/api-tokens', localize('user.settings.apiTokens.title', zh ? 'API 令牌' : 'API tokens')],
 		...(info.data?.caldav_enabled ? [['/user/settings/caldav', 'CalDAV']] : []),
 		['/user/settings/storage', localize('storage.title', zh ? '空间清理' : 'Storage')],
+		['/wellness?tab=settings', zh ? '休养生息与可见范围' : 'Wellness and sharing'],
 		[
 			'/user/settings/data-export',
 			localize('user.export.title', zh ? '导出个人数据' : 'Export personal data'),
