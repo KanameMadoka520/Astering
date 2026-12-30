@@ -9,7 +9,7 @@
 <p align="center"><b>Self-hosted projects, schedules and field notes with an optional AI assistant</b></p>
 <p align="center">
   <a href="README.md">简体中文</a> ·
-  <a href="https://github.com/KanameMadoka520/Astering/releases/tag/v3.1.0">Release</a> ·
+  <a href="https://github.com/KanameMadoka520/Astering/releases/tag/v3.2.0">Release</a> ·
   <a href="deploy/standalone/README.md">Install</a> ·
   <a href="docs/rewrite/OPERATOR-GUIDE.en.md">Operator guide</a> ·
   <a href="docs/architecture-3.md">Architecture</a> ·
@@ -20,24 +20,26 @@ Astering grew out of [Vikunja](https://github.com/go-vikunja/vikunja). It helps 
 
 ![The workbench combines the next task, a project index and an interactive coastal landscape](docs/screenshots/3.0/workbench.png)
 
-## A personal meal and water journal
+## A journal for meals, water and sleep
 
-The current `3.1.0` source includes [Wellness](docs/wellness.md#english). Log a drink, add a meal photo, ask Arona for an estimate and review your week, the past 30 days, a calendar month or a full year. Entries are private by default. You can grant each friend permission to view your entries and separately let them request an analysis. Avatars, task covers, attachment previews and Drive thumbnails support animated images.
+Use [Wellness](docs/wellness.md#english) to log a meal or a nap by hand. Or choose **Log with Arona**, attach a photo and type “Lunch plus 350 mL of water.” Confirm the proposed entries together. HEIC and HEIF still photos up to 30 MiB are supported.
 
-| Daily journal | Year in review |
+Ask Arona to comment using your own model and preferences. Compare days, weeks, months, quarters, years or custom periods. You can share meals and water with individual friends. Sleep logs and saved reviews stay private.
+
+| Compare logged days | Overnight sleep and naps |
 | --- | --- |
-| [![Journal with hydration progress and meals](docs/screenshots/3.1/journal.png)](docs/screenshots/3.1/journal.png) | [![Daily hydration and meal trends](docs/screenshots/3.1/year.png)](docs/screenshots/3.1/year.png) |
+| [![Monthly review and hydration chart](docs/screenshots/3.2/review.png)](docs/screenshots/3.2/review.png) | [![Sleep trends by wake date](docs/screenshots/3.2/sleep.png)](docs/screenshots/3.2/sleep.png) |
 
 Screenshots use synthetic data. Use the packages below or [build the current source](docs/build-3.md). Back up your instance and run the [database migration](docs/wellness.md#english) before upgrading.
 
-## Install 3.1.0
+## Install 3.2.0
 
 | Target | Downloads and instructions |
 | --- | --- |
-| New Docker installation on Linux amd64 | [Docker image](https://github.com/KanameMadoka520/Astering/releases/download/v3.1.0/astering-v3.1.0-linux-amd64.docker.tar.gz) · [Compose kit](https://github.com/KanameMadoka520/Astering/releases/download/v3.1.0/astering-v3.1.0-compose.tar.gz) · [Setup](deploy/standalone/README.md) |
-| Native Linux amd64 | [Binary and web client](https://github.com/KanameMadoka520/Astering/releases/download/v3.1.0/astering-v3.1.0-linux-amd64.tar.gz) · [Operator guide](docs/rewrite/OPERATOR-GUIDE.en.md) |
-| Android 8.0+ on ARM64 | [Signed APK](https://github.com/KanameMadoka520/Astering/releases/download/v3.1.0/astering-v3.1.0-aster.83-android.apk) · [Android sources](android/) |
-| Source and checksums | [Source snapshot](https://github.com/KanameMadoka520/Astering/releases/download/v3.1.0/astering-v3.1.0-source.tar.gz) · [SHA256SUMS](https://github.com/KanameMadoka520/Astering/releases/download/v3.1.0/SHA256SUMS) · [Release notes](docs/release-3.1.0.md) |
+| New Docker installation on Linux amd64 | [Docker image](https://github.com/KanameMadoka520/Astering/releases/download/v3.2.0/astering-v3.2.0-linux-amd64.docker.tar.gz) · [Compose kit](https://github.com/KanameMadoka520/Astering/releases/download/v3.2.0/astering-v3.2.0-compose.tar.gz) · [Setup](deploy/standalone/README.md) |
+| Native Linux amd64 | [Binary and web client](https://github.com/KanameMadoka520/Astering/releases/download/v3.2.0/astering-v3.2.0-linux-amd64.tar.gz) · [Operator guide](docs/rewrite/OPERATOR-GUIDE.en.md) |
+| Android 8.0+ on ARM64 | [Signed APK](https://github.com/KanameMadoka520/Astering/releases/download/v3.2.0/astering-v3.1.0-aster.83-android.apk) · [Android sources](android/) |
+| Source and checksums | [Source snapshot](https://github.com/KanameMadoka520/Astering/releases/download/v3.2.0/astering-v3.2.0-source.tar.gz) · [SHA256SUMS](https://github.com/KanameMadoka520/Astering/releases/download/v3.2.0/SHA256SUMS) · [Release notes](docs/release-3.2.0.md) |
 
 **New installation.** Verify the two Docker archives and load the local image. Follow the [Compose instructions](deploy/standalone/README.md) to create a private configuration, provision PostgreSQL and create the first user. The app binds to `127.0.0.1:13458`. Registration and outbound jobs are disabled in this configuration. Set up [HTTPS](docs/rewrite/REVERSE-PROXY.en.md) before remote access.
 

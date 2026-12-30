@@ -72,11 +72,11 @@ archive="$output/$archive_name"
 python3 -B tools/rewrite/distribution/package.py "$archive" --commit "$revision" --sha256 "$digest"
 ~~~
 
-成功输出类似 `Astering-v3.1.0-linux-amd64-<提交前 12 位>.tar.gz`。AArch64 主机生成 `linux-arm64`。完整归档内含可执行程序、`site/`、`Dockerfile`、`LICENSE` 和 `RECORD.json`。Linux 发行版和工具链版本会影响本机编译的字节。核对正式下载时，请使用 Release 提供的对应附件 SHA-256。校验工具逐件读取归档，不解包或运行其中的程序。见[打包与验证说明](rewrite/DISTRIBUTION.md)。
+成功输出类似 `Astering-v3.2.0-linux-amd64-<提交前 12 位>.tar.gz`。AArch64 主机生成 `linux-arm64`。完整归档内含可执行程序、`site/`、`Dockerfile`、`LICENSE` 和 `RECORD.json`。Linux 发行版和工具链版本会影响本机编译的字节。核对正式下载时，请使用 Release 提供的对应附件 SHA-256。校验工具逐件读取归档，不解包或运行其中的程序。见[打包与验证说明](rewrite/DISTRIBUTION.md)。
 
 ## 从运行包建立 Docker 镜像
 
-在同一个 shell 中继续，用上一步已校验的 `archive`。Docker 上下文为新建目录中的归档内容，Dockerfile 期望同级存在可执行文件 `astering` 和目录 `site/`。镜像构建复制这两项运行产物。Compose 示例使用本地镜像标签 `astering:v3.1.0`。首次建立镜像可联网预拉 Dockerfile 指定摘要的基础镜像，后续在镜像已缓存的环境可跳过 `docker pull`。
+在同一个 shell 中继续，用上一步已校验的 `archive`。Docker 上下文为新建目录中的归档内容，Dockerfile 期望同级存在可执行文件 `astering` 和目录 `site/`。镜像构建复制这两项运行产物。Compose 示例使用本地镜像标签 `astering:v3.2.0`。首次建立镜像可联网预拉 Dockerfile 指定摘要的基础镜像，后续在镜像已缓存的环境可跳过 `docker pull`。
 
 ~~~bash
 image_context="$(mktemp -d)"
@@ -84,8 +84,8 @@ tar -xzf "$archive" -C "$image_context"
 while IFS= read -r base_image; do
   docker pull "$base_image"
 done < <(awk '$1 == "FROM" {print $2}' "$image_context/Dockerfile")
-docker build --network=none --pull=false -t astering:v3.1.0 "$image_context"
-docker run --network=none --read-only --rm --cap-drop=ALL astering:v3.1.0 version
+docker build --network=none --pull=false -t astering:v3.2.0 "$image_context"
+docker run --network=none --read-only --rm --cap-drop=ALL astering:v3.2.0 version
 ~~~
 
 上面的 `version` 只检查镜像中的二进制版本。使用自己构建的镜像时，直接进入源码中的 `deploy/standalone/`，从[独立部署指南](../deploy/standalone/README.md)的首次启动配置步骤继续。发布页下载和 `docker load` 步骤适用于使用预构建镜像的安装。

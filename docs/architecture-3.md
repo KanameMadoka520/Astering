@@ -70,6 +70,14 @@ flowchart LR
 - [看板](../web/src/board/Board.svelte)及普通工作页面由 Svelte 组件渲染。[编辑器](../web/src/editor)使用 Tiptap，与后端富文本转换及净化配合。[地形](../web/src/terrain/engine.ts)在 Web Worker 中计算几何，地形和[星图观测视图](../web/src/compass/StarLens.svelte)含按需加载的 Three.js 渲染路径。它们通过 [WebGL 资源管理模块](../web/src/graphics/webgl.ts)处理渲染器交接、页面隐藏和上下文丢失。涉及图形改动时同时验证可用渲染路径和静态后备界面。
 - [Service Worker](../web/worker/sw.ts)按构建清单缓存公开的指纹资源。API、私人下载和业务草稿由各自的会话或业务模块处理。已安装的网页仍依赖服务器提供认证及私人业务数据。[构建与缓存接线](../web/worker/build.ts) · [安装与恢复](rewrite/INSTALLATION.md)
 
+## 休养生息的数据流
+
+[日记服务](../server/crates/app/src/wellness.rs)按账号分别存储餐饮、睡眠与复盘。只有餐饮使用逐人分享和单独的分析授权。点评按发起者选择模型。复盘先以同一数据快照计算本期、等长上期、趋势与有限摘录，由用户决定是否加入睡眠统计。提交时核对账号、模型接收方、偏好和统计版本。模型返回后再核对数据，单独保存结构化结果。出站请求期间不持有数据库锁。
+
+[聊天工具](../server/crates/app/src/assistant/catalog/wellness_fields.rs)由独立的休养生息权限控制。交互会话可按需发现工具，自动化和子代理默认不提供这组工具。照片按已发送的附件标识关联校验。餐饮和饮水组合写入同一事务，保存操作编号，不把照片内容放进工具返回文本。
+
+[相机照片](../server/crates/conversations/src/camera.rs)按文件头识别 HEIC，限制像素、尺寸、并行解码和输出大小。网页原生解码可用时优先本地生成预览。兼容转换按请求的最长边返回 JPEG，缺省 4096 像素，转换接口不留存原件。模型、预览及原件下载各有自己的权限检查和体积预算。参见[使用与验收](wellness.md)。
+
 ## 阿罗娜、语音与存储
 
 **阿罗娜。** 网页提交对话命令后，对话模块按账户和会话管理运行，使用 SSE 向同一会话发送增量事件。页面离开后，服务端运行可继续，用户可在会话中停止。模型协议由运行库适配。发生内置工具调用时，服务端通过应用实现的工具接口进入项目、任务、笔记或星图等业务逻辑。工具目录、运行策略、资源授权和写入审核各自独立校验。受控写入会准备提案并记录执行回执，审核续跑仍核对当前权限和数据版本。外部 MCP 连接及所选工具另行授权。共享模型或语音连接授予调用权，源账户仍持有原密钥，接收者仍使用本人的业务权限。[对话运行](../server/crates/conversations/src/http/runs.rs) · [内置工具实现](../server/crates/app/src/assistant.rs) · [共享连接](../server/crates/conversations/src/http/settings/share.rs) · [运行恢复](rewrite/ARONA-DELIVERY.md)

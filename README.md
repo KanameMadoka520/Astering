@@ -9,7 +9,7 @@
 <p align="center"><b>Aster的AI集成工业系统</b><br>记录行动，让一路走来的点滴渐成星群。</p>
 <p align="center">
   <a href="README.en.md">English</a> ·
-  <a href="https://github.com/KanameMadoka520/Astering/releases/tag/v3.1.0">下载 3.1.0</a> ·
+  <a href="https://github.com/KanameMadoka520/Astering/releases/tag/v3.2.0">下载 3.2.0</a> ·
   <a href="deploy/standalone/README.md">安装</a> ·
   <a href="docs/upgrade-3.md">升级</a> ·
   <a href="docs/architecture-3.md">技术架构</a> ·
@@ -21,25 +21,27 @@ Astering 是面向个人和小团队的自托管项目管理与记录系统，�
 
 ![工作台将今日待办和项目索引放在可交互的海岸地形旁](docs/screenshots/3.0/workbench.png)
 
-## 从一餐、一杯水开始
+## 饮食、饮水和睡眠，随手记下就能回顾
 
-当前源码 `3.1.0` 的 [休养生息](docs/wellness.md) 可以记录饮食和饮水，按周、近 30 天、月历和年度热力图回看。餐食可附照片，一键请阿罗娜用自己的默认模型点评。记录默认私密，你可以逐人开放查看和分析权限。头像、任务封面、附件及网盘缩略图也支持播放动图。
+在 [休养生息](docs/wellness.md) 手动记餐、喝水或睡眠，也可以选「让阿罗娜帮我记」，发一张手机照片，加一句「午饭，另喝水 350 毫升」。核对后，一次确认分别记下这顿饭和这杯水。照片支持 HEIC 和 HEIF 静图，单张可达 30 MiB。
 
-| 日常记录 | 一年回顾 |
+一键点评会用发起人的默认模型和偏好。日、周、月、季度、年和自选时段复盘支持比较两段时间的记录。你可以单独向好友分享饮食和饮水。睡眠和复盘始终只对本人开放。
+
+| 饮水、饮食和睡眠对照 | 夜间休息和小睡 |
 | --- | --- |
-| [![水杯进度和当天的饮食记录](docs/screenshots/3.1/journal.png)](docs/screenshots/3.1/journal.png) | [![按天查看饮水和餐食趋势](docs/screenshots/3.1/year.png)](docs/screenshots/3.1/year.png) |
+| [![逐日查看记录，选择参与复盘的指标](docs/screenshots/3.2/review.png)](docs/screenshots/3.2/review.png) | [![按醒来日期查看睡眠时间和趋势](docs/screenshots/3.2/sleep.png)](docs/screenshots/3.2/sleep.png) |
 
-截图使用模拟记录。可使用下方发行包或[从源码构建](docs/build-3.md)。已有站点请按[升级说明](docs/release-3.1.0.md)完成备份和数据库迁移。
+截图使用模拟记录。可使用下方发行包或[从源码构建](docs/build-3.md)。已有站点请按[升级说明](docs/release-3.2.0.md)完成备份和数据库迁移。
 
-## 获取 3.1.0
+## 获取 3.2.0
 
 | 我要做什么 | 入口 |
 | --- | --- |
-| 在新服务器部署 | [Linux amd64 Docker 镜像](https://github.com/KanameMadoka520/Astering/releases/download/v3.1.0/astering-v3.1.0-linux-amd64.docker.tar.gz) · [Compose 新装包](https://github.com/KanameMadoka520/Astering/releases/download/v3.1.0/astering-v3.1.0-compose.tar.gz) · [逐步安装](deploy/standalone/README.md) |
-| 在 Linux 直接运行 | [Rust 可执行文件与完整网页](https://github.com/KanameMadoka520/Astering/releases/download/v3.1.0/astering-v3.1.0-linux-amd64.tar.gz) · [安装与 systemd](docs/rewrite/PRIVATE-INSTALL.md) |
+| 在新服务器部署 | [Linux amd64 Docker 镜像](https://github.com/KanameMadoka520/Astering/releases/download/v3.2.0/astering-v3.2.0-linux-amd64.docker.tar.gz) · [Compose 新装包](https://github.com/KanameMadoka520/Astering/releases/download/v3.2.0/astering-v3.2.0-compose.tar.gz) · [逐步安装](deploy/standalone/README.md) |
+| 在 Linux 直接运行 | [Rust 可执行文件与完整网页](https://github.com/KanameMadoka520/Astering/releases/download/v3.2.0/astering-v3.2.0-linux-amd64.tar.gz) · [安装与 systemd](docs/rewrite/PRIVATE-INSTALL.md) |
 | 从 2.7.1-aster.81 迁移 | [升级、备份和回退](docs/upgrade-3.md) · [存储转换](docs/rewrite/SOURCE-TRANSFER.md) |
-| 在 Android 上使用 | [下载签名 APK](https://github.com/KanameMadoka520/Astering/releases/download/v3.1.0/astering-v3.1.0-aster.83-android.apk) · [连接站点、录音和通知](docs/android-client.md) |
-| 阅读和复现这一版 | [源码快照](https://github.com/KanameMadoka520/Astering/releases/download/v3.1.0/astering-v3.1.0-source.tar.gz) · [文件校验值](https://github.com/KanameMadoka520/Astering/releases/download/v3.1.0/SHA256SUMS) · [版本说明](docs/release-3.1.0.md) |
+| 在 Android 上使用 | [下载签名 APK](https://github.com/KanameMadoka520/Astering/releases/download/v3.2.0/astering-v3.1.0-aster.83-android.apk) · [连接站点、录音和通知](docs/android-client.md) |
+| 阅读和复现这一版 | [源码快照](https://github.com/KanameMadoka520/Astering/releases/download/v3.2.0/astering-v3.2.0-source.tar.gz) · [文件校验值](https://github.com/KanameMadoka520/Astering/releases/download/v3.2.0/SHA256SUMS) · [版本说明](docs/release-3.2.0.md) |
 
 **首次安装**使用 PostgreSQL 和独立文件卷。按[安装指南](deploy/standalone/README.md)校验并载入镜像，初始化空库，创建第一个账户。默认只在本机 `127.0.0.1:13458` 提供服务，注册和外发任务关闭。正式访问请配置自己的 [HTTPS 域名](docs/rewrite/REVERSE-PROXY.zh-CN.md)。
 
