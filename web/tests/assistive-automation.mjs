@@ -171,11 +171,24 @@ export async function exerciseRun({ page, origin, planId, touch, evidence }) {
 
 		// Leaving the detail clears its history query. Reopen it to check the
 		// persisted count and receipt after the run refresh has had time to settle.
+		const containers = page.locator('.dispatch, .dispatch .log')
+		await expect(containers).toHaveCount(2)
+		const offsets = () => containers.evaluateAll((items) => items.map((item) => item.scrollTop))
+		await containers.evaluateAll((items) => {
+			for (const item of items) item.scrollTop = item.scrollHeight
+		})
+		if (touch)
+			assert.ok(
+				(await offsets()).some((n) => n > 0),
+				'Expected a scrollable touch receipt',
+			)
 		await navigate('/automations')
 		await expect(historyTotal).toHaveCount(0)
+		await expect.poll(offsets).toEqual([0, 0])
 		await activate(plan)
 		await expect(page).toHaveURL(planUrl)
 		await expectHistory(1)
+		await expect.poll(offsets).toEqual([0, 0])
 		await expect(rows).toHaveAttribute('aria-expanded', 'false')
 		await activate(rows)
 		await readReceipt(id, revision)

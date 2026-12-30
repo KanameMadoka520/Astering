@@ -43,7 +43,8 @@
 	let field = $state(''),
 		q = $state(''),
 		pinned = $state(false)
-	let notebookWidth = $state(0)
+	let notebookRect = $state.raw<DOMRectReadOnly>()
+	let notebookWidth = $derived(notebookRect?.width ?? 0)
 	let searchScope = $derived(zh ? '搜索标题和正文' : 'Search titles and text')
 	let searching = $state(false),
 		creating = $state(false),
@@ -89,7 +90,9 @@
 			deletion.data.revision >= record.data.revision,
 	)
 	let rows = $derived(
-		!invalid && !directories.isError ? (directories.data?.items ?? []).filter((row) => !denied || row.id !== id) : [],
+		!invalid && !directories.isError
+			? (directories.data?.items ?? []).filter((row) => !denied || row.id !== id)
+			: [],
 	)
 	let total = $derived(directories.data?.total ?? 0)
 	let count = $derived(directories.data?.pages ?? 1)
@@ -281,7 +284,7 @@
 <section
 	class={['notebook', { 'has-note': !!id, focused: !!id && focused }]}
 	aria-label={zh ? '个人笔记' : 'Personal notes'}
-	bind:clientWidth={notebookWidth}
+	bind:contentRect={notebookRect}
 >
 	<aside class="library">
 		<header>
@@ -541,7 +544,11 @@
 						class="action highlight"
 						disabled={adding || !title.trim() || [...title.trim()].length > 250}
 					>
-						{creationError === 'unknown' ? (zh ? '重试创建' : 'Retry creation') : localize('misc.create', zh ? '创建' : 'Create')}
+						{creationError === 'unknown'
+							? zh
+								? '重试创建'
+								: 'Retry creation'
+							: localize('misc.create', zh ? '创建' : 'Create')}
 					</button>{/if}
 			{/if}
 		{/snippet}

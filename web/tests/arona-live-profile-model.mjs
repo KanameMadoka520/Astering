@@ -40,7 +40,17 @@ page.setDefaultTimeout(13_000)
 page.on('pageerror', (error) => errors.push(error.name))
 
 async function open() {
-	await button(page, 'Choose profile and model').click()
+	const trigger = button(page, 'Choose profile and model')
+	await expect(trigger).toBeEnabled()
+	const options = page.locator('dialog.ar-config:not(.ar-operation)')
+	await expect(options.locator('select')).toHaveCount(0)
+	await trigger.click()
+	await expect(configuration.getByRole('combobox', { name: 'Profile', exact: true })).toBeVisible()
+	await expect(button(configuration, 'Close')).toBeFocused()
+	await page.keyboard.press('Escape')
+	await expect(trigger).toBeFocused()
+	await expect(options.locator('[data-scenarios]')).toHaveCount(1)
+	await trigger.press('Enter')
 	await button(configuration, 'Scenarios, permissions and preferences…').click()
 	await expect(scenario).toBeVisible()
 }

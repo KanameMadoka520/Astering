@@ -74,7 +74,7 @@
 	let hidden = $state(false),
 		inHistory = $state(false),
 		covered = $state(false)
-	let command = $state<Command>('manage'),
+	let command = $state<Command>(),
 		target = $state.raw<ConversationSummary>({}),
 		title = $state('')
 	let choosing = $state(false)
@@ -244,6 +244,7 @@
 		failure = progress = ''
 		working = false
 		modal?.close()
+		command = undefined
 		covered = false
 		choosing = false
 		files = []

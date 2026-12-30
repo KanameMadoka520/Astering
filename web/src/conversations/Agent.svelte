@@ -22,7 +22,7 @@
 	import { boardProposal } from './boardProposal'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { ArrowUp, Check, ChevronDown, Pause, RotateCw, Square, X } from '@lucide/svelte'
-	import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte'
+	import { flushSync, onDestroy, onMount, tick, untrack, type Snippet } from 'svelte'
 	import Welcome from './Welcome.svelte'
 	import { suggestedPlan, outgoing, type Start } from './welcome'
 	import type { Navigation } from '../core/navigation.svelte'
@@ -88,6 +88,7 @@
 	let choices = $derived(profiles(services.data, zh))
 	const draft = untrack(() => composition(session, id, initialDraft))
 	let manager = $state(false)
+	let configReady = $state(false)
 	let managerButton = $state<HTMLButtonElement>()
 	let external = $state<ReturnType<typeof McpPicker>>()
 	let configTrigger: HTMLElement | undefined
@@ -492,6 +493,9 @@
 	function openConfiguration(trigger?: HTMLElement) {
 		const active = document.activeElement
 		configTrigger = trigger ?? (active instanceof HTMLElement ? active : undefined)
+		// Native focus placement needs the controls before showModal. Keep the
+		// picker mounted on subsequent opens so the user's selection survives.
+		if (!configReady) flushSync(() => (configReady = true))
 		dialog?.showModal()
 	}
 	function restoreConfigurationFocus() {
@@ -1042,7 +1046,7 @@
 					: zh
 						? '当前仅对话，已关闭业务工具和联网搜索。'
 						: 'Chat only. Workspace tools and web search are disabled.'}
-				<button class="action" disabled={lock} onclick={() => dialog?.showModal()}>
+				<button class="action" disabled={lock} onclick={(event) => openConfiguration(event.currentTarget)}>
 					{zh ? '重新选择模板' : 'Choose a profile'}
 				</button>
 			</div>
@@ -1200,15 +1204,7 @@
 		</div>
 	{/if}
 </div>
-<dialog
-	class="ar-modal ar-config"
-	bind:this={dialog}
-	aria-label={zh ? '模板与模型' : 'Profile and model'}
-	onclose={restoreConfigurationFocus}
-	oncancel={(event) => {
-		if (external?.dismiss()) event.preventDefault()
-	}}
->
+{#snippet configuration()}
 	<header class="ar-line">
 		<strong>{zh ? '本次对话' : 'This conversation'}</strong>
 		<button
@@ -1410,6 +1406,19 @@
 			<Check size={16} />{zh ? '完成' : 'Done'}
 		</button>
 	</div>
+{/snippet}
+<dialog
+	class="ar-modal ar-config"
+	bind:this={dialog}
+	aria-label={zh ? '模板与模型' : 'Profile and model'}
+	onclose={restoreConfigurationFocus}
+	oncancel={(event) => {
+		if (external?.dismiss()) event.preventDefault()
+	}}
+>
+	{#if configReady || draft.remotes.length || draft.grant}
+		{@render configuration()}
+	{/if}
 </dialog>
 <dialog
 	class="ar-modal ar-config ar-operation"

@@ -57,6 +57,7 @@
 	let hidden = $state(false)
 	let dispatch = $state<HTMLElement>()
 	let log = $state<HTMLElement>()
+	let openedOnce = false
 	let historyTitle = $state<HTMLHeadingElement>()
 	const directory = createQuery(() => api.list(session, page, term))
 	const detail = createQuery(() => api.read(session, id))
@@ -88,8 +89,15 @@
 	$effect(() => {
 		void id
 		void session
-		if (dispatch) dispatch.scrollTop = 0
-		if (log) log.scrollTop = 0
+		// New scroll containers already start at the top. Only reset retained
+		// containers on route changes, without tracking element bindings.
+		if (openedOnce) {
+			untrack(() => {
+				if (dispatch) dispatch.scrollTop = 0
+				if (log) log.scrollTop = 0
+			})
+		}
+		openedOnce = true
 		selected = ''
 		rpage = 1
 		editing = removing = undefined
@@ -404,7 +412,9 @@
 				</div>
 			{:else if detail.isError}<p class="notice" role="alert">
 					{api.error(detail.error, zh)}
-					<button class="action" onclick={() => detail.refetch()}>{localize('sharing.retry', zh ? '重试' : 'Retry')}</button>
+					<button class="action" onclick={() => detail.refetch()}>
+						{localize('sharing.retry', zh ? '重试' : 'Retry')}
+					</button>
 				</p>
 			{:else if !row}<p role="status">{zh ? '正在读取计划详情…' : 'Loading schedule…'}</p>
 			{:else}
