@@ -7,6 +7,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 [Astering releases](https://github.com/KanameMadoka520/Astering/releases) include local builds and checksums.
 
+## [3.4.1](docs/release-3.4.1.md) - 2026-12-31
+
+- Keep project backgrounds, card covers and inline task photos steady during focus changes, quick scrolling, updates and task previews.
+- Reuse an active preview across views of the same attachment. Verify access on each new request before returning cached image bytes.
+- Preserve unchanged Compass illustrations and meal photos through metadata edits. Estimate covered cards' height before scrolling.
+
 ## [3.4.0](docs/release-3.4.0.md) - 2026-12-31
 
 - Share individual notes by exact username with a viewer or editor role. See live cursors and an activity timeline, merge independent edits and compare conflicting drafts.
