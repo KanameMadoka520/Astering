@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { rasterPreview } from '../core/animatedImage'
+	import { taskPreview } from '../core/taskPreview'
 	import { localize } from '../i18n/messages.svelte'
 	import { openView } from '../core/viewLoader'
 	import { shortcut } from '../board/shortcut'
@@ -214,12 +214,12 @@
 			},
 			{ once: true },
 		)
-		async function load() {
+		async function load(attachment: TaskAttachment) {
 			try {
 				const request = { client, path: scope, parseAs: 'blob' as const, signal }
-				const { data } = pdf
-					? await api.taskAttachmentsDownload({ ...request, cache: 'no-store' })
-					: await api.taskAttachmentsPreview({ ...request, query: { size: 'xl' } })
+				const data = pdf
+					? (await api.taskAttachmentsDownload({ ...request, cache: 'no-store' })).data
+					: await taskPreview(session, scope.task, attachment, signal)
 				guard(session, signal)
 				if (!(data instanceof Blob)) throw Error()
 				if (pdf) {
@@ -228,14 +228,14 @@
 					if ((data.type !== pdfType && data.type !== binary) || (await data.slice(0, 5).text()) !== '%PDF-')
 						throw Error()
 					guard(session, signal)
-				} else if (!rasterPreview(data)) throw Error()
+				}
 				url = URL.createObjectURL(pdf ? data.slice(0, data.size, pdfType) : data)
 				preview = url
 			} catch {
 				if (!signal.aborted) preview = 'failed'
 			}
 		}
-		void load()
+		void load(current)
 		return () => controller.abort()
 	})
 </script>

@@ -80,9 +80,16 @@
 		trash = $derived(status === 'trashed')
 	let acl = $derived(can(Math.min(row.max_permission, space!.max_permission)))
 	let theme = $derived(resolveCompassTheme(row.theme, space?.theme))
-	let prepared = $derived(prepareCompassHtml(row.content))
+	// A change of pin, author metadata or permission need not remount the
+	// article's images. A different entry still starts its own display.
+	let content = $derived(row.content)
+	let entryId = $derived(row.id)
+	let prepared = $derived.by(() => {
+		entryId
+		return prepareCompassHtml(content)
+	})
 	let hasBody = $derived(!!prepared.text || !!prepared.images.length)
-	let reading = $derived(estimateCompassReadingMinutes(row.content.replace(/<[^>]+>/g, ' ')))
+	let reading = $derived(estimateCompassReadingMinutes(content.replace(/<[^>]+>/g, ' ')))
 	let hasContents = $derived(prepared.headings.length > 1)
 	let zone = $derived(zoneFor(session.user.settings?.timezone))
 	let menu = $state(false),

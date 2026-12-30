@@ -29,16 +29,17 @@
 	const prepare = bodyReader()
 	let body = $derived(usesTaskMarkup(html) ? (prepared ?? prepare(html, task)) : undefined)
 	function content(node: HTMLElement) {
-		const mounted = mountBody(node, html, session, id, lang, body, check, onOriginal)
-		// Editing becomes available after permission checks. Update only the
-		// controls, not the pictures and the user's current text selection.
-		if (mounted?.boxes.length) {
-			$effect(() => {
-				const disabled = !change
-				for (const box of mounted.boxes) box.disabled = disabled
-			})
-		}
-		return mounted?.release
+		const mounted = mountBody(node, session, id, lang)
+		$effect(() => {
+			const boxes = mounted.render(html, body, check, onOriginal)
+			// Permission changes update the controls without rebuilding the body.
+			if (boxes.length)
+				$effect(() => {
+					const disabled = !change
+					for (const box of boxes) box.disabled = disabled
+				})
+		})
+		return mounted.release
 	}
 </script>
 

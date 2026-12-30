@@ -21,16 +21,21 @@
 	let attempt = $state(0)
 	let taskId = $derived(task.id)
 	let attachmentId = $derived(task.cover_image_attachment_id)
+	let version = $derived.by(() => {
+		const file = task.attachments?.find((item) => item.id === attachmentId)?.file
+		return JSON.stringify([file?.id, file?.created, file?.size])
+	})
+	let session = $derived(board.props.session)
 
 	$effect(() => {
 		attempt
+		version
+		const owner = session
 		const element = cover
-		const fetch = fetchCover
 		url = ''
 		failed = false
 		pending = false
-		if (!element || !taskId || !attachmentId) return
-		const current = untrack(() => task)
+		if (!element || !taskId || !attachmentId || owner?.signal.aborted) return
 		const request = new AbortController()
 		let owned = ''
 		let started = false
@@ -40,7 +45,8 @@
 			started = true
 			observer?.disconnect()
 			pending = true
-			fetch(current, request.signal)
+			// Project edits recreate the action functions, not the attachment.
+			untrack(() => fetchCover(task, request.signal))
 				.then((blob) => {
 					if (request.signal.aborted) return
 					owned = URL.createObjectURL(blob)
@@ -57,16 +63,26 @@
 		// visible scrollport before requesting private media.
 		if (typeof IntersectionObserver === 'function') {
 			const threshold = 0.001
-			observer = new IntersectionObserver((entries) => {
-				const last = entries.at(-1)
-				if (last && last.intersectionRatio >= threshold) load()
-			}, { threshold })
+			observer = new IntersectionObserver(
+				(entries) => {
+					const last = entries.at(-1)
+					if (last && last.intersectionRatio >= threshold) load()
+				},
+				{ threshold },
+			)
 			observer.observe(element)
 		} else load()
-		return () => {
+		function release() {
 			observer?.disconnect()
 			request.abort()
 			if (owned) URL.revokeObjectURL(owned)
+			url = ''
+			owned = ''
+		}
+		owner?.signal.addEventListener('abort', release, { once: true })
+		return () => {
+			owner?.signal.removeEventListener('abort', release)
+			release()
 		}
 	})
 </script>

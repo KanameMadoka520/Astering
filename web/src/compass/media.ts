@@ -44,6 +44,7 @@ export async function readImage(session: Session, space: number, file: number, c
 			client: session.client,
 			path: { space, file },
 			parseAs: 'blob',
+			cache: 'no-cache',
 			signal,
 		})
 		guard(session, signal)

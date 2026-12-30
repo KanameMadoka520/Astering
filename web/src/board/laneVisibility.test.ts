@@ -5,8 +5,9 @@ afterEach(() => vi.unstubAllGlobals())
 
 it('shares a track observer and forwards only the final visibility for each lane', () => {
 	const root = {} as HTMLElement
-	const left = { parentElement: root } as HTMLElement
-	const right = { parentElement: root } as HTMLElement
+	const cover = vi.fn<() => Element | null>(() => null)
+	const left = { parentElement: root, querySelector: cover } as unknown as HTMLElement
+	const right = { parentElement: root, querySelector: cover } as unknown as HTMLElement
 	const leftChanged = vi.fn()
 	const rightChanged = vi.fn()
 	const observe = vi.fn()
@@ -28,9 +29,16 @@ it('shares a track observer and forwards only the final visibility for each lane
 	deliver([entry(left, false), entry(right, false), entry(left, true)])
 	expect(leftChanged.mock.calls).toEqual([[true]])
 	expect(rightChanged.mock.calls).toEqual([[false]])
+	cover.mockReturnValue({} as Element)
+	deliver([entry(left, false), entry(right, true)])
+	expect(leftChanged).toHaveBeenLastCalledWith(false, true)
+	deliver([entry(right, false)])
+	expect(rightChanged).toHaveBeenLastCalledWith(false, true)
+	expect(leftChanged).toHaveBeenLastCalledWith(false)
+	leftChanged.mockClear()
 	stopLeft()
 	deliver([entry(left, false)])
-	expect(leftChanged).toHaveBeenCalledTimes(1)
+	expect(leftChanged).not.toHaveBeenCalled()
 	expect(unobserve).toHaveBeenCalledWith(left)
 	expect(disconnect).not.toHaveBeenCalled()
 	stopRight()

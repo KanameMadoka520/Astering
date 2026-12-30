@@ -1,9 +1,8 @@
 import { cameraHint } from '../core/cameraPhoto'
 import { normalizeLists, drawBoxes, stages } from './checklist'
-import { taskAttachmentsPreview } from '@sdk/sdk.gen'
+import { taskPreview } from '../core/taskPreview'
 import type { TaskAttachment } from '@sdk/types.gen'
 import { fragment, taskMarkup } from '../editor/clean'
-import { rasterPreview } from '../core/animatedImage'
 import { Failure, type Session } from '../core/session'
 import type { Card } from '../board/hierarchy'
 import type { Lang } from '../board/types'
@@ -45,6 +44,8 @@ function sameMedia(previous: PreparedBody, task: BodySource) {
 		if (
 			before?.id !== after?.id ||
 			before?.file?.id !== after?.file?.id ||
+			before?.file?.created !== after?.file?.created ||
+			before?.file?.size !== after?.file?.size ||
 			before?.file?.name !== after?.file?.name ||
 			before?.file?.mime !== after?.file?.mime
 		)
@@ -114,7 +115,16 @@ function prepareTemplate(html: string, task: BodySource, summarize = false) {
 			const metadata = file?.file
 			images.set(
 				id,
-				file && { id, file: metadata && { id: metadata.id, name: metadata.name, mime: metadata.mime } },
+				file && {
+					id,
+					file: metadata && {
+						id: metadata.id,
+						created: metadata.created,
+						size: metadata.size,
+						name: metadata.name,
+						mime: metadata.mime,
+					},
+				},
 			)
 		}
 		const span = document.createElement('span')
@@ -135,7 +145,14 @@ function prepareTemplate(html: string, task: BodySource, summarize = false) {
 }
 
 type Media = { file: TaskAttachment; alt?: string | null; title?: string }
-export function attachPhoto(node: HTMLElement, session: Session, task: number, source: Media, lang: Lang) {
+export function attachPhoto(
+	node: HTMLElement,
+	session: Session,
+	task: number,
+	source: Media,
+	lang: Lang,
+	failed?: () => void,
+) {
 	const id = source.file.id!
 	const label = source.alt || source.file.file?.name || '#' + id
 	const zh = lang === 'zh-CN'
@@ -146,28 +163,17 @@ export function attachPhoto(node: HTMLElement, session: Session, task: number, s
 		alive = true,
 		loading = false
 	let retry: number | undefined
+	const lifetime = new AbortController()
+	function unavailable() {
+		lifetime.abort()
+		node.textContent = (zh ? '图片不可用 · ' : 'Preview unavailable · ') + label
+		failed?.()
+	}
 	async function load(secondAttempt = false) {
 		if (!alive || loading || session.signal.aborted) return
 		loading = true
 		try {
-			const data = await session.cache.fetchQuery({
-				queryKey: ['task-image', task, id, source.file.file?.id],
-				staleTime: 0,
-				gcTime: 15000,
-				retry: false,
-				queryFn: async ({ signal }) => {
-					const { data } = await taskAttachmentsPreview({
-						client: session.client,
-						path: { task, attachment: id },
-						query: { size: 'xl' },
-						parseAs: 'blob',
-						cache: 'no-cache',
-						signal,
-					})
-					if (!rasterPreview(data)) throw new Error('No preview')
-					return data
-				},
-			})
+			const data = await taskPreview(session, task, source.file, lifetime.signal)
 			if (!alive || session.signal.aborted) return
 			const img = document.createElement('img')
 			// A deliberately empty alternative marks a decorative image.
@@ -177,7 +183,7 @@ export function attachPhoto(node: HTMLElement, session: Session, task: number, s
 			url = URL.createObjectURL(data)
 			img.src = url
 			img.onerror = () => {
-				if (alive) node.textContent = (zh ? '图片不可用 · ' : 'Preview unavailable · ') + label
+				if (alive) unavailable()
 			}
 			node.replaceChildren(img)
 		} catch (error) {
@@ -200,7 +206,7 @@ export function attachPhoto(node: HTMLElement, session: Session, task: number, s
 				)
 				return
 			}
-			node.textContent = (zh ? '图片不可用 · ' : 'Preview unavailable · ') + label
+			unavailable()
 		}
 	}
 	let watch: IntersectionObserver | undefined
@@ -219,6 +225,7 @@ export function attachPhoto(node: HTMLElement, session: Session, task: number, s
 	}
 	return () => {
 		alive = false
+		lifetime.abort()
 		window.clearTimeout(retry)
 		watch?.disconnect()
 		if (url) URL.revokeObjectURL(url)
@@ -228,51 +235,94 @@ export function attachPhoto(node: HTMLElement, session: Session, task: number, s
 export const usesTaskMarkup = (html: string) =>
 	/<img\b|data-checked|data-type|mention-user|data-comment-id/i.test(html)
 
-export function mountBody(
-	element: HTMLElement,
-	html: string,
-	session: Session,
-	taskId: number,
-	lang: Lang,
-	body: PreparedBody | undefined,
-	change?: (index: number, value: boolean) => void,
-	original?: (id: number) => void,
-) {
-	if (!body) {
-		element.replaceChildren(fragment(html))
-		return
+type PhotoSlot = {
+	node: HTMLElement
+	release: () => void
+	failed: boolean
+}
+
+export function mountBody(element: HTMLElement, session: Session, taskId: number, lang: Lang) {
+	let photos = new Map<string, PhotoSlot[]>()
+	const zh = lang === 'zh-CN'
+	let disposed = false
+	function release() {
+		if (disposed) return
+		disposed = true
+		session.signal.removeEventListener('abort', release)
+		for (const slots of photos.values()) for (const slot of slots) slot.release()
+		photos.clear()
+		element.replaceChildren()
 	}
-	const root = body.render()
-	const boxes = drawBoxes(root, lang === 'zh-CN', body.protectedBody ? undefined : change)
-	if (original)
-		for (const block of root.querySelectorAll<HTMLElement>('blockquote[data-comment-id]')) {
-			const value = block.dataset.commentId ?? ''
-			const id = Number(value)
-			if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(id)) continue
-			const btn = document.createElement('button')
-			btn.type = 'button'
-			btn.className = 'ba-control'
-			btn.textContent = (lang === 'zh-CN' ? '查看原评论' : 'Original comment') + ' #' + id
-			btn.onclick = () => original(id)
-			block.prepend(btn)
+	session.signal.addEventListener('abort', release, { once: true })
+	function render(
+		html: string,
+		body: PreparedBody | undefined,
+		change?: (index: number, value: boolean) => void,
+		original?: (id: number) => void,
+	) {
+		if (disposed || session.signal.aborted) return []
+		const root = body ? body.render() : fragment(html)
+		const boxes = body ? drawBoxes(root, zh, body.protectedBody ? undefined : change) : []
+		if (body && original)
+			for (const block of root.querySelectorAll<HTMLElement>('blockquote[data-comment-id]')) {
+				const value = block.dataset.commentId ?? ''
+				const id = Number(value)
+				if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(id)) continue
+				const btn = document.createElement('button')
+				btn.type = 'button'
+				btn.className = 'ba-control'
+				btn.textContent = (zh ? '查看原评论' : 'Original comment') + ' #' + id
+				btn.onclick = () => original(id)
+				block.prepend(btn)
+			}
+		const next = new Map<string, PhotoSlot[]>()
+		if (body)
+			for (const node of root.querySelectorAll<HTMLElement>('span[data-attachment]')) {
+				const file = body.images.get(Number(node.dataset.attachment))
+				if (!file) {
+					node.textContent =
+						(zh ? '图片缺失或来自外部，未加载' : 'Missing or external image') +
+						(node.textContent ? ' · ' + node.textContent : '')
+					continue
+				}
+				const alt = node.dataset.alt
+				const title = node.title
+				const info = file.file
+				const key = JSON.stringify([
+					file.id,
+					info?.id,
+					info?.created,
+					info?.size,
+					info?.mime,
+					info?.name,
+					alt,
+					title,
+				])
+				const slots = next.get(key) ?? []
+				// Match each occurrence in the freshly sanitized body, even when an image is repeated.
+				const previous = photos.get(key)?.[slots.length]
+				if (previous && !previous.failed) {
+					node.replaceWith(previous.node)
+					slots.push(previous)
+				} else {
+					previous?.release()
+					const slot: PhotoSlot = {
+						node,
+						failed: false,
+						release: attachPhoto(node, session, taskId, { file, alt, title }, lang, () => {
+							slot.failed = true
+						}),
+					}
+					slots.push(slot)
+				}
+				next.set(key, slots)
+			}
+		for (const [key, slots] of photos) {
+			for (let index = next.get(key)?.length ?? 0; index < slots.length; index++) slots[index]!.release()
 		}
-	const cleanups: Array<() => void> = []
-	for (const node of root.querySelectorAll<HTMLElement>('span[data-attachment]')) {
-		const file = body.images.get(Number(node.dataset.attachment))
-		if (file)
-			cleanups.push(
-				attachPhoto(node, session, taskId, { file, alt: node.dataset.alt, title: node.title }, lang),
-			)
-		else
-			node.textContent =
-				(lang === 'zh-CN' ? '图片缺失或来自外部，未加载' : 'Missing or external image') +
-				(node.textContent ? ' · ' + node.textContent : '')
+		photos = next
+		element.replaceChildren(root)
+		return boxes
 	}
-	element.replaceChildren(root)
-	return {
-		boxes,
-		release() {
-			for (const cleanup of cleanups) cleanup()
-		},
-	}
+	return { render, release }
 }

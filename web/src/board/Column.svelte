@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { Check, Inbox, ChevronLeft, ChevronRight, Ellipsis, Plus, X } from '@lucide/svelte'
 	import {
+		defaultRangeExtractor,
 		elementScroll,
 		observeElementOffset,
 		observeElementRect,
@@ -16,6 +17,7 @@
 	import { parse, parseDraft, type Plan } from '../quick/parse'
 	import type { Task } from './types'
 	import { observeLane } from './laneVisibility'
+	import { coverRange } from './coverRange'
 	import { creationTimeRemaining } from '../core/creation'
 
 	let {
@@ -46,15 +48,26 @@
 	let review = $state.raw<{ parsed: Plan; draft: string }>()
 	let visible = $state(untrack(() => order < (window.innerWidth <= 560 ? 1 : 5) || board.layout === 'ledger'))
 	let pinned = $state(false)
+	let nearby = $state(false)
 	// Keep controls that affect a column's scroll extent after vertical scrolling.
 	// Empty offscreen hit areas retain the lane's geometry and keyboard target.
 	let scrolled = $state(false)
 	let items = $state.raw<VirtualItem[]>([])
+	let first = $state(0)
+	let last = $state(0)
 	let focusGeneration = 0
 	let total = $state(0)
 	let rows = $derived(column.rows)
 	let hidden = $derived(column.loaded - column.cards.length)
 	let shown = $derived(active || visible || pinned || board.jump?.lane === lane.id)
+	let covers = $derived(
+		!board.mask &&
+			!board.grouped &&
+			board.display.showCovers &&
+			board.layout !== 'ledger' &&
+			board.display.density !== 'compact',
+	)
+	let mounted = $derived(shown || (nearby && covers))
 	let quick = $derived(board.quick === lane.id && board.manual && board.write)
 	let canFold = $derived(board.canFold && !quick && !review && !creating)
 	let folded = $derived(canFold && board.folded.has(lane.id))
@@ -79,7 +92,7 @@
 	}
 
 	let controls = $derived(
-		shown ||
+		mounted ||
 			scrolled ||
 			quick ||
 			review !== undefined ||
@@ -114,6 +127,10 @@
 	function paint(instance: Virtualizer<HTMLDivElement, HTMLElement>) {
 		total = instance.getTotalSize()
 		items = instance.getVirtualItems()
+		if (instance.range) {
+			first = instance.range.startIndex - instance.options.overscan
+			last = instance.range.endIndex + instance.options.overscan
+		}
 	}
 
 	// Every Virtualizer creates its own memoized measurement and observer
@@ -143,13 +160,30 @@
 		if (!controls || folded) return
 		const entries = rows
 		const estimate = board.grouped ? 73 : board.layout === 'ledger' ? 66 : 100
+		const illustrated = covers
+		// Match Cover's reserved aspect ratio. Measuring a photo for the
+		// first time should not add another card's height to the scrollbar.
+		const laneWidth = window.innerWidth <= 600 ? window.innerWidth - 39 : board.display.width
+		const withCover = estimate + Math.round((laneWidth - 28) / 2.45)
 		untrack(() => {
 			const list = virtualizer()
 			list.setOptions({
 				...list.options,
 				count: entries.length,
+				rangeExtractor: illustrated
+					? coverRange(window.innerWidth <= 560 ? 4 : 6, (i) => {
+							const row = entries[i]
+							return (
+								!!row?.task.cover_image_attachment_id &&
+								!!list.elementsCache.get(row.key)?.querySelector('.cover img')
+							)
+						})
+					: defaultRangeExtractor,
 				getItemKey: (i) => entries[i]?.key ?? i,
-				estimateSize: () => estimate,
+				estimateSize: (i) => {
+					const row = entries[i]
+					return illustrated && row?.task.cover_image_attachment_id && !row.context ? withCover : estimate
+				},
 			})
 			paint(list)
 		})
@@ -173,8 +207,9 @@
 		// The narrow layout exposes a thin edge of the next station. Do not
 		// activate an entire virtualizer just to paint that decorative strip.
 		if (!owner) return
-		return observeLane(owner, (intersecting) => {
+		return observeLane(owner, (intersecting, keep = false) => {
 			if (!intersecting) scrolled = (viewport?.scrollTop ?? 0) > 0
+			nearby = keep
 			visible = intersecting
 		})
 	})
@@ -182,7 +217,7 @@
 	// Inactive columns retain estimates and scroll offsets without holding
 	// resize/scroll listeners. Observe only columns that may paint or jump.
 	$effect(() => {
-		if (!shown || !viewport) return
+		if (!mounted || !viewport) return
 		return untrack(() => {
 			const list = virtualizer()
 			const end = list._didMount()
@@ -206,7 +241,8 @@
 			if (!viewport?.isConnected || rows[index]?.key !== entry.key || generation !== focusGeneration) return
 			if (document.activeElement !== from && document.activeElement !== document.body) return
 			const node = viewport.querySelector<HTMLElement>('[data-row="' + index + '"]')
-			const target = (family && node?.querySelector<HTMLElement>('[data-focus-target]')) ||
+			const target =
+				(family && node?.querySelector<HTMLElement>('[data-focus-target]')) ||
 				node?.querySelector<HTMLElement>('[data-open], [data-focus-target]')
 			if (target && target !== document.activeElement) target.focus({ preventScroll: true })
 		}
@@ -267,7 +303,8 @@
 	}
 	function finish(tasks: Task[]) {
 		if (review?.draft === draft) board.quickDrafts.delete(lane.id)
-		if (tasks.length) board.inform(tasks.some((task) => !board.index.loaded.has(task.id!)) ? 'createdHidden' : 'created')
+		if (tasks.length)
+			board.inform(tasks.some((task) => !board.index.loaded.has(task.id!)) ? 'createdHidden' : 'created')
 		closeReview()
 	}
 	async function submit() {
@@ -526,7 +563,7 @@
 				{finish}
 			/>
 		{/if}
-	{#if hidden > 0 && !board.mask}
+		{#if hidden > 0 && !board.mask}
 			<div class="scope">
 				{board.focused && !board.filtered
 					? board.props.lang === 'zh-CN'
@@ -544,7 +581,7 @@
 		>
 			{#if rows.length}
 				<div role="list" class="rows" style:height={total + 'px'}>
-					{#if shown}
+					{#if mounted}
 						{#each items as item (item.key)}
 							{const row = $derived(rows[item.index])}
 							{#if row}
@@ -553,6 +590,7 @@
 									data-index={item.index}
 									class="item"
 									role="listitem"
+									inert={!shown || item.index < first || item.index > last}
 									aria-posinset={item.index + 1}
 									aria-setsize={rows.length}
 									style:transform={'translateY(' + item.start + 'px)'}
@@ -566,7 +604,13 @@
 				</div>
 			{:else}
 				<div class="empty">
-					{drag.moving ? t('drag') : board.focused && !board.filtered ? t('noFamilyHere') : column.loaded ? t('noMatches') : t('empty')}
+					{drag.moving
+						? t('drag')
+						: board.focused && !board.filtered
+							? t('noFamilyHere')
+							: column.loaded
+								? t('noMatches')
+								: t('empty')}
 				</div>
 			{/if}
 			{#if column.more && !board.mask}

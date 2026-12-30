@@ -1,4 +1,5 @@
 import { checkTaskScope, revokeTaskRead } from './taskAccess'
+import { taskPreview } from './taskPreview'
 import { QueryObserver, isCancelledError, type QueryKey } from '@tanstack/svelte-query'
 import { receiptRoute } from './creation'
 import { instanceQuery, supportsCreationReceipt } from './instanceInfo'
@@ -640,16 +641,10 @@ export function boardSource(
 				old?.map((p) => (p.id === data.id ? { ...p, is_favorite: data.is_favorite } : p)),
 			)
 		},
-		async getcover(task: Task, signal: AbortSignal): Promise<Blob> {
-			const { data } = await api.taskAttachmentsPreview({
-				query: { size: 'xl' },
-				client,
-				path: { task: task.id!, attachment: task.cover_image_attachment_id! },
-				signal,
-				parseAs: 'blob',
-			})
-			if (!(data instanceof Blob)) throw new Failure(404)
-			return data
+		getcover(task: Task, signal: AbortSignal) {
+			const id = task.cover_image_attachment_id!
+			const attachment = task.attachments?.find((item) => item.id === id)
+			return taskPreview(session, task.id!, attachment ?? { id }, signal)
 		},
 	}
 	return {

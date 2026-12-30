@@ -23,17 +23,21 @@
 		onready?: (ready: boolean) => void
 		problem?: Snippet<[retry: (() => void) | undefined, busy: boolean]>
 	} = $props()
+	type Picture = { blob: Blob; tag: string | null; epoch: number }
+	const key = $derived(['backdrop', project.id, project.background_blur_hash || project.updated])
 	const source = createQuery(() => {
 		const id = project.id
+		const queryKey = key
 		return {
-			queryKey: ['backdrop', id, project.background_blur_hash || project.updated],
+			queryKey,
 			enabled: hasImage(project) && !session.guest,
 			gcTime: 0,
 			retry: false,
 			refetchOnWindowFocus: false,
 			refetchOnReconnect: false,
 			queryFn: async ({ signal }) => {
-				const { data } = await projectsBackgroundGet({
+				const epoch = session.site.epoch
+				const { data, response } = await projectsBackgroundGet({
 					client: session.client,
 					path: { project: id! },
 					parseAs: 'blob',
@@ -41,15 +45,36 @@
 					signal,
 				})
 				session.check()
+				signal.throwIfAborted()
 				if (!raster(data)) throw new TypeError('Expected an image')
-				return data
+				const tag = response.headers.get('ETag')
+				const previous = session.cache.getQueryData<Picture>(queryKey)
+				// Fetch hands us a new Blob even for HTTP 304. Keep the decoded
+				// layer if the authorised response identifies the same bytes.
+				const blob =
+					!bad &&
+					tag &&
+					/^"[^"]+"$/.test(tag) &&
+					previous?.tag === tag &&
+					previous.blob.type === data.type &&
+					previous.blob.size === data.size
+						? previous.blob
+						: data
+				return { blob, tag, epoch }
 			},
 		}
 	})
-	// Navigation may supply another snapshot of the same project. Keep the
-	// decoded image while the authorised response is still the same Blob.
-	let checking = $state(false)
-	const file = $derived(!checking && !source.isError && hasImage(project) && !session.guest ? source.data : undefined)
+	// A focus check is not a navigation. A lost connection, denied read or
+	// removed background does end the lifetime of the displayed picture.
+	const file = $derived(
+		!source.isError &&
+			hasImage(project) &&
+			!session.guest &&
+			session.site.online &&
+			source.data?.epoch === session.site.epoch
+			? source.data.blob
+			: undefined,
+	)
 	let url = $state(''),
 		bad = $state(false)
 	let denied = $derived(source.error instanceof Failure && [401, 403].includes(source.error.status))
@@ -58,30 +83,46 @@
 	}
 	onMount(() => {
 		const active = new AbortController()
-		const resume = async () => {
-			if (document.hidden || checking || !hasImage(project) || session.guest || session.signal.aborted) return
-			// Check current permissions before returning an already decoded private picture.
-			checking = true
-			try {
-				await source.refetch({ cancelRefetch: false })
-			} finally {
-				if (!active.signal.aborted) checking = false
-			}
+		const resume = () => {
+			if (
+				document.hidden ||
+				!hasImage(project) ||
+				session.guest ||
+				session.signal.aborted ||
+				!session.site.online
+			)
+				return
+			void source.refetch({ cancelRefetch: false })
 		}
 		const options = { signal: active.signal }
 		document.addEventListener('visibilitychange', resume, options)
 		window.addEventListener('focus', resume, options)
+		session.site.listen((online) => {
+			if (online) resume()
+			// Don't let the next check join a request from the lost connection.
+			else void session.cache.cancelQueries({ queryKey: key, exact: true })
+		}, active.signal)
 		window.addEventListener('online', resume, options)
 		return () => active.abort()
 	})
 	$effect(() => {
-		const src = file ? URL.createObjectURL(file) : ''
+		const owner = session.signal
+		const src = file && !owner.aborted ? URL.createObjectURL(file) : ''
 		url = src
 		bad = false
-		untrack(() => onready?.(false))
-		return () => {
-			if (src) URL.revokeObjectURL(src)
+		if (!src) {
+			untrack(() => onready?.(false))
+			return
+		}
+		function release() {
+			URL.revokeObjectURL(src)
+			url = ''
 			onready?.(false)
+		}
+		owner.addEventListener('abort', release, { once: true })
+		return () => {
+			owner.removeEventListener('abort', release)
+			if (!owner.aborted) release()
 		}
 	})
 </script>

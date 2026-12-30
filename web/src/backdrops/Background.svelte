@@ -40,7 +40,13 @@
 	}
 	let unavailable = $derived(inaccessible(record.error))
 	let checkingAccess = $state(false)
-	let concealed = $derived(unavailable || checkingAccess || (record.isError && !!record.data))
+	// Keep the verified view mounted while the online check locks editing.
+	// A lost connection or a failed check still conceals a private preview.
+	let concealed = $derived(
+		unavailable ||
+			(checkingAccess && (!record.data || !session.site.online)) ||
+			(record.isError && !!record.data),
+	)
 	let allowed = $derived(
 		!session.guest && writable(existing) && writable(project) && !concealed && !!record.data,
 	)

@@ -58,7 +58,17 @@
 		if (layout === next) return
 		layout = layoutPref.save(next)
 	}
-	const visibleCovers = new SvelteSet<number>()
+	const mountedCovers = new SvelteSet<number>()
+	// Scrolling a card just past the edge should not tear down its photo.
+	// Retain only the most recent offscreen cards, never the whole catalog.
+	const nearby = new Set<number>()
+	function releaseNearby(keep = 0) {
+		while (nearby.size > keep) {
+			const id = nearby.values().next().value!
+			nearby.delete(id)
+			mountedCovers.delete(id)
+		}
+	}
 	const automaticCovers = allowPreparation(
 		(navigator as Navigator & { connection?: Parameters<typeof allowPreparation>[0] }).connection,
 	)
@@ -69,10 +79,15 @@
 			coverObserver ??= new IntersectionObserver(
 				(entries) => {
 					for (const { target, isIntersecting } of entries) {
+						if (!target.isConnected) continue
 						const project = Number((target as HTMLElement).dataset.cover)
-						if (isIntersecting && target.isConnected) visibleCovers.add(project)
-						else visibleCovers.delete(project)
+						if (isIntersecting) {
+							nearby.delete(project)
+							mountedCovers.add(project)
+						} else if (mountedCovers.has(project)) nearby.add(project)
 					}
+					// Three recently scrolled rows for a phone or a four-column grid.
+					releaseNearby(document.hidden ? 0 : window.innerWidth <= 560 ? 3 : 12)
 				},
 				{ rootMargin: '120px 0px' },
 			)
@@ -80,7 +95,8 @@
 		}
 		return () => {
 			coverObserver?.unobserve(element)
-			visibleCovers.delete(id)
+			nearby.delete(id)
+			mountedCovers.delete(id)
 		}
 	}
 	const virtualPageSize = 6
@@ -223,6 +239,10 @@
 		requestAnimationFrame(() => settle(true))
 	}
 	onMount(() => {
+		const leave = () => {
+			if (document.hidden) releaseNearby()
+		}
+		document.addEventListener('visibilitychange', leave)
 		if (restore && document.activeElement === document.body) {
 			if (restore.id < 0)
 				root?.querySelector<HTMLAnchorElement>('[data-virtual-project="' + restore.id + '"]')?.focus()
@@ -232,6 +252,7 @@
 			}
 		}
 		return () => {
+			document.removeEventListener('visibilitychange', leave)
 			stop?.abort()
 			cancelAnimationFrame(frame)
 			coverObserver?.disconnect()
@@ -460,7 +481,7 @@
 							<div class="card-banner" aria-hidden="true">
 								{#if automaticCovers && hasImage(p) && !session.guest}
 									<div class="card-cover" data-cover={p.id} {@attach watchCover}>
-										{#if visibleCovers.has(p.id!)}
+										{#if mountedCovers.has(p.id!)}
 											{#await openView('backdrops/Picture', () => import('../backdrops/Picture.svelte')) then picture}
 												<picture.default {session} project={p} />
 											{:catch}
