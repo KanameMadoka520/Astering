@@ -1,5 +1,23 @@
 use super::*;
 use serde_json::json;
+
+#[test]
+fn same_second_validators_do_not_authorize_later_edits() {
+    let now = chrono::DateTime::from_timestamp(1_790_000_000, 0)
+        .unwrap()
+        .naive_utc();
+    let a = agenda::tag(17, now);
+    let b = agenda::tag(17, now + chrono::Duration::microseconds(1));
+    assert_ne!(a, b);
+    for (held, current) in [("\"17-1790000000\"", &a), (a.as_str(), &b)] {
+        let mut h = HeaderMap::new();
+        h.insert(header::IF_MATCH, held.parse().unwrap());
+        assert!(condition(&h, Some(current), false).is_err());
+        h.clear();
+        h.insert(header::IF_NONE_MATCH, held.parse().unwrap());
+        assert!(condition(&h, Some(current), true).unwrap());
+    }
+}
 fn task(body: &str) -> Result<parse::Edit> {
     parse::edit(
         format!(

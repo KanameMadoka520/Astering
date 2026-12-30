@@ -136,12 +136,15 @@ pub(super) async fn store(
         _ => None,
     }));
     crate::filters::sync_tasks(&mut tx, app, &placed, &[p.0]).await?;
+    // Compare with the locked, pre-edit stamp. A PUT can otherwise return
+    // the same validator on clocks with coarse ticks.
     let updated: NaiveDateTime = sqlx::query_scalar(
-        "UPDATE tasks SET updated=clock_timestamp()
+        "UPDATE tasks SET updated=greatest(clock_timestamp()::timestamp, $3::timestamp + interval '1 microsecond')
         WHERE id=$1 AND project_id=$2 AND deleted_at IS NULL RETURNING updated",
     )
     .bind(id)
     .bind(p)
+    .bind(current.first().map(|(_, stamp)| *stamp))
     .fetch_one(&mut *tx)
     .await?;
     sqlx::query("UPDATE projects SET updated=$2 WHERE id=$1")

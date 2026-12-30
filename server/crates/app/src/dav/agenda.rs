@@ -20,11 +20,25 @@ impl Collection {
         tag(self.id, self.modified)
     }
     pub fn sync(&self) -> String {
-        format!("data:,{}", self.tag())
+        // The .81 sync cursor is an inclusive lower bound in seconds. It
+        // must remain usable by both servers throughout a rollback.
+        format!(
+            "data:,\"{}-{}\"",
+            self.id,
+            self.modified.and_utc().timestamp()
+        )
     }
 }
 pub(super) fn tag(id: i64, time: NaiveDateTime) -> String {
-    format!("\"{id}-{}\"", time.and_utc().timestamp())
+    // Keep the full database precision for conditional GET, PUT and DELETE.
+    // Even an exact second gets a fractional part: an old coarse validator
+    // cannot authorize overwriting a more recent representation.
+    let instant = time.and_utc();
+    format!(
+        "\"{id}-{}.{:06}\"",
+        instant.timestamp(),
+        instant.timestamp_subsec_micros()
+    )
 }
 #[derive(sqlx::FromRow)]
 pub(super) struct Member {

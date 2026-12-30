@@ -101,7 +101,14 @@ def checks(go,base,accounts):
     legacy("PUT",obj,todo("task","Legacy"),201)
     response=dav("GET",obj)
     tag=response.headers["ETag"]
-    assert tag==legacy("GET",obj).headers["ETag"]
+    seconds=legacy("GET",obj).headers["ETag"]
+    # The same row exposes .81's seconds in both versions, but the object
+    # validator adds microseconds. Old validators must force a fresh read.
+    assert tag.rsplit(".",1)[0]+'"'==seconds and tag!=seconds
+    assert dav("GET",obj,code=200,**{"If-None-Match":seconds}).headers["ETag"]==tag
+    dav("PUT",obj,todo("task","Stale"),412,**{"If-Match":seconds})
+    dav("DELETE",obj,code=412,**{"If-Match":seconds})
+    assert "SUMMARY:Legacy" in content(dav("GET",obj))
     assert "SUMMARY:Legacy" in content(response)
     assert dav("HEAD",obj).headers["ETag"]==tag
     dav("GET",obj,code=304,**{"If-None-Match":tag})
