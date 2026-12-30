@@ -171,7 +171,7 @@
 		onproject: session.guest ? undefined : (id: number) => nav.go('/projects/' + id),
 		onlinked: (id: number) => (session.guest ? nav.select(id, true) : nav.go('/tasks/' + id)),
 		privateMode: masked,
-		onprivacy: (value) => (masked = value),
+		onprivacy: setPrivacy,
 		onview: changeView,
 		// This is the ordered page shown in the task drawer. It never writes bucket relationships.
 		buckets: [{ id: vid, title: view.title, tasks: valid ? tasks : [] }],
@@ -426,6 +426,25 @@
 		if (created.length)
 			board.inform(created.some((task) => task.project_id === pid) ? 'created' : 'createdHidden')
 		if (panel === 'create' && canWrite) void tick().then(() => entryInput?.focus())
+	}
+	// Browsers can clamp scroll offsets when redacted cells shrink or
+	// the view leaves layout. Measure before the first masking update.
+	let scrollBeforeMask: { node: HTMLElement; left: number; top: number } | undefined
+	function setPrivacy(value: boolean) {
+		if (masked === value) return
+		if (value) {
+			const node = body?.querySelector<HTMLElement>('[data-mask-scroll]')
+			if (node) scrollBeforeMask = { node, left: node.scrollLeft, top: node.scrollTop }
+		}
+		masked = value
+		if (!value && scrollBeforeMask) {
+			const { node, left, top } = scrollBeforeMask
+			scrollBeforeMask = undefined
+			void tick().then(() => {
+				if (!masked && body?.contains(node) && node.isConnected)
+					node.scrollTo({ left, top, behavior: 'instant' })
+			})
+		}
 	}
 	async function restoreScreenshot() {
 		board.setMask(false)
@@ -738,7 +757,7 @@
 	{:else if !itemQuery.data}
 		<div class="stage" role="status">{t('loading')}</div>
 	{:else}
-		<div class="body" inert={stale} bind:this={body}>
+		<div class="body" hidden={masked && kind !== 'list'} inert={stale} bind:this={body}>
 			{#if !tasks.length}
 				<div class="stage">
 					{#if pid === -1 && kind !== 'gantt' && !active && !masked}
@@ -1091,6 +1110,11 @@
 		flex: 1;
 		min-width: 0;
 		min-height: 0;
+	}
+	/* Suspend layout of the real table/chart under the modal. Keeping the
+	   components mounted preserves their selection and scroll state. */
+	.body[hidden] {
+		display: none;
 	}
 	.body[inert] {
 		opacity: 0.64;

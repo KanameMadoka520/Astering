@@ -34,6 +34,30 @@
 	let left = $state(0),
 		inner = $state(0),
 		outer = $state(0)
+	// Showing the pan strip also changes the scroll area's height. Measure
+	// both widths together outside observer delivery, and keep the last
+	// visible measurements while the screenshot dialog hides the table.
+	function observeWidths(table: HTMLTableElement) {
+		const container = table.parentElement!
+		let frame = 0
+		const observer = new ResizeObserver(() => {
+			if (frame) return
+			frame = requestAnimationFrame(() => {
+				frame = 0
+				const width = container.clientWidth
+				if (!width) return
+				outer = width
+				inner = table.offsetWidth
+				left = container.scrollLeft
+			})
+		})
+		observer.observe(container)
+		observer.observe(table)
+		return () => {
+			cancelAnimationFrame(frame)
+			observer.disconnect()
+		}
+	}
 	let dateKeys = ['created', 'updated', 'doneAt', 'startDate', 'endDate', 'dueDate']
 	let direct = $derived(active.includes('title') || active.includes('index'))
 	let offset = $derived(active.includes('title') ? 'title' : active[0])
@@ -93,16 +117,16 @@
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex (keyboard users need a focus target for native scrolling) -->
 	<div
 		class="scroll"
+		data-mask-scroll
 		data-voice-scroll={board.mask ? undefined : 'table'}
 		role="region"
 		aria-label={zh ? '可滚动表格区域' : 'Scrollable task table'}
 		tabindex="0"
 		bind:this={root}
-		bind:clientWidth={outer}
 		onscroll={monitor}
 	>
 		<table
-			bind:offsetWidth={inner}
+			{@attach observeWidths}
 			aria-label={localize('project.table.title', zh ? '任务表格' : 'Task table')}
 		>
 			<thead>

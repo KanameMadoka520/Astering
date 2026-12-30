@@ -2,10 +2,9 @@ import { base, api, account, browser, project, errors, folder, engine } from './
 import { expect } from '@playwright/test'
 import assert from 'node:assert/strict'
 
-async function run(width) {
+async function run(width, kinds, other) {
 	const zh = width === 320
 	const actor = await account(width, 'mapper', 805)
-	const other = await account(1366, 'mapper')
 	const { p } = actor
 	const tap = (node) => (zh ? node.tap() : node.click())
 	const request = async (path, data, method = data ? 'POST' : 'GET', via = actor) => {
@@ -24,9 +23,21 @@ async function run(width) {
 		name: zh ? '恢复真实内容' : 'Restore real content',
 		exact: true,
 	})
+	const sampleView = preview.locator('[data-example-view]')
 	const writes = []
 	const exports = []
 	let downloads = 0
+	const example = (url) => /^\/assets\/ScreenshotExample-[\w-]{8}\.js$/.test(url.pathname)
+	const covered = () =>
+		preview.evaluate((dialog) =>
+			[
+				[1, 1],
+				[innerWidth - 1, 1],
+				[1, innerHeight - 1],
+				[innerWidth - 1, innerHeight - 1],
+			].every(([x, y]) => dialog.contains(document.elementFromPoint(x, y))),
+		)
+	let sampleRequests = 0
 	p.on('download', () => downloads++)
 	p.on('requestfailed', (request) => {
 		if (['stylesheet', 'script', 'document'].includes(request.resourceType()))
@@ -34,11 +45,12 @@ async function run(width) {
 	})
 	p.on('request', (request) => {
 		const url = new URL(request.url())
+		if (example(url)) sampleRequests++
 		if (url.pathname.startsWith('/api/v2/user/export')) exports.push(url.pathname)
 		if (['POST', 'PATCH', 'PUT', 'DELETE'].includes(request.method()) && !url.pathname.includes('/refresh'))
 			writes.push(url.pathname)
 	})
-	for (const kind of ['list', 'kanban', 'table', 'gantt']) {
+	for (const kind of kinds) {
 		const view = views.find((v) => v.view_kind === kind)
 		const original = 'Original private test ' + width + ' ' + kind
 		const changed = 'Changed private test ' + width + ' ' + kind
@@ -54,8 +66,16 @@ async function run(width) {
 		const card = kind === 'gantt' ? control.locator('b') : control
 		const href =
 			base + path + '/' + view.id + '?s=' + encodeURIComponent('private test ' + width + ' ' + kind)
+		const before = sampleRequests
 		await p.goto(href)
 		await expect(card).toHaveText(original, { timeout: 20000 })
+		const scrolled = kind === 'gantt' || (kind === 'table' && width === 320)
+		const real = p.locator(kind === 'gantt' ? '.views .chart' : '.views .table-wrap .scroll')
+		const scroll = () => real.evaluate((node) => node.scrollLeft)
+		if (scrolled) {
+			await real.evaluate((node) => (node.scrollLeft = 120))
+			await expect.poll(scroll).toBe(120)
+		}
 		const newName = zh ? '新建任务' : 'New task'
 		const drawer = p.getByRole('dialog', { name: newName })
 		const title = drawer.getByLabel(zh ? '任务标题' : 'Task title', { exact: false })
@@ -70,7 +90,47 @@ async function run(width) {
 			await title.fill(draft)
 			await tap(drawer.getByRole('button', { name: zh ? '关闭' : 'Close', exact: true }))
 		}
-		await enable()
+		assert.equal(sampleRequests, before, 'a private view must not preload the example')
+		if (kind === 'kanban' || kind === 'list') {
+			// Block only the sample. The real page must already be hidden while
+			// it is in flight, through failure, and until the user restores it.
+			let release
+			let unavailableReplies = 0
+			const pause = new Promise((resolve) => (release = resolve))
+			await p.route(example, async (route) => {
+				await pause
+				await route.fulfill({ status: 503, contentType: 'text/plain', body: 'Synthetic outage' })
+				if (route.request().method() === 'GET') unavailableReplies++
+			})
+			try {
+				await enable()
+				await expect.poll(() => sampleRequests).toBeGreaterThan(before)
+				await expect(preview.getByRole('status')).toBeVisible()
+				await expect(unmask).toBeFocused()
+				assert.ok(await covered())
+				await expect(p.locator('body')).not.toContainText(original)
+				await expect(p.locator('body')).not.toContainText(draft)
+				await expect(p).toHaveTitle('Astering')
+			} finally {
+				release()
+			}
+			const retry = preview.getByRole('button', { name: zh ? '重新加载示例' : 'Retry sample' })
+			await expect(retry).toBeVisible()
+			await expect.poll(() => unavailableReplies).toBeGreaterThan(0)
+			await expect(preview.getByRole('alert')).toBeVisible()
+			await expect(p.locator('body')).not.toContainText(original)
+			await expect(p.locator('body')).not.toContainText('North ridge')
+			assert.ok(await covered())
+			await p.screenshot({ path: folder + '/unavailable-' + kind + '-' + width + '.png' })
+			await p.unroute(example)
+			await Promise.all([
+				p.waitForResponse(
+					(response) =>
+						response.request().method() === 'GET' && example(new URL(response.url())) && response.ok(),
+				),
+				tap(retry),
+			])
+		} else await enable()
 		await expect(preview).toContainText(zh ? '示例项目' : 'Example project')
 		await expect(
 			preview.locator(
@@ -78,24 +138,14 @@ async function run(width) {
 			),
 		).toHaveCount(0)
 		await expect(preview.getByRole('button')).toHaveCount(1)
-		await expect(preview.locator('[data-example-view]')).toHaveAttribute('data-example-view', kind)
+		await expect(sampleView).toHaveAttribute('data-example-view', kind)
 		await expect(
 			preview.locator(kind === 'kanban' ? 'article' : kind === 'list' ? 'li' : 'tbody tr'),
 		).toHaveCount(8)
 		if (kind === 'kanban') await expect(preview.locator('section')).toHaveCount(4)
 		if (kind === 'gantt') await expect(preview.locator('thead th')).toHaveCount(8)
-		assert.ok(
-			await preview.evaluate(
-				(dialog) =>
-					dialog.scrollWidth <= dialog.clientWidth + 1 &&
-					[
-						[1, 1],
-						[innerWidth - 1, 1],
-						[1, innerHeight - 1],
-						[innerWidth - 1, innerHeight - 1],
-					].every(([x, y]) => dialog.contains(document.elementFromPoint(x, y))),
-			),
-		)
+		assert.ok(await preview.evaluate((dialog) => dialog.scrollWidth <= dialog.clientWidth + 1))
+		assert.ok(await covered())
 		await expect(control).toHaveCount(0)
 		await expect(
 			p.locator(
@@ -147,6 +197,7 @@ async function run(width) {
 		}
 		await tap(unmask)
 		await expect(card).toHaveText(changed)
+		if (scrolled) await expect.poll(scroll).toBe(120)
 		if (zh && kind === 'kanban')
 			await expect(p.getByRole('button', { name: '显示设置', exact: true })).toBeFocused()
 		else await expect(mask).toBeFocused()
@@ -155,7 +206,9 @@ async function run(width) {
 			await expect(title).toHaveValue(draft)
 			await tap(drawer.getByRole('button', { name: zh ? '关闭' : 'Close', exact: true }))
 		}
+		const beforeReopen = sampleRequests
 		await enable()
+		await expect(sampleView).toHaveAttribute('data-example-view', kind)
 		if (width === 320 && kind !== 'list') {
 			const pan = preview.getByRole('region')
 			await pan.focus()
@@ -165,22 +218,34 @@ async function run(width) {
 		}
 		await p.keyboard.press('Escape')
 		await expect(card).toHaveText(changed)
+		if (scrolled) await expect.poll(scroll).toBe(120)
+		assert.equal(sampleRequests, beforeReopen, 'reopening must reuse the loaded example')
 		assert.equal((await request(taskPath)).description, '<p>Draft sensitive fixture</p>')
 	}
 	assert.deepEqual(writes, [])
 	assert.deepEqual(exports, [])
 	assert.equal(downloads, 0)
 	await actor.ctx.close()
-	await other.ctx.close()
-	console.log(
-		'PASS',
-		engine,
-		width,
-		'four masked views hide titles and export entry, block shortcuts, retain drafts after remote update and perform no writes or exports',
-	)
 }
 try {
-	for (const width of [1366, 320]) await run(width)
+	for (const width of [1366, 320]) {
+		const other = await account(1366, 'mapper')
+		try {
+			// WebKit can retain the result of a module preload across document navigations.
+			// Keep each outage and the normal load path in separate contexts.
+			await run(width, ['list'], other)
+			await run(width, ['kanban'], other)
+			await run(width, ['table', 'gantt'], other)
+		} finally {
+			await other.ctx.close()
+		}
+		console.log(
+			'PASS',
+			engine,
+			width,
+			'four masked views hide titles and export entry, block shortcuts, retain drafts after remote update and perform no writes or exports',
+		)
+	}
 	assert.deepEqual(errors, [])
 } finally {
 	await browser.close()

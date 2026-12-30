@@ -328,7 +328,9 @@
 	<button class="ba-control ba-icon" aria-label={zh ? '前一时段' : 'Earlier'} onclick={() => shift(-1)}>
 		<ArrowLeft size={16} />
 	</button>
-	<button class="ba-control" onclick={locate}><LocateFixed size={15} />{localize('input.datepicker.today', zh ? '今天' : 'Today')}</button>
+	<button class="ba-control" onclick={locate}>
+		<LocateFixed size={15} />{localize('input.datepicker.today', zh ? '今天' : 'Today')}
+	</button>
 	<button class="ba-control ba-icon" aria-label={zh ? '后一时段' : 'Later'} onclick={() => shift(1)}>
 		<ArrowRight size={16} />
 	</button>
@@ -365,7 +367,7 @@
 	</div>
 </div>
 {#if message}<p role="alert" class="ba-issue">{message}</p>{/if}
-<div class="chart" bind:this={area} bind:clientWidth={width} style:--width={size + 'px'}>
+<div class="chart" data-mask-scroll bind:this={area} bind:clientWidth={width} style:--width={size + 'px'}>
 	<div class="line heading">
 		<div class="meta" bind:offsetWidth={sidebar}>
 			<span>{zh ? '任务排期' : 'Schedule'}</span>
