@@ -43,7 +43,6 @@ let task = 0
 let actorToken = ''
 let oldPage, candidate
 let attachmentID, uploadModal
-let uploadPosts = 0
 const multipartPosts = []
 let pendingUploadResponse
 
@@ -235,6 +234,41 @@ async function incompleteUploadStage(step) {
 	)
 }
 
+async function holdAttachmentReceipt(page, endpoint, committed) {
+	if (ENGINE === 'webkit') {
+		// WebKit's intercepted blob can be absent from route.fetch(). Keep
+		// the original multipart request and withhold only the app callback.
+		await page.exposeFunction('holdUploadReceipt', async (status) => {
+			committed.resolve(status)
+			await releaseResponse.promise
+		})
+		await page.evaluate((endpoint) => {
+			const send = XMLHttpRequest.prototype.send
+			XMLHttpRequest.prototype.send = function (body) {
+				const receive = this.onload
+				this.onload = async (event) => {
+					if (this.responseURL !== endpoint) return receive?.call(this, event)
+					XMLHttpRequest.prototype.send = send
+					await window.holdUploadReceipt(this.status)
+					this.onerror.call(this, new ProgressEvent('error'))
+				}
+				send.call(this, body)
+			}
+		}, endpoint)
+		return
+	}
+	await page.route(endpoint, async (route) => {
+		if (!multipart(route.request())) return route.continue()
+		try {
+			committed.resolve((await route.fetch({ maxRedirects: 0, maxRetries: 0 })).status())
+		} catch (error) {
+			committed.reject(error)
+		}
+		await releaseResponse.promise
+		await route.abort('failed')
+	})
+}
+
 async function uploadStage(step) {
 	if (step === 'maintenance-1') {
 		await sameDocument(oldPage, 'legacy')
@@ -245,18 +279,7 @@ async function uploadStage(step) {
 		await candidate.goto(home + '/tasks/' + task)
 		await mark(candidate, 'candidate')
 		const committed = Promise.withResolvers()
-		await candidate.route('**/api/v2/tasks/' + task + '/attachments', async (route) => {
-			if (route.request().method() !== 'POST') return route.continue()
-			uploadPosts++
-			try {
-				assert.equal((await route.fetch({ maxRedirects: 0 })).status(), 201)
-				committed.resolve()
-			} catch (error) {
-				committed.reject(error)
-			}
-			await releaseResponse.promise
-			await route.abort('failed')
-		})
+		await holdAttachmentReceipt(candidate, home + '/api/v2/tasks/' + task + '/attachments', committed)
 		const [choose] = await Promise.all([
 			candidate.waitForEvent('filechooser', { timeout: 12_000 }),
 			button(candidate, /^(Upload|上传附件)$/).tap(),
@@ -264,8 +287,11 @@ async function uploadStage(step) {
 		await choose.setFiles(file)
 		uploadModal = candidate.getByRole('dialog', { name: /^(Upload task attachments|上传任务附件)$/ })
 		await button(uploadModal, /^(Start upload|开始上传)$/).tap()
-		await committed.promise
-		const [attachment] = (await actor('tasks/' + task)).attachments
+		assert.equal(await committed.promise, 201)
+		assert.deepEqual(multipartPosts, ['move-3'])
+		const { attachments } = await actor('tasks/' + task)
+		assert.equal(attachments.length, 1)
+		const [attachment] = attachments
 		assert.equal(attachment.file.name, file.name)
 		attachmentID = attachment.id
 		await expect(button(uploadModal, /^(Stop upload|停止上传)$/)).toBeVisible()
@@ -287,7 +313,7 @@ async function uploadStage(step) {
 	await button(uploadModal, /^(Check task attachments|核对任务附件)$/).tap()
 	await expect(uploadModal.getByText(new RegExp('#' + attachmentID))).toBeVisible()
 	const reopened = await readLegacyAttachment(file)
-	assert.equal(uploadPosts, 1)
+	assert.deepEqual(multipartPosts, ['move-3'])
 	await shot(reopened, 'legacy-upload-byte-identical')
 	console.error('PASS one multipart POST, one attachment, matching bytes after rollback')
 }
@@ -308,7 +334,9 @@ try {
 			).id
 			oldPage = await context.newPage()
 			oldPage.setDefaultTimeout(12_000)
-			await oldPage.goto(home + '/login')
+			// Start at the task and let .81 restore this route on login. A
+			// second full navigation cancels the legacy dashboard's fetches.
+			await oldPage.goto(home + '/tasks/' + task)
 			const username = oldPage.locator('#username')
 			const password = oldPage.locator('input[type=password]').first()
 			await startup(oldPage, username)
@@ -316,7 +344,6 @@ try {
 			await password.fill(LAB_LOGIN)
 			await oldPage.locator('.login-submit').tap()
 			await expect(password).toBeHidden()
-			await oldPage.goto(home + '/tasks/' + task)
 			await expect(oldEditor(oldPage)).toContainText(original)
 			if (!uploading) {
 				await oldAction(oldPage).tap()
