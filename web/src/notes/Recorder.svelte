@@ -161,6 +161,21 @@
 			!captionAccessLost &&
 			!blocked,
 	)
+	const speechSettings = '/user/settings/ai?tab=transcription'
+	let needsSetup = $derived(
+		!local &&
+			!active &&
+			!captionAccessLost &&
+			!blocked &&
+			!saving &&
+			!saveError &&
+			!!prefs.data &&
+			!prefs.isError &&
+			!connections.isError &&
+			!connections.isFetching &&
+			connections.data?.length === 0 &&
+			!unconfirmedCount,
+	)
 	let unavailableReason = $derived.by(() => {
 		if (active || available || captionAccessLost) return ''
 		if (blocked)
@@ -187,9 +202,14 @@
 			)
 		if (!prefs.data || connections.isPending)
 			return localize('notes.speech.loading', zh ? '正在读取录音设置…' : 'Loading recording settings…')
+		if (needsSetup)
+			return localize(
+				'notes.speech.setupHint',
+				zh ? '使用你自己的识别配置。' : 'Use your own speech settings.',
+			)
 		return localize(
 			'notes.speech.selectFirst',
-			zh ? '请先点按下方选择语音连接。' : 'Choose a speech connection below first.',
+			zh ? '请先选择语音连接。' : 'Choose a speech connection first.',
 		)
 	})
 	let meter = $derived(rec.display)
@@ -212,6 +232,7 @@
 		if (selection) return [selection.name, selection.model, selection.shared_by].filter(Boolean).join(' · ')
 		if (connections.isPending || prefs.isPending)
 			return localize('notes.speech.loading', zh ? '正在读取录音设置…' : 'Loading recording settings…')
+		if (needsSetup) return localize('notes.speech.setup', zh ? '配置语音识别' : 'Set up speech recognition')
 		return localize('notes.speech.choose', zh ? '选择语音连接' : 'Choose a speech connection')
 	})
 	let lostAccess = $derived(['authentication', 'connection', 'permission_changed'].includes(meter.error))
@@ -332,6 +353,10 @@
 		if (sourceFailed) {
 			void connections.refetch()
 			void prefs.refetch()
+			return
+		}
+		if (needsSetup) {
+			nav.go(speechSettings)
 			return
 		}
 		openOptions(event)
@@ -588,14 +613,16 @@
 	<div class="voice-controls">
 		<button
 			type="button"
-			class="voice-source"
-			aria-haspopup={sourceFailed ? undefined : 'dialog'}
+			class={['voice-source', { setup: needsSetup }]}
+			aria-haspopup={sourceFailed || needsSetup ? undefined : 'dialog'}
 			onclick={selectSource}
 		>
 			<span>
-				{local
-					? localize('notes.speech.device', zh ? '设备识别' : 'On-device speech')
-					: localize('notes.speech.current', zh ? '当前语音连接' : 'Current speech connection')}
+				{needsSetup
+					? localize('notes.speech.notConfigured', zh ? '暂无可用连接' : 'No connection yet')
+					: local
+						? localize('notes.speech.device', zh ? '设备识别' : 'On-device speech')
+						: localize('notes.speech.current', zh ? '当前语音连接' : 'Current speech connection')}
 			</span>
 			<strong dir="auto">{sourceName}</strong>
 		</button>
@@ -760,10 +787,7 @@
 							)}
 						</small>
 					{/if}
-					{#if !selection && !active}<button
-							class="action frame"
-							onclick={() => nav.go('/user/settings/ai?tab=transcription')}
-						>
+					{#if !selection && !active}<button class="action frame" onclick={() => nav.go(speechSettings)}>
 							{zh ? '配置模型' : 'Configure models'}
 						</button>{/if}
 					{#if selection}<p class="hint">
@@ -1013,6 +1037,11 @@
 		gap: 2px;
 		min-width: 0;
 		font-size: 0.81rem;
+	}
+	.voice-source.setup strong {
+		color: #ffea54;
+		text-decoration: underline;
+		text-underline-offset: 3px;
 	}
 	.voice-source span {
 		color: #c1c9ca;

@@ -263,6 +263,15 @@ async function check(browser, profile) {
 			(await owner.call(path + '/collaboration')).members.map((entry) => entry.role),
 			['owner'],
 		)
+		// An owner with no speech provider can configure their own connection
+		// directly from the transcript tab, without searching through settings.
+		await button(dialog, closeName).click()
+		await owner.page.locator('[data-voice-section="transcript"]').click()
+		const setup = owner.page.locator('.voice-source')
+		await expect(setup).toContainText(text('配置语音识别', 'Set up speech recognition'))
+		await setup.click()
+		await expect(owner.page.locator('[data-tab="transcription"]')).toHaveAttribute('aria-pressed', 'true')
+		assert.equal(new URL(owner.page.url()).pathname, '/user/settings/ai')
 		for (const person of [owner, editor, viewer]) assert.deepEqual(person.errors, [])
 		console.log(
 			JSON.stringify({ width: profile.width, language: profile.language, tone: profile.tone, checked: true }),
