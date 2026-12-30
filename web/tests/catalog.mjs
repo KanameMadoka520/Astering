@@ -59,6 +59,9 @@ async function exercise(width) {
 	const search = p.getByRole('searchbox', { name: '搜索项目' })
 	const row = (i) => rows.nth(i).locator('a.record')
 	const photo = (label) => p.screenshot({ path: out + '/catalog-' + width + '-' + label + '.png' })
+	const layouts = p.getByRole('group', { name: '项目视图' })
+	const cards = layouts.getByRole('button', { name: '卡片网格' })
+	const details = layouts.getByRole('button', { name: '详情列表' })
 	const checkVisible = async (i) => {
 		await expect(row(i)).toBeFocused()
 		try {
@@ -105,6 +108,47 @@ async function exercise(width) {
 	const n = await rows.count()
 	assert.ok(n > 54)
 	const last = Math.floor((n - 1) / 18)
+	if (width >= 1024) {
+		await expect(details).toHaveAttribute('aria-pressed', 'true')
+		const requests = []
+		const record = (request) => {
+			if (new URL(request.url()).pathname === '/api/v2/projects') requests.push(request.method())
+		}
+		p.on('request', record)
+		await cards.focus()
+		await p.keyboard.press('Enter')
+		await expect(cards).toBeFocused()
+		await expect(cards).toHaveAttribute('aria-pressed', 'true')
+		await expect(rows).toHaveCount(n)
+		const bounds = await Promise.all([rows.nth(0).boundingBox(), rows.nth(1).boundingBox()])
+		assert.ok(bounds[0].y === bounds[1].y && bounds[0].x + bounds[0].width < bounds[1].x)
+		await photo('cards')
+		const target = await row(0).getAttribute('href')
+		const id = target.split('/')[2]
+		await search.fill('#' + id)
+		await expect(rows).toHaveCount(1)
+		await act(rows.first().locator('[aria-expanded]'))
+		await expect(rows.first().locator('.preview')).toContainText('未完成')
+		await act(details)
+		await expect(rows.first().locator('.preview')).toContainText('未完成')
+		await expect(search).toHaveValue('#' + id)
+		await expect(row(0)).toHaveAttribute('href', target)
+		assert.deepEqual(requests, [], 'layout changes must not request the project catalog')
+		p.off('request', record)
+		await act(cards)
+		await row(0).focus()
+		await p.keyboard.press('Enter')
+		await p.waitForURL(new URL(target, url).href)
+		await p.goBack()
+		await expect(search).toHaveValue('#' + id)
+		await expect(cards).toHaveAttribute('aria-pressed', 'true')
+		await expect(row(0)).toBeFocused()
+		await p.reload()
+		await expect(cards).toHaveAttribute('aria-pressed', 'true')
+		await expect(rows).toHaveCount(n)
+		await act(details)
+		await photo('details')
+	}
 	await expect(selection).toHaveValue('0')
 	await expect
 		.poll(() => p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth))
@@ -171,7 +215,8 @@ async function exercise(width) {
 	console.log(ENGINE, width, n, last, found)
 }
 try {
-	for (const w of [1366, 390, 320, 768]) await exercise(w)
+	for (const w of process.env.ASTERING_DESKTOP_ONLY === '1' ? [1366, 1024] : [1366, 390, 320, 768])
+		await exercise(w)
 	assert.deepEqual(errors, [])
 } finally {
 	await browser.close()

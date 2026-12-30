@@ -46,7 +46,10 @@ export const relations = [
 export function currentTheme(schema: string): Theme {
 	return themes.find((t) => t === schema) ?? (schema === 'starlight' ? 'stars' : 'auto')
 }
-export function localKey(user: UserInfoBody | undefined, setting: 'theme' | 'lang' | 'recent') {
+export function localKey(
+	user: UserInfoBody | undefined,
+	setting: 'theme' | 'lang' | 'recent' | 'projectLayout',
+) {
 	const id = user?.id
 	return id && id > 0 && Number.isSafeInteger(id) ? 'person.' + id + '.' + setting : undefined
 }

@@ -4384,6 +4384,9 @@
     "filterLabel": "Project status"
   },
   "projectList": {
+    "layout": "Project layout",
+    "layoutDetails": "Details",
+    "layoutCards": "Cards",
     "statusAll": "All",
     "searchPlaceholder": "Name, identifier or description",
     "noMatches": "No projects match the current search and status.",

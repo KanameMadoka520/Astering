@@ -4384,6 +4384,9 @@
 		"filterLabel": "项目状态"
 	},
 	"projectList": {
+		"layout": "项目视图",
+		"layoutDetails": "详情列表",
+		"layoutCards": "卡片网格",
 		"statusAll": "全部",
 		"searchPlaceholder": "名称、标识或描述",
 		"noMatches": "没有符合当前搜索和状态的项目。",

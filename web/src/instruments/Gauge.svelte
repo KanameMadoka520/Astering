@@ -131,6 +131,16 @@
 	.full .label i {
 		margin-inline-start: auto;
 	}
+	@media (width > 840px) and (forced-colors: none) {
+		:global(#rail) .label i {
+			flex: none;
+			outline: 1px solid var(--line);
+			outline-offset: 2px;
+		}
+		:global(#rail) .label i.good {
+			background: var(--success);
+		}
+	}
 	.reading {
 		display: grid;
 		align-items: center;

@@ -1889,6 +1889,40 @@
 		padding: 10px 12px;
 		font-size: 0.94rem;
 	}
+	@media (width > 840px) {
+		.mast {
+			column-gap: 10px;
+		}
+		.mast .tagline {
+			line-height: 1.3;
+		}
+		.mast .find kbd {
+			flex: none;
+			padding: 2px 4px;
+			border: 1px solid var(--line);
+			border-radius: 2px;
+			white-space: nowrap;
+		}
+		#rail > a {
+			position: relative;
+			flex: none;
+		}
+		#rail.expanded > a {
+			min-height: 44px;
+			padding-block: 8px;
+		}
+		#rail > a > :global(svg) {
+			flex: none;
+		}
+		#rail > a.current::before {
+			content: '';
+			position: absolute;
+			inset-block: calc(50% - 7px);
+			inset-inline-start: 0;
+			width: 2px;
+			border-inline-start: 2px solid currentColor;
+		}
+	}
 	.notification-loading {
 		position: fixed;
 		inset: 46px 8px auto auto;

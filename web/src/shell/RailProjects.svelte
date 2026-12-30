@@ -288,7 +288,9 @@
 					{href}
 					onclick={(e) => navigate(e, href)}
 				>
-					<span>{p.identifier || '#' + p.id}</span>{p.title}
+					<span class="project-identifier">{p.identifier || '#' + p.id}</span><span class="project-title">
+						{p.title}
+					</span>
 				</a>
 				{#if p.id && branch?.hasChildren && !searching}
 					<button
@@ -439,7 +441,7 @@
 	a[aria-current] {
 		background: var(--dim);
 	}
-	a span {
+	.project-identifier {
 		font: 500 0.68rem var(--mono);
 		color: var(--muted);
 	}
@@ -494,6 +496,43 @@
 		cursor: grab;
 		color: var(--ink);
 		opacity: 0;
+	}
+	@media (width > 840px) {
+		.entry {
+			display: grid;
+			grid-template-columns: 28px minmax(0, 1fr) auto auto;
+			padding: 0;
+		}
+		.order,
+		.swatch {
+			position: static;
+			grid-area: 1 / 1;
+			justify-self: center;
+		}
+		.swatch {
+			border-color: color-mix(in srgb, var(--ink) 32%, transparent);
+			box-shadow: inset 0 0 0 1px #fff3;
+		}
+		.project-link {
+			grid-area: 1 / 2;
+			display: grid;
+			align-content: center;
+			gap: 3px;
+			padding-block: 7px;
+		}
+		.project-title {
+			min-width: 0;
+		}
+		.branch {
+			grid-area: 1 / 3;
+		}
+		.project-menu {
+			grid-area: 1 / 4;
+		}
+		.project-options,
+		.commands {
+			grid-column: 2 / -1;
+		}
 	}
 	.entry:hover .order,
 	.order:focus-visible,

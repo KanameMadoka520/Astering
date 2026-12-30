@@ -2,6 +2,7 @@
 	import { localize } from '../i18n/messages.svelte'
 	import { openView } from '../core/viewLoader'
 	import { onMount, untrack } from 'svelte'
+	import { SvelteSet } from 'svelte/reactivity'
 	import {
 		catalogPlace,
 		saveCatalog,
@@ -14,8 +15,9 @@
 		type ProjectStatus,
 	} from './catalog'
 
-	import { Plus, ArrowUpRight, Search, Star, ChevronRight } from '@lucide/svelte'
+	import { Plus, ArrowUpRight, Search, Star, ChevronRight, LayoutGrid, List } from '@lucide/svelte'
 	import { hasImage } from '../backdrops/model'
+	import { safeColor } from '../board/cards'
 	import { localKey, recentProjects } from '../settings/preferred'
 	import { readPreference, writePreference } from '../shell/prefs'
 	import { projectURL, type Navigation } from '../core/navigation.svelte'
@@ -45,6 +47,40 @@
 	const key = $props.id()
 	const restore = untrack(() => catalogPlace(session, projects, compact, virtualProjects))
 	const favorites = untrack(() => favoriteActions(session))
+	const layoutKey = untrack(() =>
+		compact || session.guest ? undefined : localKey(session.user, 'projectLayout'),
+	)
+	const layouts = ['details', 'cards'] as const
+	type Layout = (typeof layouts)[number]
+	let layout = $state(untrack(() => (layoutKey ? readPreference(layoutKey, layouts, 'details') : 'details')))
+	const cards = $derived(!compact && layout === 'cards')
+	function selectLayout(next: Layout) {
+		if (layout === next) return
+		layout = next
+		if (layoutKey && !session.signal.aborted) writePreference(layoutKey, next)
+	}
+	const visibleCovers = new SvelteSet<number>()
+	let coverObserver: IntersectionObserver | undefined
+	function watchCover(element: HTMLElement) {
+		const id = Number(element.dataset.cover)
+		if (typeof IntersectionObserver !== 'undefined') {
+			coverObserver ??= new IntersectionObserver(
+				(entries) => {
+					for (const { target, isIntersecting } of entries) {
+						const project = Number((target as HTMLElement).dataset.cover)
+						if (isIntersecting && target.isConnected) visibleCovers.add(project)
+						else visibleCovers.delete(project)
+					}
+				},
+				{ rootMargin: '120px 0px' },
+			)
+			coverObserver.observe(element)
+		}
+		return () => {
+			coverObserver?.unobserve(element)
+			visibleCovers.delete(id)
+		}
+	}
 	const virtualPageSize = 6
 	let text = $state(restore?.text ?? ''),
 		pinned = $state(restore?.pinned ?? false),
@@ -176,12 +212,14 @@
 		return () => {
 			stop?.abort()
 			cancelAnimationFrame(frame)
+			coverObserver?.disconnect()
 		}
 	})
 	$effect(() => {
 		const current = preview
 		if (current && !rows.some((row) => row.id === current)) preview = null
 		void rows
+		void cards
 		markers = guide && root?.querySelectorAll<HTMLElement>('article[data-range]')
 		if (guide) scroll()
 	})
@@ -226,7 +264,7 @@
 	}
 </script>
 
-<section bind:this={root} onscroll={scroll} class={{ catalog: true, compact, long: !!pages }}>
+<section bind:this={root} onscroll={scroll} class={{ catalog: true, compact, cards, long: !!pages }}>
 	<svg class="glyphs" width="0" height="0" aria-hidden="true">
 		<symbol id={key + '-star'} viewBox="0 0 24 24"><Star size={24} fill="currentColor" /></symbol>
 	</svg>
@@ -282,12 +320,34 @@
 			</div>
 		</header>
 		{#if projects.length}
-			<div class="statuses" role="group" aria-label={zh ? '项目状态' : 'Project status'}>
-				{#each projectStatuses as option}
-					<button class="action" aria-pressed={status === option} onclick={() => selectStatus(option)}>
-						{statuses[option]} <span class="status-count">{stats.counts[option]}</span>
-					</button>
-				{/each}
+			<div class="catalog-controls">
+				<div class="statuses" role="group" aria-label={zh ? '项目状态' : 'Project status'}>
+					{#each projectStatuses as option}
+						<button class="action" aria-pressed={status === option} onclick={() => selectStatus(option)}>
+							{statuses[option]} <span class="status-count">{stats.counts[option]}</span>
+						</button>
+					{/each}
+				</div>
+				{#if layoutKey}
+					<div
+						class="layout-options"
+						role="group"
+						aria-label={localize('projectList.layout', zh ? '项目视图' : 'Project layout')}
+					>
+						<button
+							class="action"
+							aria-pressed={layout === 'details'}
+							onclick={() => selectLayout('details')}
+						>
+							<List size={16} aria-hidden="true" />
+							{localize('projectList.layoutDetails', zh ? '详情列表' : 'Details')}
+						</button>
+						<button class="action" aria-pressed={layout === 'cards'} onclick={() => selectLayout('cards')}>
+							<LayoutGrid size={16} aria-hidden="true" />
+							{localize('projectList.layoutCards', zh ? '卡片网格' : 'Cards')}
+						</button>
+					</div>
+				{/if}
 			</div>
 			{#if stats.overlap}
 				<p class="status-help">
@@ -352,103 +412,134 @@
 			</button>
 		</nav>
 	{/if}
-	{#each rows as p, index (p.id)}
-		{const open = $derived(preview === p.id)}
-		{const parent = $derived(!compact && p.parent_project_id ? names.get(p.parent_project_id) : undefined)}
-		<article data-row={index} data-range={pages && index % sectionSize === 0 ? index : undefined}>
-			<button
-				class="icon-key expand"
-				title={zh ? '预览' : 'Preview'}
-				aria-label={(zh ? '预览 ' : 'Preview ') + p.title}
-				onclick={() => (preview = open ? null : p.id!)}
-				aria-expanded={open}
-				aria-describedby={key + '-id-' + p.id}
+	<div class="catalog-entries">
+		{#each rows as p, index (p.id)}
+			{const open = $derived(preview === p.id)}
+			{const parent = $derived(!compact && p.parent_project_id ? names.get(p.parent_project_id) : undefined)}
+			<article
+				data-row={index}
+				data-range={pages && index % sectionSize === 0 ? index : undefined}
+				class={{ expanded: open }}
+				style:--project-color={safeColor(p.hex_color?.replace(/^#/, ''))}
 			>
-			</button>
-			<a
-				class="record"
-				href={projectURL(p, session.user.settings)}
-				onclick={(e) => link(e, projectURL(p, session.user.settings), p.id)}
-			>
-				<span class="digits" id={key + '-id-' + p.id}>{p.identifier || '#' + p.id}</span>
-				<strong>
-					{p.title}{#if session.user.settings?.default_project_id === p.id}<small class="primary">
-							{localize('misc.default', zh ? '默认' : 'Default')}
-						</small>{/if}{#if p.is_favorite}
-						<svg width="13" height="13" aria-hidden="true"><use href={'#' + key + '-star'} /></svg>{/if}
-					{#if parent}<small class="parent">{parent}</small>{/if}
-				</strong>
-				<span class="role">
-					{#if p.is_completed}<span class="milestone">
-							{localize('projectStatus.completed', zh ? '已完成' : 'Completed')}
-						</span>{/if}
-					{#if !compact && p.is_archived}<span class="milestone">
-							{localize('project.archived', zh ? '已归档' : 'Archived')}
-						</span>{/if}
-					{p.max_permission === 2
-						? zh
-							? '管理'
-							: 'Admin'
-						: p.max_permission === 1
-							? zh
-								? '可编辑'
-								: 'Editor'
-							: zh
-								? '只读'
-								: 'Viewer'}
-				</span>
-			</a>
-			{#if !compact && (p.max_permission ?? 0) >= (p.is_archived ? 2 : 1)}
-				<button
-					class="icon-key revise"
-					title={p.is_archived ? (zh ? '恢复' : 'Restore') : localize('menu.edit', zh ? '编辑' : 'Edit')}
-					aria-label={(p.is_archived ? (zh ? '恢复 ' : 'Restore ') : zh ? '编辑 ' : 'Edit ') + p.title}
-					onclick={() => (editing = p)}
-					aria-describedby={key + '-id-' + p.id}
-				>
-				</button>
-			{/if}
-		</article>
-		{#if open}
-			<div class="preview">
-				{#if hasImage(p) && !session.guest}
-					<div class="cover">
-						{#await openView('backdrops/Picture', () => import('../backdrops/Picture.svelte')) then picture}
-							<picture.default {session} project={p} alt={zh ? '项目背景' : 'Project background'} />
-						{:catch}
-							<p role="status">{zh ? '背景预览暂时不可用。' : 'Background preview unavailable.'}</p>
-						{/await}
+				<div class="entry-heading">
+					<button
+						class="icon-key expand"
+						title={zh ? '预览' : 'Preview'}
+						aria-label={(zh ? '预览 ' : 'Preview ') + p.title}
+						onclick={() => (preview = open ? null : p.id!)}
+						aria-expanded={open}
+						aria-describedby={key + '-id-' + p.id}
+					>
+					</button>
+					<a
+						class="record"
+						href={projectURL(p, session.user.settings)}
+						onclick={(e) => link(e, projectURL(p, session.user.settings), p.id)}
+					>
+						{#if cards}
+							<div class="card-banner" aria-hidden="true">
+								{#if hasImage(p) && !session.guest}
+									<div class="card-cover" data-cover={p.id} {@attach watchCover}>
+										{#if visibleCovers.has(p.id!)}
+											{#await openView('backdrops/Picture', () => import('../backdrops/Picture.svelte')) then picture}
+												<picture.default {session} project={p} />
+											{:catch}
+												<!-- The color plate remains available if the image viewer cannot load. -->
+											{/await}
+										{/if}
+									</div>
+								{/if}
+							</div>
+						{/if}
+						<span class="digits" id={key + '-id-' + p.id}>{p.identifier || '#' + p.id}</span>
+						<strong>
+							<span class="record-title">
+								<span>{p.title}</span>
+								{#if session.user.settings?.default_project_id === p.id}
+									<small class="primary">{localize('misc.default', zh ? '默认' : 'Default')}</small>
+								{/if}
+								{#if p.is_favorite}
+									<svg width="13" height="13" aria-hidden="true"><use href={'#' + key + '-star'} /></svg>
+								{/if}
+							</span>
+							{#if parent}<small class="parent">{parent}</small>{/if}
+						</strong>
+						<span class="role">
+							{#if p.is_completed}<span class="milestone">
+									{localize('projectStatus.completed', zh ? '已完成' : 'Completed')}
+								</span>{/if}
+							{#if !compact && p.is_archived}<span class="milestone archived">
+									{localize('project.archived', zh ? '已归档' : 'Archived')}
+								</span>{/if}
+							<span class="access">
+								{p.max_permission === 2
+									? zh
+										? '管理'
+										: 'Admin'
+									: p.max_permission === 1
+										? zh
+											? '可编辑'
+											: 'Editor'
+										: zh
+											? '只读'
+											: 'Viewer'}
+							</span>
+						</span>
+					</a>
+					{#if !compact && (p.max_permission ?? 0) >= (p.is_archived ? 2 : 1)}
+						<button
+							class="icon-key revise"
+							title={p.is_archived ? (zh ? '恢复' : 'Restore') : localize('menu.edit', zh ? '编辑' : 'Edit')}
+							aria-label={(p.is_archived ? (zh ? '恢复 ' : 'Restore ') : zh ? '编辑 ' : 'Edit ') + p.title}
+							onclick={() => (editing = p)}
+							aria-describedby={key + '-id-' + p.id}
+						>
+						</button>
+					{/if}
+				</div>
+				{#if open}
+					<div class="preview">
+						{#if !cards && hasImage(p) && !session.guest}
+							<div class="cover">
+								{#await openView('backdrops/Picture', () => import('../backdrops/Picture.svelte')) then picture}
+									<picture.default {session} project={p} alt={zh ? '项目背景' : 'Project background'} />
+								{:catch}
+									<p role="status">{zh ? '背景预览暂时不可用。' : 'Background preview unavailable.'}</p>
+								{/await}
+							</div>
+						{/if}
+						{#if tasks.isError}<Issue {lang} error={tasks.error} retry={() => tasks.refetch()} />
+						{:else if tasks.data}
+							<p>{zh ? '未完成' : 'Open'} · {tasks.data.total}</p>
+							{#each tasks.data.items ?? [] as task (task.id)}
+								{const target = $derived(projectURL(p, session.user.settings) + '?task=' + task.id)}
+								<a href={target} onclick={(e) => link(e, target)}>{task.title} <ArrowUpRight size={14} /></a>
+							{/each}
+							{#if !compact && !session.guest && p.id && p.id > 0 && !p.is_archived}
+								{const station = $derived('/?station=' + p.id + '&view=current')}
+								<a class="station-link" href={station} onclick={(e) => link(e, station, p.id)}>
+									{zh ? '在工作台查看全部待办' : 'View open tasks in workspace'}
+									<ArrowUpRight size={14} />
+								</a>
+							{/if}
+						{:else}<p>{zh ? '正在读取任务…' : 'Loading tasks…'}</p>{/if}
 					</div>
 				{/if}
-				{#if tasks.isError}<Issue {lang} error={tasks.error} retry={() => tasks.refetch()} />
-				{:else if tasks.data}
-					<p>{zh ? '未完成' : 'Open'} · {tasks.data.total}</p>
-					{#each tasks.data.items ?? [] as task (task.id)}
-						{const target = $derived(projectURL(p, session.user.settings) + '?task=' + task.id)}
-						<a href={target} onclick={(e) => link(e, target)}>{task.title} <ArrowUpRight size={14} /></a>
-					{/each}
-					{#if !compact && !session.guest && p.id && p.id > 0 && !p.is_archived}
-						{const station = $derived('/?station=' + p.id + '&view=current')}
-						<a class="station-link" href={station} onclick={(e) => link(e, station, p.id)}>
-							{zh ? '在工作台查看全部待办' : 'View open tasks in workspace'}
-							<ArrowUpRight size={14} />
-						</a>
-					{/if}
-				{:else}<p>{zh ? '正在读取任务…' : 'Loading tasks…'}</p>{/if}
-			</div>
-		{/if}
-	{:else}
-		{#if compact}
-			<div class="stage">
-				{projects.length
-					? zh
-						? '没有匹配的项目'
-						: 'No matching projects'
-					: zh
-						? '还没有可访问的项目'
-						: 'No projects available'}
-			</div>{/if}
-	{/each}
+			</article>
+		{:else}
+			{#if compact}
+				<div class="stage">
+					{projects.length
+						? zh
+							? '没有匹配的项目'
+							: 'No matching projects'
+						: zh
+							? '还没有可访问的项目'
+							: 'No projects available'}
+				</div>{/if}
+		{/each}
+	</div>
 	{#if virtualRows.length}
 		<section class="virtual" aria-labelledby={key + '-virtual'}>
 			<h2 id={key + '-virtual'}>{zh ? '收藏与已保存的筛选条件' : 'Favorites and saved filters'}</h2>
@@ -598,7 +689,8 @@
 		content-visibility: auto;
 		contain-intrinsic-block-size: auto 48px;
 	}
-	.long article:focus-within {
+	.long article:focus-within,
+	.long article.expanded {
 		content-visibility: visible;
 	}
 	nav {
@@ -697,7 +789,7 @@
 		box-sizing: border-box;
 	}
 	header,
-	article,
+	.entry-heading,
 	.search,
 	label,
 	.record {
@@ -734,6 +826,30 @@
 		flex-wrap: wrap;
 		gap: 6px;
 		margin-block: 0.6rem;
+	}
+	.catalog-controls,
+	.layout-options {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+	.layout-options {
+		margin-inline-start: auto;
+		gap: 2px;
+		border: 1px solid var(--line);
+		background: var(--paper);
+		padding: 2px;
+	}
+	.layout-options .action {
+		gap: 6px;
+	}
+	.layout-options .action[aria-pressed='true'] {
+		box-shadow: inset 0 -2px 0 var(--accent);
+	}
+	.catalog-controls :global(svg),
+	.record-title svg {
+		flex: none;
 	}
 	.statuses button {
 		min-block-size: 44px;
@@ -773,6 +889,9 @@
 	}
 	article {
 		border-bottom: 1px solid var(--line);
+		min-inline-size: 0;
+	}
+	.entry-heading {
 		gap: 3px;
 	}
 	article:hover,
@@ -800,6 +919,24 @@
 		font-size: 0.96rem;
 		overflow-wrap: anywhere;
 		flex: 1;
+		min-width: 0;
+	}
+	.record-title {
+		display: flex;
+		align-items: baseline;
+		flex-wrap: wrap;
+		column-gap: 6px;
+		line-height: 1.4;
+	}
+	.record-title > span {
+		min-width: 0;
+	}
+	.record-title svg {
+		align-self: center;
+		color: var(--warn);
+	}
+	.record-title .primary {
+		margin-inline-start: 0;
 	}
 	.role {
 		display: flex;
@@ -814,6 +951,9 @@
 		color: var(--ink);
 		border-inline-start: 2px solid currentColor;
 		padding-inline-start: 5px;
+	}
+	.access {
+		white-space: nowrap;
 	}
 	.preview {
 		padding: 10px 18px;
@@ -834,21 +974,226 @@
 		font-weight: 600;
 		min-height: 44px;
 	}
+	@media screen and (min-width: 800px) {
+		.catalog:not(.compact) {
+			padding-inline: clamp(24px, 3.2vw, 56px);
+		}
+		.catalog:not(.compact, .long) {
+			padding-block-start: clamp(20px, 3.2vw, 46px);
+		}
+		.catalog:not(.compact) header {
+			min-height: 56px;
+			align-items: center;
+			padding-block-end: 10px;
+		}
+		.long header {
+			margin-block-start: clamp(20px, 3.2vw, 46px);
+		}
+		.catalog:not(.compact) h1 {
+			display: flex;
+			align-items: baseline;
+			gap: 12px;
+			letter-spacing: -0.035em;
+		}
+		.catalog:not(.compact) h1 .digits {
+			max-width: none;
+			font-size: 0.78rem;
+			font-weight: 500;
+			letter-spacing: 0;
+			white-space: nowrap;
+		}
+		.catalog:not(.compact) .search label,
+		.catalog:not(.compact) .search .action,
+		.catalog:not(.compact) .statuses .action {
+			box-sizing: border-box;
+			min-block-size: 40px;
+		}
+		.catalog:not(.compact) .search .primary {
+			font-size: 0.9rem;
+		}
+		.catalog:not(.compact) .catalog-controls {
+			justify-content: space-between;
+			gap: 6px 12px;
+			margin-block: 10px;
+		}
+		.catalog:not(.compact) .statuses {
+			margin: 0;
+		}
+		.statuses .action:not([aria-pressed='true']) .status-count {
+			color: var(--muted);
+		}
+		.status-help {
+			margin-block: 8px 12px;
+		}
+		.catalog:not(.compact, .cards) .entry-heading {
+			display: grid;
+			grid-template-columns: 36px minmax(0, 1fr) 36px;
+			min-block-size: 48px;
+		}
+		.catalog:not(.compact, .cards) .record {
+			display: grid;
+			grid-template-columns: clamp(5.5ch, 9cqw, 8rem) minmax(0, 1fr) auto 16px;
+			align-items: center;
+			padding-block: 9px;
+		}
+		.catalog:not(.compact, .cards) .record .digits {
+			min-width: 0;
+		}
+		.catalog:not(.compact, .cards) .role {
+			max-width: min(28cqw, 19rem);
+		}
+		.catalog:not(.compact) .milestone {
+			display: inline-flex;
+			align-items: center;
+			gap: 5px;
+			border-inline-start: 0;
+			padding: 2px 6px;
+			background: color-mix(in srgb, var(--success) 10%, var(--surface));
+			color: var(--success);
+			white-space: nowrap;
+		}
+		.catalog:not(.compact) .milestone.archived {
+			background: var(--dim);
+			color: var(--muted);
+		}
+		.catalog:not(.compact) .milestone::before {
+			content: '';
+			inline-size: 5px;
+			block-size: 5px;
+			border-radius: 50%;
+			background: currentColor;
+			box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 20%, transparent);
+		}
+		.preview a {
+			display: flex;
+			align-items: center;
+			gap: 8px;
+		}
+		.preview a :global(svg) {
+			flex: none;
+		}
+	}
+
+	.cards .catalog-entries {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, 238px), 1fr));
+		align-items: start;
+		gap: 12px;
+		margin-block-start: 12px;
+	}
+	.cards article {
+		position: relative;
+		border: 1px solid var(--line);
+		background: var(--surface);
+		border-radius: 3px;
+		contain-intrinsic-block-size: auto 178px;
+	}
+	.cards article:focus-within,
+	.cards article:hover {
+		border-color: var(--muted);
+	}
+	.card-banner {
+		display: block;
+		position: relative;
+		grid-column: 1 / -1;
+		block-size: 56px;
+		margin-inline: -12px;
+		border-block-end: 1px solid var(--line);
+		background:
+			linear-gradient(90deg, var(--project-color, var(--line)) 3px, transparent 3px),
+			repeating-linear-gradient(
+				115deg,
+				transparent 0 9px,
+				color-mix(in srgb, var(--muted) 7%, transparent) 9px 10px
+			),
+			linear-gradient(
+				100deg,
+				color-mix(in srgb, var(--project-color, var(--blue)) 9%, var(--surface)),
+				var(--paper)
+			);
+	}
+	.card-cover {
+		position: absolute;
+		inset: 0 0 0 3px;
+		overflow: hidden;
+	}
+	.cards .entry-heading {
+		position: relative;
+	}
+	.cards .record {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 16px;
+		grid-template-rows: 56px auto minmax(2.6rem, 1fr) auto;
+		align-items: start;
+		gap: 7px 8px;
+		min-height: 176px;
+		padding: 0 12px 12px;
+	}
+	.cards .record > .digits {
+		grid-column: 1 / -1;
+		max-width: none;
+		min-width: 0;
+		padding-inline-end: 70px;
+		font-size: 0.73rem;
+	}
+	.cards .record strong {
+		grid-column: 1 / -1;
+		font-size: 1rem;
+	}
+	.cards .record-title {
+		line-height: 1.3;
+	}
+	.cards .parent {
+		margin-block-start: 4px;
+	}
+	.cards .role {
+		grid-column: 1;
+		justify-content: flex-start;
+		gap: 4px 6px;
+	}
+	.cards .record::after {
+		grid-column: 2;
+		color: var(--muted);
+		align-self: center;
+	}
+	.cards .expand,
+	.cards .revise {
+		position: absolute;
+		inset-block-start: 58px;
+		inset-inline-end: 2px;
+		z-index: 1;
+		min-inline-size: 32px;
+		min-block-size: 32px;
+	}
+	.cards .entry-heading:has(.revise) .expand {
+		inset-inline-end: 35px;
+	}
+	.cards .preview {
+		border-block-start: 1px solid var(--line);
+		background: var(--paper);
+		padding-inline: 12px;
+	}
+	@media (forced-colors: active) {
+		.layout-options .action[aria-pressed='true'] {
+			outline: 1px solid Highlight;
+			outline-offset: -2px;
+		}
+	}
 	@container library (max-width:440px) {
-		.record {
+		.catalog:not(.cards) .record {
 			display: grid;
 			grid-template-columns: minmax(0, 1fr) minmax(0, auto) auto;
 			gap: 4px 8px;
 			padding: 10px 6px;
 		}
-		.record strong {
+		.catalog:not(.cards) .record strong {
 			grid-area: 1 / 1 / 2 / 3;
 		}
-		.record .digits {
+		.catalog:not(.cards) .record .digits {
 			grid-area: 2/1/3/2;
 			min-width: 0;
 		}
-		.record .role {
+		.catalog:not(.cards) .record .role {
 			grid-area: 2/2/3/4;
 		}
 	}
