@@ -35,13 +35,11 @@ async function actor(width, user = 'reader') {
 		const login = await context.request.post(base + '/api/v2/login', { data: { username: user, password } })
 		assert.equal(login.status(), 200)
 		token = (await login.json()).token
-		const me = await context.request.get(base + '/api/v2/user', { headers: { Authorization: 'Bearer ' + token } })
-		assert.equal(me.status(), 200)
-		const { id } = await me.json()
-		await page.addInitScript(({ id, theme, lang }) => {
-			for (const suffix of ['auto', 'light', 'dark', 'stars']) localStorage.setItem(`astering.ui.person.${id}.theme.${suffix}`, theme)
-			for (const suffix of ['auto', 'en', 'zh-CN']) localStorage.setItem(`astering.ui.person.${id}.lang.${suffix}`, lang)
-		}, { id, theme: themes[width], lang })
+		const settings = await context.request.patch(base + '/api/v2/user/settings/general', {
+			headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/merge-patch+json' },
+			data: { language: lang, frontend_settings: { color_schema: themes[width] } },
+		})
+		assert.ok([200, 204, 304].includes(settings.status()))
 	}
 	if (legacy) await page.addInitScript(({ base, token }) => {
 		localStorage.setItem('API_URL', base)

@@ -46,11 +46,11 @@ async function actor(username) {
 			maxRedirects: 0,
 			...options,
 		})
-	const { id } = await (await request('/user')).json()
-	await context.addInitScript((id) => {
-		for (const suffix of ['auto', 'zh-CN', 'en'])
-			localStorage.setItem(`astering.ui.person.${id}.lang.${suffix}`, 'en')
-	}, id)
+	const settings = await request('/user/settings/general', 'PATCH', {
+		headers: { 'Content-Type': 'application/merge-patch+json' },
+		data: { language: 'en' },
+	})
+	assert.ok([200, 204, 304].includes(settings.status()))
 	const page = await context.newPage()
 	page.setDefaultTimeout(12500)
 	page.on('pageerror', (error) => invalid.push(error.name))
