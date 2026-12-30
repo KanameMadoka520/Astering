@@ -9,7 +9,7 @@
 <p align="center"><b>Self-hosted projects, schedules and field notes with an optional AI assistant</b></p>
 <p align="center">
   <a href="README.md">简体中文</a> ·
-  <a href="https://github.com/KanameMadoka520/Astering/releases/tag/v3.0.0">Release</a> ·
+  <a href="https://github.com/KanameMadoka520/Astering/releases/tag/v3.1.0">Release</a> ·
   <a href="deploy/standalone/README.md">Install</a> ·
   <a href="docs/rewrite/OPERATOR-GUIDE.en.md">Operator guide</a> ·
   <a href="docs/architecture-3.md">Architecture</a> ·
@@ -28,22 +28,22 @@ The current `3.1.0` source includes [Wellness](docs/wellness.md#english). Log a 
 | --- | --- |
 | [![Journal with hydration progress and meals](docs/screenshots/3.1/journal.png)](docs/screenshots/3.1/journal.png) | [![Daily hydration and meal trends](docs/screenshots/3.1/year.png)](docs/screenshots/3.1/year.png) |
 
-Screenshots use synthetic data. [Build the current source](docs/build-3.md) for these features. Back up your instance and run the [database migration](docs/wellness.md#english) before upgrading.
+Screenshots use synthetic data. Use the packages below or [build the current source](docs/build-3.md). Back up your instance and run the [database migration](docs/wellness.md#english) before upgrading.
 
-## Install the published 3.0.0 packages
+## Install 3.1.0
 
 | Target | Downloads and instructions |
 | --- | --- |
-| New Docker installation on Linux amd64 | [Docker image](https://github.com/KanameMadoka520/Astering/releases/download/v3.0.0/astering-v3.0.0-linux-amd64.docker.tar.gz) · [Compose kit](https://github.com/KanameMadoka520/Astering/releases/download/v3.0.0/astering-v3.0.0-compose.tar.gz) · [Setup](deploy/standalone/README.md) |
-| Native Linux amd64 | [Binary and web client](https://github.com/KanameMadoka520/Astering/releases/download/v3.0.0/astering-v3.0.0-linux-amd64.tar.gz) · [Operator guide](docs/rewrite/OPERATOR-GUIDE.en.md) |
-| Android 8.0+ on ARM64 | [Signed APK](https://github.com/KanameMadoka520/Astering/releases/download/v3.0.0/astering-v3.0.0-aster.82-android.apk) · [Android sources](android/) |
-| Source and checksums | [Source snapshot](https://github.com/KanameMadoka520/Astering/releases/download/v3.0.0/astering-v3.0.0-source.tar.gz) · [SHA256SUMS](https://github.com/KanameMadoka520/Astering/releases/download/v3.0.0/SHA256SUMS) · [Release notes](docs/release-3.0.0.md) |
+| New Docker installation on Linux amd64 | [Docker image](https://github.com/KanameMadoka520/Astering/releases/download/v3.1.0/astering-v3.1.0-linux-amd64.docker.tar.gz) · [Compose kit](https://github.com/KanameMadoka520/Astering/releases/download/v3.1.0/astering-v3.1.0-compose.tar.gz) · [Setup](deploy/standalone/README.md) |
+| Native Linux amd64 | [Binary and web client](https://github.com/KanameMadoka520/Astering/releases/download/v3.1.0/astering-v3.1.0-linux-amd64.tar.gz) · [Operator guide](docs/rewrite/OPERATOR-GUIDE.en.md) |
+| Android 8.0+ on ARM64 | [Signed APK](https://github.com/KanameMadoka520/Astering/releases/download/v3.1.0/astering-v3.1.0-aster.83-android.apk) · [Android sources](android/) |
+| Source and checksums | [Source snapshot](https://github.com/KanameMadoka520/Astering/releases/download/v3.1.0/astering-v3.1.0-source.tar.gz) · [SHA256SUMS](https://github.com/KanameMadoka520/Astering/releases/download/v3.1.0/SHA256SUMS) · [Release notes](docs/release-3.1.0.md) |
 
 **New installation.** Verify the two Docker archives and load the local image. Follow the [Compose instructions](deploy/standalone/README.md) to create a private configuration, provision PostgreSQL and create the first user. The app binds to `127.0.0.1:13458`. Registration and outbound jobs are disabled in this configuration. Set up [HTTPS](docs/rewrite/REVERSE-PROXY.en.md) before remote access.
 
 **Existing installation.** Rehearse on an isolated copy and verify a restorable backup of the database, files, service secret and configuration before switching. The native database is PostgreSQL. Read the [operator guide](docs/rewrite/OPERATOR-GUIDE.en.md) before migrating from `2.7.1-aster.81`. Run `migrate init` only on an empty database. Once users have resumed writing, preserve the latest data through any rollback.
 
-**Android.** Version `3.0.0-aster.82` uses the same package identity and signing certificate as the preceding release. Enter your own HTTPS URL on first launch. Existing users can check for updates in client settings. Save recordings and drafts before installing the upgrade. Offline speech models can be downloaded separately.
+**Android.** Version `3.1.0-aster.83` uses the same package identity and signing certificate as the preceding release. The app icon now matches the black and yellow star on the website. Enter your own HTTPS URL on first launch. Existing users can check for updates in client settings. Save recordings and drafts before installing the upgrade. Offline speech models can be downloaded separately.
 
 ## Working with Astering
 

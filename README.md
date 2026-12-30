@@ -9,7 +9,7 @@
 <p align="center"><b>Aster的AI集成工业系统</b><br>记录行动，让一路走来的点滴渐成星群。</p>
 <p align="center">
   <a href="README.en.md">English</a> ·
-  <a href="https://github.com/KanameMadoka520/Astering/releases/tag/v3.0.0">下载 3.0.0</a> ·
+  <a href="https://github.com/KanameMadoka520/Astering/releases/tag/v3.1.0">下载 3.1.0</a> ·
   <a href="deploy/standalone/README.md">安装</a> ·
   <a href="docs/upgrade-3.md">升级</a> ·
   <a href="docs/architecture-3.md">技术架构</a> ·
@@ -29,23 +29,23 @@ Astering 是面向个人和小团队的自托管项目管理与记录系统，�
 | --- | --- |
 | [![水杯进度和当天的饮食记录](docs/screenshots/3.1/journal.png)](docs/screenshots/3.1/journal.png) | [![按天查看饮水和餐食趋势](docs/screenshots/3.1/year.png)](docs/screenshots/3.1/year.png) |
 
-截图使用模拟记录。要部署这些功能，请[从当前源码构建](docs/build-3.md)，并按[升级说明](docs/wellness.md#部署与验证)先完成备份和数据库迁移。
+截图使用模拟记录。可使用下方发行包或[从源码构建](docs/build-3.md)。已有站点请按[升级说明](docs/release-3.1.0.md)完成备份和数据库迁移。
 
-## 已发布的 3.0.0 安装包
+## 获取 3.1.0
 
 | 我要做什么 | 入口 |
 | --- | --- |
-| 在新服务器部署 | [Linux amd64 Docker 镜像](https://github.com/KanameMadoka520/Astering/releases/download/v3.0.0/astering-v3.0.0-linux-amd64.docker.tar.gz) · [Compose 新装包](https://github.com/KanameMadoka520/Astering/releases/download/v3.0.0/astering-v3.0.0-compose.tar.gz) · [逐步安装](deploy/standalone/README.md) |
-| 在 Linux 直接运行 | [Rust 可执行文件与完整网页](https://github.com/KanameMadoka520/Astering/releases/download/v3.0.0/astering-v3.0.0-linux-amd64.tar.gz) · [安装与 systemd](docs/rewrite/PRIVATE-INSTALL.md) |
+| 在新服务器部署 | [Linux amd64 Docker 镜像](https://github.com/KanameMadoka520/Astering/releases/download/v3.1.0/astering-v3.1.0-linux-amd64.docker.tar.gz) · [Compose 新装包](https://github.com/KanameMadoka520/Astering/releases/download/v3.1.0/astering-v3.1.0-compose.tar.gz) · [逐步安装](deploy/standalone/README.md) |
+| 在 Linux 直接运行 | [Rust 可执行文件与完整网页](https://github.com/KanameMadoka520/Astering/releases/download/v3.1.0/astering-v3.1.0-linux-amd64.tar.gz) · [安装与 systemd](docs/rewrite/PRIVATE-INSTALL.md) |
 | 从 2.7.1-aster.81 迁移 | [升级、备份和回退](docs/upgrade-3.md) · [存储转换](docs/rewrite/SOURCE-TRANSFER.md) |
-| 在 Android 上使用 | [下载签名 APK](https://github.com/KanameMadoka520/Astering/releases/download/v3.0.0/astering-v3.0.0-aster.82-android.apk) · [连接站点、录音和通知](docs/android-client.md) |
-| 阅读和复现这一版 | [源码快照](https://github.com/KanameMadoka520/Astering/releases/download/v3.0.0/astering-v3.0.0-source.tar.gz) · [文件校验值](https://github.com/KanameMadoka520/Astering/releases/download/v3.0.0/SHA256SUMS) · [版本说明](docs/release-3.0.0.md) |
+| 在 Android 上使用 | [下载签名 APK](https://github.com/KanameMadoka520/Astering/releases/download/v3.1.0/astering-v3.1.0-aster.83-android.apk) · [连接站点、录音和通知](docs/android-client.md) |
+| 阅读和复现这一版 | [源码快照](https://github.com/KanameMadoka520/Astering/releases/download/v3.1.0/astering-v3.1.0-source.tar.gz) · [文件校验值](https://github.com/KanameMadoka520/Astering/releases/download/v3.1.0/SHA256SUMS) · [版本说明](docs/release-3.1.0.md) |
 
 **首次安装**使用 PostgreSQL 和独立文件卷。按[安装指南](deploy/standalone/README.md)校验并载入镜像，初始化空库，创建第一个账户。默认只在本机 `127.0.0.1:13458` 提供服务，注册和外发任务关闭。正式访问请配置自己的 [HTTPS 域名](docs/rewrite/REVERSE-PROXY.zh-CN.md)。
 
 **已有数据**请先在隔离副本演练。保留数据库、文件树、加密配置、原服务密钥和权限映射。旧站升级走 `migrate up`，`migrate init` 只适用于确认为空的新库。恢复写入后回退必须包含新写入。
 
-**Android 8.0+ · ARM64**　客户端版本为 `3.0.0-aster.82`。第一次打开时手动填写服务器 HTTPS 地址。旧版可用头像菜单中的客户端设置检查更新，也可以安装上面的同签名 APK。正在录音时先保存再升级。可选本地识别模型在应用内另行下载。
+**Android 8.0+ · ARM64**　客户端版本为 `3.1.0-aster.83`。桌面和启动图标已更新为黑底黄星。第一次打开时手动填写服务器 HTTPS 地址。旧版可用头像菜单中的客户端设置检查更新，也可以安装上面的同签名 APK。正在录音时先保存再升级。可选本地识别模型在应用内另行下载。
 
 ## 从一段现场记录到一份完成的项目
 
@@ -83,7 +83,7 @@ Astering 是面向个人和小团队的自托管项目管理与记录系统，�
 | 长期积累 | [星图](docs/compass.md) · [公告与打卡](docs/project-announcements-routines.md) · [附件归属](docs/attachment-retention.md) · [网盘管理](docs/drive-batch-management.md) |
 | 协作与维护 | [多账户隔离](docs/multi-user-isolation.md) · [项目协作](docs/project-collaboration-tools.md) · [管理员手册](docs/rewrite/OPERATOR-GUIDE.zh-CN.md) · [安全报告](.github/SECURITY.md) |
 
-## 3.0 的技术架构
+## 3.x 的技术架构
 
 | 目录 | 用途 |
 | --- | --- |
