@@ -1,7 +1,9 @@
 # Use the extracted Linux runtime archive as context, or preview/image.sh
 # for a local build. The source checkout alone is not a runtime archive.
 FROM debian:trixie-slim@sha256:62bd423aeee912639ca8ee681c2b762cb3e25137e0a92b20be455898a9f034ad
-RUN mkdir -p /srv/astering/files && chown 10001:10001 /srv/astering/files && chmod 0700 /srv/astering/files
+# Pre-create the document directory so COPY's file mask cannot hide it.
+RUN mkdir -p /srv/astering/files /usr/share/doc/astering \
+    && chown 10001:10001 /srv/astering/files && chmod 0700 /srv/astering/files
 COPY --chmod=0555 astering /usr/local/bin/astering
 COPY --chmod=0444 LICENSE /usr/share/doc/astering/LICENSE
 COPY site/ /srv/astering/site/
