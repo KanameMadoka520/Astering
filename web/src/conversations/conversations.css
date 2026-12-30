@@ -288,9 +288,9 @@
 	align-items: center;
 	gap: 8px;
 }
-.ar-identity img {
-	border-radius: 50%;
-	background: var(--ar-glow);
+.ar-brand-mark {
+	flex: none;
+	border-radius: 5px;
 }
 .ar-scope {
 	display: inline-flex;
@@ -357,11 +357,15 @@
 }
 .ar-emblem {
 	order: 1;
-	width: clamp(98px, 26cqw, 189px);
+	width: clamp(66px, 18cqw, 120px);
+	display: grid;
+	place-items: center;
 }
-.ar-emblem svg {
+.ar-emblem img {
 	display: block;
-	width: 100%;
+	width: min(100%, 94px);
+	height: auto;
+	border-radius: 16%;
 }
 .ar-welcome h1 {
 	font: 800 clamp(1.34rem, 5cqw, 2rem)/1.2 var(--display);
@@ -591,7 +595,7 @@
 	flex-wrap: wrap;
 	margin: 15px 0 8px;
 }
-.ar-byline > span:not(.ar-star) {
+.ar-byline > span {
 	font-size: 0.8rem;
 	color: var(--muted);
 }
@@ -599,15 +603,11 @@
 	font-size: 0.8rem;
 	color: var(--warn);
 }
-.ar-star {
-	font: 850 1.25rem/1.2 var(--font);
-	display: grid;
-	place-items: center;
-	width: 25px;
-	height: 25px;
-	background: var(--hot);
-	color: var(--accent);
-	clip-path: polygon(0 0, 100% 0, 100% 74%, 74% 100%, 0 100%);
+.ar-reply-portrait {
+	flex: none;
+	object-fit: cover;
+	border-radius: 50%;
+	background: var(--ar-glow);
 }
 .ar-content,
 .ar-tape article p {

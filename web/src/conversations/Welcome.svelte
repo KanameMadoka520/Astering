@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { CalendarCheck, FolderTree, Plus, Settings2, Sun } from '@lucide/svelte'
 	import type { Snippet } from 'svelte'
+	import mark from '../../../assets/public/images/brand/app-icon.svg?no-inline'
 	import { starts, type Start } from './welcome'
 
 	let {
@@ -33,25 +34,7 @@
 	<section class="ar-welcome">
 		<div class="ar-intro">
 			<div class="ar-emblem" aria-hidden="true">
-				<svg viewBox="0 0 202 118" fill="none" stroke="currentColor">
-					{#each Array(10) as _, i}
-						<ellipse
-							cx="101"
-							cy="59"
-							rx={38 + i * 6}
-							ry={9 + i * 4}
-							transform="rotate(-16 101 59)"
-							opacity={1 - i * 0.06}
-						/>
-					{/each}
-					<path d="M0 59H202M101 1V117M13 21h12m-6-6v12M177 97h12m-6-6v12" stroke-dasharray="3 3" />
-					<path
-						d="M101 11Q105 55 149 59Q105 63 101 107Q97 63 53 59Q97 55 101 11Z"
-						fill="var(--accent)"
-						stroke-width="2"
-					/>
-					<circle cx="158" cy="23" r="4" fill="currentColor" />
-				</svg>
+				<img src={mark} alt="" width="80" height="80" decoding="async" />
 			</div>
 			<div>
 				<h1>{zh ? '今天想从哪儿开始？' : 'Where shall we start?'}</h1>

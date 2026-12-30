@@ -30,6 +30,7 @@
 	import { display } from './display'
 	import Evidence from './Evidence.svelte'
 	import VersionReceipts from './VersionReceipts.svelte'
+	import portrait from '../../../assets/arona/assistant-orbit.svg?no-inline'
 	let {
 		renderer,
 		session,
@@ -550,7 +551,7 @@
 							</div>
 						{/each}
 						<div class="ar-byline">
-							<span class="ar-star" aria-hidden="true">✦</span>
+							<img class="ar-reply-portrait" src={portrait} width="25" height="25" alt="" decoding="async" />
 							<strong>{zh ? '阿罗娜' : 'Arona'}</strong>
 							{#if run?.model}<span>{run.model}</span>{/if}
 							{#if turn.status !== 'completed'}
