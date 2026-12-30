@@ -10,12 +10,14 @@
 		Eye,
 		EyeOff,
 		List,
+		Mountain,
 		Search,
 		X,
 	} from '@lucide/svelte'
 	import { tick, untrack } from 'svelte'
 	import { blockedMove, dropAnchor } from './cards'
 	import RuleForm from '../views/RuleForm.svelte'
+	import ProjectSection from './ProjectSection.svelte'
 	import { store as savePreferences } from '../settings/service'
 	import { mayChangeRole, viewChanged, changeRole, roleTarget, type LaneRole } from './laneRole'
 	import type { BoardModel, Layout } from './model.svelte'
@@ -120,6 +122,7 @@
 	let task = $derived(tool.kind === 'move' ? column?.cards.find((item) => item.id === tool.task) : undefined)
 	let index = $derived(column?.cards.findIndex((item) => item.id === task?.id) ?? -1)
 	let search = $state('')
+	let showSection = $state(false)
 	let options = $derived(
 		board.lanes.filter(
 			(item) => item.id !== id && (item.title ?? '').toLowerCase().includes(search.trim().toLowerCase()),
@@ -135,6 +138,13 @@
 
 	function dismiss() {
 		if (board.tool === tool) board.tool = null
+	}
+
+	function jumpToColumn(id: number) {
+		if (board.tool !== tool || board.closed || board.mask || board.props.paused) return
+		if (!board.lanes.some((lane) => lane.id === id)) return
+		dismiss()
+		board.jump = { lane: id, focus: true }
 	}
 	function cancelLane() {
 		if (making) board.columnDraft = ''
@@ -368,16 +378,17 @@
 					: 'Only you can see these columns. Completing, editing or deleting a task changes its source project. Add new tasks in that project.'}
 			</p>{:else}
 			<p>{t(board.write ? 'write' : board.props.project.is_archived ? 'archived' : 'read')}</p>{/if}
+		<details class="section-disclosure" bind:open={showSection}>
+			<summary class="ba-control">
+				<span class="section-icon"><Mountain size={16} aria-hidden="true" /></span>
+				{t('sectionTitle')}
+			</summary>
+			{#if showSection}<ProjectSection {board} jump={jumpToColumn} />{/if}
+		</details>
 		{#if board.lanes.length}
 			<div class="overview">
 				{#each board.columns as column, i (column.lane.id)}
-					<button
-						class="ba-control lane-summary"
-						onclick={() => {
-							dismiss()
-							board.jump = { lane: column.lane.id, focus: true }
-						}}
-					>
+					<button class="ba-control lane-summary" onclick={() => jumpToColumn(column.lane.id)}>
 						<b>{String(i + 1).padStart(2, '0')}</b>
 						<span>{column.lane.title}</span>
 						<small>{column.loaded}/{column.total}</small>
@@ -719,6 +730,17 @@
 		font-size: 0.875rem;
 		line-height: 1.55;
 	}
+	.section-disclosure summary {
+		display: list-item;
+		list-style-position: inside;
+		padding: 0.6rem 0.5rem;
+		line-height: 1.4;
+		white-space: normal;
+	}
+	.section-icon {
+		display: inline-block;
+		margin-inline: 0.25rem 0.35rem;
+	}
 	.overview {
 		border-block: 1px solid var(--line);
 	}
@@ -760,7 +782,8 @@
 		max-width: 50%;
 	}
 	@media (pointer: coarse), (max-width: 640px) {
-		label {
+		label,
+		.section-disclosure summary {
 			min-height: 44px;
 		}
 	}
