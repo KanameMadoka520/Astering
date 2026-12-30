@@ -750,11 +750,10 @@
 		}
 	}
 
-	.primary {
+	.record-title .primary {
 		font-size: 0.72rem;
 		color: var(--blue);
 		font-weight: 550;
-		margin-inline-start: 6px;
 	}
 	.cover {
 		height: clamp(72px, 18cqw, 180px);
@@ -935,9 +934,6 @@
 		align-self: center;
 		color: var(--warn);
 	}
-	.record-title .primary {
-		margin-inline-start: 0;
-	}
 	.role {
 		display: flex;
 		flex-wrap: wrap;
@@ -1010,6 +1006,9 @@
 		}
 		.catalog:not(.compact) .search .primary {
 			font-size: 0.9rem;
+		}
+		.catalog:not(.compact) .search label {
+			padding-block: 8px;
 		}
 		.catalog:not(.compact) .catalog-controls {
 			justify-content: space-between;
@@ -1159,7 +1158,7 @@
 	.cards .expand,
 	.cards .revise {
 		position: absolute;
-		inset-block-start: 58px;
+		inset-block-start: 56px;
 		inset-inline-end: 2px;
 		z-index: 1;
 		min-inline-size: 32px;
