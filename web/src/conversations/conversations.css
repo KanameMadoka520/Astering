@@ -288,10 +288,6 @@
 	align-items: center;
 	gap: 8px;
 }
-.ar-brand-mark {
-	flex: none;
-	border-radius: 5px;
-}
 .ar-scope {
 	display: inline-flex;
 	align-items: center;
@@ -365,7 +361,9 @@
 	display: block;
 	width: min(100%, 94px);
 	height: auto;
-	border-radius: 16%;
+	border-radius: 50%;
+	aspect-ratio: 1;
+	object-fit: cover;
 }
 .ar-welcome h1 {
 	font: 800 clamp(1.34rem, 5cqw, 2rem)/1.2 var(--display);
@@ -603,6 +601,7 @@
 	font-size: 0.8rem;
 	color: var(--warn);
 }
+.ar-header-portrait,
 .ar-reply-portrait {
 	flex: none;
 	object-fit: cover;

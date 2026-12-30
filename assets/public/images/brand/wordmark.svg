@@ -1,7 +1,4 @@
 <svg xmlns="http://www.w3.org/2000/svg"
-	role="img" viewBox="0 0 300 64" width="300" height="64"><title>Astering</title><rect width="64" height="64" rx="4" fill="#dbeafe"/><g color="#191919" fill="currentColor"
-	transform="matrix(0.25 0 0 0.25 0 0)"><path fill="currentColor" d="M16 216 114 40H162L96 160 139 142 119 178 78 194 66 216Z"/>
-<path fill="currentColor" d="M144 120 170 74 232 216H182Z"/>
-<path fill="#0284c7" data-brand-accent="starlight" d="M210 24 218 48 242 56 218 64 210 88 202 64 178 56 202 48Z"/></g>
+	role="img" viewBox="0 0 300 64" width="300" height="64"><title>Astering</title><g transform="scale(.25)"><path fill="#171819" d="M0 0H256V189.44L189.44 256H0Z"/><path fill="#ffef00" data-brand-accent="starlight" d="M128 50Q138 118 206 128Q138 138 128 206Q118 138 50 128Q118 118 128 50Z"/></g>
 	<text x="74" y="45" fill="#191919" font-family="'Open Sans',system-ui,sans-serif"
 	font-size="38" font-weight="700" letter-spacing="-1">Astering</text></svg>

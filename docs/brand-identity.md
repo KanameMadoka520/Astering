@@ -4,7 +4,13 @@
 
 我们赋予 Astering“像星星闪烁、使之星光熠熠”的意象：一条记录、一次行动，逐渐连接成自己的星群。这是本项目的命名与设计寓意，不是已有词典释义的声明。星光可以通过斜向光隙表达，不要求图形是一颗完整五角星。
 
-## 斜切 A 与星蓝配色
+## 黑底黄星
+
+当前 Astering 标识沿用早期阿罗娜对话署名旁的星光图形。炭黑色 `#171819` 底板在右下角斜切，中央放置信号黄 `#ffef00` 的四角星。月之亮面和月之暗面共用这枚标识，应用字标仍随页面调整颜色。
+
+[站点标识 SVG](../web/src/art/astering.svg)是图形母版，用于启动页、站点页眉与浏览器标签页。阿罗娜使用自己的[模块头像](../assets/arona/README.md)，账户个人头像由用户管理。
+
+## 历史方案：斜切 A 与星蓝配色
 
 从 `aster.52` 起，标识采用两块不对称的斜切面和一道光隙。第一眼呈现向上的方向感，第二眼可以读出 Astering 的 A。最初采用炭黑、信号黄与白灰，以平面色、粗实体与留白建立张力。
 
@@ -18,11 +24,9 @@
 
 最初信号黄方案参考了[《明日方舟：终末地》官网](https://endfield.gryphline.com/en-us)、[官方宣传海报](https://web-static.hg-cdn.com/upload/image/20261014/be8cb7db7c9e1f307acf5c0caae546e7.jpg)与[官网实际 CSS](https://web-static.hg-cdn.com/endfield/official-v4/_next/static/css/1135c1a3999ef48b.css)。上述颜色确实用于其官方网页的强调色和结构面，不声称找到了一份官方品牌规范。Astering 借鉴配色和工业信息设计方法，没有复制游戏的标志、角色或版式，也不表示获得官方认可。
 
-## 母版与来源
+## 斜切 A 的制作记录
 
-- **共用几何轮廓**：[astering-symbol.svg](../assets/brand/astering-symbol.svg)。两个继承主体颜色的 A 路径与一个带 `data-brand-accent="starlight"` 的小星路径，只有直线段，无内嵌位图。
 - **生成概念原稿**：[astering-rift-generated.png](../assets/brand/astering-rift-generated.png)。保留设计来源，不作为运行时依赖。
-- **头像构图**：[SVG](../assets/brand/astering-avatar.svg)与[PNG](../assets/brand/astering-avatar.png)。精确复用同一组路径，深底浅青 A 与近白蓝星，不进行独立模型重绘。
 - **完整提示词与制作记录**：[astering-prompts.json](../assets/brand/astering-prompts.json)。记录斜切 A、光帆两个探索方向、最终矢量化方法、`aster.53` 原生 SVG 小星微调与 `aster.54` 配色修订。
 
 概念于 2026-11-04 使用内置 **imagegen** 生成，不使用 CLI/API 回退，也不把生成服务密钥写入仓库。生产 SVG 是参照选中概念，以原生多边形重新建立的几何，斜缝做了小尺寸可读性调整；不能将其表述为 imagegen 直接生成的 SVG，也不是原稿逐像素自动描摹。
@@ -33,22 +37,21 @@
 
 ## 明暗版本、图标与缓存
 
-标识根据实际表面的明暗选择版本，不把深色表面用的浅青透明标识直接用于白底。公开资源位于 `assets/public/images/brand/`：
+公开资源位于 `assets/public/images/brand/`：
 
 | 资源 | 使用方式 |
 | --- | --- |
-| `logo.svg` / `logo.png` / `logo-1024.png` | 透明炭黑 A 与星蓝小星，用于浅色表面与邮件。 |
-| `logo-dark.svg` | 透明浅青 A 与近白蓝小星，用于深色表面。 |
-| `wordmark.svg` / `wordmark-dark.svg` | 浅深色字标均使用浅蓝底板与黑色几何，文字分别为炭黑和浅灰。 |
-| `app-icon.svg` / `favicon.svg` | 带浅蓝底板的黑色图形，供浏览器与桌面图标使用。 |
-| `logo-mono.svg` | 纯黑同轮廓，供 Safari mask 和单色输出。 |
-| `avatar.png` / `avatar.webp` | 炭黑底、浅青 A 与近白蓝小星的品牌头像。 |
+| `logo.svg` / `logo-dark.svg` / `logo.png` / `logo-1024.png` | 黑底黄色四角星，用于品牌展示。 |
+| `wordmark.svg` / `wordmark-dark.svg` | 同一图形配炭黑或浅灰字标。 |
+| `app-icon.svg` / `favicon.svg` | 黑底黄星图标，供浏览器和安装入口使用。 |
+| `logo-mono.svg` | 纯黑四角星轮廓，供单色环境使用。 |
+| `avatar.png` / `avatar.webp` | 同一图形的方形品牌头像。 |
 
-应用内部独立 SVG 的 A 主体继承页面文字色，小星保持指定星蓝；共享字标继承当前主题的文字色。PWA 图标采用不透明浅蓝底板，maskable 按实际图形核对中央安全圆；通知 badge 使用透明底与纯白轮廓。桌面各档直接渲染同一个带底板 SVG，不从低分辨率 PNG 放大。
+PWA 的 maskable 图标将炭黑底板延伸至边缘，四角星保留在中央安全区域。通知 badge 使用透明底与纯白星形。固定位图均直接从 SVG 按各自尺寸渲染。
 
-3.x 网站的固定品牌资源使用 `no-cache` 与条件重验证，构建入口内联图形随构建产物更新。私人图片和任意固定路径不能因此获得永久缓存。
+站点构建生成带内容指纹的品牌图形。固定路径图标使用 `no-cache` 与条件重验证。已安装的系统图标可能仍由桌面系统缓存。
 
-素材验收必须检查实际 16/24/32px、浅深色页面、中英文副标题、小屏溢出、通知单色版和手机裁切。新结构不再以“单连通轮廓、中心星孔”作为验收标准；应检查两块切面、斜缝与整体方向能否辨认。桌面系统可能缓存已安装图标，不能保证资源发布后系统图标立即刷新。
+更新后检查 16px、24px 与 32px 显示、浅深色页面、小屏溢出、通知单色图标和安装图标裁切。
 
 ## 本地生成
 

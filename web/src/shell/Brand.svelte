@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte'
+	import mark from '../art/astering.svg?no-inline'
 
 	const root = document.documentElement
 	function configured(tone: 'light' | 'dark') {
@@ -26,17 +27,7 @@
 
 <span class="brand">
 	<span class="mark" aria-hidden="true">
-		<svg
-			class={{ concealed: !!source && loaded === source }}
-			aria-hidden="true"
-			viewBox="0 0 256 256"
-			width="32"
-			height="32"
-			fill="currentColor"
-		>
-			<path d="M16 216 114 40H162L96 160 139 142 119 178 78 194 66 216ZM144 120 170 74 232 216H182Z" />
-			<path fill="#0284c7" d="M210 24 218 48 242 56 218 64 210 88 202 64 178 56 202 48Z" />
-		</svg>
+		<img class={{ concealed: !!source && loaded === source }} src={mark} width="32" height="32" alt="" />
 		{#if source}
 			{#key source}
 				<img
@@ -75,14 +66,6 @@
 </span>
 
 <style>
-	@media screen and (forced-colors: none) {
-		.mark svg {
-			color: light-dark(#191919, #38bdf8);
-		}
-		.mark svg path:last-child {
-			fill: light-dark(#0284c7, #e0f2fe);
-		}
-	}
 	.name {
 		position: absolute;
 		width: 1px;

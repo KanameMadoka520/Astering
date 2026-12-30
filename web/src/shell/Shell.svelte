@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { localize } from '../i18n/messages.svelte'
+	import aronaPortrait from '../conversations/portrait'
 	import LanguageChoice from '../i18n/LanguageChoice.svelte'
 	import { openView } from '../core/viewLoader'
 	import { hasChatDrafts } from '../core/chatGuard'
@@ -45,7 +46,6 @@
 		SlidersHorizontal,
 		Clock3,
 		ArrowRightLeft,
-		MessageSquareText,
 		History,
 		ChevronDown,
 		FolderKanban,
@@ -869,7 +869,9 @@
 		onclick={(e) => go(e, '/ai')}
 		title={zh ? '阿罗娜' : 'Arona'}
 	>
-		<MessageSquareText size={20} />{zh ? '阿罗娜' : 'Arona'}
+		<img class="arona-nav-portrait" src={aronaPortrait} alt="" width="20" height="20" />{zh
+			? '阿罗娜'
+			: 'Arona'}
 	</a>
 	<a
 		class={{ current: route.name === 'automations' }}
@@ -1665,6 +1667,11 @@
 {/snippet}
 
 <style>
+	.arona-nav-portrait {
+		flex: none;
+		border-radius: 50%;
+		object-fit: cover;
+	}
 	.skip-main {
 		position: fixed;
 		inset-block-start: 8px;

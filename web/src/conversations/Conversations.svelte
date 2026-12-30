@@ -37,7 +37,7 @@
 	import { listen, limit } from './transfers'
 	import History from './History.svelte'
 	import { chatLink, type Dock } from './companion'
-	import mark from '../../../assets/public/images/brand/app-icon.svg?no-inline'
+	import portrait from './portrait'
 	import CompactionEvidence from './CompactionEvidence.svelte'
 	import Agent from './Agent.svelte'
 	import './conversations.css'
@@ -766,7 +766,7 @@
 			</button>
 			{#if chat}
 				<button class="ar-title ar-identity" onclick={() => show('details')}>
-					<img class="ar-brand-mark" src={mark} alt="" width="24" height="24" />
+					<img class="ar-header-portrait" src={portrait} alt="" width="24" height="24" />
 					<span>{chatTitle}</span>
 					<small>{totalTurns} {turnLabel} · {size(chat.storage?.total_bytes)}</small>
 				</button>
@@ -777,7 +777,9 @@
 				</button>
 			{:else}
 				<strong class="ar-title ar-identity">
-					<img class="ar-brand-mark" src={mark} alt="" width="24" height="24" />{zh ? '阿罗娜' : 'Arona'}
+					<img class="ar-header-portrait" src={portrait} alt="" width="24" height="24" />{zh
+						? '阿罗娜'
+						: 'Arona'}
 				</strong>
 			{/if}
 			<button

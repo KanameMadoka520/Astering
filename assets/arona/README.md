@@ -1,8 +1,8 @@
 # 阿罗娜头像 · Arona avatar
 
-3.0 公开版采用 Astering 原创的 [Orbit 轨道助手](assistant-orbit.svg) 作为阿罗娜的发言和悬浮窗头像。会话页使用 Astering 品牌标识。该矢量图的许可同仓库代码。
+3.0 公开版采用 Astering 原创的 [Orbit 轨道助手](assistant-orbit.svg) 作为阿罗娜的模块头像。导航入口、会话页、发言和悬浮窗共用该头像。该矢量图的许可同仓库代码。
 
-The public Astering 3.0 build uses the original Orbit illustration for Arona's replies and companion launcher. The chat workspace displays the Astering brand mark. Orbit is distributed under the repository license.
+The public Astering 3.0 build uses the original Orbit illustration throughout Arona's workspace, navigation entry, replies, and companion launcher. Orbit is distributed under the repository license.
 
 ## 历史版本署名 · Legacy attribution
 

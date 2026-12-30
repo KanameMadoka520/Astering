@@ -30,7 +30,7 @@
 	import { display } from './display'
 	import Evidence from './Evidence.svelte'
 	import VersionReceipts from './VersionReceipts.svelte'
-	import portrait from '../../../assets/arona/assistant-orbit.svg?no-inline'
+	import portrait from './portrait'
 	let {
 		renderer,
 		session,

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { CalendarCheck, FolderTree, Plus, Settings2, Sun } from '@lucide/svelte'
 	import type { Snippet } from 'svelte'
-	import mark from '../../../assets/public/images/brand/app-icon.svg?no-inline'
+	import portrait from './portrait'
 	import { starts, type Start } from './welcome'
 
 	let {
@@ -34,7 +34,7 @@
 	<section class="ar-welcome">
 		<div class="ar-intro">
 			<div class="ar-emblem" aria-hidden="true">
-				<img src={mark} alt="" width="80" height="80" decoding="async" />
+				<img src={portrait} alt="" width="80" height="80" decoding="async" />
 			</div>
 			<div>
 				<h1>{zh ? '今天想从哪儿开始？' : 'Where shall we start?'}</h1>
