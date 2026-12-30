@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onDestroy, tick } from 'svelte'
+	import { localize } from '../i18n/messages.svelte'
 	import { savedCaption } from './api'
 	import type { UnconfirmedCaption } from './capture.svelte'
 	import type { Context, Segment } from './model'
@@ -98,15 +99,39 @@
 	</p>
 	<div class="actions">
 		{#if !saved}
-			<button type="button" bind:this={checkButton} aria-disabled={checking || undefined} onclick={verify}>
-				{zh ? '核对已保存分段' : 'Check saved segments'}
+			<button
+				type="button"
+				bind:this={checkButton}
+				aria-label={zh ? '核对已保存分段' : 'Check saved segments'}
+				aria-disabled={checking || undefined}
+				onclick={verify}
+			>
+				{localize('notes.speech.checkShort', zh ? '核对分段' : 'Check')}
 			</button>
-			<button type="button" aria-disabled={checking || undefined} onclick={copy}>
-				{zh ? '复制未确认字幕' : 'Copy unconfirmed caption'}
+			<button
+				type="button"
+				aria-label={zh ? '复制未确认字幕' : 'Copy unconfirmed caption'}
+				aria-disabled={checking || undefined}
+				onclick={copy}
+			>
+				{localize('notes.speech.copyShort', zh ? '复制' : 'Copy')}
 			</button>
 		{/if}
-		<button type="button" bind:this={dismissButton} onclick={dismiss}>
-			{saved ? (zh ? '关闭核对结果' : 'Dismiss result') : zh ? '舍弃字幕草稿' : 'Discard caption draft'}
+		<button
+			type="button"
+			bind:this={dismissButton}
+			aria-label={saved
+				? zh
+					? '关闭核对结果'
+					: 'Dismiss result'
+				: zh
+					? '舍弃字幕草稿'
+					: 'Discard caption draft'}
+			onclick={dismiss}
+		>
+			{saved
+				? localize('notes.speech.closeShort', zh ? '关闭' : 'Dismiss')
+				: localize('notes.speech.discardShort', zh ? '舍弃草稿' : 'Discard')}
 		</button>
 	</div>
 </section>
@@ -116,7 +141,7 @@
 		display: grid;
 		gap: 0.35rem;
 		min-inline-size: 0;
-		padding: 0.6rem;
+		padding: 0.45rem;
 		border: 1px solid var(--line);
 		border-radius: 0.4rem;
 	}
@@ -132,7 +157,7 @@
 		box-sizing: border-box;
 		inline-size: 100%;
 		min-inline-size: 0;
-		padding: 0.55rem;
+		padding: 0.35rem;
 		border: 1px solid var(--line);
 		border-radius: 0.35rem;
 		background: var(--surface);

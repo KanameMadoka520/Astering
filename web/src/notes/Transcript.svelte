@@ -58,8 +58,6 @@
 	const id = untrack(() => note.id)
 	const life = new AbortController()
 	let zh = $derived(lang === 'zh-CN')
-	const preferences = createQuery(() => preferenceQuery(session))
-	let zone = $derived(preferences.data?.live_notes_timezone || zoneFor(session.user.settings?.timezone))
 	let positions = $state([0]),
 		index = $state(0),
 		last = $state(true),
@@ -71,13 +69,15 @@
 	let frozen = $state.raw<Page>()
 	const request = createQuery(() => segmentQuery(session, id, cursor))
 	const lastSegmentID = () => session.cache.getQueryData<Page>(latest(id))?.next
-	let captionAccessLost = $derived(
-		[401, 403, 404].includes((request.error as { status?: number })?.status ?? 0),
-	)
-	let page = $derived(frozen ?? request.data)
+	let readAccessLost = $derived([401, 403, 404].includes((request.error as { status?: number })?.status ?? 0))
+	let canWrite = $derived(note.role !== 'viewer' && !readAccessLost)
+	let recorderMounted = $state(untrack(() => canWrite))
+	const preferences = createQuery(() => ({ ...preferenceQuery(session), enabled: canWrite }))
+	let zone = $derived(preferences.data?.live_notes_timezone || zoneFor(session.user.settings?.timezone))
+	let page = $derived(readAccessLost ? undefined : (frozen ?? request.data))
 	let rows = $derived(page?.items ?? [])
 	let all = $derived(rows.length > 0 && rows.every((r) => selection.includes(r.id)))
-	let text = $derived(fragment || quote(rows, selection, zone, lang))
+	let text = $derived(readAccessLost ? '' : fragment || quote(rows, selection, zone, lang))
 	let matchMissing = $derived(!last && pinned && index === 0 && rows[0]?.id !== pinned && !request.isPending)
 	let sending = $state(false),
 		draft = $state(''),
@@ -170,7 +170,7 @@
 		fragment = ''
 	}
 	function apply() {
-		if (!text.trim() || added === text || locked) return
+		if (!canWrite || !text.trim() || added === text || locked) return
 		if (append(text)) added = text
 	}
 	async function copy() {
@@ -207,7 +207,7 @@
 		sending = true
 	}
 	function deliver() {
-		if (draft.length > 12000 || !draft.trim()) return
+		if (readAccessLost || draft.length > 12000 || !draft.trim()) return
 		const clear = stageDraft(session, draft)
 		try {
 			nav.go('/ai?source=notes')
@@ -217,6 +217,7 @@
 		}
 	}
 	function begin() {
+		if (!canWrite || recording || locked) return
 		sentence = ''
 		clock = ''
 		start = last ? (rows.at(-1)?.end_ms ?? 0) : 0
@@ -250,7 +251,7 @@
 	)
 	let invalid = $state(false)
 	async function submit() {
-		if (!valid || saving || recording || locked) return
+		if (!canWrite || !valid || saving || recording || locked) return
 		const body = raw ?? manual(sentence, start, end, clock, zone, mirror)
 		if (!body) {
 			invalid = true
@@ -262,12 +263,12 @@
 		failed = false
 		try {
 			const result = await saveSegment(session, id, body, life.signal)
-			if (life.signal.aborted) return
+			if (life.signal.aborted || readAccessLost) return
 			tooLarge = !!body.append_to_article && !result.article_appended
 			sentence = ''
 			raw = undefined
 			manualOpen = false
-			jumpLatest()
+			if (canWrite) jumpLatest()
 		} catch (e) {
 			failed = true
 			const status = (e as { status: number })?.status
@@ -288,7 +289,7 @@
 		}
 	}
 	function receive(receipt: Receipt) {
-		if (life.signal.aborted || session.signal.aborted || receipt.segment.note_id !== id) return
+		if (!canWrite || life.signal.aborted || session.signal.aborted || receipt.segment.note_id !== id) return
 		if (receipt.segment.append_to_article && !receipt.segment.article_appended) tooLarge = true
 		const key = latest(id)
 		const first = latestReceiptCount === 0
@@ -351,7 +352,20 @@
 		if (!recording && refreshTimer) refresh()
 	})
 	$effect(() => {
-		segmentDraft = (manualOpen && !!sentence.trim()) || saving
+		segmentDraft = canWrite && ((manualOpen && !!sentence.trim()) || saving)
+	})
+	$effect(() => {
+		if (canWrite) recorderMounted = true
+	})
+	$effect(() => {
+		if (!readAccessLost) return
+		reset()
+		manualOpen = false
+		sentence = ''
+		raw = undefined
+		tooLarge = false
+		sending = false
+		draft = ''
 	})
 	$effect(() => {
 		void text
@@ -367,21 +381,23 @@
 	})
 </script>
 
-<Recorder
-	{session}
-	{lang}
-	{nav}
-	{id}
-	{receive}
-	{recover}
-	{lastSegmentID}
-	{captionAccessLost}
-	visible={active}
-	segmentCount={note.segment_count}
-	bind:recording
-	bind:pendingCaption
-	blocked={locked || manualOpen}
-/>
+{#if recorderMounted}
+	<Recorder
+		{session}
+		{lang}
+		{nav}
+		{id}
+		{receive}
+		{recover}
+		{lastSegmentID}
+		captionAccessLost={!canWrite}
+		visible={active && canWrite}
+		segmentCount={note.segment_count}
+		bind:recording
+		bind:pendingCaption
+		blocked={locked || manualOpen}
+	/>
+{/if}
 <div class="tools">
 	<button class="action" aria-pressed={last && !frozen} onclick={jumpLatest}>{zh ? '最新' : 'Latest'}</button>
 	<button class="action" aria-pressed={!last && !pinned} onclick={() => first()}>
@@ -413,14 +429,16 @@
 		>
 			<ListChecks size={17} />
 		</button>{/if}
-	<button
-		class="icon-key append"
-		aria-label={zh ? '手动添加分段' : 'Add segment manually'}
-		disabled={recording || locked}
-		onclick={begin}
-	>
-		<Plus size={18} />
-	</button>
+	{#if canWrite}
+		<button
+			class="icon-key append"
+			aria-label={localize('notes.speech.manual', zh ? '手动添加分段' : 'Add segment manually')}
+			disabled={recording || locked}
+			onclick={begin}
+		>
+			<Plus size={18} />
+		</button>
+	{/if}
 </div>
 {#if page?.incomplete || (last && page && page.total < note.segment_count) || frozen}<button
 		class="action resume"
@@ -444,13 +462,20 @@
 	</div>
 {:else if !rows.length}<div class="stage">
 		<p>
-			{zh
-				? '暂无分段。开始听写或手动添加，原始文字会按顺序保留。'
-				: 'Start dictation or add a segment. Original text stays in order.'}
+			{canWrite
+				? localize(
+						'notes.speech.start',
+						zh
+							? '暂无分段。开始听写或手动添加，原始文字会按顺序保留。'
+							: 'Start dictation or add a segment. Original text stays in order.',
+					)
+				: localize('notes.speech.empty', zh ? '暂无原始转录。' : 'No transcript yet.')}
 		</p>
-		<button class="action frame" disabled={recording || locked} onclick={begin}>
-			{zh ? '添加分段' : 'Add segment'}
-		</button>
+		{#if canWrite}
+			<button class="action frame" disabled={recording || locked} onclick={begin}>
+				{localize('notes.speech.add', zh ? '添加分段' : 'Add segment')}
+			</button>
+		{/if}
 	</div>
 {:else}
 	<div
@@ -470,6 +495,7 @@
 	>
 		{#each rows as row (row.id)}
 			{const captured = $derived(dateTime(row.captured_at, zone, lang, true))}
+			{const author = $derived(row.author?.name.trim() || row.author?.username)}
 			<div
 				class={['row', { match: row.id === pinned, chosen: selection.includes(row.id) }]}
 				data-segment={row.id}
@@ -485,7 +511,15 @@
 					}}
 				/>
 				<div>
-					{#if stamp(row)}<span class="digits">{stamp(row)}</span>{/if}
+					<div class="segment-meta">
+						<bdi class="author">
+							{author || localize('notes.speech.anonymous', zh ? '匿名' : 'Anonymous')}
+						</bdi>
+						{#if row.author?.username && row.author.username !== author}
+							<bdi class="handle">@{row.author.username}</bdi>
+						{/if}
+						{#if stamp(row)}<span class="digits">{stamp(row)}</span>{/if}
+					</div>
 					<small>
 						{#if captured}<time datetime={row.captured_at} title={zone}>{captured}</time>
 						{:else}{zh ? '未记录采集时间' : 'Capture time unknown'}{/if}{row.article_appended
@@ -505,9 +539,11 @@
 		<button class="icon-key" aria-label={zh ? '复制选段' : 'Copy excerpts'} onclick={copy}>
 			<Copy size={17} />
 		</button>
-		<button class="action frame" disabled={locked || added === text} onclick={apply}>
-			<ArrowDownLeft size={16} />{added === text ? (zh ? '已追加' : 'Added') : zh ? '加入正文' : 'Append'}
-		</button>
+		{#if canWrite}
+			<button class="action frame" disabled={locked || added === text} onclick={apply}>
+				<ArrowDownLeft size={16} />{added === text ? (zh ? '已追加' : 'Added') : zh ? '加入正文' : 'Append'}
+			</button>
+		{/if}
 		<button class="action solid" onclick={() => handoff('organize')}>
 			<Sparkles size={16} />{zh ? '交给阿罗娜' : 'Ask Arona'}
 		</button>
@@ -525,10 +561,10 @@
 			</small>{/if}
 	</div>
 {/if}
-{#if manualOpen}
+{#if manualOpen && canWrite}
 	<Modal
 		{lang}
-		title={zh ? '手动添加分段' : 'Add segment manually'}
+		title={localize('notes.speech.manual', zh ? '手动添加分段' : 'Add segment manually')}
 		kicker={zone}
 		close={dismiss}
 		locked={saving}
@@ -674,7 +710,7 @@
 		color: var(--blue);
 	}
 	.rows {
-		min-height: 0;
+		min-height: 7rem;
 		overflow: auto;
 		overscroll-behavior: contain;
 		flex: 1;
@@ -695,11 +731,24 @@
 	.row .digits {
 		color: var(--blue);
 	}
+	.segment-meta {
+		display: flex;
+		align-items: baseline;
+		flex-wrap: wrap;
+		gap: 0.1rem 0.5rem;
+		overflow-wrap: anywhere;
+	}
+	.author {
+		font-weight: 720;
+	}
+	.handle {
+		color: var(--muted);
+		font-size: 0.78rem;
+	}
 	.row small {
 		display: inline-block;
 		font-size: 0.75rem;
 		color: var(--muted);
-		margin-inline-start: 8px;
 	}
 	.row p {
 		margin: 6px 0 0;

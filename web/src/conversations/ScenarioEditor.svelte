@@ -92,7 +92,7 @@
 	let full = $derived((prefs?.profiles?.length ?? 0) >= 20)
 	let labels = $derived([
 		['project_tasks', zh ? '项目与任务' : 'Projects & tasks'],
-		['notes', zh ? '个人笔记' : 'Notes'],
+		['notes', localize('toolModules.notes', zh ? '笔记与协作' : 'Notes & collaboration')],
 		['compass', zh ? '星图' : 'Compass'],
 		['wellness', zh ? '休养生息' : 'Wellness'],
 	] as const)
@@ -363,6 +363,16 @@
 							</option>
 						</select>
 					</label>
+					{#if field === 'notes' && draft.options.tool_modules.notes !== 'off'}
+						<small>
+							{localize(
+								'toolModules.notesHelp',
+								zh
+									? '可查看你有权阅读的笔记及原始转录。编辑者和所有者能修改正文，删除整篇仅限所有者。阿罗娜不能邀请成员。'
+									: 'Includes your notes, notes shared with you and their transcripts. Only owners and editors can make changes. Only owners can delete a note. Arona cannot invite members.',
+							)}
+						</small>
+					{/if}
 				{/each}
 				{#if automation}
 					<small>

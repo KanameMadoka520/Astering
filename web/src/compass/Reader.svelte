@@ -1,6 +1,5 @@
 <script lang="ts">
 	import { localize } from '../i18n/messages.svelte'
-	import { createQuery } from '@tanstack/svelte-query'
 	import { openView } from '../core/viewLoader'
 	import { untrack, onDestroy, tick, onMount } from 'svelte'
 	import { cloudValue, saveCloud, seedCloud, watchCloud } from '../core/cloudPreferences'
@@ -17,8 +16,11 @@
 		List,
 		RotateCcw,
 		AArrowUp,
+		LockKeyhole,
+		UsersRound,
 	} from '@lucide/svelte'
-	import { saveEntry, purge, teamAuthor } from './api'
+	import { saveEntry, purge } from './api'
+	import { changeLabel } from './credit'
 	import {
 		can,
 		denied,
@@ -48,6 +50,7 @@
 	import { zoneFor } from '../history/dates'
 	import Modal from '../drive/Modal.svelte'
 	import Article from './Article.svelte'
+	import Signature from './Signature.svelte'
 	let { lang, session, nav, verifyAccess, space, item }: SectionContext & { space?: Space; item?: Entry } =
 		$props()
 	const life = new AbortController()
@@ -61,13 +64,15 @@
 	let zh = $derived(lang === 'zh-CN'),
 		row = $derived(item!)
 	const readingKey = 'compass.reading'
-	let prefs = $state(untrack(() => {
-		if (cloudValue(session, readingKey) === undefined) {
-			const stored = readCompassJson(localCompassKey(session, key))
-			if (stored) seedCloud(session, readingKey, parseCompassReadingPrefs(stored))
-		}
-		return parseCompassReadingPrefs(cloudValue(session, readingKey))
-	}))
+	let prefs = $state(
+		untrack(() => {
+			if (cloudValue(session, readingKey) === undefined) {
+				const stored = readCompassJson(localCompassKey(session, key))
+				if (stored) seedCloud(session, readingKey, parseCompassReadingPrefs(stored))
+			}
+			return parseCompassReadingPrefs(cloudValue(session, readingKey))
+		}),
+	)
 	onMount(() => watchCloud(session, readingKey, (value) => (prefs = parseCompassReadingPrefs(value))))
 	let originalPrefs = untrack(() => ({ ...prefs }))
 	let pendingPrefs = $state(untrack(() => ({ ...prefs })))
@@ -106,10 +111,30 @@
 	)
 	let blocked = $state(false)
 	let checkingAccess = $state(false)
-	let anotherAuthor = $derived(!!row.updated_by_id && row.updated_by_id !== session.user.id)
-	const author = createQuery(() =>
-		teamAuthor(session, !blocked && anotherAuthor ? (space?.team_id ?? 0) : 0, row.updated_by_id ?? 0),
+	let hasLaterSave = $derived(row.revision > 1 || row.updated_by_id !== row.created_by_id)
+	let change = $derived(changeLabel(row, zh))
+	let writtenAt = $derived(dateTime(row.created, zone, lang, true))
+	let savedAt = $derived(dateTime(row.updated, zone, lang, true))
+	let bylineDates = $derived(
+		new Intl.DateTimeFormat(lang, {
+			timeZone: zone,
+			dateStyle: 'medium',
+			timeStyle: 'medium',
+			hourCycle: 'h23',
+		}),
 	)
+	let scope = $derived.by(() => {
+		if (!space?.team_id) return localize('compass.visibility.privateSpace', zh ? '私人空间' : 'Private space')
+		if (!row.restricted) return localize('compass.visibility.wholeSpace', zh ? '整个空间' : 'Whole space')
+		if (row.audience && !row.audience.member_ids.length && !row.audience.team_ids.length)
+			return localize('compass.visibility.authorOnly', zh ? '仅作者可见' : 'Only the author')
+		return localize(
+			'compass.visibility.selectedAudience',
+			zh ? '作者和指定成员或组' : 'Author and selected members or groups',
+		)
+	})
+	let historyLink = $derived(entryURL(row.id) + '/history')
+	let scopeLink = $derived(entryURL(row.id) + '/edit#compass-visibility')
 	let headings: NodeListOf<HTMLElement> | undefined
 	const deniedPurge = () =>
 		zh ? '已失去永久删除权限。' : 'You no longer have permission to delete this entry forever.'
@@ -287,7 +312,9 @@
 			<p role="status">{zh ? '正在重新检查访问权限…' : 'Checking access again…'}</p>
 		{:else}
 			<p class="issue" role="alert">{zh ? '暂时无法确认访问权限。' : 'Could not verify access.'}</p>
-			<button class="action solid" onclick={checkReadingAccess}>{localize('sharing.retry', zh ? '重试' : 'Retry')}</button>
+			<button class="action solid" onclick={checkReadingAccess}>
+				{localize('sharing.retry', zh ? '重试' : 'Retry')}
+			</button>
 		{/if}
 	</div>
 {:else}
@@ -321,7 +348,9 @@
 				{#if row.pinned}<PinOff size={17} />{:else}<Pin size={17} />{/if}
 			</button>{/if}
 		{#if acl.write && !trash}
-			{const editLabel = $derived(localDraft ? (zh ? '继续草稿' : 'Continue draft') : localize('menu.edit', zh ? '编辑' : 'Edit'))}
+			{const editLabel = $derived(
+				localDraft ? (zh ? '继续草稿' : 'Continue draft') : localize('menu.edit', zh ? '编辑' : 'Edit'),
+			)}
 			<button
 				class="action solid"
 				aria-label={editLabel}
@@ -379,27 +408,73 @@
 				<div class="accent">
 					<small class="digits">
 						{kindName(row.kind, zh)} / {bins[status][zh ? 0 : 1]} · REV {row.revision}
-						{#if row.restricted}· {zh ? '限制可见' : 'Restricted visibility'}{/if}
 						{#if row.pinned}
 							· {zh ? '已置顶' : 'Guiding light'}{/if}
 					</small>
 				</div>
 				<h1 id="compass-reader-title" tabindex="-1" bind:this={title} dir="auto">{row.title}</h1>
 				{#if row.subtitle}<div class="subtitle">{row.subtitle}</div>{/if}
-				<p class="byline">
-					{zh ? '更新于' : 'Updated'}
-					{dateTime(row.updated, zone, lang, true)}
-					{#if space?.team_id && row.updated_by_id}
-						· {row.updated_by_id === session.user.id
-							? zh
-								? '由你保存'
-								: 'By you'
-							: zh
-								? `由 ${author.data || `成员 #${row.updated_by_id}`} 保存`
-								: `By ${author.data || `member #${row.updated_by_id}`}`}{/if}
-					{#if reading}
-						· {zh ? '约 ' + reading + ' 分钟' : reading + ' min read'}{/if}
-				</p>
+				<div class="byline">
+					<div class="byline-credits">
+						<p>
+							<span class="credit-person">
+								<strong>{localize('compass.people.author', zh ? '作者' : 'Author')}</strong>
+								<Signature
+									person={row.created_by}
+									account={row.created_by_id}
+									source={row.created_source}
+									{zh}
+									original
+								/>
+							</span>
+							{#if row.created && writtenAt}
+								<span class="credit-event">
+									<time datetime={row.created} title={writtenAt}>
+										{bylineDates.format(new Date(row.created))}
+									</time>
+								</span>
+							{/if}
+						</p>
+						{#if hasLaterSave}
+							<p>
+								<span class="credit-person">
+									<strong>{localize('compass.people.lastEdited', zh ? '最后编辑' : 'Last edited')}</strong>
+									<Signature person={row.updated_by} account={row.updated_by_id} source={row.source} {zh} />
+								</span>
+								{#if savedAt || change}
+									<span class="credit-event">
+										{#if row.updated && savedAt}
+											<time datetime={row.updated} title={savedAt}>
+												{bylineDates.format(new Date(row.updated))}
+											</time>
+										{/if}
+										{#if change}<span>{savedAt ? ' ·\u00a0' : ''}{change}</span>{/if}
+									</span>
+								{/if}
+							</p>
+						{/if}
+					</div>
+					<div class="entry-access">
+						<span class="scope">
+							{#if row.restricted || !space?.team_id}<LockKeyhole size={15} />{:else}<UsersRound
+									size={15}
+								/>{/if}
+							<span>
+								<strong>{localize('compass.visibility.label', zh ? '可见范围' : 'Visibility')}</strong>
+								{scope}
+							</span>
+						</span>
+						{#if row.can_manage_audience && acl.write && !trash}
+							<a class="action frame" href={scopeLink} onclick={(event) => navigate(event, scopeLink)}>
+								{localize('compass.visibility.manage', zh ? '管理可见范围' : 'Manage access')}
+							</a>
+						{/if}
+						<a class="action frame" href={historyLink} onclick={(event) => navigate(event, historyLink)}>
+							<History size={15} />{localize('compass.history.title', zh ? '版本历史' : 'Version history')}
+						</a>
+					</div>
+				</div>
+				{#if reading}<p class="reading-time">{zh ? '约 ' + reading + ' 分钟' : reading + ' min read'}</p>{/if}
 				{#if row.category}
 					{const href = $derived(library(row.space_id, { category: row.category }, true))}
 					<p class="category"><a {href} onclick={(event) => navigate(event, href)}>{row.category}</a></p>
@@ -450,27 +525,12 @@
 					</div>
 				{/if}
 				<div class="end" aria-hidden="true">✦</div>
-				<footer class="entry-end">
-					{#if row.created}
-						<p>
-							{zh ? '写于' : 'Written'}
-							<time datetime={row.created}>{dateTime(row.created, zone, lang, true)}</time>
-						</p>
-					{/if}
-					{const href = $derived(entryURL(row.id) + '/history')}
-					<a class="action frame" {href} onclick={(event) => navigate(event, href)}>
-						<History size={16} />{zh ? '版本历史' : 'Version history'}
-					</a>
-				</footer>
 			</article>
 		</div>
 	</div>
 	{#if menu}
 		<Modal {lang} kicker={'COMPASS / ' + row.id} title={row.title} close={() => (menu = false)}>
 			<div class="menu">
-				<button class="action" onclick={() => nav.go(entryURL(row.id) + '/history')}>
-					<History size={16} />{zh ? '版本历史' : 'Version history'}
-				</button>
 				<button
 					class="action"
 					onclick={() => {
@@ -671,23 +731,6 @@
 	article[data-size='large'] {
 		font-size: 1.3rem;
 	}
-	.entry-end {
-		display: flex;
-		flex-wrap: wrap;
-		justify-content: space-between;
-		align-items: center;
-		gap: 8px;
-		border-block-start: 1px solid var(--line);
-		padding-block-start: 12px;
-		color: var(--muted);
-		font:
-			0.82rem/1.5 ui-sans-serif,
-			system-ui,
-			sans-serif;
-	}
-	.entry-end p {
-		margin: 0;
-	}
 	h1 {
 		font-size: clamp(1.7rem, 2.24em, 3.8rem);
 		line-height: 1.26;
@@ -712,6 +755,7 @@
 		background: currentColor;
 	}
 	.byline,
+	.reading-time,
 	.category,
 	.labels {
 		font: 0.83rem/1.64 var(--font);
@@ -750,9 +794,58 @@
 		display: inline-flex;
 	}
 	.byline {
-		padding-bottom: 1.3em;
-		border-bottom: 1px solid var(--line);
+		display: grid;
+		gap: 8px;
+		padding: 10px 12px;
+		border-block: 1px solid var(--line);
+		border-inline-start: 2px solid var(--cs-accent);
+		background: var(--paper);
 		margin: 1em 0;
+		overflow-wrap: anywhere;
+	}
+	.byline-credits {
+		display: grid;
+		gap: 4px;
+	}
+	.byline-credits p {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		column-gap: 12px;
+		margin: 0;
+	}
+	.credit-person,
+	.credit-event {
+		min-inline-size: 0;
+		max-inline-size: 100%;
+	}
+	.credit-person strong,
+	.credit-event time {
+		white-space: nowrap;
+	}
+	.byline strong {
+		color: var(--ink);
+		margin-inline-end: 0.35em;
+	}
+	.entry-access,
+	.scope {
+		display: flex;
+		gap: 6px;
+		align-items: center;
+		flex-wrap: wrap;
+	}
+	.scope {
+		flex-wrap: nowrap;
+		margin-inline-end: 4px;
+	}
+	.scope :global(svg) {
+		flex: none;
+	}
+	.entry-access a {
+		min-block-size: 44px;
+	}
+	.reading-time {
+		margin: 0 0 0.5em;
 	}
 	blockquote {
 		margin: 1.8em 0;
@@ -825,7 +918,7 @@
 		.draft-note,
 		.state-note,
 		.empty .action,
-		.entry-end a,
+		.entry-access a,
 		.marker,
 		.end {
 			display: none !important;

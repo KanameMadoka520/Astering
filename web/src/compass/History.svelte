@@ -24,12 +24,15 @@
 		type Space,
 	} from './model'
 	import { dateTime } from '../notes/model'
+	import { localize } from '../i18n/messages.svelte'
+	import { changeLabel } from './credit'
 	import { zoneFor } from '../history/dates'
 	import { size } from '../drive/model'
 	import { prepareCompassHtml } from './readerHtml'
 	import Modal from '../drive/Modal.svelte'
 	import Issue from '../shell/Issue.svelte'
 	import Article from './Article.svelte'
+	import Signature from './Signature.svelte'
 	let { session, lang, nav, space, item }: Context & { space?: Space; item?: Entry } = $props()
 	const life = new AbortController()
 	onDestroy(() => life.abort())
@@ -65,6 +68,9 @@
 		restoreIssue = $state('')
 	let selected = $state<HTMLElement>()
 	let list = $derived(zh ? '保存的版本' : 'Saved versions')
+	let unknownAction = $derived(
+		localize('compass.history.action.unknown', zh ? '操作未记录' : 'Action not recorded'),
+	)
 	function watchLayout(layout: HTMLElement) {
 		const wide = () => layout.clientWidth >= 760
 		let frame = 0
@@ -274,7 +280,16 @@
 									{#if r.revision === row.revision}
 										· {zh ? '当前版本' : 'Current'}{/if}
 								</small>
-								<b>{r.title}</b><small>{dateTime(r.created, zone, lang, true)} · #{r.updated_by_id}</small>
+								<b dir="auto">{r.title}</b>
+								<small class="event">
+									<span>
+										{changeLabel(r, zh) || unknownAction} ·
+										<Signature person={r.updated_by} account={r.updated_by_id} source={r.source} {zh} />
+									</span>
+									{#if dateTime(r.created, zone, lang, true)}
+										<time datetime={r.created}>{dateTime(r.created, zone, lang, true)}</time>
+									{/if}
+								</small>
 							</a>
 						{/each}
 						{#if (index.data?.pages || 1) > 1}<div class="line pager">
@@ -319,6 +334,20 @@
 							<small>
 								{kindName(history.kind, zh)} · {bins[history.state][zh ? 0 : 1]}
 							</small>
+							<p class="event detail-event">
+								<span>
+									{changeLabel(history, zh) || unknownAction} ·
+									<Signature
+										person={history.updated_by}
+										account={history.updated_by_id}
+										source={history.source}
+										{zh}
+									/>
+								</span>
+								{#if dateTime(history.updated, zone, lang, true)}
+									<time datetime={history.updated}>{dateTime(history.updated, zone, lang, true)}</time>
+								{/if}
+							</p>
 							<p class="comparison">{summary}</p>
 							<h3>{history.title}</h3>
 							{#if row.state === 'trashed'}<p class="issue">
@@ -402,6 +431,24 @@
 	.version b {
 		text-decoration: underline;
 		text-underline-offset: 0.18em;
+		overflow-wrap: anywhere;
+	}
+	.event {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 3px 12px;
+		color: var(--muted);
+		overflow-wrap: anywhere;
+	}
+	.event time {
+		white-space: nowrap;
+	}
+	.detail-event {
+		margin: 8px 0;
+		padding: 8px 10px;
+		border-inline-start: 2px solid var(--cs-accent);
+		background: var(--paper);
+		font-size: 0.84rem;
 	}
 	.version[aria-current='true'] {
 		border-left-color: var(--blue);

@@ -25,12 +25,14 @@
 		applying = $bindable(false),
 	}: Context & { note: Article; locked: boolean; applying: boolean; close: () => void } = $props()
 	let zh = $derived(lang === 'zh-CN')
+	let canOrganize = $derived(note.role !== 'viewer')
 	const life = new AbortController()
 	const id = untrack(() => note.id)
 	const client = untrack(() => session.client)
 	const key = ['notes', 'organization', id]
 	const jobQuery = createQuery(() => ({
 		queryKey: key,
+		enabled: canOrganize,
 		queryFn: async ({ signal }) => {
 			const { data } = await noteOrganizationRead({ client, path: { id }, signal })
 			session.check()
@@ -43,6 +45,7 @@
 	}))
 	const settings = createQuery(() => ({
 		queryKey: ['notes', 'models'],
+		enabled: canOrganize,
 		gcTime: 0,
 		queryFn: async ({ signal }) => {
 			const { data } = await tcyAiSettings({ client, signal })
@@ -59,7 +62,7 @@
 	let source = $state<'transcript' | 'article'>(
 		untrack(() => (note.segment_count ? 'transcript' : 'article')),
 	)
-	let job = $derived(jobQuery.data?.job)
+	let job = $derived(canOrganize ? jobQuery.data?.job : undefined)
 	let active = $derived(job?.status === 'running' || job?.status === 'queued')
 	let missing = $derived(source === 'transcript' ? !note.segment_count : !note.content.trim())
 	let busy = $state(false),
@@ -82,12 +85,13 @@
 		completed: zh ? '整理完成' : 'Ready',
 	})
 	function ask(mode: typeof action) {
+		if (!canOrganize) return
 		chosen = identity
 		action = mode
 		revision = note.revision
 	}
 	async function run(command: 'start' | 'discard' | 'cancel' | 'retry' | 'replace' | 'append') {
-		if (busy || jobQuery.isError || outdated) return
+		if (!canOrganize || busy || jobQuery.isError || outdated) return
 		const creating = command === 'start',
 			writing = command === 'append' || command === 'replace'
 		const job_id = job?.id ?? 0
@@ -104,6 +108,7 @@
 		applying = writing
 		try {
 			await session.cache.cancelQueries({ queryKey: key })
+			if (life.signal.aborted || !canOrganize) return
 			if (writing) {
 				const { data } = await noteOrganizationApply({
 					...request,
@@ -193,7 +198,9 @@
 			<p role="alert">
 				{zh ? '未能读取整理状态，笔记仍可正常编辑。' : 'Could not read the job. Editing remains available.'}
 			</p>
-			<button class="action frame" onclick={() => jobQuery.refetch()}>{localize('sharing.retry', zh ? '重试' : 'Retry')}</button>
+			<button class="action frame" onclick={() => jobQuery.refetch()}>
+				{localize('sharing.retry', zh ? '重试' : 'Retry')}
+			</button>
 		{:else if jobQuery.isPending}<p role="status">{zh ? '正在读取整理状态…' : 'Loading…'}</p>
 		{:else if action}
 			{#if outdated}<p class="issue">
@@ -325,6 +332,16 @@
 					? '所选内容会发送到此模型。整理结果生成后，先预览，再决定追加或替换正文。'
 					: 'Sends the selected content to this model. Preview the result before appending or replacing.'}
 			</p>
+			{#if note.shared}
+				<p class="hint">
+					{localize(
+						'notes.speech.personal',
+						zh
+							? '整理进度和预览仅你可见。将结果写入正文后，有权访问笔记的成员可以查看。'
+							: 'Only you can see your progress and preview. Members can see the result once you add it to the article.',
+					)}
+				</p>
+			{/if}
 			<div class="row">
 				{#if !selected}<button class="action frame" onclick={() => nav.go('/user/settings/ai')}>
 						{zh ? '设置模型' : 'Configure models'}

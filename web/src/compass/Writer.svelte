@@ -10,7 +10,7 @@
 
 <script lang="ts">
 	import { onMount, onDestroy, tick, untrack } from 'svelte'
-	import { createQuery } from '@tanstack/svelte-query'
+	import { localize } from '../i18n/messages.svelte'
 	import { BookOpen, Save, Pin, PinOff, Eye, PenLine, Trash2, X } from '@lucide/svelte'
 	import {
 		can,
@@ -53,13 +53,14 @@
 		startCreationWindow,
 		type CreationWindow,
 	} from '../core/creation'
-	import { entryQuery, publishEntry, saveEntry, teamAuthor, type EntryWrite } from './api'
+	import { entryQuery, publishEntry, saveEntry, type EntryWrite } from './api'
 	import { authorOnly, sameAudience, type AudienceChoice } from './audience'
 	import { prepareCompassHtml } from './readerHtml'
 	import { sanitizeCompass } from './sanitizeCompass'
 	import Writing from './Writing.svelte'
 	import EntryAudience from './EntryAudience.svelte'
 	import Article from './Article.svelte'
+	import Signature from './Signature.svelte'
 	import Modal from '../drive/Modal.svelte'
 	let { lang, session, nav, verifyAccess, space, item }: SectionContext & { space?: Space; item?: Entry } =
 		$props()
@@ -139,23 +140,6 @@
 	)
 	let stale = $derived(!!remote && remote.revision !== version)
 	let comparing = $derived(!!remote && stale && !busy && !blocked)
-	let anotherAuthor = $derived(comparing && remote?.updated_by_id !== session.user.id)
-	const author = createQuery(() =>
-		teamAuthor(session, anotherAuthor ? (space?.team_id ?? 0) : 0, remote?.updated_by_id ?? 0),
-	)
-	let attribution = $derived(
-		!anotherAuthor
-			? zh
-				? '由你保存'
-				: 'Saved by you'
-			: author.isSuccess && author.data
-				? zh
-					? `由 ${author.data} 保存`
-					: `Saved by ${author.data}`
-				: zh
-					? '由另一位作者保存'
-					: 'Saved by another author',
-	)
 	let changes = $derived(
 		changedCompassDraftFields(
 			form,
@@ -463,6 +447,7 @@
 				fresh.revision === attempt.revision + 1 &&
 				fresh.state === attempt.state &&
 				fresh.updated_by_id === session.user.id &&
+				(!fresh.source || fresh.source === 'account') &&
 				!changedCompassDraftFields(attempt.fields, writing(fresh)).length &&
 				(attempt.audience === undefined ||
 					sameAudience(attempt.audience, fresh.restricted ? fresh.audience : null))
@@ -757,7 +742,9 @@
 			<section class="cs-paper">
 				<h2 class="cs-title">{zh ? '发现更新，已暂停编辑' : 'New revision found'}</h2>
 				<p role="alert">
-					{attribution} · {zh ? '修订' : 'Revision'}
+					{localize('compass.people.savedBy', zh ? '保存者' : 'Saved by')}
+					<Signature person={remote.updated_by} account={remote.updated_by_id} source={remote.source} {zh} />
+					· {zh ? '修订' : 'Revision'}
 					{remote.revision}.<br />
 					{zh ? '这份草稿基于版本' : 'Draft based on'}
 					{version} · {zh ? '存在差异的字段' : 'Different fields'}
@@ -880,6 +867,7 @@
 					space={sid}
 					value={workingAudience}
 					disabled={busy || working}
+					focusScope={nav.url.hash === '#compass-visibility'}
 					onchange={changeAudience}
 				/>
 			{:else if remote?.restricted}

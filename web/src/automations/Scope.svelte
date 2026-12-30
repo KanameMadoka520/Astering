@@ -7,7 +7,7 @@
 	let servers = $derived(o.mcp_server_ids?.length ?? 0)
 	let modules = $derived([
 		[zh ? '项目与任务' : 'Projects & tasks', o.tool_modules?.project_tasks ?? 'write'],
-		[zh ? '个人笔记' : 'Notes', o.tool_modules?.notes ?? 'off'],
+		[zh ? '笔记与协作' : 'Notes & collaboration', o.tool_modules?.notes ?? 'off'],
 		[zh ? '星图' : 'Compass', o.tool_modules?.compass ?? 'off'],
 	] as const)
 	let policy = $derived({

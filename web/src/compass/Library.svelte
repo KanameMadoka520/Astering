@@ -44,15 +44,11 @@
 	import { COMPASS_KINDS, COMPASS_SORTS, COMPASS_STATE_FILTERS } from './constants'
 	import { entries, catalog, restoreToLibrary } from './api'
 	import { dateTime } from '../notes/model'
+	import Signature from './Signature.svelte'
 	import { zoneFor } from '../history/dates'
 	import Poster from './Poster.svelte'
 	import Plates from './Plates.svelte'
-	import {
-		identity,
-		compassStorageKey,
-		readCompassStorage,
-		localCompassKey,
-	} from './storage'
+	import { identity, compassStorageKey, readCompassStorage, localCompassKey } from './storage'
 	import { compassDraftKey, loadCompassDraft } from './drafts'
 	import Issue from '../shell/Issue.svelte'
 	import Modal from '../drive/Modal.svelte'
@@ -76,13 +72,15 @@
 	}
 	let localDraft = $state(untrack(readDraft))
 	const shelf = 'compass.shelf.' + sid
-	let gallery = $state(untrack(() => {
-		if (cloudValue(session, shelf) === undefined) {
-			const stored = readCompassStorage(localCompassKey(session, displayKey))
-			if (stored === 'gallery' || stored === 'lines') seedCloud(session, shelf, stored)
-		}
-		return cloudValue(session, shelf) !== 'lines'
-	}))
+	let gallery = $state(
+		untrack(() => {
+			if (cloudValue(session, shelf) === undefined) {
+				const stored = readCompassStorage(localCompassKey(session, displayKey))
+				if (stored === 'gallery' || stored === 'lines') seedCloud(session, shelf, stored)
+			}
+			return cloudValue(session, shelf) !== 'lines'
+		}),
+	)
 	onMount(() => watchCloud(session, shelf, (value) => (gallery = value !== 'lines')))
 	function layout(value: boolean) {
 		gallery = value
@@ -557,9 +555,40 @@
 												{#if row.tags.length > 5}<span>+{row.tags.length - 5}</span>{/if}
 											</span>
 										{/if}
+										<span class="credits">
+											<span>
+												<strong>{localize('compass.people.author', zh ? '作者' : 'Author')}</strong>
+												<Signature
+													person={row.created_by}
+													account={row.created_by_id}
+													source={row.created_source}
+													{zh}
+													original
+												/>
+											</span>
+											{#if row.revision > 1 || row.updated_by_id !== row.created_by_id}
+												<span>
+													<strong>
+														{localize('compass.people.lastEdited', zh ? '最后编辑' : 'Last edited')}
+													</strong>
+													<Signature
+														person={row.updated_by}
+														account={row.updated_by_id}
+														source={row.source}
+														{zh}
+													/>
+												</span>
+											{/if}
+											{#if row.restricted}<span class="limited">
+													{localize(
+														'compass.visibility.restricted',
+														zh ? '限制可见' : 'Restricted visibility',
+													)}
+												</span>{/if}
+										</span>
 									</span>
 									<span class="meta">
-										<time>{dateTime(row.updated, zone, lang)}</time>
+										<time datetime={row.updated}>{dateTime(row.updated, zone, lang)}</time>
 										<small class="digits">
 											{#if row.image_count}<Images size={13} />{row.image_count}{/if} REV {row.revision}
 										</small>
@@ -969,8 +998,24 @@
 		gap: 6px;
 		min-width: 0;
 	}
-	.body strong {
+	.body > strong {
 		font: 690 clamp(1.05rem, 1.3cqw, 1.28rem)/1.38 var(--book);
+	}
+	.credits {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 2px 12px;
+		font-size: 0.77rem;
+		line-height: 1.5;
+		color: var(--muted);
+	}
+	.credits strong {
+		font-weight: 680;
+		color: var(--ink);
+		margin-inline-end: 0.25em;
+	}
+	.limited {
+		color: var(--blue);
 	}
 	.sub {
 		color: var(--muted);
@@ -1150,7 +1195,7 @@
 		padding: 0 14px 13px;
 		flex: 1;
 	}
-	.gallery .body strong,
+	.gallery .body > strong,
 	.gallery .sub {
 		display: -webkit-box;
 		-webkit-box-orient: vertical;
@@ -1159,7 +1204,7 @@
 		white-space: normal;
 		overflow: hidden;
 	}
-	.gallery .body strong {
+	.gallery .body > strong {
 		font-size: clamp(1.05rem, 1.5cqw, 1.5rem);
 		text-wrap: pretty;
 		letter-spacing: -0.01em;

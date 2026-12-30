@@ -35,3 +35,18 @@
 	line-height: 1.6;
 	width: 100%;
 }
+.notebook .ink-0 {
+	--peer: #00699d;
+}
+.notebook .ink-1 {
+	--peer: #8d3484;
+}
+.notebook .ink-2 {
+	--peer: #087563;
+}
+.notebook .ink-3 {
+	--peer: #ae4b18;
+}
+.notebook .ink-4 {
+	--peer: #5157af;
+}

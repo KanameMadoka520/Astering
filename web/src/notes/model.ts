@@ -54,6 +54,7 @@ export function segment(row: AsterNoteSegment, note: number) {
 		!row.text
 	)
 		throw new Error('Invalid segment')
+	const author = row.author
 	return {
 		...row,
 		id: row.id,
@@ -62,6 +63,10 @@ export function segment(row: AsterNoteSegment, note: number) {
 		end_ms: row.end_ms,
 		text: row.text,
 		client_id: row.client_id,
+		author:
+			author && isId(author.id) && typeof author.username === 'string' && typeof author.name === 'string'
+				? { id: author.id, username: author.username, name: author.name }
+				: undefined,
 	}
 }
 export function normalizeReceipt(value: AsterNoteImportReceipt, note: number) {

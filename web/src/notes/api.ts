@@ -20,10 +20,11 @@ export function library(
 	q: string,
 	pinned: boolean,
 	filter?: AsterNoteLookupBodyWritable,
+	scope: 'all' | 'mine' | 'shared' | 'incoming' = 'all',
 ) {
 	return {
-		queryKey: [...lists, page, q, pinned, filter],
-		gcTime: q || filter ? 0 : 30000,
+		queryKey: [...lists, page, q, pinned, filter, scope],
+		gcTime: 0,
 		refetchOnMount: 'always' as const,
 		refetchOnWindowFocus: false,
 		refetchOnReconnect: false,
@@ -33,7 +34,13 @@ export function library(
 				? await sdk.notesLookup({ ...options, body: filter })
 				: await sdk.notesList({
 						...options,
-						query: { page, per_page: directorySize, q: q || undefined, pinned: pinned ? 'true' : undefined },
+						query: {
+							page,
+							per_page: directorySize,
+							q: q || undefined,
+							pinned: pinned ? 'true' : undefined,
+							scope: scope === 'all' ? undefined : scope,
+						},
 					})
 			guard(session, signal)
 			const items: AsterNote[] = (data.items ?? []).filter((n) => isId(n.id))
@@ -46,7 +53,27 @@ export function noteQuery(session: Session, id: number) {
 		queryKey: record(id),
 		enabled: isId(id),
 		gcTime: 0,
-		structuralSharing: false,
+		structuralSharing: (previous: unknown, next: unknown) => {
+			const fresh = next as Article
+			const old = previous as Article | undefined
+			if (!old || old.id !== fresh.id) return fresh
+			// A slower full read may race a committed delta. Never regress an
+			// access version or roll back a newer article / transcript count.
+			const content =
+				old.revision > fresh.revision ||
+				(old.revision === fresh.revision && old.segment_count > fresh.segment_count)
+					? old
+					: fresh
+			const access = (old.collab_version ?? 0) > (fresh.collab_version ?? 0) ? old : fresh
+			if (access === content) return content
+			return {
+				...content,
+				member_count: access.member_count,
+				shared: access.shared,
+				role: access.role,
+				collab_version: access.collab_version,
+			}
+		},
 		refetchOnWindowFocus: false,
 		refetchOnReconnect: false,
 		queryFn: async ({ signal }: { signal: AbortSignal }) => {
@@ -157,7 +184,7 @@ export async function remove(session: Session, note: Article, signal: AbortSigna
 	await sdk.notesDelete({
 		client: session.client,
 		path: { id },
-		query: { expected_revision: revision },
+		query: { expected_revision: revision, expected_segments: note.segment_count },
 		signal,
 	})
 	guard(session, signal)

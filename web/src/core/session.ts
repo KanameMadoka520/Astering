@@ -331,6 +331,7 @@ export class Session {
 	private readonly changes = fromStore(writable(0))
 	private readonly directoryChecks = fromStore(writable(0))
 	private readonly inboxRequests = fromStore(writable(0))
+	readonly noteChanges = new EventTarget()
 	private subscribe?: () => void
 	private announce?: ReturnType<typeof shareWorkspace>
 	// The storage namespace must not reveal a usable broadcast channel.
@@ -420,6 +421,7 @@ export class Session {
 							this.changes.current++
 						},
 						preferences: () => refreshCloud(this),
+						notebook: (members) => this.noteChanges.dispatchEvent(new Event(members ? 'members' : 'content')),
 						checkDirectory: () => {
 							this.directoryChecks.current++
 						},

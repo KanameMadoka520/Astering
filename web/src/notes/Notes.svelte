@@ -14,6 +14,7 @@
 		ArrowUpRight,
 		X,
 		FileText,
+		UsersRound,
 	} from '@lucide/svelte'
 	import Issue from '../shell/Issue.svelte'
 	import { noteDeletionKey, type NoteDeletion } from '../conversations/noteDeletion'
@@ -67,13 +68,21 @@
 		if (!id) focused = false
 	})
 	let lookup = $state<Lookup>()
+	let scope = $state<'all' | 'mine' | 'shared' | 'incoming'>('all')
+	const scopes = ['all', 'mine', 'shared', 'incoming'] as const
+	let options = $derived({
+		all: localize('notes.writing.all', zh ? '全部' : 'All'),
+		mine: localize('notes.writing.mine', zh ? '我创建的' : 'Mine'),
+		shared: localize('notes.writing.shared', zh ? '协作中' : 'Shared'),
+		incoming: localize('notes.writing.incoming', zh ? '共享给我' : 'With me'),
+	})
 	let form = $state<Lookup>({ first: '', last: '', time_field: 'recorded', phrase: '', part: '' })
 	let needle = $derived(q.trim())
 	let extended = $derived(lookup && searchBody(lookup, needle, pinned))
 	let long = $derived(needle.length > 480 || [...needle].length > 240)
 	let invalid = $derived(long || (!!lookup && !extended))
 	const directories = createQuery(() => ({
-		...library(session, page, needle, pinned, extended),
+		...library(session, page, needle, pinned, extended, scope),
 		enabled: !invalid,
 	}))
 	const record = createQuery(() => noteQuery(session, id))
@@ -122,18 +131,20 @@
 				origin = page,
 				text = needle,
 				pins = pinned,
+				section = scope,
 				filter = extended
 			return {
 				visible,
 				page: origin,
 				active,
-				load: (n) => session.cache.fetchQuery(library(session, n, text, pins, filter)),
+				load: (n) => session.cache.fetchQuery(library(session, n, text, pins, filter, section)),
 				current: () =>
 					ready() &&
 					id === active &&
 					page === origin &&
 					needle === text &&
 					pinned === pins &&
+					scope === section &&
 					extended === filter &&
 					directories.data === visible,
 			}
@@ -194,6 +205,7 @@
 	function apply() {
 		if (!query) return
 		q = field
+		scope = 'all'
 		lookup = { ...form }
 		page = 1
 		searching = false
@@ -261,6 +273,7 @@
 	function checkLibrary() {
 		closeCreation()
 		field = q = ''
+		scope = 'all'
 		pinned = false
 		lookup = undefined
 		page = 1
@@ -283,7 +296,7 @@
 
 <section
 	class={['notebook', { 'has-note': !!id, focused: !!id && focused }]}
-	aria-label={zh ? '个人笔记' : 'Personal notes'}
+	aria-label={localize('notes.writing.home', zh ? '笔记与协作' : 'Notes and collaboration')}
 	bind:contentRect={notebookRect}
 >
 	<aside class="library">
@@ -332,6 +345,22 @@
 				<SlidersHorizontal size={17} />
 			</button>
 		</div>
+		<nav class="scopes" aria-label={localize('notes.writing.scope', zh ? '笔记范围' : 'Note scope')}>
+			{#each scopes as value}
+				<button
+					type="button"
+					aria-pressed={scope === value && !lookup}
+					onclick={() => {
+						lookup = undefined
+						scope = value
+						page = 1
+						if (listing) listing.scrollTop = 0
+					}}
+				>
+					{options[value]}
+				</button>
+			{/each}
+		</nav>
 		{#if lookup}<button
 				class="action criterion"
 				onclick={() => {
@@ -365,9 +394,21 @@
 							? zh
 								? '找不到符合条件的笔记。'
 								: 'No matches.'
-							: zh
-								? '还没有笔记。先记下一个想法吧。'
-								: 'Create your first note.'}
+							: scope === 'incoming'
+								? localize(
+										'notes.writing.noIncoming',
+										zh ? '别人共享给你的笔记会出现在这里。' : 'Notes shared with you will appear here.',
+									)
+								: scope === 'shared'
+									? localize(
+											'notes.writing.noShared',
+											zh
+												? '打开一篇笔记，点「共享」即可邀请其他人一起写。'
+												: 'Open a note and choose Share to invite a co-writer.',
+										)
+									: zh
+										? '还没有笔记。先记下一个想法吧。'
+										: 'Create your first note.'}
 					</p>
 				</div>
 			{:else}
@@ -387,6 +428,28 @@
 						<strong dir="auto">
 							{#if row.pinned}<Pin size={13} />{/if}{row.title}
 						</strong>
+						{#if row.shared}
+							<div class="authors">
+								<UsersRound size={13} />
+								<span>
+									{row.role === 'owner'
+										? localize('notes.writing.sent', zh ? '已共享' : 'Shared')
+										: row.role === 'editor'
+											? localize('notes.writing.editing', zh ? '可编辑' : 'Editor')
+											: localize('notes.writing.reading', zh ? '仅查看' : 'Viewer')}
+								</span>
+								<span class="by">
+									{row.role === 'owner'
+										? localize('notes.writing.people', zh ? '共 %1 人' : '%1 people').replace(
+												'%1',
+												String(row.member_count),
+											)
+										: row.owner?.name ||
+											row.owner?.username ||
+											localize('notes.writing.document', zh ? '协作笔记' : 'Shared note')}
+								</span>
+							</div>
+						{/if}
 						{#if row.excerpt}<p>{row.excerpt}</p>{/if}
 						<small>
 							<time>{dateTime(row.updated, zone, lang)}</time>
@@ -726,6 +789,58 @@
 		font-size: 0.91rem;
 		overflow-wrap: anywhere;
 		transition: background 0.15s;
+	}
+	.scopes {
+		display: grid;
+		grid-template-columns: 0.66fr 1.08fr 0.92fr 1.12fr;
+		margin: 0 11px 9px;
+		padding: 3px;
+		background: var(--paper);
+		border: 1px solid var(--line);
+		border-radius: 6px;
+	}
+	.scopes button {
+		padding: 5px 1px;
+		min-height: 32px;
+		font-size: 0.75rem;
+		font-weight: 580;
+		color: var(--muted);
+		border-radius: 4px;
+	}
+	.scopes button:hover {
+		color: var(--blue);
+	}
+	.scopes button[aria-pressed='true'] {
+		background: var(--surface);
+		color: var(--ink);
+		font-weight: 750;
+		box-shadow: 0 1px 3px #14213618;
+	}
+	@media (pointer: coarse) {
+		.scopes button {
+			min-height: 44px;
+		}
+	}
+	.authors {
+		display: flex;
+		align-items: center;
+		gap: 5px;
+		font-size: 0.75rem;
+		color: var(--blue);
+	}
+	.authors span {
+		flex-shrink: 0;
+	}
+	.authors .by {
+		color: var(--muted);
+		flex-shrink: 1;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.authors .by::before {
+		content: '·';
+		padding-right: 5px;
 	}
 	.directory > a[aria-current='page'] {
 		box-shadow: inset 4px 0 0 var(--blue);

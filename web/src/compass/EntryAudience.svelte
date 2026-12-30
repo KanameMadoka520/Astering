@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { createQuery } from '@tanstack/svelte-query'
-	import { ChevronLeft, ChevronRight, Plus, Search, X } from '@lucide/svelte'
+	import { localize } from '../i18n/messages.svelte'
+	import { ChevronLeft, ChevronRight, LockKeyhole, Plus, Search, UsersRound, X } from '@lucide/svelte'
 	import { audienceOptions } from './api'
 	import {
 		audienceFields,
@@ -18,16 +19,23 @@
 		space,
 		value,
 		disabled,
+		focusScope = false,
 		onchange,
 	}: Pick<Context, 'session' | 'lang'> & {
 		space: number
 		value: AudienceChoice
 		disabled: boolean
+		focusScope?: boolean
 		onchange: (next: AudienceChoice) => void
 	} = $props()
 	const panelId = $props.id()
 	let zh = $derived(lang === 'zh-CN')
-	let open = $state(false)
+	let selector = $state<HTMLSelectElement>()
+	$effect(() => {
+		if (!focusScope || !selector) return
+		selector.focus({ preventScroll: true })
+		selector.scrollIntoView({ block: 'center' })
+	})
 	let kind = $state<AudienceKind>('members')
 	let page = $state(1)
 	let search = $state('')
@@ -39,7 +47,7 @@
 			space,
 			'members',
 			{ ids: value?.member_ids.join(','), page: 1, per_page: audienceLimit },
-			open && !!value?.member_ids.length,
+			!!value?.member_ids.length,
 		),
 	)
 	const groups = createQuery(() =>
@@ -48,11 +56,11 @@
 			space,
 			'groups',
 			{ ids: value?.team_ids.join(','), page: 1, per_page: audienceLimit },
-			open && !!value?.team_ids.length,
+			!!value?.team_ids.length,
 		),
 	)
 	const results = createQuery(() =>
-		audienceOptions(session, space, kind, { q: q || undefined, page, per_page: 15 }, open && !!value),
+		audienceOptions(session, space, kind, { q: q || undefined, page, per_page: 15 }, !!value),
 	)
 	let chosen = $derived([
 		{ kind: 'members' as const, ids: value?.member_ids ?? [], options: members.data?.rows },
@@ -80,24 +88,22 @@
 	}
 </script>
 
-<details class="cs-paper entry-audience" bind:open>
-	<summary>
-		{zh ? '可见范围' : 'Visibility'} · {value
-			? zh
-				? '指定成员或组'
-				: 'Selected members or groups'
-			: zh
-				? '整个空间'
-				: 'Whole space'}
-	</summary>
+<section class="cs-paper entry-audience" id="compass-visibility" aria-labelledby={panelId + '-heading'}>
+	<h2 id={panelId + '-heading'}>
+		{#if value}<LockKeyhole size={16} />{:else}<UsersRound size={16} />{/if}
+		{localize('compass.visibility.label', zh ? '可见范围' : 'Visibility')}
+	</h2>
 	<fieldset {disabled}>
 		<label class="cs-label">
 			{zh ? '谁可以查看此条目' : 'Who can view this entry'}
 			<select
+				bind:this={selector}
 				value={value ? 'restricted' : 'space'}
 				onchange={(e) => onchange(e.currentTarget.value === 'restricted' ? authorOnly() : null)}
 			>
-				<option value="space">{zh ? '整个空间' : 'Whole space'}</option>
+				<option value="space">
+					{localize('compass.visibility.wholeSpace', zh ? '整个空间' : 'Whole space')}
+				</option>
 				<option value="restricted">{zh ? '指定成员或组' : 'Selected members or groups'}</option>
 			</select>
 		</label>
@@ -243,12 +249,18 @@
 			{/if}
 		{/if}
 	</fieldset>
-</details>
+</section>
 
 <style>
-	.entry-audience summary {
-		cursor: pointer;
-		font-weight: 650;
+	.entry-audience {
+		border-inline-start: 2px solid var(--cs-accent);
+	}
+	.entry-audience h2 {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		margin: 0;
+		font-size: 0.94rem;
 	}
 	.entry-audience fieldset {
 		display: grid;

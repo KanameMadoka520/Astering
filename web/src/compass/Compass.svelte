@@ -174,7 +174,17 @@
 				<ChevronDown size={14} aria-hidden="true" />
 			</button>
 			{#if ready && open && space}
-				<small class="digits">{space.team_id ? (zh ? '团队共享' : 'Team') : zh ? '私人' : 'Private'}</small>
+				{#if space.team_id}
+					<button
+						class="action frame members"
+						aria-label={localize('team.edit.members', zh ? '团队成员' : 'Team members')}
+						onclick={() => nav.go('/teams/' + space!.team_id + '/edit')}
+					>
+						<UsersRound size={16} />{localize('compass.space.members', zh ? '成员' : 'Members')}
+					</button>
+				{:else}
+					<small class="digits">{zh ? '私人' : 'Private'}</small>
+				{/if}
 				<div class="grow"></div>
 				{#if enabled.manage}<button
 						class="icon-key"
@@ -445,6 +455,14 @@
 		}
 		.cs-head button {
 			min-height: 44px;
+		}
+		.cs-browse span {
+			white-space: nowrap;
+			overflow: hidden;
+			text-overflow: ellipsis;
+		}
+		.members {
+			padding-inline: 5px;
 		}
 		.cs-browse {
 			flex: 1 1 0;

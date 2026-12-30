@@ -80,6 +80,15 @@ describe('Private note document', () => {
 	})
 })
 describe('Final transcript segments', () => {
+	it('retains the segment author on both paged transcripts and recording receipts', () => {
+		const author = { id: 8, username: 'editor', name: '编辑者' }
+		const row = { ...one(2), author }
+		expect(segment(row, 5).author).toEqual(author)
+		expect(segment({ ...row, author: { ...author, id: 0 } }, 5).author).toBeUndefined()
+		expect(segment(one(1), 5).author).toBeUndefined()
+		const receipt = normalizeReceipt({ segment: row, stats: { segment_count: 2, transcript_bytes: 12 } }, 5)
+		expect(receipt.segment.author).toEqual(author)
+	})
 	it('never guesses capture time or accepts another note ID', () => {
 		expect(manual('原文', 0, 300, '', 'UTC', false)).toMatchObject({
 			captured_at: undefined,

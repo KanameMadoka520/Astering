@@ -81,6 +81,37 @@ export function watchNotebook(session: Session, current: () => number, signal: A
 	function message(event: MessageEvent) {
 		if (event.data === changed) reconsider()
 	}
+	// WebSocket hints carry no note data. Recheck access immediately, and
+	// let the open shared editor fetch deltas instead of the full article.
+	let directoryTimer: ReturnType<typeof setTimeout> | undefined
+	function content() {
+		if (!visible() || directoryTimer !== undefined) return
+		directoryTimer = setTimeout(() => {
+			directoryTimer = undefined
+			if (!visible()) return
+			void cache.invalidateQueries({ queryKey: ['notes', 'list'] }, { cancelRefetch: false })
+			void cache.invalidateQueries(
+				{ queryKey: ['notes', 'activity', current(), undefined] },
+				{ cancelRefetch: false },
+			)
+		}, 1150)
+	}
+	session.noteChanges.addEventListener('content', content, { signal: lifetime })
+	session.noteChanges.addEventListener(
+		'members',
+		() => {
+			const id = current()
+			cache.removeQueries({ queryKey: ['notes', 'list'], type: 'inactive' })
+			void cache.invalidateQueries({ queryKey: ['notes', 'list'] })
+			if (id) {
+				for (const kind of ['collaboration', 'record', 'activity']) {
+					void cache.invalidateQueries({ queryKey: ['notes', kind, id] })
+				}
+			}
+		},
+		{ signal: lifetime },
+	)
+	lifetime.addEventListener('abort', () => clearTimeout(directoryTimer), { once: true })
 	window.addEventListener('focus', reconsider, { signal: lifetime })
 	session.site.listen((online) => {
 		if (online) reconsider()

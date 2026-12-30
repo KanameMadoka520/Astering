@@ -64,9 +64,10 @@
 	}
 	const connections = createQuery(() => ({
 		...liveSpeechQuery(session),
+		enabled: !captionAccessLost,
 		refetchInterval: ({ state }) => (state.data?.some((item) => item.shared_by) ? 30000 : false),
 	}))
-	const prefs = createQuery(() => preferenceQuery(session))
+	const prefs = createQuery(() => ({ ...preferenceQuery(session), enabled: !captionAccessLost }))
 	let pending = $state<Partial<Preferences>>({}),
 		saving = $state(false),
 		saveError = $state(false),
@@ -157,21 +158,73 @@
 			!!prefs.data &&
 			!saving &&
 			!saveError &&
+			!captionAccessLost &&
 			!blocked,
 	)
+	let unavailableReason = $derived.by(() => {
+		if (active || available || captionAccessLost) return ''
+		if (blocked)
+			return localize(
+				'notes.speech.finishEdit',
+				zh ? '请先完成当前编辑或保存。' : 'Finish the pending edit or save first.',
+			)
+		if (saving)
+			return localize('notes.speech.savingSettings', zh ? '正在保存录音选项…' : 'Saving recording settings…')
+		if (saveError)
+			return localize(
+				'notes.speech.retrySettings',
+				zh ? '打开录音选项，重试保存后再开始听写。' : 'Retry saving recording settings before dictating.',
+			)
+		if (local && !localReady)
+			return localize(
+				'notes.speech.checkOffline',
+				zh ? '请在客户端设置中检查离线模型。' : 'Check the offline model in App settings.',
+			)
+		if (prefs.isError || connections.isError)
+			return localize(
+				'notes.speech.retryConnection',
+				zh ? '点按语音连接重试。' : 'Select the speech connection to retry.',
+			)
+		if (!prefs.data || connections.isPending)
+			return localize('notes.speech.loading', zh ? '正在读取录音设置…' : 'Loading recording settings…')
+		return localize(
+			'notes.speech.selectFirst',
+			zh ? '请先点按下方选择语音连接。' : 'Choose a speech connection below first.',
+		)
+	})
 	let meter = $derived(rec.display)
 	let restoredSpeech = $derived(
 		meter.endpoint.startsWith('shared:')
 			? connections.data?.find((row) => row.id === 'shared-' + meter.endpoint.slice(7))?.name
 			: meter.endpoint,
 	)
+	let sourceFailed = $derived(!local && !active && (connections.isError || prefs.isError))
+	let sourceName = $derived.by(() => {
+		if (local && device)
+			return (
+				device.extra.status?.model ||
+				localize('notes.speech.offline', zh ? '检查离线模型' : 'Check offline model')
+			)
+		if (active && device?.extra.restored)
+			return [restoredSpeech, meter.model].filter(Boolean).join(' · ') || (zh ? '正在连接' : 'Connecting')
+		if (sourceFailed)
+			return localize('notes.speech.retry', zh ? '连接不可用，点击重试' : 'Connection unavailable. Retry')
+		if (selection) return [selection.name, selection.model, selection.shared_by].filter(Boolean).join(' · ')
+		if (connections.isPending || prefs.isPending)
+			return localize('notes.speech.loading', zh ? '正在读取录音设置…' : 'Loading recording settings…')
+		return localize('notes.speech.choose', zh ? '选择语音连接' : 'Choose a speech connection')
+	})
 	let lostAccess = $derived(['authentication', 'connection', 'permission_changed'].includes(meter.error))
+	let showInterim = $derived(!captionAccessLost && !lostAccess && meter.error !== 'note_unavailable')
 	$effect(() => {
-		if (!lostAccess || local) return
+		if (!lostAccess || local || captionAccessLost) return
 		picked = { id: '', saved: untrack(() => picked?.saved) }
 		// The separate account change event can arrive late or be offline.
 		// Recheck immediately, sharing any read already in flight.
 		untrack(() => void connections.refetch({ cancelRefetch: false }))
+	})
+	$effect(() => {
+		if (meter.error === 'note_unavailable' && !captionAccessLost) untrack(() => recover())
 	})
 	let diagnostic = $derived(meter.diagnostics)
 	let decibels = $derived(diagnostic.rms ? 20 * Math.log10(diagnostic.rms) : null)
@@ -246,8 +299,8 @@
 	})
 	let priorFrame = 0
 	$effect(() => {
-		recording = active
-		pendingCaption = unconfirmedCount > 0
+		recording = !captionAccessLost && active
+		pendingCaption = !captionAccessLost && unconfirmedCount > 0
 	})
 	$effect(() => {
 		if (!movingSignal && !movingPaper) {
@@ -270,8 +323,18 @@
 	let settingsButton: HTMLButtonElement
 	let settingsInvoker: HTMLButtonElement | undefined
 	function openOptions(event: MouseEvent & { currentTarget: HTMLButtonElement }) {
+		if (captionAccessLost) return
 		settingsInvoker = event.currentTarget
 		options = true
+	}
+	function selectSource(event: MouseEvent & { currentTarget: HTMLButtonElement }) {
+		if (captionAccessLost) return
+		if (sourceFailed) {
+			void connections.refetch()
+			void prefs.refetch()
+			return
+		}
+		openOptions(event)
 	}
 	async function closeOptions() {
 		options = false
@@ -295,7 +358,12 @@
 	})
 	$effect(() => {
 		if (!captionAccessLost) return
-		rec.revoke()
+		untrack(() => {
+			options = false
+			settingsInvoker = undefined
+			setCaptions([])
+			rec.revoke()
+		})
 	})
 	$effect(() => {
 		const list = connections.data
@@ -310,7 +378,7 @@
 			settingsButton?.focus({ preventScroll: true })
 	}
 	async function change(patch: Partial<Preferences>) {
-		if (saving || active || !prefs.data) return
+		if (captionAccessLost || saving || active || !prefs.data) return
 		pending = { ...pending, ...patch }
 		saving = true
 		saveError = false
@@ -324,6 +392,7 @@
 		}
 	}
 	function toggle() {
+		if (captionAccessLost) return
 		if (active) void rec.stop()
 		else if (available) {
 			if (microphoneInUse()) meter.error = 'already_recording'
@@ -386,9 +455,12 @@
 				invalid_audio: zh
 					? '音频流被拒绝，请检查连接的格式和采样率。'
 					: 'Audio stream rejected. Check audio format and sample rate.',
-				note_unavailable: zh
-					? '已无法访问这篇笔记，采音已停止。'
-					: 'This note is no longer available. Capture stopped.',
+				note_unavailable: localize(
+					'notes.speech.stopped',
+					zh
+						? '这篇笔记的录音权限已失效，采音已停止。'
+						: 'Recording access to this note ended. Capture stopped.',
+				),
 				already_recording: zh
 					? '录音已在进行，请先结束其他录音。'
 					: 'A recording is in progress. End other recordings first.',
@@ -470,10 +542,16 @@
 	] as const)
 </script>
 
-<section class="recorder" aria-label={zh ? '录音仪' : 'Recorder'} data-detail={detail}>
+<section
+	class="recorder"
+	aria-label={localize('notes.speech.record', zh ? '录音仪' : 'Recorder')}
+	data-detail={detail}
+	hidden={captionAccessLost}
+>
 	<div class="deck">
 		<button
 			class={['action', { yellow: !active, stop: active }]}
+			title={unavailableReason || undefined}
 			disabled={active ? meter.state === 'stopping' : !available}
 			onclick={toggle}
 		>
@@ -506,20 +584,39 @@
 		<time class="digits clock" aria-label={zh ? '录音时长' : 'Recording duration'}>
 			{elapsed(wholeSeconds * 1000)}
 		</time>
+	</div>
+	<div class="voice-controls">
 		<button
-			class="icon-key"
+			type="button"
+			class="voice-source"
+			aria-haspopup={sourceFailed ? undefined : 'dialog'}
+			onclick={selectSource}
+		>
+			<span>
+				{local
+					? localize('notes.speech.device', zh ? '设备识别' : 'On-device speech')
+					: localize('notes.speech.current', zh ? '当前语音连接' : 'Current speech connection')}
+			</span>
+			<strong dir="auto">{sourceName}</strong>
+		</button>
+		<button
+			type="button"
+			class="voice-settings"
 			bind:this={settingsButton}
 			aria-label={zh ? '录音选项与连接详情' : 'Recording settings and diagnostics'}
 			aria-haspopup="dialog"
 			onclick={openOptions}
 		>
-			<SlidersHorizontal size={17} />
+			<SlidersHorizontal size={17} />{localize(
+				'notes.speech.settings',
+				zh ? '录音选项' : 'Settings and diagnostics',
+			)}
 		</button>
 	</div>
 	<div class="state">
 		<span class="phase" data-phase={meter.state} role="status">
-			<i aria-hidden="true"></i>{phase}
-			{#if active || meter.finished}
+			<i aria-hidden="true"></i>{unavailableReason || phase}
+			{#if active || meter.finished || segmentCount}
 				· {segmentCount}
 				{zh ? '段原始转录' : segmentCount === 1 ? 'segment in note' : 'segments in note'}{/if}
 		</span>
@@ -531,30 +628,7 @@
 			{#if meter.bufferedSeconds > 0.3}<span>
 					{meter.bufferedSeconds.toFixed(1)} s {zh ? '待传' : 'queued'}
 				</span>{/if}
-		{:else if local && device}
-			<button class="link" aria-haspopup="dialog" onclick={openOptions}>
-				{zh ? '本地识别' : 'On device'} · {localReady
-					? device.extra.status?.model
-					: zh
-						? '检查离线模型'
-						: 'Check offline model'}
-			</button>
-		{:else if connections.isPending || prefs.isPending}{zh ? '正在读取录音设置…' : 'Loading settings…'}
-		{:else if connections.isError || prefs.isError}<button
-				class="link"
-				onclick={() => {
-					connections.refetch()
-					prefs.refetch()
-				}}
-			>
-				{zh ? '连接不可用，重试' : 'Connection unavailable. Retry'}
-			</button>
-		{:else if selection}<button class="link" aria-haspopup="dialog" onclick={openOptions}>
-				{selection.name} · {selection.model}{selection.shared_by ? ' / ' + selection.shared_by : ''}
-			</button>
-		{:else}<button class="link" aria-haspopup="dialog" onclick={openOptions}>
-				{zh ? '选择或配置语音连接' : 'Select or configure speech'}
-			</button>{/if}
+		{/if}
 		<meter
 			min={-64}
 			max={0}
@@ -577,7 +651,7 @@
 			observe={observePaper}
 		/>
 	{/if}
-	{#if local && device && device.extra.infoText}<p class="partial">
+	{#if showInterim && local && device && device.extra.infoText}<p class="partial">
 			<b>{zh ? '设备识别预览' : 'Local preview'}</b>
 			{device.extra.infoText}
 		</p>{/if}
@@ -589,45 +663,49 @@
 	{#if meter.recoveryWarning}<small>
 			{zh ? '网络曾中断，请检查可能缺失的尾句。' : 'Network interrupted. Check for missing final words.'}
 		</small>{/if}
-	{#if meter.partial}<p class="partial">
+	{#if showInterim && meter.partial}<p class="partial">
 			<b>{zh ? '临时字幕，未保存' : 'Interim · not saved'}</b>
 			{meter.partial}
 		</p>{/if}
 </section>
-{#if unconfirmedCount > 1 || discardedCaptions}
-	<p class="caption-limit" role="status">
-		{#if discardedCaptions}
-			{zh
-				? `已舍弃较早的 ${discardedCaptions} 条未确认字幕。可逐条复制或舍弃余下草稿。`
-				: discardedCaptions === 1
-					? 'One earlier unconfirmed caption was discarded. You can copy or discard each remaining draft.'
-					: `${discardedCaptions} earlier unconfirmed captions were discarded. You can copy or discard each remaining draft.`}
-		{:else if unconfirmedCount === CAPTION_DRAFT_LIMIT}
-			{zh
-				? `已保留 ${CAPTION_DRAFT_LIMIT} 条未确认字幕。下一条会替换最早一条，可先复制或舍弃。`
-				: `${CAPTION_DRAFT_LIMIT} unconfirmed captions kept. The next one will replace the oldest. Copy or discard a draft first.`}
-		{:else}
-			{zh
-				? `最多保留最近 ${CAPTION_DRAFT_LIMIT} 条未确认字幕，可逐条复制或舍弃。`
-				: `This tab keeps the latest ${CAPTION_DRAFT_LIMIT} unconfirmed captions. You can copy or discard each draft.`}
+{#if !captionAccessLost && (captions.length || discardedCaptions)}
+	<div class="caption-tray">
+		{#if unconfirmedCount > 1 || discardedCaptions}
+			<p class="caption-limit" role="status">
+				{#if discardedCaptions}
+					{zh
+						? `已舍弃较早的 ${discardedCaptions} 条未确认字幕。可逐条复制或舍弃余下草稿。`
+						: discardedCaptions === 1
+							? 'One earlier unconfirmed caption was discarded. You can copy or discard each remaining draft.'
+							: `${discardedCaptions} earlier unconfirmed captions were discarded. You can copy or discard each remaining draft.`}
+				{:else if unconfirmedCount === CAPTION_DRAFT_LIMIT}
+					{zh
+						? `已保留 ${CAPTION_DRAFT_LIMIT} 条未确认字幕。下一条会替换最早一条，可先复制或舍弃。`
+						: `${CAPTION_DRAFT_LIMIT} unconfirmed captions kept. The next one will replace the oldest. Copy or discard a draft first.`}
+				{:else}
+					{zh
+						? `最多保留最近 ${CAPTION_DRAFT_LIMIT} 条未确认字幕，可逐条复制或舍弃。`
+						: `This tab keeps the latest ${CAPTION_DRAFT_LIMIT} unconfirmed captions. You can copy or discard each draft.`}
+				{/if}
+			</p>
 		{/if}
-	</p>
+		{#each captions as draft (draft.key)}
+			<CaptionRecovery
+				{session}
+				{lang}
+				{id}
+				{draft}
+				dismiss={() => dismissCaption(draft.key)}
+				revoke={() => rec.revoke()}
+				confirmed={() => {
+					setCaptions(confirmCaption(captions, draft.key))
+					recover()
+				}}
+			/>
+		{/each}
+	</div>
 {/if}
-{#each captions as draft (draft.key)}
-	<CaptionRecovery
-		{session}
-		{lang}
-		{id}
-		{draft}
-		dismiss={() => dismissCaption(draft.key)}
-		revoke={() => rec.revoke()}
-		confirmed={() => {
-			setCaptions(confirmCaption(captions, draft.key))
-			recover()
-		}}
-	/>
-{/each}
-{#if options}
+{#if options && !captionAccessLost}
 	<Modal
 		{lang}
 		title={zh ? '录音选项与连接详情' : 'Recording settings and diagnostics'}
@@ -671,9 +749,15 @@
 					</label>
 					{#if !selection && !active && savedSource && !connections.isPending}
 						<small role="status">
-							{localize('preferenceSync.missingVoice', zh
-								? '保存的语音连接已变更或不可用，请重新选择。'
-								: 'Your saved speech connection changed or is unavailable. Choose again.')}
+							{localize(
+								'preferenceSync.missingVoice',
+								localize(
+									'notes.speech.expired',
+									zh
+										? '保存的语音连接已变更或不可用，请重新选择。'
+										: 'Your saved speech connection changed or is unavailable. Choose again.',
+								),
+							)}
 						</small>
 					{/if}
 					{#if !selection && !active}<button
@@ -795,6 +879,16 @@
 {/if}
 
 <style>
+	/* Several interrupted phrases may arrive before the first can be
+	   checked. Share a bounded scroll area and keep saved rows reachable. */
+	.caption-tray {
+		flex: 0 1 auto;
+		max-height: min(14rem, 30%);
+		min-height: min(4rem, 20%);
+		overflow: auto;
+		overscroll-behavior: contain;
+		border-bottom: 1px solid var(--line);
+	}
 	.caption-limit {
 		margin: 0;
 		padding: 0.25rem 0.5rem;
@@ -805,13 +899,17 @@
 	.recorder {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
-		padding: 8px 10px;
-		gap: 5px;
+		padding: 9px 10px;
+		gap: 7px;
 		background: linear-gradient(160deg, #30363c, #1d2227 70%);
 		color: #f0f3f5;
 		border-block: 1px solid #575f65;
-		max-height: 38dvh;
+		max-height: min(38dvh, 58%);
+		min-height: 4rem;
 		overflow: auto;
+	}
+	.recorder[hidden] {
+		display: none;
 	}
 	.deck {
 		display: flex;
@@ -819,8 +917,8 @@
 		gap: clamp(4px, 1cqw, 10px);
 	}
 	.deck .action,
-	.deck .icon-key,
-	.ticks {
+	.ticks,
+	.voice-controls button {
 		min-height: 44px;
 	}
 	.recorder button:focus-visible {
@@ -828,7 +926,8 @@
 		outline-offset: -2px;
 	}
 	.deck .action {
-		padding: 5px 9px;
+		padding: 5px 12px;
+		font-weight: 720;
 		white-space: nowrap;
 	}
 	.stop {
@@ -893,11 +992,48 @@
 		font-variant-numeric: tabular-nums;
 		white-space: nowrap;
 	}
-	.deck .icon-key {
-		min-width: 44px;
+	.voice-controls {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) max-content;
+		gap: 6px;
 	}
-	.deck .icon-key:hover {
-		color: var(--ink);
+	.voice-controls button {
+		padding: 5px 8px;
+		color: inherit;
+		border: 1px solid #676e70;
+		background: #151c21;
+		text-align: start;
+	}
+	.voice-controls button:hover {
+		background: #41494e;
+	}
+	.voice-source {
+		display: grid;
+		align-content: center;
+		gap: 2px;
+		min-width: 0;
+		font-size: 0.81rem;
+	}
+	.voice-source span {
+		color: #c1c9ca;
+		font-size: 0.7rem;
+	}
+	.voice-source strong {
+		min-width: 0;
+		text-align: start;
+		overflow-wrap: anywhere;
+	}
+	.voice-settings {
+		display: flex;
+		align-items: center;
+		gap: 5px;
+		max-width: min(37vw, 14rem);
+		font-size: 0.78rem;
+		font-weight: 650;
+	}
+	.voice-settings :global(svg) {
+		flex: none;
+		color: #f1d062;
 	}
 	.state {
 		display: flex;

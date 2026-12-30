@@ -29,12 +29,22 @@ type Listen = {
 	changed: () => void
 	checkDirectory: () => void
 	preferences?: () => void
+	notebook?: (members: boolean) => void
 }
 type Packet =
 	| { kind: 'ready'; subscribed: boolean; watchesProjects: boolean }
 	| { kind: 'rejected' }
 	| { kind: 'notifications'; id: number; task?: number; comments?: true; projects?: true }
-	| { kind: 'connections' | 'timers' | 'project-access' | 'model-preferences' | 'preferences' }
+	| {
+			kind:
+				| 'connections'
+				| 'timers'
+				| 'project-access'
+				| 'model-preferences'
+				| 'preferences'
+				| 'notes'
+				| 'note-members'
+	  }
 const id = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0
 export function packet(raw: unknown, user: number): Packet | undefined {
 	if (typeof raw !== 'string' || raw.length > 262144 || !id(user)) return
@@ -68,6 +78,8 @@ export function packet(raw: unknown, user: number): Packet | undefined {
 	}
 	if (body.event === connections && data.user_id === user) return { kind: 'connections' }
 	if (data.user_id === user && Object.keys(data).length === 1) {
+		if (body.event === 'notes.changed') return { kind: 'notes' }
+		if (body.event === 'notes.members.changed') return { kind: 'note-members' }
 		if (body.event === userPreferences) return { kind: 'preferences' }
 		if (body.event === modelPreferences) return { kind: 'model-preferences' }
 	}
@@ -89,6 +101,7 @@ export function observeChanges({
 	changed,
 	checkDirectory,
 	preferences,
+	notebook,
 	site,
 }: Listen) {
 	if (
@@ -222,6 +235,7 @@ export function observeChanges({
 			initial_events: initialEvents,
 			watch_project_access: true,
 			...(preferences ? { watch_preferences: true } : {}),
+			...(notebook ? { watch_notes: true } : {}),
 		}
 		if (!send(authorized ? auth : subscription)) return
 		waiting = true
@@ -308,6 +322,8 @@ export function observeChanges({
 			}
 		} else if (value.kind === 'connections') refreshConnections('changed')
 		else if (value.kind === 'preferences') preferences?.()
+		else if (value.kind === 'notes' || value.kind === 'note-members')
+			notebook?.(value.kind === 'note-members')
 		else if (value.kind === 'model-preferences') refreshConnections('check')
 		else if (value.kind === 'project-access') refreshAccess()
 		else if (value.kind === 'timers' && tracking) refresh({ queryKey: ['time-entries'] })

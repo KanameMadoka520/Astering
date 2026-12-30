@@ -1,6 +1,6 @@
 {
   "name": "astering-web",
-  "version": "3.3.0",
+  "version": "3.4.0",
   "type": "module",
   "private": true,
   "license": "AGPL-3.0-or-later",
@@ -11,6 +11,9 @@
     "test": "vitest run src"
   },
   "dependencies": {
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.5",
     "@lucide/svelte": "1.96.0",
     "@tanstack/svelte-query": "^6.4.12",
     "@tanstack/virtual-core": "^3.22.2",

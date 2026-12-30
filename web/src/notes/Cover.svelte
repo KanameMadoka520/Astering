@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localize } from '../i18n/messages.svelte'
 	import { AudioLines, ArrowUpRight, LockKeyhole, NotebookPen, BookOpen } from '@lucide/svelte'
 	import type { AsterNote } from '@sdk/types.gen'
 	import { target, dateTime, type Context } from './model'
@@ -45,7 +46,10 @@
 		<header>
 			<span><i aria-hidden="true"></i> FIELD NOTES</span>
 			<small>
-				<LockKeyhole size={13} />{zh ? '个人笔记仅本人可见。' : 'Your personal notes are private.'}
+				<LockKeyhole size={13} />{localize(
+					'notes.writing.privateByDefault',
+					zh ? '新笔记默认仅自己可见' : 'New notes are private by default',
+				)}
 			</small>
 		</header>
 		<div class="story">
@@ -53,9 +57,12 @@
 				<div class="stamp" aria-hidden="true">02 <span>/</span> LOG</div>
 				<h2>{zh ? '记下此刻' : 'Capture'}<br /><em>{zh ? '的想法' : 'ideas'}</em></h2>
 				<p>
-					{zh
-						? '写下灵感，或边说边记。整理正文后，仍可按时间查找原始转录。'
-						: 'Write or dictate. Keep the original transcript searchable as you edit your notes.'}
+					{localize(
+						'notes.writing.welcome',
+						zh
+							? '写下灵感，或边说边记。打开笔记，点「共享」即可一起编辑，每个人都能用自己的语音转写。'
+							: 'Write or dictate. Open a note and choose Share to co-edit with others. Each writer can use their own speech settings.',
+					)}
 				</p>
 				<div class="actions">
 					<button class="action solid" onclick={(event) => make(event.currentTarget)}>

@@ -36,7 +36,11 @@
 		type Context,
 		type Text,
 	} from './model'
-	import { remove, save } from './api'
+	import { remove, save, record, pages, changed, forgetUnavailableNote } from './api'
+	import SharingBar from './SharingBar.svelte'
+	import type { LiveActions, Writer } from './sharedWriting'
+	import type { NoteCollaboration, NotePeer } from '@sdk/types.gen'
+	import type { CollaborationTab } from './collabPanel'
 	let {
 		session,
 		lang,
@@ -93,6 +97,110 @@
 	let sectionBar = $state<HTMLElement>()
 	let transcriptPanel = $state<HTMLElement>()
 	const panelID = $props.id()
+	let owner = $derived(!note.role || note.role === 'owner')
+	let viewer = $derived(note.role === 'viewer')
+	let peers = $state.raw<NotePeer[]>([])
+	let connectivity = $state<'online' | 'offline' | 'retry' | 'failed'>('online')
+	let collaboration = $state<CollaborationTab>()
+	let openedFrom: HTMLButtonElement | undefined
+	let editor = $state<Writer>()
+	let incarnation = $state(0)
+	let observed = untrack(() => note.collab_version ?? 0)
+	$effect(() => {
+		const version = note.collab_version ?? 0
+		if (!version || version === observed || missing) return
+		observed = version
+		const members = ['notes', 'collaboration', note.id]
+		const previous = session.cache.getQueryData<NoteCollaboration>(members)
+		if (previous && previous.version < version) {
+			void session.cache.invalidateQueries({ queryKey: members })
+		}
+		void session.cache.invalidateQueries({ queryKey: ['notes', 'activity', note.id] })
+	})
+	function showCollaboration(tab: CollaborationTab, button: HTMLButtonElement) {
+		openedFrom = button
+		collaboration = tab
+	}
+	function closeCollaboration() {
+		collaboration = undefined
+		const from = openedFrom
+		void tick().then(() => {
+			if (!missing && from?.isConnected) from.focus({ preventScroll: true })
+		})
+	}
+	function membership(result: NoteCollaboration | null) {
+		if (missing || life.signal.aborted || session.signal.aborted) return
+		if (!result) {
+			closeCollaboration()
+			const id = note.id
+			void forgetUnavailableNote(session, id, life.signal).catch(() => {})
+			void reload().catch(() => {})
+			return
+		}
+		if ((note.collab_version ?? 0) >= result.version) return
+		const total = result.members.length
+		session.cache.setQueryData<Article>(record(note.id), (current) =>
+			!current || (current.collab_version ?? 0) >= result.version
+				? current
+				: {
+						...current,
+						shared: total > 1,
+						role: result.role,
+						member_count: total,
+						collab_version: result.version,
+					},
+		)
+		changed(session, true)
+	}
+	const writing: LiveActions = {
+		get session() {
+			return session
+		},
+		base: () => base,
+		form: () => form,
+		active: () => !missing && !conflict && !deleting && !life.signal.aborted && !session.signal.aborted,
+		writable: () => !viewer && !missing && !applying && !deleting && !conflict,
+		saving: (working) => {
+			saving = working
+		},
+		status: (state) => {
+			connectivity = state
+		},
+		showPeers: (list) => {
+			peers = list
+		},
+		refresh: () => reload(),
+		conflict(next) {
+			latest = next
+			conflict = true
+		},
+		commit(confirmed, fields) {
+			if (missing || life.signal.aborted || session.signal.aborted) return
+			const previous = base
+			base = confirmed
+			if (!same(form, fields)) form = fields
+			session.cache.setQueryData<Article>(record(confirmed.id), confirmed)
+			if (previous.segment_count !== confirmed.segment_count)
+				void session.cache.invalidateQueries({ queryKey: pages(confirmed.id) })
+			if (!session.realtime) void session.cache.invalidateQueries({ queryKey: ['notes', 'list'] })
+			void session.cache.invalidateQueries({ queryKey: ['storage'], refetchType: 'none' })
+		},
+	}
+	$effect(() => {
+		if (!note.shared) {
+			peers = []
+			connectivity = 'online'
+		}
+		if (viewer || missing) {
+			organizing = false
+			confirming = false
+			applying = false
+		}
+		if (missing) {
+			collaboration = undefined
+			peers = []
+		}
+	})
 
 	let lock = $derived(saving || deleting || loading || applying)
 	let reason = $derived({
@@ -165,11 +273,24 @@
 	}
 	function reconcile(next: Article) {
 		if (next.id !== base.id || missing || life.signal.aborted || session.signal.aborted) return
+		if (next.shared && editor) {
+			if (
+				next.revision > base.revision ||
+				next.segment_count > base.segment_count ||
+				next.collab_version !== base.collab_version
+			)
+				editor.readSoon()
+			return
+		}
 		if (saving) {
 			if (!newest || newest.revision < next.revision) newest = next
 			return
 		}
-		if (next.revision <= base.revision) return
+		if (next.revision === base.revision) {
+			base = next
+			return
+		}
+		if (next.revision < base.revision) return
 		if (confirmSave(next)) return
 		if (dirty) {
 			conflict = true
@@ -187,12 +308,33 @@
 		preview = initial === 'preview'
 		if (transcript) expanded = true
 	})
+	// Coalesce bursts without holding an entire paragraph until the writer pauses.
+	let startedTyping: number | undefined
 	$effect(() => {
-		if (!dirty || lock || conflict || message || confirming || stale || missing) return
+		if (
+			viewer ||
+			!dirty ||
+			lock ||
+			conflict ||
+			message ||
+			confirming ||
+			stale ||
+			missing ||
+			(note.shared && (!editor || connectivity !== 'online'))
+		) {
+			startedTyping = undefined
+			return
+		}
 		void form.title
 		void form.content
 		void form.pinned
-		const timer = setTimeout(() => void write(), 1200)
+		const now = performance.now()
+		startedTyping ??= now
+		const delay = note.shared ? Math.min(330, Math.max(0, 1200 - (now - startedTyping))) : 1200
+		const timer = setTimeout(() => {
+			startedTyping = undefined
+			void write()
+		}, delay)
 		return () => clearTimeout(timer)
 	})
 	onMount(() => {
@@ -245,6 +387,8 @@
 	}
 	function adopt(keep: boolean) {
 		if (!latest || lock) return
+		if (keep && viewer) return
+		if (note.shared) incarnation++
 		if (keep) {
 			base = latest
 			conflict = false
@@ -254,10 +398,15 @@
 		comparing = false
 	}
 	async function write() {
-		if (lock || conflict || !dirty || missing) return
+		if (lock || conflict || !dirty || missing || viewer) return
 		const problem = validate(form)
 		if (problem) {
 			message = problem
+			return
+		}
+		if (note.shared) {
+			message = ''
+			await editor?.save()
 			return
 		}
 		const sent = plain(form)
@@ -337,7 +486,7 @@
 		lock || recording || dirty || conflict || segmentDraft || pendingCaption || removalCheck === 'pending',
 	)
 	function ask() {
-		if (removalBlocked) return
+		if (!owner || removalBlocked) return
 		more = false
 		removal = note
 		confirming = true
@@ -345,6 +494,7 @@
 	async function erase() {
 		if (
 			removalBlocked ||
+			!owner ||
 			!removal ||
 			removal?.revision !== note.revision ||
 			removal?.segment_count !== note.segment_count
@@ -387,13 +537,17 @@
 		}
 	}
 	function append(value: string) {
-		if (lock || !value.trim() || conflict) return false
-		const combined = [form.content.trimEnd(), value].filter(Boolean).join('\n\n')
+		if (viewer || lock || !value.trim() || conflict || (note.shared && !editor)) return false
+		const suffix = form.content
+			? (form.content.endsWith('\n\n') ? '' : form.content.endsWith('\n') ? '\n' : '\n\n') + value
+			: value
+		const combined = form.content + suffix
 		if (bytes(combined) > 8388608) {
 			message = 'append'
 			return false
 		}
-		form.content = combined
+		if (note.shared) editor?.append(suffix)
+		else form.content = combined
 		tab = 'article'
 		preview = false
 		message = ''
@@ -440,7 +594,7 @@
 		<button class="action frame" onclick={action}>{localize('sharing.retry', zh ? '重试' : 'Retry')}</button>
 	</div>
 {/snippet}
-<div class="workspace">
+<div class="workspace" data-note-role={missing ? undefined : (note.role ?? 'owner')}>
 	{#if missing}
 		<div class={['stage', { recovery: deleted }]}>
 			<p role={deleted ? 'status' : 'alert'}>
@@ -497,35 +651,47 @@
 			>
 				<ArrowLeft size={18} />
 			</button>
-			<button
-				class="icon-key"
-				aria-label={zh ? '置顶笔记' : 'Pin note'}
-				aria-pressed={form.pinned}
-				disabled={deleting || applying}
-				onclick={() => (form.pinned = !form.pinned)}
-			>
-				{#if form.pinned}<PinOff size={17} />{:else}<Pin size={17} />{/if}
-			</button>
-			<div role="status" class={['status', { warning: dirty || conflict }]}>
-				{#if conflict}<TriangleAlert size={14} />{:else if !dirty}<Check size={14} />{/if}{status}
+			{#if !viewer}
+				<button
+					class="icon-key"
+					aria-label={zh ? '置顶笔记' : 'Pin note'}
+					aria-pressed={form.pinned}
+					disabled={deleting || applying}
+					onclick={() => (form.pinned = !form.pinned)}
+				>
+					{#if form.pinned}<PinOff size={17} />{:else}<Pin size={17} />{/if}
+				</button>
+			{/if}
+			<div role="status" class={['status', { warning: dirty || conflict || connectivity !== 'online' }]}>
+				{#if connectivity !== 'online'}{connectivity === 'offline'
+						? localize('notes.writing.offline', zh ? '离线' : 'Offline')
+						: connectivity === 'failed'
+							? localize('notes.writing.failed', zh ? '保存失败' : 'Save failed')
+							: localize('notes.writing.retrying', zh ? '重连中' : 'Retrying')}
+				{:else if viewer && !dirty}{zh ? '只读笔记' : 'Read-only note'}
+				{:else}
+					{#if conflict}<TriangleAlert size={14} />{:else if !dirty}<Check size={14} />{/if}{status}
+				{/if}
 			</div>
-			<button
-				class="action arona"
-				aria-label={zh ? '整理' : 'Organize'}
-				title={zh ? '整理' : 'Organize'}
-				onclick={() => (organizing = true)}
-			>
-				<Sparkles size={16} /><span>{zh ? '整理' : 'Organize'}</span>
-			</button>
-			<button
-				class="action solid"
-				aria-label={localize('misc.save', zh ? '保存' : 'Save')}
-				title={localize('misc.save', zh ? '保存' : 'Save')}
-				disabled={lock || !dirty || conflict}
-				onclick={write}
-			>
-				<Save size={16} /><span>{localize('misc.save', zh ? '保存' : 'Save')}</span>
-			</button>
+			{#if !viewer}
+				<button
+					class="action arona"
+					aria-label={zh ? '整理' : 'Organize'}
+					title={zh ? '整理' : 'Organize'}
+					onclick={() => (organizing = true)}
+				>
+					<Sparkles size={16} /><span>{zh ? '整理' : 'Organize'}</span>
+				</button>
+				<button
+					class="action solid"
+					aria-label={localize('misc.save', zh ? '保存' : 'Save')}
+					title={localize('misc.save', zh ? '保存' : 'Save')}
+					disabled={lock || !dirty || conflict}
+					onclick={write}
+				>
+					<Save size={16} /><span>{localize('misc.save', zh ? '保存' : 'Save')}</span>
+				</button>
+			{/if}
 			<button
 				class="icon-key"
 				bind:this={moreButton}
@@ -536,6 +702,28 @@
 				<Ellipsis size={18} />
 			</button>
 		</header>
+		{#if (viewer && dirty) || (connectivity !== 'online' && note.shared && dirty)}
+			<div class="notice" role="status">
+				<span>
+					{viewer
+						? localize(
+								'notes.writing.toReader',
+								zh
+									? '你已改为仅查看。未同步的编辑仍在本页，可从更多操作导出。'
+									: 'You can now only view this note. Export your unsynced draft from More actions.',
+							)
+						: localize(
+								'notes.writing.unsent',
+								zh
+									? '改动保留在当前标签页，请在保存成功前保持页面打开。'
+									: 'Changes are in this tab. Keep it open until they sync.',
+							)}
+				</span>
+				{#if !viewer}<button class="action frame" disabled={saving} onclick={write}>
+						{localize('sharing.retry', zh ? '重试' : 'Retry')}
+					</button>{/if}
+			</div>
+		{/if}
 		{#if conflict || message || stale || removalCheck}<div class="notice" role="alert">
 				<span>
 					{removalCheck === 'pending'
@@ -568,10 +756,12 @@
 				title={form.title}
 				aria-label={zh ? '笔记标题' : 'Note title'}
 				disabled={applying || deleting}
+				readonly={viewer}
 				placeholder={zh ? '标题' : 'Title'}
 				oninput={edit}
 				bind:value={form.title}
 			/>
+			<SharingBar {note} {zh} me={session.user.id ?? 0} {peers} open={showCollaboration} />
 			<nav
 				class="tabs"
 				data-note-sections={note.id}
@@ -589,7 +779,7 @@
 						showPanel('article')
 					}}
 				>
-					<FileText size={15} />{zh ? '正文' : 'Edit'}
+					<FileText size={15} />{zh ? '正文' : viewer ? 'Text' : 'Edit'}
 				</button>
 				<button
 					class="action"
@@ -614,6 +804,9 @@
 					onclick={focusTranscript}
 				>
 					<AudioLines size={16} />{zh ? '转录' : 'Transcript'}
+					{#if !viewer}<span class="dictate">
+							{localize('notes.writing.dictate', zh ? '· 听写' : '· Dictate')}
+						</span>{/if}
 					<span class="digits">{note.segment_count}</span>{#if recording}<i aria-hidden="true"></i>{/if}
 				</button>
 				{#if recording}<span id={panelID + '-recording'} hidden>
@@ -623,9 +816,32 @@
 			</nav>
 			<div class={['panels', { source: tab === 'transcript' }]} data-note-panel={note.id} data-active={tab}>
 				<div class="article" id={panelID + '-article'}>
+					{#if note.shared}
+						{#key incarnation}
+							{#await openView('notes/SharedEditor', () => import('./SharedEditor.svelte'), incarnation > 0)}
+								{#if !preview}<div class="stage" role="status">
+										{localize('notes.writing.opening', zh ? '正在连接协作文档…' : 'Opening shared editor…')}
+									</div>{/if}
+							{:then module}
+								<module.default
+									bind:this={editor}
+									actions={writing}
+									{zh}
+									hidden={preview}
+									readonly={viewer || applying || deleting}
+									oninput={(value) => {
+										form.content = value
+										edit()
+									}}
+								/>
+							{:catch}
+								{@render offline(() => incarnation++)}
+							{/await}
+						{/key}
+					{/if}
 					{#if preview}
 						<Preview {lang} {nav} text={form.content} />
-					{:else}
+					{:else if !note.shared}
 						<textarea
 							data-voice-scroll="article"
 							aria-label={zh ? '笔记正文' : 'Article'}
@@ -677,6 +893,46 @@
 		</div>
 	{/if}
 </div>
+{#if collaboration && !missing}
+	<Modal
+		{lang}
+		bodyOnly
+		wide
+		title={localize('notes.writing.dialog', zh ? '笔记协作' : 'Note collaboration')}
+		kicker="NOTES"
+		close={closeCollaboration}
+	>
+		{#await openView('notes/Collaboration', () => import('./Collaboration.svelte'))}
+			<div class="stage" role="status">
+				{localize('notes.writing.panelLoading', zh ? '正在读取协作信息…' : 'Loading collaboration…')}
+			</div>
+		{:then module}
+			<module.default
+				{session}
+				id={note.id}
+				{zh}
+				{zone}
+				initial={collaboration}
+				onchange={membership}
+				onclose={closeCollaboration}
+			/>
+		{:catch}
+			<div class="stage">
+				<p role="alert">
+					{localize(
+						'notes.writing.panelFailed',
+						zh
+							? '无法打开协作面板。请检查网络后重试。'
+							: 'Unable to load collaboration. Check your connection.',
+					)}
+				</p>
+				<button class="action frame" onclick={closeCollaboration}>
+					{localize('misc.close', zh ? '关闭' : 'Close')}
+				</button>
+			</div>
+		{/await}
+	</Modal>
+{/if}
 {#if more && !missing}
 	<Modal {lang} title={zh ? '笔记信息' : 'Note information'} kicker={'NOTES / ' + note.id} close={closeMore}>
 		<p>{note.title}</p>
@@ -704,9 +960,9 @@
 					: 'Unconfirmed captions are excluded from the export. Before deleting this note, review them in Transcript, keep the text you need and clear the drafts.'}
 			</p>
 		{/if}
-		{#snippet footer()}<button class="action danger" disabled={removalBlocked} onclick={ask}>
-				<Trash2 size={16} />{zh ? '删除笔记' : 'Delete note'}
-			</button>{/snippet}
+		{#snippet footer()}{#if owner}<button class="action danger" disabled={removalBlocked} onclick={ask}>
+					<Trash2 size={16} />{zh ? '删除笔记' : 'Delete note'}
+				</button>{/if}{/snippet}
 	</Modal>
 {/if}
 {#if confirming && removal && !missing}
@@ -782,12 +1038,12 @@
 		</p>
 		{#snippet footer()}<button class="action frame" onclick={() => adopt(false)}>
 				{zh ? '使用服务器版本' : 'Use server version'}
-			</button><button class="action solid" onclick={() => adopt(true)}>
+			</button><button class="action solid" disabled={viewer} onclick={() => adopt(true)}>
 				{zh ? '保留草稿' : 'Keep draft'}
 			</button>{/snippet}
 	</Modal>
 {/if}
-{#if organizing && !missing}
+{#if organizing && !missing && !viewer}
 	{#await openView('notes/Organize', () => import('./Organize.svelte'))}
 		<Modal {lang} title={zh ? '正在打开整理…' : 'Opening…'} kicker="NOTES" close={() => (organizing = false)}>
 			<div class="tape"></div>
@@ -824,6 +1080,10 @@
 		flex: 1;
 		min-width: 0;
 		min-height: 0;
+	}
+	.transcript {
+		overflow: auto;
+		overscroll-behavior: contain;
 	}
 	.workspace {
 		padding: 0 clamp(10px, 2.4cqw, 42px) 16px;
@@ -1089,11 +1349,16 @@
 	@container notes (max-width:376px) or (max-width:26rem) {
 		.toolbar .action :global(svg),
 		.status :global(svg),
-		.tabs :global(svg) {
+		.tabs button:not([data-voice-section='transcript']) :global(svg) {
 			display: none;
 		}
 	}
 
+	@container notes (max-width:370px) or (max-width:23rem) {
+		.tabs .dictate:lang(en) {
+			display: none;
+		}
+	}
 	@container notes (max-width:19rem) {
 		.toolbar .action {
 			flex: 0 0 44px;
