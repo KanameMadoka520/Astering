@@ -106,6 +106,14 @@ try {
 	await sameOrigin(context, issues)
 	await english(page, users[0].uid)
 	const headers = await login(context, users[0])
+	// A browser can keep its keyboard open while navigating to the reader.
+	// Simulate the smaller visual viewport before any application code runs.
+	await page.addInitScript(() => {
+		Object.defineProperties(visualViewport, {
+			height: { configurable: true, value: 430 },
+			offsetTop: { configurable: true, value: 18 },
+		})
+	})
 	await page.goto(base + '/ai', { waitUntil: 'domcontentloaded' })
 	await loginField.or(input).first().waitFor()
 	if (await loginField.isVisible()) {
@@ -115,6 +123,16 @@ try {
 	}
 	await expect(html).toHaveAttribute('data-tone', 'dark')
 	await expect(welcome).toBeVisible()
+	await expect.poll(() => visibleAboveKeyboard(input)).toBe(true)
+	await expect.poll(() => visibleAboveKeyboard(configure)).toBe(true)
+	await page.screenshot({ path: join(evidence, 'mobile-existing-keyboard-320.png') })
+	await page.evaluate(() => {
+		delete visualViewport.height
+		delete visualViewport.offsetTop
+		visualViewport.dispatchEvent(new Event('resize'))
+	})
+	await expect.poll(() => input.evaluate((node) => node.getBoundingClientRect().bottom > 470)).toBe(true)
+	phases.push('already open keyboard on entry and fully restored viewport after dismissal')
 	await expect(cues.getByRole('button')).toHaveCount(4)
 	await page.screenshot({ path: join(evidence, 'mobile-dark-welcome-320.png') })
 	await button(cues, 'Plan today').tap()

@@ -655,8 +655,15 @@
 				!dock && (media.matches || touch.matches) && Math.abs(scale - 1) < 0.02 && height < window.innerHeight
 			const origin = keyboardViewport ? (app.parentElement?.getBoundingClientRect().top ?? 0) : 0
 			const inset = Math.max(0, offsetTop - origin)
-			app.style.setProperty('--ar-vh', height + 'px')
-			app.style.setProperty('--ar-top', offsetTop + 'px')
+			// The stylesheet already uses the whole dynamic viewport. Keep that
+			// fast path free of inherited style changes on every route switch.
+			if (height === window.innerHeight && offsetTop === 0) {
+				app.style.removeProperty('--ar-vh')
+				app.style.removeProperty('--ar-top')
+			} else {
+				app.style.setProperty('--ar-vh', height + 'px')
+				app.style.setProperty('--ar-top', offsetTop + 'px')
+			}
 			if (keyboardViewport) {
 				app.style.setProperty('--ar-page-inset', inset + 'px')
 				app.style.setProperty(
@@ -678,10 +685,21 @@
 			resize()
 		}
 		media.addEventListener('change', update)
-		measure()
+		// During mount, reading visualViewport forces layout before the reader
+		// and shell have settled. The first size notification arrives after
+		// layout and before paint, including when a keyboard is already open.
+		let initial: ResizeObserver | undefined
+		if (viewport && app && typeof ResizeObserver !== 'undefined') {
+			initial = new ResizeObserver(() => {
+				initial?.disconnect()
+				measure()
+			})
+			initial.observe(app)
+		} else measure()
 		viewport?.addEventListener('resize', resize)
 		viewport?.addEventListener('scroll', resize)
 		return () => {
+			initial?.disconnect()
 			cancelAnimationFrame(frame)
 			media.removeEventListener('change', update)
 			viewport?.removeEventListener('resize', resize)
