@@ -42,6 +42,7 @@
 	import { guardDeparture, takeRefresh } from './refreshDraft'
 	import { issue, refreshDraft, settings, observe, record } from './api'
 	import { pageHints } from './companion'
+	import { approvalTitle } from './approval'
 	import { composition, transferable } from './composition.svelte'
 	import { retainComposerPosition, showDraftEnd } from './composer-position'
 	import Steering from './Steering.svelte'
@@ -224,7 +225,7 @@
 						? zh
 							? '核对项目权限'
 							: 'Review project access'
-						: operation?.tool,
+						: approvalTitle(operation, zh),
 	)
 	let paused = $derived(last?.status === 'paused')
 	let full = $derived(!running && totalTurns >= 200)
@@ -979,26 +980,14 @@
 			/>
 		{/key}
 	{:else if !chat.compacting && operation}
-		<div class="ar-row ar-waiting">
+		<div class="ar-row ar-waiting ar-paused">
 			<strong>{zh ? '等待你审核' : 'Needs review'} · {reviewTitle}</strong>
-			{#if resume.recheck}<button class="action" disabled={lock} onclick={() => perform({ stop: true })}>
-					{zh ? '停止' : 'Stop'}
-				</button>{/if}
-			<button
-				class="action solid"
-				onclick={() => {
-					openedProposal = operation?.id
-					edited = operation?.arguments ?? ''
-					review?.showModal()
-				}}
-			>
-				{zh ? '查看变更' : 'Review changes'}
-			</button>
+			{@render pausedActions()}
 		</div>
 	{:else if !chat.compacting && paused}
 		{const budget = $derived(last?.result?.budget)}
 		{const locale = $derived(zh ? 'zh-CN' : 'en')}
-		<div class="ar-row ar-waiting">
+		<div class="ar-row ar-waiting ar-paused">
 			<div role="status">
 				<span><Pause size={15} />{zh ? '已达到本段预算上限' : 'Segment limit reached'}</span>
 				{#if budget}
@@ -1018,12 +1007,7 @@
 					</small>
 				{/if}
 			</div>
-			{#if resume.recheck}<button class="action" disabled={lock} onclick={() => perform({ stop: true })}>
-					{zh ? '停止' : 'Stop'}
-				</button>{/if}
-			<button class="action" disabled={lock} onclick={() => decide('continue')}>
-				{zh ? '继续执行' : 'Continue'}
-			</button>
+			{@render pausedActions()}
 		</div>
 	{:else if !chat.compacting && full}
 		<div class="ar-row ar-waiting ar-limit-notice">
@@ -1209,6 +1193,30 @@
 		</div>
 	{/if}
 </div>
+{#snippet pausedActions()}
+	<div class="ar-paused-actions">
+		<button class="action" disabled={lock} onclick={() => perform({ stop: true })}>
+			{zh ? '结束本回合' : 'End turn'}
+		</button>
+		{#if operation}
+			<button
+				class="action solid"
+				disabled={lock}
+				onclick={() => {
+					openedProposal = operation?.id
+					edited = operation?.arguments ?? ''
+					review?.showModal()
+				}}
+			>
+				{zh ? '查看变更' : 'Review changes'}
+			</button>
+		{:else}
+			<button class="action solid" disabled={lock} onclick={() => decide('continue')}>
+				{zh ? '继续执行' : 'Continue'}
+			</button>
+		{/if}
+	</div>
+{/snippet}
 {#snippet configuration()}
 	<header class="ar-line">
 		<strong>{zh ? '本次对话' : 'This conversation'}</strong>
@@ -1497,6 +1505,17 @@
 {/if}
 
 <style>
+	.ar-paused {
+		flex-wrap: wrap;
+		row-gap: 4px;
+	}
+	.ar-paused-actions {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: flex-end;
+		margin-inline-start: auto;
+		gap: 4px 8px;
+	}
 	.ar-pause-usage {
 		display: flex;
 		flex-wrap: wrap;

@@ -114,6 +114,7 @@
 		{@render snapshots()}
 	</details>
 {:else}
+	<p><code>{operation.tool}</code></p>
 	{@render snapshots()}
 {/if}
 <div class="ar-line ar-review-actions">

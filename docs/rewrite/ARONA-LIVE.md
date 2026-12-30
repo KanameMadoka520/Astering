@@ -229,3 +229,11 @@ flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu
 - 用 opt324 和 `pw342aqa` 验收 E136。第一次 `$L/sol-offer342a/automation-clock.log` 在打开自动化深链时遇到模块加载提示，尚未修改或启用计划。首轮未采集失败资源信息，不能判断是哪个模块或网络原因。保留该条失败。
 - 使用同一构建，在原脚本增加仅针对同源 JS 和 CSS 的被动诊断，不记录查询参数、认证信息或响应内容。按 heavy、interactive 的顺序独占两个测试锁复验。第二轮 `automation-clock-diagnostics.log` 退出 0，83 个资源响应无报错。收窄项目范围后旧修订被拒绝，关闭全部标签，真实到期后由服务端调用隔离模型。已移除项目返回 `TOOL_PERMISSION_DENIED`，保留项目只产生一个任务，暂停计划和手动执行均为 0。重新打开页面读回运行详情。此试验使用隔离服务验证调度及站内通知，不包含外部消息实投。
 - 同目录 `shared-speech.log` 退出 0。390 触屏页面用合成音频和两个私有识别服务验证共享、撤销、重新授权与更换默认。录音时更换连接会停流并保留草稿，撤销后再授权不会自动开始收音。用户确认后，只有新选中的来源收到音频。新笔记跟随新默认，站内语音控制保持独立。
+
+## E011 普通审核与预算暂停都能主动结束 · 2026 年 12 月 30 日
+
+在完整对话及浮窗中，普通待审核的写操作和预算暂停现在都有「结束本回合」。结束后保留已有回执和草稿，不会批准待执行的动作，也不会自动发出下一条消息。审核、单独拒绝、继续执行仍是独立入口。窄屏把两个操作按钮放在一起。内置变更显示中文和英文名称，审核详情保留原始工具名，外接工具不会套用同名内置操作的标题。
+
+- pw356base 能到达新建任务的提案，但没有结束入口。第一次联测用错看板 API 路径，补上 views 段后才完成基线及复测。
+- [浏览器用例](../../web/tests/arona-live-pause-stop.mjs)使用[隔离模型](../../tools/rewrite/arona_pause_stop_peer.py)和真实 API。gate356a + pw356approval 的 `arona-pause-stop356c-chromium`、`arona-pause-stop356c-webkit` 都通过，1440 英文桌面与 320 中文触屏均核对按钮纵向中心、审核原名、完整页及浮窗的双向草稿、未授权账号拒绝、停止回执、真实两轮预算与下一轮发送。模型共收到五次请求，只有最后一次来自明确发送的新回合。两次结束均未新增模型请求或任务，三个回合状态依次为停止、停止、完成。
+- 复验时把 `A3_WEB` 指向独立构建，`ARONA_EVIDENCE` 指向新的私有目录，在隔离环境执行 `ENGINE=webkit tools/rewrite/lab run python3 -Bu tools/rewrite/arona_live.py pause-stop`。

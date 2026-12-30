@@ -51,6 +51,9 @@ CHECKPOINTS = {
         "ready", "the restored profile enabled delegation", "both segment investigators overlapped",
         "the continued segment reused both findings",
     ],
+    "pause-stop": [
+        "ready", "review discovery", "review proposal", "budget discovery", "budget read", "explicit new turn",
+    ],
     "site-menu": ["ready"],
     "first-visit": ["ready", "first visit chat received its draft"],
     "mobile-composition": ["ready", "alternate model received the complete reader draft"],
@@ -337,6 +340,8 @@ def main(suite):
     if suite == "list-order" and os.environ.get("ARONA_LIST_ORDER_SCOPED") == "1":
         env["ARONA_LIST_ORDER_SCOPED"] = "1"
     language = os.environ.get("ARONA_LIST_ORDER_LANGUAGE", "en") if suite == "list-order" else "en"
+    if suite == "pause-stop" and engine == "webkit":
+        language = "zh-CN"
     if speech_diagnostic:
         language = "zh-CN"
     if speech_baseline:
@@ -384,7 +389,7 @@ def main(suite):
             "files", "pdf", "landscape", "scope", "sources", "dock", "aloud", "shared-chat",
             "compass-edit", "note-create", "note-delete", "parallel", "web-background",
             "parallel-compact", "board-background", "task-dialog", "automation-clock", "steer-recover", "runtime-timeline", "configuration",
-            "project-grant", "segment-profile", "unread-race", "list-order", "column-delete", "chat-navigation",
+            "project-grant", "segment-profile", "pause-stop", "unread-race", "list-order", "column-delete", "chat-navigation",
             "output-speed", "voice-file", "write-retry", "compact-write", "long-unread", "visible-timeline", "task-images",
         ):
             documents["common"] = program.encode()
