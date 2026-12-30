@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { chromium, expect, firefox, webkit } from '@playwright/test'
 
 const {
@@ -14,17 +15,45 @@ const {
 	engine = 'chromium',
 	width = 320,
 	locale = 'en',
+	evidence,
 } = JSON.parse(readFileSync(0, 'utf8'))
 assert.match(base, /^http:\/\/127\.0\.0\.1:[0-9]+$/)
 assert.ok(Number.isSafeInteger(space) && space > 0 && password && owner && member && group && outsider)
 const zh = locale === 'zh-CN'
 const text = (chinese, english) => (zh ? chinese : english)
 const title = 'Compass visibility fixture ' + randomUUID()
+const updatedTitle = 'Edited ' + title
 const library = '/compass/spaces/' + space
 const errors = []
 const browser = await { chromium, firefox, webkit }[engine].launch({
 	executablePath: process.env.BROWSER_PATH,
 })
+
+async function shot(page, screen) {
+	if (evidence) await page.screenshot({ path: join(evidence, `${width}-${locale}-${screen}.png`) })
+}
+
+async function expectUnbrokenTimes(times) {
+	await expect(times.first()).toBeVisible()
+	assert.ok(
+		await times.evaluateAll((elements) =>
+			elements.every((time) => {
+				const range = document.createRange()
+				range.selectNodeContents(time)
+				const lines = Array.from(range.getClientRects())
+				const bounds = time.parentElement.getBoundingClientRect()
+				return (
+					lines.length > 0 &&
+					lines.every(
+						({ top, left, right }) =>
+							Math.abs(top - lines[0].top) < 1 && left >= bounds.left - 1 && right <= bounds.right + 1,
+					)
+				)
+			}),
+		),
+		'Dates stay on one line within their parent',
+	)
+}
 
 async function open(username, path) {
 	const context = await browser.newContext({
@@ -84,7 +113,7 @@ async function selectRecipient(page, query) {
 try {
 	const author = await open(owner, library + '/write')
 	await titleField(author).fill(title)
-	await scope(author).locator('summary').click()
+	await expect(visibility(author)).toBeVisible()
 	await expect(visibility(author)).toHaveValue('space')
 	await visibility(author).selectOption('restricted')
 	await expect(
@@ -100,9 +129,11 @@ try {
 	await author
 		.getByRole('button', { name: text('保留草稿并离开', 'Leave and keep the draft'), exact: true })
 		.click()
+	await author.getByRole('button', { name: text('团队成员', 'Team members'), exact: true }).click()
+	await expect(author).toHaveURL(/\/teams\/\d+\/edit$/)
+	await author.goBack()
 	await write(author).click()
 	await expect(titleField(author)).toHaveValue(title)
-	await scope(author).locator('summary').click()
 	await expect(visibility(author)).toHaveValue('restricted')
 	const members = scope(author).getByRole('list', { name: text('已选成员', 'Selected members') })
 	await expect(members).toContainText(member)
@@ -115,6 +146,8 @@ try {
 	assert.equal(created.restricted, true)
 	assert.equal(created.audience.member_ids.length, 1)
 	assert.equal(created.audience.team_ids.length, 1)
+	assert.deepEqual(created.actions, ['created'])
+	assert.equal(created.created_by.username, owner)
 	const entry = '/compass/entries/' + created.id
 	await expect(author).toHaveURL(base + entry + '/edit')
 
@@ -129,6 +162,52 @@ try {
 			),
 		),
 	).toBeVisible()
+	await titleField(allowed).fill(updatedTitle)
+	const edited = await submit(allowed, entry, 'PUT')
+	assert.equal(edited.created_by.username, owner)
+	assert.equal(edited.updated_by.username, member)
+	assert.deepEqual(edited.actions, ['edited'])
+	await author.goto(base + library)
+	const card = author.locator('[data-entry="' + created.id + '"]')
+	await expect(card).toContainText('@' + owner)
+	await expect(card).toContainText('@' + member)
+	await card.scrollIntoViewIfNeeded()
+	await shot(author, 'library')
+	await card.click()
+	const byline = author.locator('.byline')
+	await expect(byline).toContainText('@' + owner)
+	await expect(byline).toContainText('@' + member)
+	await expect(byline).toContainText(text('作者和指定成员或组', 'Author and selected members or groups'))
+	await expectUnbrokenTimes(byline.locator('time'))
+	const editEvent = byline.locator('.credit-event').filter({ hasText: text('编辑', 'Edited') })
+	await expect(editEvent).toBeVisible()
+	assert.ok(
+		await editEvent.evaluate((event) => {
+			const range = document.createRange()
+			range.selectNodeContents(event)
+			const lines = Array.from(range.getClientRects())
+			return lines.length > 1 && lines.every(({ top }) => Math.abs(top - lines[0].top) < 1)
+		}),
+		'The edit date and action move onto the same line',
+	)
+	assert.ok(await author.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+	await shot(author, 'reader')
+	await byline.getByRole('link', { name: text('版本历史', 'Version history') }).click()
+	const index = author.getByRole('region', { name: text('保存的版本', 'Saved versions') })
+	const editedVersion = index.getByRole('link').filter({ hasText: 'REV 2' })
+	await expect(editedVersion).toContainText('@' + member)
+	await expect(editedVersion).toContainText(text('编辑', 'Edited'))
+	await expectUnbrokenTimes(editedVersion.locator('time'))
+	await editedVersion.click()
+	const revision = author.getByRole('region', { name: text('版本 2', 'Version 2'), exact: true })
+	await expect(revision).toContainText('@' + member)
+	await expectUnbrokenTimes(revision.locator('time'))
+	assert.ok(await author.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+	await shot(author, 'history')
+	await author.goto(base + entry)
+	await byline.getByRole('link', { name: text('管理可见范围', 'Manage access') }).click()
+	await expect(visibility(author)).toBeFocused()
+	await shot(author, 'visibility')
 
 	const excluded = await open(outsider, entry)
 	await expect(unavailable(excluded)).toBeVisible()
@@ -136,7 +215,6 @@ try {
 	await expect(write(excluded)).toBeVisible()
 	await expect(excluded.locator('[data-entry="' + created.id + '"]')).toHaveCount(0)
 
-	await scope(author).locator('summary').click()
 	await members.getByRole('button').click()
 	const changed = await submit(author, entry, 'PUT')
 	assert.deepEqual(changed.audience, { member_ids: [], team_ids: created.audience.team_ids })
@@ -152,7 +230,9 @@ try {
 	const reset = await submit(author, entry, 'PUT')
 	assert.equal(reset.restricted, false)
 	await excluded.goto(base + entry)
-	await expect(excluded.getByRole('heading', { name: title, exact: true })).toBeVisible()
+	await expect(excluded.getByRole('heading', { name: updatedTitle, exact: true })).toBeVisible()
+	await expect(excluded.locator('.byline')).toContainText(text('整个空间', 'Whole space'))
+	assert.ok(await excluded.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
 	assert.deepEqual(errors, [])
 	console.log(`Compass visibility settings passed at ${width}px (${locale})`)
 } finally {

@@ -1,4 +1,5 @@
 """Private archive CLI with legacy and native payloads. Never print data or env."""
+from hashlib import sha256
 import json
 import os
 from contextlib import ExitStack
@@ -129,8 +130,31 @@ def previous_revision(source, root, revision):
     # 7 predates receipt tables, 10 and 11 have identical data inventories
     # but different triggers. Keep all shared entries byte-for-byte identical.
     current = json.loads(source.read('MANIFEST.json'))
-    assert current['revision'] == 15
-    assert revision in (7, 10, 11, 12, 13, 14)
+    assert current['revision'] == 16
+    assert revision in (7, 10, 11, 12, 13, 14, 15)
+    # #16 added columns to three base tables. Native PostgreSQL text COPY
+    # escapes embedded newlines and tabs so older fixtures can project the
+    # original sorted fields without decoding any archived user values.
+    changed = {}
+    base = Path(__file__).resolve().parents[2] / "server/migrations/base/columns.txt"
+    for table, extra in {"aster_notes": ["collab_version", "last_editor_id"],
+                         "aster_note_segments": ["author_id"],
+                         "compass_revisions": ["actions", "restored_from_revision", "source"]}.items():
+        fields = [line.split('|')[1] for line in base.read_text().splitlines() if line.startswith(table+'|')]
+        indexes = [i for i, field in enumerate(sorted(fields + extra)) if field not in extra]
+        path = f'records/{table}.copy'
+        data = bytearray()
+        for line in source.read(path).split(b'\n'):
+            if not line:
+                continue
+            values = line.split(b'\t')
+            assert len(values) == len(fields) + len(extra)
+            data.extend(b'\t'.join(values[i] for i in indexes) + b'\n')
+        changed[path] = bytes(data)
+        current['entries'][path] = {'sha256': sha256(data).hexdigest(), 'bytes': len(data)}
+    for table in ('note_members', 'note_activity'):
+        del current['entries'][f'records/astering_{table}.copy']
+    del current['sequences']['astering_note_activity_id_seq']
     tables = {'cleanup_receipts': 8, 'note_creations': 9, 'compass_creations': 10,
               'task_creations': 12, 'compass_audiences': 13,
               **{f'wellness_{name}': 14 for name in WELLNESS_TABLES},
@@ -140,13 +164,13 @@ def previous_revision(source, root, revision):
         assert source.read(part)
         if revision < since:
             del current['entries'][part]
-    for name in REST_SEQUENCES + (WELLNESS_SEQUENCES if revision < 14 else ()):
+    for name in (REST_SEQUENCES if revision < 15 else ()) + (WELLNESS_SEQUENCES if revision < 14 else ()):
         del current['sequences'][f'astering_wellness_{name}']
     current['revision'] = revision
     path = root/f'v{revision}.zip'
     with zipfile.ZipFile(path, 'x', compression=zipfile.ZIP_DEFLATED) as older:
         for part in ['VERSION', *current['entries']]:
-            older.writestr(part, source.read(part))
+            older.writestr(part, changed[part] if part in changed else source.read(part))
         older.writestr('MANIFEST.json', json.dumps(current))
     with database('a') as older_db:
         files = root/f'older-{revision}'
@@ -161,7 +185,9 @@ def previous_revision(source, root, revision):
         cli(older_db, files, 'dump', '-p', str(root), '-f', 'partial', fail=True)
         assert not (root/'partial.zip').exists()
         cli(older_db, files, 'migrate', 'up')
-        assert out(*psql, older_db, '-c', count) == '15'
+        assert out(*psql, older_db, '-c', count) == '16'
+        assert out(*psql, older_db, '-c', 'SELECT count(*) FROM astering_note_members') == '0'
+        assert out(*psql, older_db, '-c', 'SELECT count(*) FROM aster_note_segments WHERE author_id=0') == '0'
         assert out(*psql, older_db, '-c', watch) == 't'
         for relation, since in tables.items():
             exists = f'SELECT EXISTS(SELECT FROM public.astering_{relation})'
@@ -187,10 +213,10 @@ def exercise():
         install(b,fb,legacy,dry=True)
         install(b,fb,legacy)
         assert not (fb/'.env').exists()
+        cli(b,fb,'migrate','up')
         with new(b,fb) as base:
             check(base,[one])
-        print('Legacy .81 ZIP, original, note and denied reader passed',flush=True)
-        cli(b,fb,'migrate','up')
+        print('Legacy .81 ZIP, migration, original, note and denied reader passed',flush=True)
         with new(b,fb) as base:
             two=write(base,'恢复后新增')
         private=fb/'.records'/'archive'
@@ -199,6 +225,22 @@ def exercise():
         receipts(b)
         compass_audience(b)
         wellness(b)
+        out(*psql, b, '-c', """
+            WITH member AS (SELECT id FROM users WHERE username='editor'),
+            grant_row AS (
+                INSERT INTO astering_note_activity(note_id,author_id,revision,kind,details)
+                SELECT n.id,n.owner_id,n.revision,'grant',jsonb_build_object('subject_id',m.id,'role','editor')
+                FROM aster_notes n CROSS JOIN member m WHERE n.title='观测 恢复后新增'
+                RETURNING note_id,revision,id
+            )
+            INSERT INTO astering_note_members(note_id,user_id,role,joined_revision,joined_activity_id)
+                SELECT g.note_id,m.id,'editor',g.revision,g.id FROM grant_row g CROSS JOIN member m;
+            UPDATE aster_notes SET collab_version=2 WHERE title='观测 恢复后新增';
+            INSERT INTO compass_revisions(entry_id,revision,title,kind,state,updated_by_id,created,content_bytes,snapshot,actions,source)
+                SELECT id,revision,title,kind,state,updated_by_id,created,0,'{}',ARRAY['created'],'account'
+                FROM compass_entries WHERE title='Archive audience fixture';
+        """)
+        assert out(*psql, b, '-c', 'SELECT count(*) FROM astering_note_members') == '1'
         expected=manifest(b,fb)
         dump_args=['dump','--path',str(root),'-f','native']
         unsafe = private / 'bad:name'
@@ -223,6 +265,7 @@ def exercise():
             previous_revision(source, root, 12)
             previous_revision(source, root, 13)
             previous_revision(source, root, 14)
+            previous_revision(source, root, 15)
             for attack in ['../out','files/../../out','records/tasks.copy','files/.records/archive/sample']:
                 bad=root/'bad.zip'
                 with zipfile.ZipFile(bad,'w',compression=zipfile.ZIP_DEFLATED) as z:
@@ -243,6 +286,13 @@ def exercise():
         print('Native table and sequence data match except install timestamps. Files identical.',flush=True)
         with new(c,fc) as base:
             check(base,[one,two])
+        cli(c,fc,'migrate','rollback-additions',fail=True)
+        assert out(*psql, c, '-c', "SELECT role FROM astering_note_members") == 'editor'
+        assert out(*psql, c, '-c', "SELECT source FROM compass_revisions WHERE actions=ARRAY['created']") == 'account'
+        out(*psql, c, '-c', """DELETE FROM astering_note_members;
+            DELETE FROM astering_note_activity WHERE kind<>'created';
+            DELETE FROM compass_revisions WHERE actions IS NOT NULL;""")
+        print('Shared writing and attribution restored, guarded downgrade refused',flush=True)
         for relation in REST_TABLES:
             cli(c,fc,'migrate','rollback-additions',fail=True)
             assert out(*psql, c, '-c', f'SELECT count(*) FROM astering_wellness_{relation}') == '1'

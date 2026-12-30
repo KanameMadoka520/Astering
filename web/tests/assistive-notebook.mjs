@@ -42,7 +42,7 @@ async function checkForm(page, trigger, voice, touch) {
 // Reuse the caller's signed-in zh-CN document and never submit either form.
 export async function probeNotebookWidths({ page, width, height, title, trace }) {
 	await expect(page).toHaveURL((url) => url.pathname === '/notes')
-	const notebook = page.getByRole('region', { name: '个人笔记', exact: true })
+	const notebook = page.getByRole('region', { name: '笔记与协作', exact: true })
 	const library = notebook.locator('.library')
 	const cover = notebook.getByRole('region', { name: '笔记首页', exact: true })
 	const note = library.locator('a[data-note]').filter({ hasText: title })

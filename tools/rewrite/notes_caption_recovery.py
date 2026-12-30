@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess as sp
 from tempfile import TemporaryDirectory
 
+from archive_http import cli
 from browser_cutover import cycle
 from browser_cutover_voice import recorder
 from browser_env import browser_env
@@ -20,6 +21,7 @@ from traffic_http import candidate, sql
 def run(db, work, web, lab, out, *, departure=False, expect_loss=False):
     files = work / 'files'
     files.mkdir()
+    cli(db, files, "migrate", "up")
     reader = int(sql(db, "SELECT id FROM users WHERE username='reader'"))
     assert reader > 0
     with recorder(db, work, lab) as (connection, token, rule, events, mode):

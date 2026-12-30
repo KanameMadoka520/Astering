@@ -102,10 +102,9 @@ def run_version(version, args, evidence):
         archive.unlink()
         files = root / "files"
         files.mkdir()
-        if version == "candidate" and args.rollback_receipt:
+        # Shared notes require migration 0016 as well as creation receipts.
+        if version == "candidate":
             subprocess.run([candidate_binary(), "migrate", "up"], env=config(db, files), check=True, timeout=60)
-        elif version == "candidate" and args.migrate_creation_receipts:
-            sql(db, (ROOT / "server/migrations/0009_note_creations.up.sql").read_text())
         is_jobs = args.suite in ("jobs", "shared-job", "checkpoint", "apply-receipt", "apply-408", "transcript-job")
         token = secrets.token_hex(32) if is_jobs else None
         fixture = (

@@ -125,7 +125,7 @@ try {
 			const selection = (en, zh) => scenarioPanel.getByRole('combobox', { name: label(en, zh), exact: true })
 			const project = selection('Projects & tasks', '项目与任务')
 			const compass = selection('Compass', '星图')
-			const notes = selection('Notes', '个人笔记')
+			const notes = selection('Notes & collaboration', '笔记与协作')
 			await trigger.press('Enter')
 			const preset = configuration.getByRole('combobox', { name: label('Profile', '工作模板'), exact: true })
 			await expect(preset).toHaveValue('full')

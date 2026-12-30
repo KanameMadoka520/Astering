@@ -6,15 +6,17 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import os
+import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import time
 from uuid import uuid4
 
+from archive_http import cli
 from identity_contract import user, login
 from record_contention import compete
 from recovery_contract import request
-from restore import database, dump, new, old, restore, transfer, verify_lab
+from restore import created, database, dump, new, old, psql, restore, transfer, verify_lab
 from traffic_http import candidate, sql
 
 
@@ -67,7 +69,10 @@ def rows(db):
 
 def audit(db):
     path = Path(__file__).resolve().parents[2] / "server/crates/app/src/notes/audit.sql"
-    counters = [int(x) for x in sql(db, path.read_text()).split("|")]
+    assert db in created
+    # Let psql select the audit query for the restored schema revision.
+    output = subprocess.check_output([*psql, db, "-f", "-"], input=path.read_bytes())
+    counters = [int(x) for x in output.split(b"|")]
     assert len(counters) == 9
     assert all(counters[i] == 0 for i in [1, 2, 5, 7])
     return counters
@@ -99,7 +104,7 @@ def privacy(db, owner, other, path, jid, guest, key):
         client(seg, sentence(), denied)
         client(seg + "/import", sentence(append_to_article=True), denied)
         client(org, code=denied)
-        client(org, START, 400 if denied == 404 else denied)
+        client(org, START, 400 if denied == 404 and owner.legacy else denied)
         client(control, dict(action="discard"), denied)
         client(apply, APPLY, denied)
         if denied != 404:
@@ -158,6 +163,11 @@ def roundtrip(writer, reader):
     empty = writer("/notes", dict(title="blank", content=None, pinned=None, **SCHEMA), 201)
     path = "/notes/" + str(empty["id"])
     assert not empty.get("content") and not empty["pinned"]
+    # A legacy SDK sends only the .81 schema to the strict Go decoder.
+    if reader.legacy:
+        assert empty['role'] == 'owner' and empty['shared'] is False
+        for key in ('owner', 'last_editor', 'role', 'shared', 'collab_version', 'member_count'):
+            empty.pop(key, None)
     edited = reader(path, dict(empty, expected_revision=1, revision=999, content=ARTICLE,
                                id=999, segment_count=500), method="PUT")
     assert edited["id"] == empty["id"] and edited["segment_count"] == 0
@@ -165,6 +175,10 @@ def roundtrip(writer, reader):
     row = reader(path + "/segments", sentence(note_id=999, timing_estimated=None,
                                                start_ms=None, end_ms=None), 201)
     assert row["note_id"] == empty["id"] and row["start_ms"] == row["end_ms"] == 0
+    if writer.legacy:
+        assert row['author']['username']
+        assert reader(path + '/segments', row, 201)['id'] == row['id']
+        row.pop('author')
     assert writer(path + "/segments", row, 201)["id"] == row["id"]
     assert writer(path)["segment_count"] == 1
     deletion = path + "?expected_revision="
@@ -493,6 +507,7 @@ def main():
         restore(db, pg, dump("reference", pg))
         pg.unlink()
         files.mkdir()
+        cli(db, files, "migrate", "up")
         with old(db, files) as go_host, new(db, files, enable_registration=True) as host:
             uid, info = user(host)
             _, second = user(host)

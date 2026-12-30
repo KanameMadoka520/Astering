@@ -146,7 +146,7 @@ async function handoff(person, { legacy, picture, output, add }, zh) {
 		await button(page, zh ? '工具能力范围' : 'Tool capabilities').click()
 		await expect(
 			page.locator('.tool-module-picker').getByRole('combobox', {
-				name: zh ? '个人笔记' : 'Personal notes',
+				name: zh ? '笔记与协作' : 'Notes & collaboration',
 				exact: true,
 			}),
 		).toHaveValue('off')

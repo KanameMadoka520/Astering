@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import requests
 
-from restore import candidate_binary, database, dump, new, restore, verify_lab
+from restore import candidate_binary, database, dump, new, old, restore, verify_lab
 from roundtrip import clients
 from traffic_http import config, sql
 
@@ -62,6 +62,10 @@ def run():
             create(base, first, key, body, 503)
             assert count() == before
             assert sql(db, "SELECT to_regclass('public.astering_note_creations') IS NULL") == "t"
+        # Old documents are written by the old service before the explicit
+        # migration. 3.4 records authorship on every successful save.
+        with old(db, files) as base:
+            _, first, *_ = clients(base, ("mapper",))
             legacy_id = create(base, first, None, body)["id"]
             assert count() == before + 1
         print("PASS unkeyed .81 creation, keyed write refused before migration, no auto-DDL")
@@ -72,6 +76,12 @@ def run():
         with new(db, files) as a, new(db, files) as b:
             req, first, other = clients(a, ("mapper", "reader"))
             _, second, *_ = clients(b, ("mapper",))
+            previous = req(f"/notes/{legacy_id}")
+            assert previous["content"] == body["content"] and previous["role"] == "owner"
+            assert not previous["shared"] and previous["member_count"] == 1
+            single = create(a, first, None, body)
+            assert not single["shared"] and single["revision"] == 1
+            req(f"/notes/{single['id']}", method="DELETE", status=204)
             spec = first.get(a + "/v2/openapi.json", timeout=15).json()
             operation = spec["paths"]["/notes"]["post"]
             assert {"409", "503"} <= set(operation["responses"])

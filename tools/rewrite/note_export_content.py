@@ -11,6 +11,7 @@ from time import monotonic, sleep
 from uuid import uuid4
 from zipfile import ZipFile
 
+from archive_http import cli
 from notes_contract import fixture, RESULT, SOURCE, WORK
 from restore import compose, created, database, dump, lab, new, out, restore, session, verify_lab
 
@@ -125,6 +126,7 @@ def main():
                 baseline, old_times, old_empty, old_undated = selection(archive, empty, live, outside, job, undated, segment['id'])
         assert baseline == {'connection_id': 'local', 'storage_bytes': len(SOURCE + WORK + RESULT)}
         print('.81: empty, ordered final segment, actual capture instant, source and checkpoint verified', flush=True)
+        cli(db, files, 'migrate', 'up')
         with new(db, files) as base:
             _, archive = data(session(base, 'mapper'), previous)
             with archive:

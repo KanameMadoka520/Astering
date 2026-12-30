@@ -69,6 +69,7 @@ warnings_waiting warnings_in_flight_or_unknown warnings_finished
 sign_in_replay_windows cleanup_confirmations note_creations compass_creations task_creations compass_audiences
 wellness_entries wellness_photos wellness_settings wellness_shares wellness_comments
 wellness_sleep wellness_reviews wellness_operations
+note_members writing_events attributed_revisions
 """.split()
 )
 
@@ -131,14 +132,15 @@ def check(db, folder):
     )
     cli("up")
     current = cli()
-    assert current["schema_revision"] >= 15
+    assert current["schema_revision"] >= 16
     assert set(current["rollback_holds"]) == HOLDS
     sql(db, ADDITIONS)
     before = manifest(db, folder)
     live = cli()
     assert live["work"] == report["work"]
     empty_holds = {"compass_audiences", "wellness_entries", "wellness_photos",
-                   "wellness_shares", "wellness_comments", "wellness_sleep", "wellness_reviews"}
+                   "wellness_shares", "wellness_comments", "wellness_sleep", "wellness_reviews",
+                   "note_members", "writing_events", "attributed_revisions"}
     assert live["rollback_holds"] == {k: int(k not in empty_holds) for k in HOLDS}, live["rollback_holds"]
     cli("rollback-additions", error=True)
     assert manifest(db, folder) == before

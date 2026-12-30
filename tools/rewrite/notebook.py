@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 from uuid import uuid4
 
+from archive_http import cli
 from preview import preview_root
 from recovery_contract import request
 from restore import ROOT, candidate_binary, database, dump, lab, old, restore, verify_lab
@@ -91,6 +92,7 @@ def run(args):
         if args.suite == "clock":
             with old(db, files) as origin:
                 legacy = capture_clock(origin)
+            cli(db, files, "migrate", "up")
             with candidate(db, files) as origin:
                 assert legacy == capture_clock(origin + "/api")
             print("Clock parity: undated old row, +3 s rebase, 15:08:10 local clock, replay saved exactly once")
@@ -103,6 +105,7 @@ def run(args):
         if args.engine == "webkit" and (lab / "wk-browser").is_file():
             env["BROWSER_PATH"] = str(lab / "wk-browser")
         env.update(GIO_USE_PROXY_RESOLVER="dummy", GSETTINGS_BACKEND="memory")
+        cli(db, files, "migrate", "up")
         web = preview_root(args.bundle)
         with browser_backend(db, files, web) as origin:
             env.update(LAB_ORIGIN=origin, NOTEBOOK_EVIDENCE=str(evidence),

@@ -11,7 +11,7 @@ from browser_loopback import browser_test
 from notebook import browser_backend
 from preview import preview_root
 from restore import ROOT, database, dump, restore, verify_lab
-from traffic_http import sql
+from archive_http import cli
 
 
 def main():
@@ -34,7 +34,7 @@ def main():
         archive.unlink()
         files = root / "files"
         files.mkdir()
-        sql(db, (ROOT / "server/migrations/0009_note_creations.up.sql").read_text())
+        cli(db, files, "migrate", "up")
         with browser_backend(db, files, web) as origin:
             env = browser_env(lab, "chromium")
             env.update(LAB_ORIGIN=origin, NOTEBOOK_EVIDENCE=str(evidence))

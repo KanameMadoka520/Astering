@@ -33,7 +33,8 @@ export async function readerLinks(owner, { legacy, actor, button, entry, expect,
 	await expect(article.getByText('An observation in late spring', { exact: true })).toBeVisible()
 	await expect(article.getByText('Mark the waterline first.', { exact: true })).toBeVisible()
 	await expect(article.getByText('Bring a sample of the soil.', { exact: true })).toBeVisible()
-	await expect(author).not.toContainText(/\bby\b/i)
+	if (legacy) await expect(author).not.toContainText(/\bby\b/i)
+	else await expect(author).toContainText('Author')
 	await expect(page.getByRole('navigation', { name: 'Contents' })).toHaveCount(0)
 	await expect(button(page, 'Contents')).toHaveCount(0)
 	await shot(page, '1440-reader-one-heading-private')
@@ -58,8 +59,8 @@ export async function readerLinks(owner, { legacy, actor, button, entry, expect,
 		await page.goBack()
 		await expect(heading).toBeVisible()
 	}
-	await expect(footer).toContainText('Written')
-	const history = footer.getByRole('link', { name: 'Version history', exact: true })
+	if (legacy) await expect(footer).toContainText('Written')
+	const history = (legacy ? footer : author).getByRole('link', { name: 'Version history', exact: true })
 	await expect(history).toHaveAttribute('href', path + '/history')
 	await history.click()
 	await expect(page).toHaveURL(new RegExp(path + '/history$'))
@@ -85,28 +86,19 @@ export async function readerLinks(owner, { legacy, actor, button, entry, expect,
 	const long = await entry(owner, shared, { title: 'A reader at the trailhead', content: longBody })
 	const longPath = '/compass/entries/' + long.id
 	const mobile = member.page
-	const teamRequest = (url) => url.pathname === `/api/v2/teams/${team.id}`
-	const release = Promise.withResolvers()
 	let teamReads = 0
-	async function waitForTeam(route) {
-		teamReads++
-		await release.promise
-		await route.continue()
-	}
+	mobile.on('request', (request) => {
+		if (new URL(request.url()).pathname === `/api/v2/teams/${team.id}`) teamReads++
+	})
 	const paragraph = mobile.getByText('Copy these field notes into the shared map.', { exact: true }).first()
-	if (!legacy) await mobile.route(teamRequest, waitForTeam, { times: 1 })
-	try {
-		await visit(mobile, longPath)
-		await expect(mobile.getByRole('heading', { name: long.title, level: 1 })).toBeVisible()
-		await expect(paragraph).toBeInViewport()
-		if (!legacy) await expect.poll(() => teamReads).toBe(1)
-		await shot(mobile, '320-reader-first-view')
-	} finally {
-		release.resolve()
-	}
+	await visit(mobile, longPath)
+	await expect(mobile.getByRole('heading', { name: long.title, level: 1 })).toBeVisible()
+	await expect(paragraph).toBeInViewport()
 	const ownerName = await owner.call('/user')
 	const byline = mobile.locator(legacy ? '.compass-reader__meta' : '.byline')
 	await expect(byline).toContainText(ownerName.name || ownerName.username)
+	if (!legacy) assert.equal(teamReads, 0)
+	await shot(mobile, '320-reader-first-view')
 	const preferences = button(mobile, legacy ? 'Reading settings' : 'Reading preferences')
 	await preferences.tap()
 	if (legacy) {
