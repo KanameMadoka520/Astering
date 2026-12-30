@@ -1437,10 +1437,14 @@ async function duplicateRecovery() {
 		const prior = await send(copy, { method: 'POST', status: 201 })
 		const priorId = (await prior.json()).duplicated_task.id
 		assert((await copies()).some((row) => row.id === priorId))
+		const countReviews = () => p.evaluate(() =>
+			Object.keys(sessionStorage).filter((key) => key.startsWith('astering.review.v1.')).length)
+		assert.equal(await countReviews(), 0)
 		let writes = 0
 		let real
 		await p.route(match(copy), async (route) => {
 			if (route.request().method() !== 'POST' || ++writes !== 1) return route.continue()
+			if (observe === '0') assert.equal(await countReviews(), 1)
 			const result = await route.fetch()
 			assert.equal(result.status(), 201)
 			real = (await result.json()).duplicated_task
@@ -1466,7 +1470,15 @@ async function duplicateRecovery() {
 		await expect(taskTitle(p, original)).toBeVisible()
 		assert.equal(await p.evaluate(() => window.copyRecoveryDocument), true)
 		await press(start)
-		if (observe === '1') {
+		if (observe !== '1') {
+			await expect(submit).toBeDisabled()
+			await press(button(dialog, 'Cancel'))
+			await p.reload()
+			await expect(taskTitle(p, original)).toBeVisible()
+			assert.equal(await p.evaluate(() => window.copyRecoveryDocument), undefined)
+			await press(start)
+		}
+		if (observe === '1' || observe === 'reload') {
 			await expect(submit).toBeEnabled()
 			await shot('duplicate-unconfirmed-reopened')
 			const repeated = taskChange(p, copy, 'POST')
@@ -1474,7 +1486,7 @@ async function duplicateRecovery() {
 			assert.equal((await repeated).status(), 201)
 			assert.equal((await copies()).length, 3)
 			assert.equal(writes, 2)
-			console.log(version, width, 'closing and reopening the unconfirmed action duplicated the same source again')
+			console.log(version, width, observe, 'after lost reply the same source was duplicated again')
 			await owner.ctx.close()
 			continue
 		}
@@ -1505,12 +1517,13 @@ async function duplicateRecovery() {
 		await shot('duplicate-checked')
 		await press(button(dialog, 'Finish checking'))
 		await expect(dialog).toHaveCount(0)
+		assert.equal(await countReviews(), 0)
 		assert.equal(writes, 1)
 		await press(start)
 		await expect(submit).toBeEnabled()
 		await press(button(dialog, 'Cancel'))
 		await owner.ctx.close()
-		console.log(version, width, 'unknown copy guarded across dialog reopen, 503 read retried, genuine linked copy opens, zero additional writes PASS')
+		console.log(version, width, 'unknown copy guarded across reopen and reload, 503 read retried, genuine linked copy opens, zero additional writes PASS')
 	}
 }
 

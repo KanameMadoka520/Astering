@@ -17,8 +17,10 @@ def main():
     parser.add_argument('output', type=Path)
     parser.add_argument('web', type=Path)
     parser.add_argument('--version', choices=('legacy', 'candidate', 'both'), default='both')
+    parser.add_argument('--engine', choices=('chromium', 'firefox', 'webkit'), default='chromium')
     scenario = parser.add_mutually_exclusive_group()
     scenario.add_argument('--observe', action='store_true')
+    scenario.add_argument('--observe-reload', action='store_true')
     scenario.add_argument('--lifecycle', action='store_true')
     scenario.add_argument('--view-return', action='store_true')
     scenario.add_argument('--archive', action='store_true')
@@ -39,9 +41,9 @@ def main():
         evidence = output / version
         evidence.mkdir()
         with app_copy(version, web) as (origin, db):
-            env = browser_env(lab, 'chromium')
+            env = browser_env(lab, args.engine)
             env.update(LAB_ORIGIN=origin, LAB_DATABASE=db, APP_EVIDENCE=str(evidence),
-                       APP_VERSION=version, PROJECT_ENTRY_OBSERVE=str(int(args.observe)),
+                       APP_VERSION=version, PROJECT_ENTRY_OBSERVE='reload' if args.observe_reload else str(int(args.observe)),
                        PROJECT_ENTRY_LIFECYCLE=str(int(args.lifecycle)),
                        PROJECT_ENTRY_VIEW_RETURN=str(int(args.view_return)),
                        PROJECT_ENTRY_ARCHIVE=str(int(args.archive)),
@@ -49,7 +51,7 @@ def main():
                        SYNTHETIC_LAB_LOGIN=os.environ['LAB_LOGIN'])
             result = subprocess.run(['node', 'tests/' + script.name], cwd=ROOT / 'web', env=env, timeout=160)
         codes.append(result.returncode)
-        print('Result', version, result.returncode, flush=True)
+        print('Result', version, args.engine, result.returncode, flush=True)
     return int(any(codes))
 
 

@@ -1,8 +1,6 @@
 <script module lang="ts">
 	import type { Session } from '../core/session'
 	type Creation = { title: string; identifier: string; parent: number }
-	const unconfirmedCreations = new WeakMap<Session, Set<string>>()
-	const creationKey = (entry: Creation) => JSON.stringify([entry.title, entry.identifier, entry.parent])
 </script>
 
 <script lang="ts">
@@ -14,6 +12,7 @@
 	import type { Lang, Project } from '../board/types'
 	import { projectURL, type Navigation } from '../core/navigation.svelte'
 	import { Failure } from '../core/session'
+	import { writeReview, type WriteReview } from '../core/writeReview'
 	import { saveProject, completeProject, archiveProject, projectIndex, subtree } from '../core/projects'
 	let {
 		session,
@@ -60,6 +59,7 @@
 	const separateTab = showSeparateTabLink()
 	const creating = !original
 	let review = $state.raw<Creation>()
+	let creationMarker = $state.raw<WriteReview>()
 	let matches = $state.raw<Project[] | null>(null)
 	let checkButton = $state<HTMLButtonElement>()
 	const lifetime = new AbortController()
@@ -112,9 +112,6 @@
 		}
 	})
 	function startReview(entry: Creation) {
-		let keys = unconfirmedCreations.get(session)
-		if (!keys) unconfirmedCreations.set(session, (keys = new Set()))
-		keys.add(creationKey(entry))
 		review = entry
 		matches = null
 		void tick().then(() => checkButton?.focus({ preventScroll: true }))
@@ -149,7 +146,7 @@
 	}
 	function finishReview() {
 		if (!review || busy || matches === null) return
-		unconfirmedCreations.get(session)?.delete(creationKey(review))
+		creationMarker?.finish()
 		finish()
 	}
 	async function submit(e: SubmitEvent) {
@@ -158,10 +155,6 @@
 		const attempt = creating
 			? { title: title.trim(), identifier: identifier.trim().toUpperCase(), parent }
 			: undefined
-		if (attempt && unconfirmedCreations.get(session)?.has(creationKey(attempt))) {
-			startReview(attempt)
-			return
-		}
 		problem = ''
 		busy = true
 		try {
@@ -176,19 +169,30 @@
 				await completeProject(session, original, !original.is_completed)
 				finish()
 			} else {
-				const data = await saveProject(
-					session,
-					{
-						title: title.trim(),
-						identifier: identifier.trim(),
-						hex_color: color,
-						is_favorite: fav,
-						...(description !== oldText ? { description } : {}),
-						...(creating || changedParent ? { parent_project_id: parent } : {}),
-					},
-					original,
-				)
+				const input = {
+					title: title.trim(),
+					identifier: identifier.trim(),
+					hex_color: color,
+					is_favorite: fav,
+					...(description !== oldText ? { description } : {}),
+					...(creating || changedParent ? { parent_project_id: parent } : {}),
+				}
+				if (attempt) {
+					creationMarker = await writeReview(session, [
+						'create-project',
+						attempt.title,
+						attempt.identifier,
+						attempt.parent,
+					])
+					if (!alive || session.signal.aborted) return
+					if (!creationMarker.begin()) {
+						startReview(attempt)
+						return
+					}
+				}
+				const data = await saveProject(session, input, original)
 				if (creating && (!data.id || data.id < 1)) throw new TypeError('Invalid project receipt')
+				creationMarker?.finish()
 				finish(creating ? data : undefined)
 			}
 		} catch (error) {
@@ -199,9 +203,12 @@
 					error instanceof Failure &&
 					[400, 401, 403, 404, 409, 412, 413, 415, 422, 429].includes(error.status)
 				)
-			)
+			) {
 				startReview(attempt)
-			else if (error instanceof Failure && error.code === 3013)
+				return
+			}
+			creationMarker?.finish()
+			if (error instanceof Failure && error.code === 3013)
 				problem = zh
 					? '请先在账户设置中更换默认项目。'
 					: 'Choose another default project in account settings first.'
@@ -250,6 +257,13 @@
 		</header>
 		{#if review}
 			<p><strong>{review.title}</strong></p>
+			{#if !creationMarker?.saved}
+				<p>
+					{zh
+						? '此浏览器无法保留核对提醒，请在刷新或离开前完成核对。'
+						: 'This browser cannot save the reminder. Check the project list before reloading or leaving.'}
+				</p>
+			{/if}
 			<p role="status">
 				{zh
 					? '无法确认项目是否已创建。请先核对项目列表。'

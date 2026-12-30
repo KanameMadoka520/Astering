@@ -30,8 +30,12 @@ def main():
     options.add_argument('web', type=Path)
     options.add_argument('--version', choices=('both', 'legacy', 'candidate'), default='both')
     options.add_argument('--engine', choices=('chromium', 'firefox', 'webkit'), default='chromium')
-    options.add_argument('--observe', action='store_true')
+    observe = options.add_mutually_exclusive_group()
+    observe.add_argument('--observe', action='store_true')
+    observe.add_argument('--observe-reload', action='store_true')
     args = options.parse_args()
+    if args.observe_reload and args.suite != 'duplicate-recovery':
+        options.error('--observe-reload requires duplicate-recovery')
     verify_lab()
     os.umask(0o077)
     lab = Path(os.environ['ASTERING_LAB_DIR']).resolve(strict=True)
@@ -87,7 +91,7 @@ def main():
                     """) == '1'
                 env = browser_env(lab, args.engine)
                 env.update(LAB_ORIGIN=origin, LAB_DATABASE=db, APP_EVIDENCE=str(folder), APP_VERSION=version,
-                           APP_FOLLOW_CASE=args.suite, APP_FOLLOW_OBSERVE='1' if args.observe else '0',
+                           APP_FOLLOW_CASE=args.suite, APP_FOLLOW_OBSERVE='reload' if args.observe_reload else str(int(args.observe)),
                            SYNTHETIC_LAB_LOGIN=os.environ['LAB_LOGIN'])
                 if width is not None:
                     env['APP_FOLLOW_WIDTH'] = str(width)

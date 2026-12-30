@@ -1,8 +1,3 @@
-<script module lang="ts">
-	import type { Session } from '../core/session'
-	const unconfirmedCopies = new WeakMap<Session, Set<number>>()
-</script>
-
 <script lang="ts">
 	import { localize } from '../i18n/messages.svelte'
 	import { shortcut } from '../board/shortcut'
@@ -11,7 +6,8 @@
 	import { CopyPlus, FolderInput, Trash2 } from '@lucide/svelte'
 	import { patchTasksRead, tasksDelete, tasksDuplicate, tasksRead } from '@sdk/sdk.gen'
 	import OnDemand from './OnDemand.svelte'
-	import { Failure } from '../core/session'
+	import { Failure, type Session } from '../core/session'
+	import { writeReview, type WriteReview } from '../core/writeReview'
 	import { projectIndex } from '../core/projects'
 	import { checkTaskScope, revokeTaskRead } from '../core/taskAccess'
 	import { taskDeletionKey } from '../conversations/taskDeletion'
@@ -35,6 +31,7 @@
 		retryDelete = $state(false)
 	let checkingCopy = $state(false)
 	let reviewCopy = $state(false)
+	let copyMarker = $state.raw<WriteReview>()
 	let copies = $state.raw<Array<{ id: number; title: string }> | null>(null)
 	let alive = true
 	let target = $state.raw<{
@@ -57,10 +54,10 @@
 		prepare('move')
 		if (target?.action === 'move') chosen = dropped = destination
 	})
-	function prepare(action: 'move' | 'delete' | 'duplicate') {
+	async function prepare(action: 'move' | 'delete' | 'duplicate') {
 		message = ''
 		retryDelete = false
-		if (busy || !board.editableDetail(task) || (action === 'move' && session.guest)) return
+		if (busy || checkingCopy || !board.editableDetail(task) || (action === 'move' && session.guest)) return
 		if (editing || board.pending.size || board.drafts.has(task.id) || board.props.clean?.() === false) {
 			message = zh
 				? '有未保存的内容或正在处理的操作。请先保存、取消编辑或等操作完成。'
@@ -74,8 +71,28 @@
 		chosen = dropped = 0
 		search = ''
 		copies = null
-		reviewCopy = action === 'duplicate' && (unconfirmedCopies.get(session)?.has(task.id) ?? false)
-		target = { action, id: task.id, project: task.project_id, title: task.title ?? '', updated: task.updated }
+		const choice = {
+			action,
+			id: task.id,
+			project: task.project_id,
+			title: task.title ?? '',
+			updated: task.updated,
+		}
+		copyMarker = undefined
+		if (action === 'duplicate') {
+			checkingCopy = true
+			try {
+				const marker = await writeReview(session, ['duplicate-task', choice.id])
+				if (!alive || task.id !== choice.id || !board.editableDetail(task)) return
+				copyMarker = marker
+			} catch {
+				return
+			} finally {
+				checkingCopy = false
+			}
+		}
+		reviewCopy = copyMarker?.required() ?? false
+		target = choice
 	}
 	function cancel() {
 		if (busy || checkingCopy) return
@@ -116,7 +133,7 @@
 	}
 	function finishCopyReview() {
 		if (checkingCopy || copies === null || !target || !board.editableDetail(task)) return
-		unconfirmedCopies.get(session)?.delete(target.id)
+		copyMarker?.finish()
 		cancel()
 	}
 	function deletionUnavailable(id: number, status: number) {
@@ -157,15 +174,26 @@
 					],
 				})
 			} else if (action === 'duplicate') {
+				if (!copyMarker?.begin()) {
+					reviewCopy = true
+					return
+				}
 				const { data } = await tasksDuplicate({ ...call, headers: { 'X-Astering-Task-Updated': updated } })
 				duplicate = data.duplicated_task?.id
 				if (!duplicate || id === duplicate || data.duplicated_task?.project_id !== project)
 					throw new TypeError('Invalid copy receipt')
+				copyMarker.finish()
 			} else {
 				await tasksDelete({ ...call, headers: { 'X-Astering-Task-Updated': updated } })
 			}
 			session.check()
 		} catch (error) {
+			if (
+				action === 'duplicate' &&
+				error instanceof Failure &&
+				[401, 403, 404, 409, 412].includes(error.status)
+			)
+				copyMarker?.finish()
 			if (error instanceof Failure && error.status === 409) {
 				target = undefined
 				message =
@@ -197,9 +225,6 @@
 					? '无法确认操作结果。请重新打开任务核对状态。'
 					: 'Action unconfirmed. Reopen this task to check its status.'
 				if (action === 'duplicate' && !session.signal.aborted) {
-					let ids = unconfirmedCopies.get(session)
-					if (!ids) unconfirmedCopies.set(session, (ids = new Set()))
-					ids.add(id)
 					reviewCopy = true
 					message = ''
 				} else if (action === 'delete' && alive && !session.signal.aborted) {
@@ -324,6 +349,13 @@
 			>
 				<strong>{target?.title}</strong>
 				{#if duplicating && reviewCopy}
+					{#if !copyMarker?.saved}
+						<p>
+							{zh
+								? '此浏览器无法保留核对提醒，请在刷新或离开前完成核对。'
+								: 'This browser cannot save the reminder. Check the copies before reloading or leaving.'}
+						</p>
+					{/if}
 					{#if checkingCopy}
 						<p role="status">{zh ? '正在核对已有副本…' : 'Checking for copies…'}</p>
 					{:else if !message && copies === null}

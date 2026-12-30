@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
-import { chromium, expect as baseExpect } from '@playwright/test'
+import { chromium, firefox, webkit, expect as baseExpect } from '@playwright/test'
 
 const {
 	LAB_ORIGIN: base, LAB_DATABASE: database, APP_EVIDENCE: folder, APP_VERSION: version,
 	PROJECT_ENTRY_OBSERVE: observe, PROJECT_ENTRY_LIFECYCLE: lifecycle,
 	PROJECT_ENTRY_VIEW_RETURN: viewReturn,
 	PROJECT_ENTRY_ARCHIVE: archive, PROJECT_ENTRY_CATALOGUE: catalogue,
-	SYNTHETIC_LAB_LOGIN: password, BROWSER_PATH: executablePath,
+	SYNTHETIC_LAB_LOGIN: password, BROWSER_PATH: executablePath, ENGINE: engine,
 } = process.env
 assert.match(base, /^http:\/\/127\.0\.0\.1:[1-9]\d+$/)
 assert.match(database, /^rehearsal_[0-9a-f]{12}_b$/)
@@ -15,13 +15,13 @@ assert(password && !process.env.DATABASE_URL)
 const api = base + '/api/v2'
 const legacy = version === 'legacy'
 const expect = baseExpect.configure({ timeout: 9000 })
-const browser = await chromium.launch({ executablePath })
+const browser = await { chromium, firefox, webkit }[engine].launch({ executablePath })
 const remote = []
 
 async function actor(width, username = 'reader') {
 	const phone = width === 390
 	const ctx = await browser.newContext({ locale: 'en-US', viewport: { width, height: 844 },
-		hasTouch: phone, isMobile: phone, serviceWorkers: 'block' })
+		hasTouch: phone, isMobile: phone && engine !== 'firefox', serviceWorkers: 'block' })
 	await ctx.route('**/*', (route) => {
 		if (new URL(route.request().url()).origin === base) return route.continue()
 		remote.push('outbound browser request')
@@ -100,8 +100,12 @@ async function creation(width) {
 		}
 		let writes = 0
 		let actual
+		const countReviews = () => p.evaluate(() =>
+			Object.keys(sessionStorage).filter((key) => key.startsWith('astering.review.v1.')).length)
+		assert.equal(await countReviews(), 0)
 		await p.route(createRoute, async (route) => {
 			if (route.request().method() !== 'POST' || ++writes !== 1) return route.continue()
+			if (observe === '0') assert.equal(await countReviews(), 1)
 			const result = await route.fetch()
 			assert.equal(result.status(), 201)
 			actual = await result.json()
@@ -132,6 +136,23 @@ async function creation(width) {
 		await press(submit)
 		await expect(check).toBeVisible()
 		assert.equal(writes, 1)
+		await press(dialog.getByRole('button', { name: 'Cancel', exact: true }))
+		await expect(dialog).toHaveCount(0)
+		await p.reload()
+		await press(newProject)
+		await input.fill(title)
+		if (observe === 'reload') {
+			const repeated = save(p)
+			await press(submit)
+			assert.equal((await repeated).status(), 201)
+			assert.equal((await projects(user, title)).length, 2)
+			assert.equal(writes, 2)
+			console.log(version, width, 'after lost reply and reload an identical project was created again')
+			return
+		}
+		await press(submit)
+		await expect(check).toBeVisible()
+		assert.equal(writes, 1)
 		let checks = 0
 		await p.route(createRoute, (route) => {
 			if (route.request().method() === 'GET' && ++checks === 1)
@@ -156,14 +177,16 @@ async function creation(width) {
 		await shot('project-checked')
 		await press(dialog.getByRole('button', { name: 'Finish checking' }))
 		await expect(dialog).toHaveCount(0)
+		assert.equal(await countReviews(), 0)
 		await press(newProject)
 		await input.fill('New planned project ' + width)
 		const newResponse = save(p)
 		await press(submit)
 		assert.equal((await newResponse).status(), 201)
+		await expect.poll(countReviews).toBe(0)
 		assert.equal(writes, 2)
 		assert.equal((await projects(user, title)).length, 1)
-		console.log(version, width, 'same-document reopen guarded, read failure retry, real project link and authorized new draft PASS')
+		console.log(version, width, 'guarded across reopen and reload, read failure retry, real project link and authorized new draft PASS')
 	} finally {
 		await user.ctx.close()
 	}

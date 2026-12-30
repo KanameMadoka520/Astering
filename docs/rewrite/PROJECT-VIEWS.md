@@ -187,3 +187,11 @@ tools/rewrite/lab run flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 pytho
   tools/rewrite/project_views.py mobile-pages "$ASTERING_LAB_DIR/project-views-mobile-pages-review" \
   "$ASTERING_LAB_DIR/board/bundles/board-task-read-earlier-a2"
 ```
+
+## 2026 年 12 月 30 日　新建项目回执丢失后刷新
+
+`new-project-before359a` 的 1440 和 390 在原自用包中均复现。服务器返回真实 201，浏览器未收到回执。关闭后在当前文档重新提交会要求核对，同标签页刷新后重复输入相同标题却又创建了项目。
+
+[创建表单](../../web/src/workspace/ProjectForm.svelte)复用[任务复制的核对标记](TASK-FOLLOW.md#2026-年-12-月-30-日刷新后仍须核对复制结果)。用提交时的标题、标准化项目代码和上级项目匹配，按登录隔离，浏览器仅保存不透明标记。旧页面未预留标记的操作仍应人工核对。该保护只拦截当前标签页内匹配的操作，未提供跨标签页、跨设备的唯一性约束。
+
+`review-project-359a-{chromium,webkit,firefox}` 使用 `pw359a` 和 `opt357`。两个宽度在三个引擎分别核对了请求前标记、关闭重开、刷新、列表首次失败再读取、已存项目链接、其他账户拒读和结束核对后另建项目。原项目只有一份，明确成功后不留标记。Chromium 另测了 .81 正常创建。复验运行 `tools/rewrite/project_entries.py` 时传入新证据目录、构建目录、`--version candidate` 和 `--engine`。复现修复前的刷新问题再加 `--observe-reload`。

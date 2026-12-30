@@ -347,6 +347,15 @@ export class Session {
 		this.check()
 		return name
 	}
+	// A tab can recognise an unresolved write without persisting an account,
+	// session ID, resource ID or user-entered text. Rotation preserves the SID.
+	async reviewMarker(action: string) {
+		this.check()
+		if (this.guest || !globalThis.crypto?.subtle) return
+		const name = await workspaceChannel('review/' + this.key + '/' + action)
+		this.check()
+		return 'astering.review.v1.' + name.slice('astering.workspace.'.length)
+	}
 	// This key is independent of the persisted profile scope and broadcast
 	// channel. A new login, even to the same account, cannot resume the draft.
 	async tabDraftKey(salt: Uint8Array<ArrayBuffer>) {

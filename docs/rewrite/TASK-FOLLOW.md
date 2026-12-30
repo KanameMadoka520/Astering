@@ -143,3 +143,11 @@ tools/rewrite/lab run flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 \
 正文连续写入、空保存、草稿放弃和刷新恢复使用 `description-transitions`，候选可再加 `--version candidate --engine webkit`。双版使用相同测试点和真实独立账号。拦截只阻断合成草稿的指定请求。另一账号以独立有效会话打开同一任务，只共享浏览器草稿存储，不沿用原会话 Cookie。
 
 复制任务使用 `duplicate-recovery`。修复前构建加 `--observe` 运行会实际验证重复复制的旧行为。复验使用冻结 `project-background-web2` 和 gate169，生产构建、Worker 类型、25 项单测和 Svelte 零错误零警告见 `project-background-build2`。
+
+## 2026 年 12 月 30 日　刷新后仍须核对复制结果
+
+`new-task-before359a` 用交付包的静态文件和服务程序，在 1440 桌面及 390 触屏下让代理把真实 201 改成 503。原任务已有关联副本，首次点击又成功创建一份。在同一文档中仍受保护，刷新后原包允许重复写入第三份。复现时为 `duplicate-recovery` 另加 `--version candidate --observe-reload`。原有 `--observe` 仍可回看更早的同文档问题。
+
+[标签页核对](../../web/src/core/writeReview.ts)在发送前保存与当前登录及操作绑定的不透明标记。标记中没有任务 ID、用户编号、SID、标题或正文。有效回执、已知拒绝或主动读回后完成核对才解除。访客、缺少 Web Crypto、禁用存储或空间不足时保留同文档保护，回执未知时提示先核对再离开。它不会自动重发，也不替代服务端幂等。其他标签页、设备、新登录和 .81 页面不保证看到这次提醒。
+
+`review-task-359a-{chromium,webkit,firefox}` 使用 `opt357` 和 `pw359a`。每个引擎在两个宽度均验证发出前已有标记，丢回执后重开弹窗与刷新页面都先要求核对。第一次核对模拟 503，第二次查到两条真实关联，能打开已创建副本。只有一次实际复制。完成核对后清除标记，可以另起复制。Chromium 另用 .81 验证正常复制回执及新记录可读。
