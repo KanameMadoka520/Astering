@@ -6,6 +6,74 @@ import { expect as baseExpect } from '@playwright/test'
 
 const expect = baseExpect.configure({ timeout: 6500 })
 
+// A visible DOM node can still be scrolled behind the app header on touch.
+async function exposed(target) {
+	await expect(target).toBeVisible()
+	await expect
+		.poll(() =>
+			target.evaluate((element) => {
+				const box = element.getBoundingClientRect()
+				const x = box.x + box.width / 2
+				return [box.top + 2, box.y + box.height / 2, box.bottom - 2].every((y) =>
+					element.contains(document.elementFromPoint(x, y)),
+				)
+			}),
+		)
+		.toBe(true)
+}
+
+async function checkSave(page) {
+	const save = page
+		.locator('.notebook .workspace .toolbar')
+		.getByRole('button', { name: 'Save', exact: true })
+	await exposed(save)
+	return save
+}
+
+async function rotateDraft(page, article, capture, request) {
+	const before = '第一段 · research\nReview alpha today'
+	const from = before.indexOf('alpha')
+	const after = before.replace('alpha', '项目 B')
+	const path = new URL(page.url()).pathname
+	assert.match(path, /^\/notes\/\d+$/)
+	const original = await article.elementHandle()
+	await article.tap()
+	await page.keyboard.insertText(before)
+	await article.evaluate((area, start) => area.setSelectionRange(start, start + 5), from)
+	await page.setViewportSize({ width: 844, height: 390 })
+	await expect(article).toBeFocused()
+	await expect(article).toHaveValue(before)
+	assert.deepEqual(await article.evaluate((el) => [el.selectionStart, el.selectionEnd]), [from, from + 5])
+	await page.keyboard.insertText('项目 B')
+	await expect(article).toHaveValue(after)
+	await capture('article-rotated-input')
+	const save = await checkSave(page)
+	await expect(save).toBeEnabled()
+	await save.tap()
+	await expect(page.locator('.notebook .workspace .toolbar [role=status]')).toHaveText('Saved')
+	assert.equal((await request(path)).content, after)
+	await page.setViewportSize({ width: 390, height: 844 })
+	await expect(article).toHaveValue(after)
+	assert.ok(await article.evaluate((el, node) => el === node, original))
+	await checkSave(page)
+	await page.reload()
+	await expect(article).toHaveValue(after)
+	for (const size of [
+		{ width: 568, height: 320 },
+		{ width: 667, height: 375 },
+		{ width: 390, height: 844 },
+	]) {
+		await page.setViewportSize(size)
+		await article.tap()
+		await expect(article).toBeFocused()
+		await expect(article).toHaveValue(after)
+		await checkSave(page)
+	}
+	console.log(
+		'PASS touch editor preserved focus, selection, text, visible save, and server read after rotation',
+	)
+}
+
 export async function androidLayout(
 	{ context, page, call, errors, network },
 	{ width, home, legacy, output },
@@ -95,6 +163,10 @@ export async function androidLayout(
 				await viewport(node('.profile-content'))
 			}
 			await capture(section)
+			if (!legacy && width === 844) {
+				if (section === 'general') await exposed(node('.profile-content input[autocomplete=name]'))
+				if (section === 'email-update') await exposed(node('.profile-content input[type=email]'))
+			}
 		}
 		phase = 'notes'
 		await page.goto(home + '/notes')
@@ -119,6 +191,7 @@ export async function androidLayout(
 		await article.blur()
 		await viewport(article)
 		await capture('article')
+		if (!legacy) await checkSave(page)
 		if (width === 390) {
 			phase = 'rotation'
 			const original = await article.elementHandle()
@@ -139,6 +212,7 @@ export async function androidLayout(
 				await article.blur()
 				await capture('article-after-resize-' + size.width)
 			}
+			if (!legacy) await rotateDraft(page, article, capture, request)
 		}
 		phase = 'board'
 		const project = await request('/projects', { title: 'NORTH / Viewport study' })
@@ -187,6 +261,24 @@ export async function androidLayout(
 			2,
 		)
 		await capture('duplicate')
+		if (!legacy && width === 844) {
+			const audience = dialog.locator('.copy-panel .audience')
+			await expect(audience).toContainText('additional storage')
+			await exposed(audience)
+			const shares = dialog.getByRole('checkbox')
+			const destination = dialog.getByRole('combobox')
+			const height = (await destination.boundingBox()).height
+			await shares.tap()
+			await expect(audience).toContainText('Existing share links get new addresses')
+			await expect(audience.locator('.share-counts')).toBeVisible()
+			assert.equal((await destination.boundingBox()).height, height)
+			const capacity = audience.getByText('Copied files use additional storage.', { exact: false })
+			await capacity.scrollIntoViewIfNeeded()
+			await exposed(capacity)
+			await capture('duplicate-sharing')
+			await shares.tap()
+			await expect(audience).toContainText('Only you will have access')
+		}
 		if (legacy) await dialog.getByRole('button', { name: 'Cancel', exact: true }).tap()
 		else await dialog.locator('footer').getByRole('button', { name: 'Close', exact: true }).tap()
 		await expect(page).toHaveURL(boardURL)

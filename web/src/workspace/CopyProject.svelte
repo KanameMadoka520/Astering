@@ -294,4 +294,26 @@
 	progress {
 		width: 100%;
 	}
+	@media (min-width: 37rem) and (max-height: 460px) {
+		/* Keep the audience and file cost beside the controls on short screens. */
+		.copy-panel {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+			gap: 8px 14px;
+			line-height: 1.4;
+		}
+		.copy-panel > :is(strong, p, [role='status']) {
+			grid-column: 1 / -1;
+		}
+		.copy-panel > label {
+			align-self: start;
+		}
+		.audience {
+			grid-area: 3 / 2 / 5 / 3;
+			padding: 8px;
+			align-items: start;
+		}
+		.line {
+			min-height: 44px;
+		}
+	}
 </style>

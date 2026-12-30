@@ -395,6 +395,38 @@
 			font-size: 0.79rem;
 		}
 	}
+	@media (max-height: 460px) {
+		@container settings (min-width: 38rem) and (max-width: 790px) {
+			/* Keep the first field clear of the sticky action bar in landscape. */
+			nav {
+				display: grid;
+				grid-template-columns: minmax(0, 1fr) minmax(0, 3fr) minmax(0, 1fr);
+			}
+			.profile-head {
+				align-items: start;
+				justify-content: center;
+				flex-direction: column;
+				border-bottom: 0;
+				border-inline-end: 1px solid var(--line);
+			}
+			.more-toggle {
+				display: grid;
+				grid-template-columns: minmax(0, 1fr) auto;
+				align-content: center;
+				column-gap: 4px;
+				border-top: 0;
+				border-inline-start: 1px solid var(--line);
+			}
+			.more-toggle span {
+				grid-column: 1 / -1;
+				grid-row: 2;
+				margin: 0;
+			}
+			.more {
+				grid-column: 1 / -1;
+			}
+		}
+	}
 	@container settings (max-width:540px) {
 		.profile-layout {
 			padding: 6px;

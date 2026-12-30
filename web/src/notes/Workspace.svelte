@@ -108,7 +108,9 @@
 		pending: zh
 			? '删除未确认。请核对服务器中的笔记。'
 			: 'Deletion not confirmed. Check the note on the server.',
-		present: zh ? '删除未确认。服务器仍可读取这篇笔记。' : 'Deletion not confirmed. The note is still available.',
+		present: zh
+			? '删除未确认。服务器仍可读取这篇笔记。'
+			: 'Deletion not confirmed. The note is still available.',
 		review: zh ? '已保留草稿，请先检查内容，再点保存。' : 'Draft kept. Review before saving.',
 		refresh: zh ? '无法刷新笔记。请检查网络。' : 'Refresh failed. Check your connection.',
 		append: zh ? '本次追加会超过 8 MiB，正文未修改。' : 'Appending would exceed 8 MiB. No changes were made.',
@@ -702,11 +704,7 @@
 					: 'Unconfirmed captions are excluded from the export. Before deleting this note, review them in Transcript, keep the text you need and clear the drafts.'}
 			</p>
 		{/if}
-		{#snippet footer()}<button
-				class="action danger"
-				disabled={removalBlocked}
-				onclick={ask}
-			>
+		{#snippet footer()}<button class="action danger" disabled={removalBlocked} onclick={ask}>
 				<Trash2 size={16} />{zh ? '删除笔记' : 'Delete note'}
 			</button>{/snippet}
 	</Modal>
@@ -1044,8 +1042,13 @@
 			flex-shrink: 0;
 		}
 		.panels {
-			flex-basis: 260px;
+			/* Let the text area scroll its own lines in landscape. A tall
+			   minimum makes focusing it scroll the Save button off screen. */
+			flex-basis: 7rem;
 			flex-shrink: 0;
+		}
+		.panels.source {
+			flex-basis: 260px;
 		}
 		.transcript > :global(.recorder) {
 			flex-shrink: 0;
