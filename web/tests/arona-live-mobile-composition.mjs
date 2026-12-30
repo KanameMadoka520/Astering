@@ -11,6 +11,7 @@ const context = await browser.newContext({
 const page = await context.newPage()
 const phases = []
 const issues = []
+const assetFailures = []
 const creates = []
 const sends = []
 const button = (parent, name) => parent.getByRole('button', { name, exact: true })
@@ -55,6 +56,24 @@ const shade = (locator) => locator.evaluate((node) => {
 })
 page.setDefaultTimeout(13_000)
 page.on('pageerror', (err) => issues.push(err.name))
+// Keep diagnostics limited to static paths, never query fields, headers or message content.
+function failedAsset(request, reason) {
+	const url = new URL(request.url())
+	if (url.origin !== base || !/^\/assets\/[\w./-]+\.(?:css|m?js)$/.test(url.pathname)) return
+	assetFailures.push([url.pathname, reason])
+}
+page.on('requestfailed', (request) => {
+	const code = request.failure()?.errorText?.match(/^(?:net::)?ERR_[A-Z_]+/)?.[0]
+	failedAsset(request, code ?? 'network')
+})
+page.on('response', (response) => {
+	const request = response.request()
+	const path = new URL(request.url()).pathname
+	const mime = (response.headers()['content-type'] ?? '').split(';')[0]
+	const allowed = path.endsWith('.css') ? ['text/css'] : ['application/javascript', 'text/javascript']
+	if (response.status() >= 300 || !allowed.includes(mime))
+		failedAsset(request, { status: response.status(), mime: /^[\w.+-]+\/[\w.+-]+$/.test(mime) ? mime : 'other' })
+})
 page.on('request', (request) => {
 	if (request.method() !== 'POST') return
 	const path = new URL(request.url()).pathname
@@ -109,13 +128,25 @@ try {
 	// A browser can keep its keyboard open while navigating to the reader.
 	// Simulate the smaller visual viewport before any application code runs.
 	await page.addInitScript(() => {
+		const events = []
+		window.asteringLoadSignals = events
+		addEventListener('securitypolicyviolation', () => events.push('blocked by policy'))
+		addEventListener('vite:preloadError', (event) => {
+			events.push(/preload CSS/i.test(event.payload?.message ?? '') ? 'CSS preload' : 'module import')
+		})
+		addEventListener('error', (event) => {
+			if (event.target instanceof HTMLLinkElement) events.push('link')
+			if (event.target instanceof HTMLScriptElement) events.push('script')
+		}, true)
 		Object.defineProperties(visualViewport, {
 			height: { configurable: true, value: 430 },
 			offsetTop: { configurable: true, value: 18 },
 		})
 	})
 	await page.goto(base + '/ai', { waitUntil: 'domcontentloaded' })
-	await loginField.or(input).first().waitFor()
+	const moduleIssue = page.locator('[data-module-issue]')
+	await loginField.or(input).or(moduleIssue).first().waitFor()
+	assert.equal(await moduleIssue.isVisible(), false, 'Reader module failed to open')
 	if (await loginField.isVisible()) {
 		await loginField.fill(users[0].username)
 		await page.locator('#password').fill(users[0].password)
@@ -285,6 +316,8 @@ try {
 	console.log('PASS dark welcome and scrolling Chinese draft, full English draft sent with the selected model, readable dark/Starlight controls and confirmed preference edits', engine)
 } catch (error) {
 	console.error('Completed mobile composition stages:', phases)
+	console.error('Failed static requests:', assetFailures.slice(0, 12), 'Page errors:', issues)
+	console.error('Load signals:', await page.evaluate(() => window.asteringLoadSignals?.slice(0, 12)).catch(() => []))
 	await page.screenshot({ path: join(evidence, 'mobile-composition-failure.png') }).catch(() => {})
 	throw error
 } finally {

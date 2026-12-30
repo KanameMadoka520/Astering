@@ -544,7 +544,9 @@ def main(suite):
                 try:
                     # A reload or a new chat must not lose asset requests when
                     # another test adds or removes a Docker network interface.
-                    if transcript_lazy or suite == "steer-recover" or (suite == "branch-diagnostics" and engine == "webkit"):
+                    if transcript_lazy or suite in {"steer-recover", "mobile-composition"} or (
+                        suite == "branch-diagnostics" and engine == "webkit"
+                    ):
                         status = browser_test(base, scenario, cwd=ROOT / "web", env=env,
                                               isolated=True, timeout=160, payload=payload)
                         if status:
