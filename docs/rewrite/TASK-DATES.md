@@ -13,3 +13,17 @@ export ASTERING_TEST_PROFILE=gate169
 tools/rewrite/lab run flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 \
   python3 -Bu tools/rewrite/task_dates.py "$ASTERING_LAB_DIR/<proof>" "$ASTERING_LAB_DIR/<web>"
 ```
+
+## 按月完成和提醒的时区核对 · 2026 年 12 月 30 日
+
+在 .81 上新建合成项目和定时任务，账号设为 UTC，服务分别设为 UTC、上海和纽约。先复制这一刻的临时数据库，再由两端各完成任务并重新读取。逐项核对开始、结束、截止、固定提醒和提前十分钟提醒。服务端按服务时区推进月历日期并截到月末，起止区间保持原有实际时长。全天日历的日期仍是民用日，间隔秒数仍按真实经过时间推进。打卡的重置点遇到跳空时仍单独向前修正。
+
+- [双版测试](../../tools/rewrite/monthly_zone_compat.py)在 opt354 通过 UTC 对照，其余四组失败。上海当地 1 月 31 日凌晨的安排算到闰年 2 月末时晚了一天。纽约冬夏转换、跳空和秋季回拨时部分时刻相差一小时。
+- [任务推进](../../server/crates/app/src/mutations/schedule/advance.rs)与[打卡](../../server/crates/app/src/tasks/routine/period.rs)共用[当地时间换算](../../server/crates/app/src/tasks/civil.rs)。gate356a 的 `monthly-compat-356a` 五组均通过，另有柏林、纽约的回拨和跳空单测。此项核对的是任务实际完成后的保存值，CalDAV 的 UTC 导出规则见 [DAV 客户端](DAV-CLIENT.md)。
+- 冻结服务端的 687 个输入逐一核对，格式检查、Clippy 与 434 项普通 Rust 测试通过。需要外部测试依赖的 48 项另行核对，未计入上述数字。
+
+在已配置的隔离环境复验时，指定 `ASTERING_LAB_DIR` 与 `ASTERING_TEST_PROFILE`，然后执行以下命令。
+
+```sh
+flock "$ASTERING_LAB_DIR/rehearsal.lock" tools/rewrite/lab run python3 -Bu tools/rewrite/monthly_zone_compat.py
+```

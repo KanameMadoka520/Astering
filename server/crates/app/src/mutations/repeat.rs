@@ -344,12 +344,25 @@ pub(crate) async fn complete(
     let description = reset(task["description"].as_str().ok_or_else(Problem::invalid)?)?;
     let mut schedule: schedule::Schedule =
         serde_json::from_value(task).map_err(|_| Problem::invalid())?;
-    let tz = tasks::timezone(db, app, actor, "")
-        .await?
-        .parse::<chrono_tz::Tz>()
-        .map_err(|_| Problem::invalid())?;
+    let site = app.0.timezone.parse().map_err(|_| Problem::invalid())?;
+    // Only all-day catch-up and completion-relative dates need the actor's
+    // current day. Timed tasks and monthly labels do not need a user query.
+    let tz = if schedule.all_day && mode != 1 {
+        tasks::timezone(db, app, actor, "")
+            .await?
+            .parse::<chrono_tz::Tz>()
+            .map_err(|_| Problem::invalid())?
+    } else {
+        site
+    };
     let now = Utc::now();
-    schedule.advance(now, now.with_timezone(&tz).date_naive(), seconds, mode)?;
+    schedule.advance(
+        now,
+        now.with_timezone(&tz).date_naive(),
+        site,
+        seconds,
+        mode,
+    )?;
     schedule.save(db, id, seconds, mode).await?;
     sqlx::query("UPDATE tasks SET done=false,done_at=$2,description=$3,updated=clock_timestamp() WHERE id=$1")
         .bind(id).bind(now.naive_utc()).bind(description).execute(&mut *db).await?;

@@ -1,9 +1,7 @@
 //! Civil schedule identity must remain byte-compatible with stored .81 keys.
 //! The quota is part of the key, enabling or pausing is not.
 use super::*;
-use chrono::{
-    DateTime, Datelike, Duration, Months, NaiveDate, Offset, SecondsFormat, TimeZone, Utc,
-};
+use chrono::{DateTime, Datelike, Duration, Months, NaiveDate, SecondsFormat, Utc};
 use chrono_tz::Tz;
 use sha2::{Digest, Sha256};
 
@@ -149,15 +147,8 @@ impl Settings {
         let wall = date
             .and_hms_opt(self.reset_hour as u32, self.reset_minute as u32, 0)
             .expect("validated local reset");
-        // Match time.Date's two offset probes at a repeated time, including
-        // zones east and west of UTC. Shift forward through the spring gap.
-        let offset = |d| {
-            Duration::seconds(i64::from(
-                tz.offset_from_utc_datetime(&d).fix().local_minus_utc(),
-            ))
-        };
-        let guess = wall - offset(wall);
-        let mut at = tz.from_utc_datetime(&(wall - offset(guess)));
+        // Routine resets, unlike timed tasks, must not precede a spring gap.
+        let mut at = crate::tasks::civil::wall_time(tz, wall);
         if at.naive_local() < wall {
             at += wall - at.naive_local()
         }

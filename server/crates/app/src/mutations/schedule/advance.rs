@@ -1,8 +1,9 @@
-// .81 recurrence rules. Instants advance in UTC. All-day labels use calendar
-// arithmetic even when the actor's current day spans a time change.
+// .81 recurrence rules. Fixed intervals use UTC, monthly times use the site
+// clock and all-day labels use calendar arithmetic on the actor's civil day.
 use super::{Schedule, civil, instant};
 use crate::{Problem, Result};
 use chrono::{DateTime, Datelike, Duration, Months, NaiveDate, Utc};
+use chrono_tz::Tz;
 
 type Time = DateTime<Utc>;
 fn shift(date: Time, by: Duration) -> Result<Time> {
@@ -19,9 +20,17 @@ fn interval(date: Time, now: Time, seconds: i64) -> Result<Time> {
     }
     shift(date, span)
 }
-fn month(date: Time) -> Result<Time> {
-    date.checked_add_months(Months::new(1))
-        .filter(|d| d.year() <= 9999)
+fn month(date: Time, site: Tz) -> Result<Time> {
+    let wall = date
+        .with_timezone(&site)
+        .naive_local()
+        .checked_add_months(Months::new(1))
+        .filter(|d| (1..=9999).contains(&d.year()))
+        .ok_or_else(Problem::invalid)?;
+    let next = crate::tasks::civil::wall_time(site, wall).to_utc();
+    (1..=9999)
+        .contains(&next.year())
+        .then_some(next)
         .ok_or_else(Problem::invalid)
 }
 
@@ -30,6 +39,7 @@ impl Schedule {
         &mut self,
         now: Time,
         today: NaiveDate,
+        site: Tz,
         seconds: i64,
         mode: i64,
     ) -> Result<()> {
@@ -63,7 +73,7 @@ impl Schedule {
         let target = shift(now, Duration::seconds(seconds))?;
         let anchor = due.or(start).or(end);
         let advance = |t: Time| match mode {
-            1 => month(t),
+            1 => month(t, site),
             2 => shift(t, target - anchor.ok_or_else(Problem::invalid)?),
             _ => interval(t, now, seconds),
         };
@@ -85,7 +95,7 @@ impl Schedule {
             } // save recomputes from the new dates
             if let Some(at) = r.reminder.filter(present) {
                 r.reminder = Some(match mode {
-                    1 => month(at)?,
+                    1 => month(at, site)?,
                     2 => shift(at, target - earliest.ok_or_else(Problem::invalid)?)?,
                     _ => interval(at, now, seconds)?,
                 });
@@ -125,9 +135,55 @@ mod tests {
             end_date: Some(start + Duration::hours(3)),
             ..Default::default()
         };
-        s.advance(start, start.date_naive(), 0, 1).unwrap();
+        s.advance(start, start.date_naive(), Tz::UTC, 0, 1).unwrap();
         assert_eq!(s.start_date, Some(at("2024-02-29T23:00:00Z")));
         assert_eq!(s.end_date, Some(at("2024-03-01T02:00:00Z")));
+    }
+    #[test]
+    fn month_uses_site_calendar_including_gaps_and_folds() {
+        use chrono_tz::{America::New_York, Asia::Shanghai, Europe::Berlin};
+        for (zone, before, expected) in [
+            (Shanghai, "2027-01-30T16:30:00Z", "2027-02-27T16:30:00Z"),
+            (New_York, "2027-02-28T14:00:00Z", "2027-03-28T13:00:00Z"),
+            (New_York, "2027-02-14T07:30:00Z", "2027-03-14T06:30:00Z"),
+            (New_York, "2027-10-07T05:30:00Z", "2027-11-07T05:30:00Z"),
+            (Berlin, "2027-02-28T01:30:00Z", "2027-03-28T01:30:00Z"),
+            (Berlin, "2026-09-25T00:30:00Z", "2026-10-25T01:30:00Z"),
+        ] {
+            assert_eq!(month(at(before), zone).unwrap(), at(expected), "{zone}");
+        }
+        assert!(month(at("9999-12-01T00:00:00Z"), Tz::UTC).is_err());
+        assert!(month(at("9999-11-30T16:00:00Z"), Shanghai).is_err());
+    }
+    #[test]
+    fn month_preserves_elapsed_span_but_resolves_each_due_and_reminder() {
+        let start = at("2027-02-14T06:30:00Z");
+        let mut schedule = Schedule {
+            start_date: Some(start),
+            end_date: Some(start + Duration::hours(2)),
+            due_date: Some(at("2027-02-14T10:00:00Z")),
+            reminders: Some(vec![super::super::Reminder {
+                reminder: Some(at("2027-02-14T09:30:00Z")),
+                ..Default::default()
+            }]),
+            ..Default::default()
+        };
+        schedule
+            .advance(
+                start,
+                start.date_naive(),
+                chrono_tz::America::New_York,
+                0,
+                1,
+            )
+            .unwrap();
+        assert_eq!(schedule.start_date, Some(at("2027-03-14T06:30:00Z")));
+        assert_eq!(schedule.end_date, Some(at("2027-03-14T08:30:00Z")));
+        assert_eq!(schedule.due_date, Some(at("2027-03-14T09:00:00Z")));
+        assert_eq!(
+            schedule.reminders.unwrap()[0].reminder,
+            Some(at("2027-03-14T08:30:00Z"))
+        );
     }
     #[test]
     fn actor_civil_day_and_invalid_intervals() {
@@ -140,9 +196,9 @@ mod tests {
         };
         let today = civil("2026-03-07").unwrap();
         for (n, m) in [(0, 0), (1, 0), (-86400, 0), (86400, 3), (315360001, 1)] {
-            assert!(s.advance(now, today, n, m).is_err());
+            assert!(s.advance(now, today, Tz::UTC, n, m).is_err());
         }
-        s.advance(now, today, 86400, 0).unwrap();
+        s.advance(now, today, Tz::UTC, 86400, 0).unwrap();
         assert_eq!(
             (&s.all_day_start[..], &s.all_day_end[..]),
             ("2026-03-08", "2026-03-10")

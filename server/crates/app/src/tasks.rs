@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 pub(crate) mod assignees;
 pub(crate) use assignees::assign;
 mod calendar;
+pub(crate) mod civil;
 pub(crate) mod lifecycle;
 pub(crate) use calendar::read as read_calendar;
 pub(crate) use labels::list as list_labels;
