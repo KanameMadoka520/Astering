@@ -67,7 +67,7 @@ flock "$L/heavy.lock" tools/rewrite/lab run nice -n15 python3 -Bu tools/rewrite/
 
 ## 仍需真机
 
-本机没有 `/dev/kvm`，已有 SDK 缺少模拟器程序及可启动的系统镜像。未启用 ADB、连接设备、创建或发布 APK。桌面 JVM 没有实例化 Android Activity、前台服务、Keystore 或系统 CookieManager。桌面 Chromium 没有执行系统权限弹窗、真实 WebView、锁屏录音、音频采集和中断、模型下载或推理、硬件省电与 Doze、后台任务、真实重启、通知栏及角标。上述设备行为仍须按[安卓客户端](../android-client.md)和[安卓通知](../android-notifications.md)在受支持设备上验证。
+首次桌面测试时本机没有 `/dev/kvm`，当时的 SDK 缺少模拟器程序及系统镜像。该轮未启用 ADB、连接设备、创建或发布 APK。后来的[独立调试包与软件模拟器实验](ANDROID.md)记录了渲染失败及环境清理。桌面 JVM 没有实例化 Android Activity、前台服务、Keystore 或系统 CookieManager。桌面 Chromium 没有执行系统权限弹窗、真实 WebView、锁屏录音、音频采集和中断、模型下载或推理、硬件省电与 Doze、后台任务、真实重启、通知栏及角标。上述设备行为仍须按[安卓客户端](../android-client.md)和[安卓通知](../android-notifications.md)在受支持设备上验证。
 
 ## 独占设备的登录和返回验收
 
