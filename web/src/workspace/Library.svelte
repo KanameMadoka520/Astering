@@ -18,6 +18,7 @@
 	import { Plus, ArrowUpRight, Search, Star, ChevronRight, LayoutGrid, List } from '@lucide/svelte'
 	import { hasImage } from '../backdrops/model'
 	import { safeColor } from '../board/cards'
+	import { allowPreparation } from '../board/prepare'
 	import { localKey, recentProjects } from '../settings/preferred'
 	import { readPreference, writePreference } from '../shell/prefs'
 	import { projectURL, type Navigation } from '../core/navigation.svelte'
@@ -60,6 +61,9 @@
 		if (layoutKey && !session.signal.aborted) writePreference(layoutKey, next)
 	}
 	const visibleCovers = new SvelteSet<number>()
+	const automaticCovers = allowPreparation(
+		(navigator as Navigator & { connection?: Parameters<typeof allowPreparation>[0] }).connection,
+	)
 	let coverObserver: IntersectionObserver | undefined
 	function watchCover(element: HTMLElement) {
 		const id = Number(element.dataset.cover)
@@ -439,7 +443,7 @@
 					>
 						{#if cards}
 							<div class="card-banner" aria-hidden="true">
-								{#if hasImage(p) && !session.guest}
+								{#if automaticCovers && hasImage(p) && !session.guest}
 									<div class="card-cover" data-cover={p.id} {@attach watchCover}>
 										{#if visibleCovers.has(p.id!)}
 											{#await openView('backdrops/Picture', () => import('../backdrops/Picture.svelte')) then picture}
@@ -500,7 +504,7 @@
 				</div>
 				{#if open}
 					<div class="preview">
-						{#if !cards && hasImage(p) && !session.guest}
+					{#if (!cards || !automaticCovers) && hasImage(p) && !session.guest}
 							<div class="cover">
 								{#await openView('backdrops/Picture', () => import('../backdrops/Picture.svelte')) then picture}
 									<picture.default {session} project={p} alt={zh ? '项目背景' : 'Project background'} />
