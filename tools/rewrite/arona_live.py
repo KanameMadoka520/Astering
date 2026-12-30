@@ -211,6 +211,10 @@ CHECKPOINTS = {
         "source conversation summary started", "separate conversation still able to generate",
         "summary produced from stored turns", "compacted checkpoint reused",
     ],
+    "compact-stop": [
+        "ready", "first checkpoint", "second checkpoint reused the first turn",
+        "source conversation summary started", "source conversation summary started",
+    ],
     "runtime-timeline": [
         "ready", "recorded prior timeline turn", "parent context reached its configured threshold",
         "automatic checkpoint verified the prior turn", "parent delegated after applying the checkpoint",
@@ -392,6 +396,7 @@ def main(suite):
                        "cache-metrics": "output-speed", "usage-scopes": "output-speed", "mobile-composition": "chat-navigation", "column-budget": "column-delete",
                        "pause-stop-race-active": "pause-stop", "pause-stop-race-paused": "pause-stop",
                        "write-retry-stop-race": "write-retry",
+                       "compact-stop": "parallel-compact",
                        "unread-overlays": "landscape"}.get(suite, suite)
         if model_suite in (
             "files", "pdf", "landscape", "scope", "sources", "dock", "aloud", "shared-chat",
@@ -531,13 +536,15 @@ def main(suite):
                 elif suite == "write-retry-stop-race":
                     script = "write-retry"
                     env["ARONA_WRITE_RETRY_STOP_RACE"] = "1"
+                elif suite == "compact-stop":
+                    script = "parallel-compact"
+                    env["ARONA_COMPACT_STOP"] = "1"
                 scenario = f"tests/arona-live-{script}.mjs"
                 payload = json.dumps(dict(base=base, users=users, evidence=str(evidence), engine=engine))
                 try:
-                    # The diagnostic journey visits a newly created conversation
-                    # in WebKit. Give the browser its own loopback network so
-                    # starting another lab container cannot cancel that navigation.
-                    if transcript_lazy or (suite == "branch-diagnostics" and engine == "webkit"):
+                    # A reload or a new chat must not lose asset requests when
+                    # another test adds or removes a Docker network interface.
+                    if transcript_lazy or suite == "steer-recover" or (suite == "branch-diagnostics" and engine == "webkit"):
                         status = browser_test(base, scenario, cwd=ROOT / "web", env=env,
                                               isolated=True, timeout=160, payload=payload)
                         if status:

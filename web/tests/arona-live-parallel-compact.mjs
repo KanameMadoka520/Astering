@@ -15,6 +15,7 @@ import {
 } from './arona-flow-lab.mjs'
 
 const expect = baseExpect.configure({ timeout: 12000 })
+const stopCompact = process.env.ARONA_COMPACT_STOP === '1'
 const mobile = engine === 'webkit'
 const label = (en, zh) => (mobile ? zh : en)
 const width = mobile ? 390 : 1440
@@ -41,7 +42,7 @@ if (mobile) {
 page.setDefaultTimeout(12000)
 page.on('pageerror', (error) => problems.push(error.name))
 
-try {
+async function runCompaction() {
 	const headers = await login(context, users[0])
 	async function call(path, data) {
 		const response = await context.request.fetch(path, { headers, method: data ? 'POST' : 'GET', data })
@@ -72,6 +73,7 @@ try {
 		['Record the first checkpoint marker.', 'Checkpoint one records the amber trail.'],
 		['Record the second checkpoint marker.', 'Checkpoint two records the cobalt river.'],
 	]
+	const initialDraft = 'Unsent while preparing to summarize'
 	const draft = 'Use the compacted checkpoint.'
 	const otherDraft = 'Keep this second draft in its own conversation.'
 	await writeFile(mode, 'hold-summary')
@@ -103,16 +105,77 @@ try {
 		await expect.poll(async () => (await record(first)).turns?.at(-1)?.status).toBe('completed')
 	}
 	const original = (await record(first)).turns
-	await input.fill('Unsent while preparing to summarize')
+	await input.fill(initialDraft)
 	const originalInput = await input.elementHandle()
 	await page.getByRole('button', { name: label('Choose profile and model', '选择模板和模型') }).click()
 	await page.getByText(label('Compact conversation', '压缩对话上下文'), { exact: true }).click()
 	await page.getByRole('button', { name: label('Start summary', '开始压缩'), exact: true }).click()
 	await expect(summaryStatus).toBeVisible()
 	assert.equal((await record(first)).compacting, true)
-	await expect(input).toHaveValue('Unsent while preparing to summarize')
+	await expect(input).toHaveValue(initialDraft)
 	assert.ok(await input.evaluate((node, before) => node === before, originalInput))
 	await originalInput.dispose()
+
+	if (stopCompact) {
+		const stopPath = `${chats}/${first.id}/stop`
+		const stop = page.getByRole('button', { name: label('Stop', '停止压缩'), exact: true })
+		const retry = page.getByRole('button', { name: label('Retry summary', '重试压缩'), exact: true })
+		async function cancelSummary() {
+			const progress = (await record(first)).compact_progress
+			assert.ok(progress?.started)
+			const [stopped] = await Promise.all([
+				page.waitForResponse(
+					(response) =>
+						response.request().method() === 'POST' && new URL(response.url()).pathname === stopPath,
+				),
+				stop.click(),
+			])
+			assert.equal(stopped.status(), 201)
+			const target = await stopped.request().headerValue('x-astering-stop-target')
+			assert.ok(target)
+			assert.deepEqual(JSON.parse(target), { compact: progress.started })
+			await expect(summaryStatus).toHaveCount(0)
+			await expect(input).toHaveValue(initialDraft)
+			await expect(retry).toBeVisible()
+			const saved = await record(first)
+			assert.equal(saved.compact_error, 'STOPPED')
+			assert.equal(saved.compacting, false)
+			assert.deepEqual(saved.turns, original)
+			assert.ok(!saved.compactions?.length)
+			return target
+		}
+		stages.push('cancel the held summary and retry it')
+		const previousTarget = await cancelSummary()
+		await retry.click()
+		await expect(summaryStatus).toBeVisible()
+		const active = await record(first)
+		assert.equal(active.compacting, true)
+		assert.ok(active.compact_progress?.started)
+		assert.notEqual(active.compact_progress.started, JSON.parse(previousTarget).compact)
+
+		stages.push('reject the old stop and cancel the retry with its current target')
+		const stale = await context.request.post(stopPath, {
+			headers: { ...headers, 'x-astering-stop-target': previousTarget },
+		})
+		assert.equal(stale.status(), 409)
+		const retained = await record(first)
+		assert.equal(retained.compacting, true)
+		assert.equal(retained.compact_progress?.started, active.compact_progress.started)
+		await expect(input).toHaveValue(initialDraft)
+		await page.screenshot({ path: join(evidence, 'compaction-retry-with-draft.png'), animations: 'disabled' })
+		await cancelSummary()
+		assert.deepEqual(
+			sent,
+			[first, first].map((chat) => `${chats}/${chat.id}/messages`),
+		)
+		assert.equal(navigations, 0)
+		assert.deepEqual(problems, [])
+		assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+		console.log(
+			`PASS ${width}px cancelled both summaries, rejected the old stop with 409 and kept the original turns and draft`,
+		)
+		return
+	}
 
 	stages.push('submit in B while A remains busy')
 	await choose(second)
@@ -129,7 +192,7 @@ try {
 	stages.push('keep text in the compacting conversation without attempting a new turn')
 	await choose(first)
 	await expect(summaryStatus).toBeVisible()
-	await expect(input).toHaveValue('Unsent while preparing to summarize')
+	await expect(input).toHaveValue(initialDraft)
 	await input.fill(draft)
 	const compactInput = await input.elementHandle()
 	assert.equal((await record(first)).compacting, true)
@@ -192,9 +255,14 @@ try {
 	console.log(
 		`PASS ${width}px true parallel summary and streaming: input stays in each chat, blocked keyboard sends no request until completion, the real summary is reused only in its own conversation`,
 	)
+}
+
+try {
+	await runCompaction()
 } catch (error) {
-	console.error('Parallel compact stages:', stages.join(', '))
-	await page.screenshot({ path: join(evidence, 'parallel-compaction-failure.png') }).catch(() => {})
+	console.error(stopCompact ? 'Compact stop stages:' : 'Parallel compact stages:', stages.join(', '))
+	const screenshot = stopCompact ? 'compact-stop-failure.png' : 'parallel-compaction-failure.png'
+	await page.screenshot({ path: join(evidence, screenshot) }).catch(() => {})
 	throw error
 } finally {
 	await writeFile(mode, 'finish-parallel-compact')
