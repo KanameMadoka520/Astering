@@ -19,15 +19,43 @@ export function period(seconds: number) {
 	return { amount: Math.abs(seconds) / unit, unit }
 }
 export const repeated = (task: Task) => !!task.repeat_after || task.repeat_mode === 1
-export const reminder = (
+const wholeSecond = (instant: string) => Math.floor(Date.parse(instant) / 1000)
+const selectionValue = (instant: string) => new Date(wholeSecond(instant) * 1000).toISOString()
+export function reminder(
 	clock: Clock,
 	r: TaskReminder = { relative_to: 'due_date', relative_period: -600 },
-) => ({
-	anchor: r.relative_to || '',
-	at: clock.local(r.reminder),
-	sign: (r.relative_period ?? 0) > 0 ? 1 : -1,
-	...period(r.relative_period ?? 0),
-})
+) {
+	const at = clock.local(r.reminder)
+	const originalInstant = !r.relative_to && at ? (r.reminder ?? '') : ''
+	return {
+		anchor: r.relative_to || '',
+		at,
+		originalInstant,
+		selectedInstant: originalInstant ? selectionValue(originalInstant) : '',
+		sign: (r.relative_period ?? 0) > 0 ? 1 : -1,
+		...period(r.relative_period ?? 0),
+	}
+}
+type ReminderDraft = ReturnType<typeof reminder>
+const withSeconds = (at: string) => (at.length === 16 ? at + ':00' : at)
+export function setReminderTime(row: ReminderDraft, value: string, clock: Clock) {
+	const at = withSeconds(value)
+	if (at === row.at) return
+	row.at = at
+	row.selectedInstant =
+		row.originalInstant && at === clock.local(row.originalInstant) ? selectionValue(row.originalInstant) : ''
+}
+function reminderInstant(row: ReminderDraft, clock: Clock) {
+	if (
+		row.originalInstant &&
+		withSeconds(row.at) === clock.local(row.originalInstant) &&
+		row.selectedInstant === selectionValue(row.originalInstant)
+	) {
+		return row.originalInstant
+	}
+	const candidates = clock.instants(row.at)
+	return candidates.length === 1 ? candidates[0] : candidates.find((instant) => instant === row.selectedInstant)
+}
 export function initialize(task: Task, clock: Clock) {
 	return {
 		priority: task.priority ?? 0,
@@ -110,10 +138,11 @@ export function changes(f: Form, task: Task, clock: Clock): Issue | Partial<Task
 		const seen = new Set<string>()
 		for (const r of f.reminders) {
 			if (!r.anchor) {
-				const iso = r.at && clock.utc(r.at)
+				const iso = reminderInstant(r, clock)
 				if (!iso) return 'reminder'
-				if (seen.has(iso)) return 'duplicate'
-				seen.add(iso)
+				const key = String(wholeSecond(iso))
+				if (seen.has(key)) return 'duplicate'
+				seen.add(key)
 				rows.push({ reminder: iso, relative_to: '', relative_period: 0 })
 			} else {
 				const period = r.amount * r.unit

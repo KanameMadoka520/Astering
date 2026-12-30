@@ -27,3 +27,13 @@ tools/rewrite/lab run flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 \
 ```sh
 flock "$ASTERING_LAB_DIR/rehearsal.lock" tools/rewrite/lab run python3 -Bu tools/rewrite/monthly_zone_compat.py
 ```
+
+### 回拨小时里的两条固定提醒
+
+纽约秋季回拨时同一天会出现两次 01:30。原先在任务属性页增删其他提醒会把所有时间重新解释一遍，已有记录缺少选定的偏移，因此连保存按钮也无法启用。属性页现在保留每条未编辑提醒的原始精度及偏移。新选的重复时刻可以明确选择 UTC 偏移，春季跳空时给出提示。同一秒重复的固定提醒仍按服务端的去重规则拦截。
+
+[浏览器用例](../../web/tests/reminder-overlap.mjs)使用两个真实存储的提醒。pw355arelease 在新增相对提醒后无法保存。pw356props 和 gate356a 在 Chromium、WebKit 的 1440 及 390 像素视口均通过。分别核对 JSON Patch、保留微秒、删除第一个时刻、选择新时刻和 API 回读。首次脚本按普通对象读取 Patch 数组而失败，修正为按操作路径读取后复验。
+
+```sh
+tools/rewrite/lab run python3 -Bu tools/rewrite/reminder_overlap.py pw356props --engine webkit
+```

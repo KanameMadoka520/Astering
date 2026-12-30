@@ -17,6 +17,7 @@
 		newReminder,
 		period,
 		priorities,
+		setReminderTime,
 		switchDay,
 		units,
 		type Issue,
@@ -50,6 +51,16 @@
 	let lang = $derived(board.props.lang),
 		zh = $derived(lang === 'zh-CN'),
 		n = $derived(zh ? 0 : 1)
+	const offsetLabel = $derived(
+		new Intl.DateTimeFormat(lang, {
+			timeZone: clock.zone,
+			hour: '2-digit',
+			minute: '2-digit',
+			second: '2-digit',
+			hourCycle: 'h23',
+			timeZoneName: 'shortOffset',
+		}),
+	)
 	const reminderOnly = $derived(startAt === 'reminder')
 	let key = $derived('task:' + task.id),
 		busy = $derived(board.pending.has(key))
@@ -99,8 +110,8 @@
 	function tomorrow(value: string) {
 		const now = clock.local(new Date().toISOString())
 		const preferred = preferredDueTime(board.props.session?.user.settings?.frontend_settings)
-		const time = value.slice(11, 16) || preferred || '12:00'
-		return dateShift(now.slice(0, 10), 1) + 'T' + time + ':00'
+		const time = value.slice(11) || (preferred || '12:00') + ':00'
+		return dateShift(now.slice(0, 10), 1) + 'T' + time
 	}
 	function repeatOnSchedule(seconds: number) {
 		form.mode = 0
@@ -194,13 +205,14 @@
 					</select>
 				</div>
 				{#if r.anchor === 'routine_period_end'}
-					<p class="routine-reminder">
+					<p class="reminder-hint">
 						{zh ? '仅在本期尚未达标时提醒。' : 'Reminds you only if the period target has not been reached.'}
 					</p>
 				{/if}
 			{:else}
+				{const instants = $derived(clock.instants(r.at))}
 				<div class="presets">
-					<button class="ba-control" type="button" onclick={() => (r.at = tomorrow(r.at))}>
+					<button class="ba-control" type="button" onclick={() => setReminderTime(r, tomorrow(r.at), clock)}>
 						{localize('input.datepicker.tomorrow', zh ? '明天' : 'Tomorrow')}
 					</button>
 				</div>
@@ -208,8 +220,24 @@
 					type="datetime-local"
 					aria-label={zh ? '提醒时间' : 'Reminder time'}
 					step="1"
-					bind:value={r.at}
+					bind:value={() => r.at, (value) => setReminderTime(r, value, clock)}
 				/>
+				{#if instants.length > 1}
+					<label class="field">
+						{zh ? '这个时刻出现多次，请选 UTC 偏移量。' : 'This local time occurs more than once. Choose a UTC offset.'}
+						<select
+							aria-label={(zh ? '提醒时间的 UTC 偏移量 ' : 'Reminder time UTC offset ') + (i + 1)}
+							bind:value={r.selectedInstant}
+						>
+							<option value="">{zh ? '请选择' : 'Select an offset'}</option>
+							{#each instants as instant (instant)}
+								<option value={instant}>{offsetLabel.format(new Date(instant))}</option>
+							{/each}
+						</select>
+					</label>
+				{:else if r.at && !instants.length && r.at !== clock.local(r.originalInstant)}
+					<p class="reminder-hint">{zh ? '这个本地时间不存在。' : 'This local time does not exist.'}</p>
+				{/if}
 			{/if}
 		</div>
 	{/each}
@@ -435,7 +463,7 @@
 	.layout.reminders-only {
 		grid-template-columns: minmax(0, 1fr);
 	}
-	.routine-reminder {
+	.reminder-hint {
 		color: var(--muted);
 		font-size: 0.875rem;
 	}

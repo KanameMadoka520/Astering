@@ -59,15 +59,22 @@ export function zoned(zone: string) {
 		const stamp = epoch(value)
 		return stamp === undefined ? '' : wall(stamp)
 	}
+	function instants(text: string) {
+		const full = text.length === 16 ? text + ':00' : text
+		if (!isDay(full.slice(0, 10)) || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(full)) return []
+		const rough = Date.parse(full + 'Z')
+		if (!Number.isFinite(rough)) return []
+		const offsets = new Set([rough - DAY, rough, rough + DAY].map((t) => Date.parse(wall(t) + 'Z') - t))
+		return [...offsets]
+			.map((offset) => rough - offset)
+			.filter((t) => wall(t) === full)
+			.sort((a, b) => a - b)
+			.map((t) => new Date(t).toISOString())
+	}
 	function utc(text: string) {
 		if (!text) return EMPTY
-		const full = text.length === 16 ? text + ':00' : text
-		if (!isDay(full.slice(0, 10)) || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(full)) return
-		const rough = Date.parse(full + 'Z')
-		if (!Number.isFinite(rough)) return
-		const offsets = new Set([rough - DAY, rough, rough + DAY].map((t) => Date.parse(wall(t) + 'Z') - t))
-		const candidates = [...offsets].map((offset) => rough - offset).filter((t) => wall(t) === full)
-		if (candidates.length === 1) return new Date(candidates[0]).toISOString()
+		const candidates = instants(text)
+		if (candidates.length === 1) return candidates[0]
 	}
 	function draft(task?: Task): Draft {
 		return {
@@ -107,7 +114,7 @@ export function zoned(zone: string) {
 		}
 		return changes(input, task)
 	}
-	return { zone, draft, utc, local, changes, slide }
+	return { zone, draft, utc, local, instants, changes, slide }
 }
 export type Clock = ReturnType<typeof zoned>
 

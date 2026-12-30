@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { sameProgress } from './periods'
-import { changes, initialize, switchDay, reminder } from './properties'
+import { changes, initialize, switchDay, reminder, newReminder, setReminderTime } from './properties'
 import { zoned, EMPTY } from '../views/schedule'
 const z = zoned('America/New_York')
 describe('task scheduling edits', () => {
@@ -54,6 +54,46 @@ describe('task scheduling edits', () => {
 		})
 		entry.sign = 1
 		expect(changes(f, {}, z)).toBe('reminder')
+	})
+	it('retains both saved offsets and their precision when another reminder changes', () => {
+		const first = { reminder: '2031-11-02T01:30:45.123456-04:00', relative_to: '', relative_period: 0 }
+		const second = { reminder: '2031-11-02T06:30:45.987654Z', relative_to: '', relative_period: 0 }
+		const task = { due_date: '2031-11-02T17:00:00Z', reminders: [first, second] }
+		const draft = initialize(task, z)
+		expect(draft.reminders.map((row) => row.at)).toEqual(['2031-11-02T01:30:45', '2031-11-02T01:30:45'])
+		expect(draft.reminders.map((row) => row.selectedInstant)).toEqual([
+			'2031-11-02T05:30:45.000Z',
+			'2031-11-02T06:30:45.000Z',
+		])
+		expect(changes(draft, task, z)).toEqual({})
+		const relative = { relative_to: 'due_date', relative_period: -86400 }
+		draft.reminders.push(newReminder(draft, z))
+		expect(changes(draft, task, z)).toEqual({ reminders: [first, second, relative] })
+		draft.reminders.splice(0, 1)
+		expect(changes(draft, task, z)).toEqual({ reminders: [second, relative] })
+		const duplicate = reminder(z, {})
+		setReminderTime(duplicate, '2031-11-02T01:30:45', z)
+		duplicate.selectedInstant = '2031-11-02T06:30:45.000Z'
+		draft.reminders.push(duplicate)
+		expect(changes(draft, task, z)).toBe('duplicate')
+	})
+	it('requires an explicit offset for a new repeated time and rejects a skipped time', () => {
+		const draft = initialize({}, z)
+		const row = newReminder(draft, z)
+		draft.reminders.push(row)
+		setReminderTime(row, '2031-11-02T01:30:17', z)
+		expect(changes(draft, {}, z)).toBe('reminder')
+		row.selectedInstant = '2031-11-02T06:30:17.000Z'
+		expect(changes(draft, {}, z)).toEqual({
+			reminders: [{ reminder: '2031-11-02T06:30:17.000Z', relative_to: '', relative_period: 0 }],
+		})
+		setReminderTime(row, '2031-03-09T02:05:17', z)
+		expect(row.selectedInstant).toBe('')
+		expect(changes(draft, {}, z)).toBe('reminder')
+		setReminderTime(row, '2031-11-02T03:30', z)
+		expect(changes(draft, {}, z)).toEqual({
+			reminders: [{ reminder: '2031-11-02T08:30:00.000Z', relative_to: '', relative_period: 0 }],
+		})
 	})
 	it('does not rebase a typed total over another period, revision or concurrent change', () => {
 		const old = {
