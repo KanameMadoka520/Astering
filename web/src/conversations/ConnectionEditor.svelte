@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { localize } from '../i18n/messages.svelte'
-	import { KeyRound, X } from '@lucide/svelte'
+	import { ArrowDown, ArrowUp, KeyRound, Plus, Trash2, X } from '@lucide/svelte'
 	import { untrack, onMount, tick } from 'svelte'
 	import SearchProbe from './SearchProbe.svelte'
 	import ModelList from './ModelList.svelte'
@@ -13,8 +13,10 @@
 		channel,
 		closeModal,
 		connectionDraft,
+		fallbackKeyLimit,
 		modal,
 		presets,
+		savedFallbackKeys,
 		temporaryConnection,
 		type ConnectionForm,
 		type Entry,
@@ -164,8 +166,27 @@
 	)
 	let preserve = $derived(source?.has_key && !changedKeyRoute)
 	let needsKey = $derived(current && source?.has_key && changedKeyRoute)
+	let savedBackups = $derived(current ? savedFallbackKeys(source) : [])
+	let changedBackupRoute = $derived(changedKeyRoute || (source && form.protocol !== source.protocol))
+	let fallbackKeys = $derived(form.fallback_keys ?? [])
+	let changedBackups = $derived(
+		fallbackKeys.length !== savedBackups.length ||
+			fallbackKeys.some((key, index) => key.id !== savedBackups[index]?.id || !!key.api_key),
+	)
+	let fallbackTarget = untrack(keyTarget)
+	let addBackupButton = $state<HTMLButtonElement>()
+	$effect(() => {
+		const target = currentKeyTarget
+		if (!voice && target !== fallbackTarget) {
+			fallbackTarget = target
+			form.fallback_keys = savedBackups.length ? (changedBackupRoute ? [] : savedBackups) : undefined
+			approvedRevision = undefined
+		}
+	})
 	let approvedRevision = $state<string>()
-	let reviewKey = $derived(!!(reviewedRevision && current && source?.has_key && form.api_key))
+	let reviewKey = $derived(
+		!!(reviewedRevision && current && ((source?.has_key && form.api_key) || changedBackups)),
+	)
 	let blocked = $derived(busy || saveBlocked || (reviewKey && reviewedRevision !== approvedRevision))
 	const snapshot = () => connectionDraft(form, speech, words, input)
 	const initial = untrack(snapshot)
@@ -176,6 +197,32 @@
 	function forgetKey() {
 		form.api_key = ''
 		approvedRevision = undefined
+	}
+	async function addBackup() {
+		if (fallbackKeys.length >= fallbackKeyLimit) return
+		const id = crypto.randomUUID()
+		form.fallback_keys = [...fallbackKeys, { id }]
+		approvedRevision = undefined
+		await tick()
+		document.getElementById('ar-backup-' + id)?.focus()
+	}
+	function moveBackup(index: number, step: number) {
+		const next = index + step
+		if (next < 0 || next >= fallbackKeys.length) return
+		const keys = [...fallbackKeys]
+		const key = keys[index]
+		keys[index] = keys[next]
+		keys[next] = key
+		form.fallback_keys = keys
+		approvedRevision = undefined
+	}
+	async function removeBackup(index: number) {
+		form.fallback_keys = fallbackKeys.filter((_, n) => n !== index)
+		approvedRevision = undefined
+		const next = form.fallback_keys[index] ?? form.fallback_keys.at(-1)
+		await tick()
+		if (next) document.getElementById('ar-backup-' + next.id)?.focus()
+		else addBackupButton?.focus()
 	}
 	function selectRegion(event: Event & { currentTarget: HTMLSelectElement }) {
 		const choice = event.currentTarget.value
@@ -274,6 +321,9 @@
 			}
 		} else {
 			body.input_types = input === 'image' ? ['text', 'image'] : input === 'text' ? ['text'] : []
+			if (changedBackups) {
+				body.fallback_keys = fallbackKeys.map(({ id, api_key }) => (api_key ? { id, api_key } : { id }))
+			} else delete body.fallback_keys
 		}
 		if (body.api_key || !preserve) delete body.copy_key_from
 		onsave(body)
@@ -410,11 +460,11 @@
 					/>
 				</label>
 				<label>
-					{zh ? 'API 密钥' : 'API key'}<input
+					{voice ? (zh ? 'API 密钥' : 'API key') : zh ? '主 API 密钥' : 'Primary API key'}<input
 						name="api_key"
 						type="password"
 						placeholder={preserve ? (zh ? '留空保留现有密钥' : 'Blank keeps saved key') : ''}
-						required={!!needsKey}
+						required={!!needsKey || (!preserve && fallbackKeys.length > 0)}
 						autocomplete="new-password"
 						value={form.api_key ?? ''}
 						oninput={(e) => {
@@ -451,13 +501,98 @@
 					<p class="ar-wide">
 						<KeyRound size={15} />
 						{zh
-							? '留空时，服务器只在同地址、同协议下复制原连接的密钥。'
-							: 'Leave blank to reuse the saved key at the same endpoint and protocol.'}
+							? '保持相同地址和协议并将主密钥留空，即可复制原连接的主密钥。'
+							: 'Keep the same endpoint and protocol and leave the primary key blank to copy it.'}
 					</p>
 				{:else if needsKey}
 					<p class="ar-warning ar-wide">
 						{zh ? '凭据目标已更改，必须重新填写密钥。' : 'The destination changed. Enter a new key.'}
 					</p>
+				{/if}
+				{#if !voice}
+					<section class="ar-wide ar-backup-keys" aria-labelledby="ar-backup-title">
+						<h3 id="ar-backup-title">{zh ? '备用 API 密钥' : 'Backup API keys'}</h3>
+						<p>
+							{zh
+								? '新会话从主密钥开始。遇到认证失败、余额不足或限流时，会按顺序尝试其他密钥，并在该会话中沿用成功的密钥。'
+								: 'New chats start with the primary key. If the provider rejects authentication, requires payment, or rate-limits a request, Astering tries the other keys in order and keeps using the working key in that chat.'}
+						</p>
+						{#if changedBackupRoute && savedBackups.length}
+							<p class="ar-warning">
+								{zh
+									? '更改地址或协议会在保存时移除原有备用密钥。可在下方重新添加。'
+									: 'Saving a new address or protocol removes the old backup keys. Add keys for the new configuration below.'}
+							</p>
+						{/if}
+						{#if fallbackKeys.length}
+							<ol>
+								{#each fallbackKeys as key, index (key.id)}
+									{const saved = $derived(savedBackups.some((row) => row.id === key.id))}
+									<li>
+										<label>
+											{zh ? `备用密钥 ${index + 1}` : `Backup key ${index + 1}`}
+											{#if saved}<small>{zh ? '已保存' : 'Saved'}</small>{/if}
+											<input
+												id={'ar-backup-' + key.id}
+												type="password"
+												autocomplete="new-password"
+												autocapitalize="off"
+												spellcheck="false"
+												maxlength="4096"
+												required={!saved}
+												placeholder={saved ? (zh ? '留空保留现有密钥' : 'Blank keeps saved key') : ''}
+												value={key.api_key ?? ''}
+												oninput={(e) => {
+													key.api_key = e.currentTarget.value
+													approvedRevision = undefined
+												}}
+											/>
+										</label>
+										<div class="ar-backup-actions">
+											<button
+												class="action"
+												type="button"
+												aria-label={zh ? `上移备用密钥 ${index + 1}` : `Move backup key ${index + 1} up`}
+												aria-disabled={index === 0}
+												onclick={() => moveBackup(index, -1)}
+											>
+												<ArrowUp size={16} aria-hidden="true" />
+											</button>
+											<button
+												class="action"
+												type="button"
+												aria-label={zh ? `下移备用密钥 ${index + 1}` : `Move backup key ${index + 1} down`}
+												aria-disabled={index === fallbackKeys.length - 1}
+												onclick={() => moveBackup(index, 1)}
+											>
+												<ArrowDown size={16} aria-hidden="true" />
+											</button>
+											<button
+												class="action issue"
+												type="button"
+												aria-label={zh ? `移除备用密钥 ${index + 1}` : `Remove backup key ${index + 1}`}
+												onclick={() => removeBackup(index)}
+											>
+												<Trash2 size={16} aria-hidden="true" />
+											</button>
+										</div>
+									</li>
+								{/each}
+							</ol>
+						{/if}
+						<button
+							class="action"
+							type="button"
+							bind:this={addBackupButton}
+							disabled={fallbackKeys.length >= fallbackKeyLimit}
+							onclick={addBackup}
+						>
+							<Plus size={16} aria-hidden="true" />{zh ? '添加备用密钥' : 'Add backup key'}
+						</button>
+						{#if fallbackKeys.length >= fallbackKeyLimit}
+							<small>{zh ? '每条连接最多 7 个备用密钥。' : 'Up to 7 backup keys per connection.'}</small>
+						{/if}
+					</section>
 				{/if}
 				{#if voice}
 					{#if form.protocol === 'mimo-asr'}
@@ -661,10 +796,16 @@
 					onchange={(e) => (approvedRevision = e.currentTarget.checked ? reviewedRevision : undefined)}
 				/>
 				<span>
-					{zh
-						? '设置已在别处保存。我确认替换服务器上的最新密钥。'
-						: 'Settings changed elsewhere. I agree to replace the latest saved key.'}
-					{#if preserve}
+					{#if changedBackups}
+						{zh
+							? '设置已在别处保存。我确认把这些密钥更改应用到最新设置。'
+							: 'Settings changed elsewhere. I agree to apply these key changes to the latest settings.'}
+					{:else}
+						{zh
+							? '设置已在别处保存。我确认替换服务器上的最新密钥。'
+							: 'Settings changed elsewhere. I agree to replace the latest saved key.'}
+					{/if}
+					{#if preserve && !changedBackups}
 						{zh ? '如需沿用，请清空密钥栏。' : 'To keep it, clear the key field.'}
 					{/if}
 				</span>
@@ -715,6 +856,40 @@
 </dialog>
 
 <style>
+	.ar-backup-keys,
+	.ar-backup-keys ol {
+		display: grid;
+		gap: 9px;
+	}
+	.ar-backup-keys h3,
+	.ar-backup-keys p,
+	.ar-backup-keys ol {
+		margin: 0;
+	}
+	.ar-backup-keys ol {
+		padding: 0;
+		list-style: none;
+	}
+	.ar-backup-keys li {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: end;
+		gap: 8px;
+	}
+	.ar-backup-keys label {
+		flex: 1 1 180px;
+	}
+	.ar-backup-actions {
+		display: flex;
+		gap: 4px;
+	}
+	.ar-backup-actions button[aria-disabled='true'] {
+		opacity: 0.5;
+		cursor: default;
+	}
+	.ar-backup-keys > button {
+		justify-self: start;
+	}
 	.ar-request-address {
 		min-width: 0;
 		margin: 0;

@@ -1,6 +1,7 @@
 //! Personal writings and explicitly shared team spaces. Current membership
 //! governs every entry, revision and image, independent of global admin roles.
 pub(crate) mod agent;
+mod audience;
 mod content;
 mod entries;
 mod library;
@@ -58,6 +59,10 @@ pub(crate) fn routes() -> Router<Application> {
             astering_identity::confirmed_post(entries::create).layer(article),
         )
         .route("/compass/spaces/{space}/topics", get(library::topics))
+        .route(
+            "/compass/spaces/{space}/audience-options",
+            get(audience::options),
+        )
         .route("/compass/spaces/{space}/images/{file}", get(image))
         .route(
             "/compass/entries/{entry}",
@@ -113,7 +118,7 @@ async fn team(db: &mut PgConnection, uid: i64, tid: i64, lock: bool) -> Result<i
 
 /// Lock order matches membership management. The immutable parent ID is
 /// resolved first, then the team, then the space, then entries and images.
-pub(crate) async fn access(db: &mut PgConnection, uid: i64, sid: i64, write: bool) -> Result<i32> {
+async fn access(db: &mut PgConnection, uid: i64, sid: i64, write: bool) -> Result<i32> {
     let (owner, tid) =
         sqlx::query_as::<_, (i64, i64)>("SELECT owner_id,team_id FROM compass_spaces WHERE id=$1")
             .bind(sid)
@@ -139,6 +144,21 @@ pub(crate) async fn access(db: &mut PgConnection, uid: i64, sid: i64, write: boo
         .ok_or(ABSENT)?;
     }
     Ok(role)
+}
+
+pub(crate) async fn historical_access(
+    db: &mut PgConnection,
+    uid: i64,
+    sid: i64,
+    entry: Option<i64>,
+) -> Result<()> {
+    let role = access(db, uid, sid, false).await?;
+    if let Some(id) = entry {
+        audience::visible(db, uid, sid, id, false).await?;
+    } else if role < 2 {
+        return Err(Problem::denied());
+    }
+    Ok(())
 }
 
 async fn parent(db: &mut PgConnection, id: i64) -> Result<i64> {

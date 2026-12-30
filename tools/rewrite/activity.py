@@ -62,7 +62,7 @@ HOLDS = set(
 reminders account_cleanups webhooks_waiting webhooks_leased webhooks_expired
 mail_waiting mail_in_flight_or_unknown overdue_pending overdue_processed
 warnings_waiting warnings_in_flight_or_unknown warnings_finished
-sign_in_replay_windows cleanup_confirmations note_creations compass_creations task_creations
+sign_in_replay_windows cleanup_confirmations note_creations compass_creations task_creations compass_audiences
 """.split()
 )
 
@@ -123,13 +123,13 @@ def check(db, folder):
     )
     cli("up")
     current = cli()
-    assert current["schema_revision"] >= 12
+    assert current["schema_revision"] >= 13
     assert set(current["rollback_holds"]) == HOLDS
     sql(db, ADDITIONS)
     before = manifest(db, folder)
     live = cli()
     assert live["work"] == report["work"]
-    assert live["rollback_holds"] == {k: 1 for k in HOLDS}, live["rollback_holds"]
+    assert live["rollback_holds"] == {k: int(k != "compass_audiences") for k in HOLDS}, live["rollback_holds"]
     cli("rollback-additions", error=True)
     assert manifest(db, folder) == before
     print(

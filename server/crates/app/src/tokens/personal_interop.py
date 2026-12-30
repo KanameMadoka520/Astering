@@ -177,5 +177,5 @@ def check(go, rust, accounts):
 
 
 if __name__ == "__main__":
-    with identity["servers"]() as (go, rust):
+    with identity["servers"](compass_schema=True) as (go, rust):
         check(go, rust, [drive["acl"]["register"](rust) for _ in range(2)])

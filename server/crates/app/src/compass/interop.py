@@ -6,8 +6,23 @@ import runpy
 test = runpy.run_path(str(Path(__file__).resolve().parents[1] / "drive/interop.py"))
 identity = test["identity"]
 sql = test["sql"]
-corresponding = runpy.run_path(str(Path(__file__).resolve().parents[1] / "notes/interop.py"))["corresponding"]
 spaces = "/compass/spaces"
+
+
+def corresponding(old, new, path):
+    left = identity["normalized"](old(path))
+    right = identity["normalized"](new(path))
+
+    def legacy_shape(value):
+        if isinstance(value, dict):
+            return {key: legacy_shape(item) for key, item in value.items()
+                    if key not in {"restricted", "can_manage_audience", "audience"}}
+        if isinstance(value, list):
+            return [legacy_shape(item) for item in value]
+        return value
+
+    assert left == legacy_shape(right), f"{path} differs from .81"
+    return right
 
 
 def entry(title, **fields):
@@ -159,7 +174,7 @@ def checks(go, base, accounts):
 
 
 if __name__ == "__main__":
-    with identity["servers"]() as (go, server):
+    with identity["servers"](compass_schema=True) as (go, server):
         accounts = [test["acl"]["register"](server) for _ in range(3)]
         with test["local_server"](accounts[2][0]) as (rust, _):
             checks(go, rust, accounts)

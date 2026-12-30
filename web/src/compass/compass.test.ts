@@ -124,6 +124,24 @@ describe('Revision and draft boundaries', () => {
 		expect(loadCompassDraft(legacy, 5, 8)).toBeNull()
 		expect(countDeviceDrafts(8)).toBe(0)
 	})
+	it('keeps an author-only draft distinct from a whole-space draft', () => {
+		device()
+		const key = compassDraftKey(identity(owner(7).session), 3, 0)
+		const draft = {
+			v: 1 as const,
+			spaceId: 3,
+			entryId: 0,
+			baseRevision: 0,
+			savedAt: 'now',
+			fields: emptyCompassDraftFields(),
+		}
+		for (const audience of [null, { member_ids: [], team_ids: [] }]) {
+			saveCompassDraft(key, { ...draft, audience })
+			expect(loadCompassDraft(key, 3, 0)?.audience).toEqual(audience)
+		}
+		saveCompassDraft(key, draft)
+		expect(loadCompassDraft(key, 3, 0)?.audience).toBeUndefined()
+	})
 	it('reads earlier same-origin space and reading settings without adopting another account or server', () => {
 		device()
 		const { session } = owner(7)

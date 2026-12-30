@@ -17,4 +17,4 @@ ASTERING_OPENAPI_INPUT=/absolute/path/to/openapi.json pnpm generate:api-client
 
 Set `ASTERING_SDK_OUTPUT` to an absolute directory to review the generated files before updating `generated/`.
 
-Use `ASTERING_SDK_KEEP_V81=1` when adding a native path to the shipped compatibility client. This keeps the .81 operations and types and adds paths from the exported Rust catalog. The SMTP test is the first such path.
+Use `ASTERING_SDK_KEEP_V81=1` when adding a native path or documented field to the shipped compatibility client. This keeps the .81 operations and types, adds the native SMTP test and Compass audience options, and updates the specific connection and Compass fields selected by the generator.

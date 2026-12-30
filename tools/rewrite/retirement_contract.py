@@ -232,7 +232,7 @@ def identity_change(db, app, smtp):
 
 
 def migrate(db):
-    for name in ("0002_account_cleanup", "0005_notification_mail", "0006_account_warnings"):
+    for name in ("0002_account_cleanup", "0005_notification_mail", "0006_account_warnings", "0013_compass_audience"):
         migration = ROOT / "server/migrations" / (name + ".up.sql")
         sql(db, "BEGIN;" + migration.read_text() + " COMMIT;")
 

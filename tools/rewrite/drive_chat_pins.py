@@ -8,6 +8,7 @@ from uuid import UUID
 
 from objects_conversations import DRIVE, create, item, upload
 from repair_http import sql
+from archive_http import cli
 from restore import database, dump, new, old, restore, session, verify_lab
 
 
@@ -59,6 +60,7 @@ def exercise(db, files):
 
     live_route, stale_route, uncertain_route = (f"{DRIVE}/{v}" for v in (live_id, stale_id, uncertain_id))
     download = f"{recovered}/attachments/{legacy['id']}"
+    cli(db, files, "migrate", "up")
     with new(db, files) as base:
         owner = session(base, "mapper")
         assert owner(download).content == PAYLOAD

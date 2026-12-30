@@ -88,21 +88,26 @@ impl Space {
     }
 }
 
-const SPACE:&str="SELECT s.id,s.owner_id,s.created,s.updated,s.team_id,s.title,s.theme,
+const SPACE: &str = "SELECT s.id,s.owner_id,s.created,s.updated,s.team_id,s.title,s.theme,
         COALESCE(s.motto,'') motto,COALESCE(s.introduction,'') introduction,s.background_file_id,
-        s.background_focus_x,s.background_focus_y,s.background_scrim,s.revision,
-        (SELECT COUNT(*) FROM compass_entries e WHERE e.space_id=s.id AND state<>'trashed') entry_count,
-        (SELECT COUNT(*) FROM compass_entries e WHERE e.space_id=s.id AND state='active' AND pinned) pinned_count";
+        s.background_focus_x,s.background_focus_y,s.background_scrim,s.revision";
+const COUNTS: &str = ",
+        (SELECT COUNT(*) FROM compass_entries e WHERE e.space_id=s.id AND state<>'trashed'
+            AND astering_compass_entry_visible(e.id,e.created_by_id,$1)) entry_count,
+        (SELECT COUNT(*) FROM compass_entries e WHERE e.space_id=s.id AND state='active' AND pinned
+            AND astering_compass_entry_visible(e.id,e.created_by_id,$1)) pinned_count";
 const VISIBLE: &str = "FROM compass_spaces s LEFT JOIN teams t ON t.id=s.team_id
         LEFT JOIN team_members m ON m.team_id=t.id AND m.user_id=$1
         WHERE ((s.team_id=0 AND s.owner_id=$1) OR m.user_id=$1)
         AND ($2::text='' OR position(lower($2) IN lower(s.title))>0)";
 
-async fn load(db: &mut PgConnection, sid: i64, role: i32) -> Result<Space> {
+async fn load(db: &mut PgConnection, uid: i64, sid: i64, role: i32) -> Result<Space> {
     sqlx::query_as(const_str::concat!(
         SPACE,
-        ",$2::int AS max_permission FROM compass_spaces s WHERE id=$1"
+        COUNTS,
+        ",$3::int AS max_permission FROM compass_spaces s WHERE id=$2"
     ))
+    .bind(uid)
     .bind(sid)
     .bind(role)
     .fetch_optional(db)
@@ -139,6 +144,7 @@ pub(super) async fn list_payload(
         .await?;
     let rows = sqlx::query_as::<_, Space>(const_str::concat!(
         SPACE,
+        COUNTS,
         ",CASE WHEN s.team_id=0 OR m.admin THEN 2 ELSE 1 END max_permission
         ",
         VISIBLE,
@@ -158,7 +164,7 @@ pub(super) async fn list_payload(
 async fn get(app: &Application, actor: &AccountActor, sid: i64) -> Result<Space> {
     let mut tx = snapshot(app, actor).await?;
     let role = access(&mut tx, actor.id(), sid, false).await?;
-    let row = load(&mut tx, sid, role).await?;
+    let row = load(&mut tx, actor.id(), sid, role).await?;
     tx.commit().await?;
     Ok(row)
 }
@@ -187,7 +193,7 @@ pub(super) async fn create(
     let mut f: Fields = Form::Space.decode(raw)?;
     f.normalize().await?;
     let images = f.images();
-    let media = Prepared::load(&app, &actor, 0, &images).await?;
+    let media = Prepared::load(&app, &actor, 0, None, &images).await?;
     let mut tx = actor.begin(&app).await?;
     // Bots may contribute to their own teams and retain access to .81
     // legacy spaces. Avoid creating a new private silo with no SID owner.
@@ -209,8 +215,8 @@ pub(super) async fn create(
         .bind(actor.id()).bind(f.team_id).bind(f.title).bind(f.motto).bind(f.introduction).bind(f.theme)
         .bind(f.background_file_id).bind(f.background_focus_x).bind(f.background_focus_y)
         .bind(f.background_scrim).bind(now()).fetch_one(&mut *tx).await?;
-    media.ensure(&mut tx, &actor, sid, &images).await?;
-    let result = load(&mut tx, sid, 2).await?.json()?;
+    media.ensure(&mut tx, &actor, sid, None, &images).await?;
+    let result = load(&mut tx, actor.id(), sid, 2).await?.json()?;
     actor.revalidate(&mut tx).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(result)))
@@ -276,13 +282,13 @@ async fn save(
     }
     f.normalize().await?;
     let images = f.images();
-    let media = Prepared::load(app, actor, sid, &images).await?;
+    let media = Prepared::load(app, actor, sid, None, &images).await?;
     let mut tx = actor.begin(app).await?;
     let role = access(&mut tx, actor.id(), sid, true).await?;
     if role < 2 {
         return Err(Problem::denied());
     }
-    let current = load(&mut tx, sid, role).await?;
+    let current = load(&mut tx, actor.id(), sid, role).await?;
     if current.fields.revision != f.revision {
         return Err(STALE);
     }
@@ -291,7 +297,7 @@ async fn save(
         tx.commit().await?;
         return Ok(Json(current.json()?));
     }
-    media.ensure(&mut tx, actor, sid, &images).await?;
+    media.ensure(&mut tx, actor, sid, None, &images).await?;
     sqlx::query("UPDATE compass_spaces SET title=$2,motto=$3,introduction=$4,theme=$5,background_file_id=$6,
         background_focus_x=$7,background_focus_y=$8,background_scrim=$9,revision=revision+1,updated=$10
         WHERE id=$1 AND revision=$11 RETURNING id")
@@ -299,7 +305,7 @@ async fn save(
         .bind(f.background_file_id).bind(f.background_focus_x).bind(f.background_focus_y).bind(f.background_scrim)
         .bind(now()).bind(f.revision).fetch_optional(&mut *tx).await?.ok_or(STALE)?;
     gc(&mut tx, sid).await?;
-    let result = load(&mut tx, sid, role).await?.json()?;
+    let result = load(&mut tx, actor.id(), sid, role).await?.json()?;
     actor.revalidate(&mut tx).await?;
     tx.commit().await?;
     Ok(Json(result))

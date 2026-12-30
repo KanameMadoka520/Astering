@@ -49,4 +49,4 @@ def exercise(base, history, write):
 
 
 if __name__=='__main__':
-    rehearse(exercise)
+    rehearse(exercise, compass=True)

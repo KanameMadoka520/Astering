@@ -66,7 +66,8 @@ pub(super) async fn list_payload(
         AND ($6::boolean IS NULL OR pinned=$6)
         AND ($7::text='' OR position(lower($7) IN lower(title))>0 OR position(lower($7) IN lower(subtitle))>0
         OR position(lower($7) IN lower(quote))>0 OR position(lower($7) IN lower(category))>0
-        OR position(lower($7) IN lower(content))>0)";
+        OR position(lower($7) IN lower(content))>0)
+        AND astering_compass_entry_visible(id,created_by_id,$8)";
     let total = sqlx::query_scalar(const_str::concat!("SELECT count(*) ", FILTER))
         .bind(sid)
         .bind(state)
@@ -75,6 +76,7 @@ pub(super) async fn list_payload(
         .bind(tag)
         .bind(pinned)
         .bind(search)
+        .bind(actor.id())
         .fetch_one(&mut *tx)
         .await?;
     let rows = sqlx::QueryBuilder::<sqlx::Postgres>::new(const_str::concat!(
@@ -86,7 +88,7 @@ pub(super) async fn list_payload(
     ))
     .push(pins)
     .push(order)
-    .push(" LIMIT $8 OFFSET $9")
+    .push(" LIMIT $9 OFFSET $10")
     .build_query_as::<entries::Entry>()
     .bind(sid)
     .bind(state)
@@ -95,6 +97,7 @@ pub(super) async fn list_payload(
     .bind(tag)
     .bind(pinned)
     .bind(search)
+    .bind(actor.id())
     .bind(page.size)
     .bind(page.offset)
     .fetch_all(&mut *tx)
@@ -102,7 +105,7 @@ pub(super) async fn list_payload(
     tx.commit().await?;
     let items = rows
         .into_iter()
-        .map(|r| r.json(role))
+        .map(|r| r.json(&actor, role))
         .collect::<Result<_>>()?;
     Ok(page.response(&app, "PaginatedCompassEntryBody", items, total))
 }
@@ -129,6 +132,7 @@ pub(super) async fn history_payload(
     let mut tx = snapshot(&app, &actor).await?;
     let sid = parent(&mut tx, id).await?;
     access(&mut tx, actor.id(), sid, false).await?;
+    audience::visible(&mut tx, actor.id(), sid, id, false).await?;
     let total = sqlx::query_scalar("SELECT COUNT(*) FROM compass_revisions WHERE entry_id=$1")
         .bind(id)
         .fetch_one(&mut *tx)
@@ -171,12 +175,13 @@ pub(super) async fn topics_payload(
     let mut tx = snapshot(&app, &actor).await?;
     access(&mut tx, actor.id(), sid, false).await?;
     let tuples:Vec<(bool,String,i64)>=sqlx::query_as(
-        "WITH visible AS (SELECT category,tags FROM compass_entries WHERE space_id=$1 AND state<>'trashed'),
+        "WITH visible AS (SELECT category,tags FROM compass_entries WHERE space_id=$1 AND state<>'trashed'
+            AND astering_compass_entry_visible(id,created_by_id,$2)),
          grouped AS (SELECT false AS is_tag,category AS name,COUNT(*) AS total FROM visible WHERE category<>'' GROUP BY category
             UNION ALL SELECT true,tag,COUNT(*) FROM visible,
                 json_array_elements_text(CASE WHEN json_typeof(tags)='array' THEN tags ELSE '[]'::json END) AS tag GROUP BY tag)
          SELECT is_tag,name,total FROM grouped ORDER BY name COLLATE \"C\"")
-        .bind(sid).fetch_all(&mut *tx).await?;
+        .bind(sid).bind(actor.id()).fetch_all(&mut *tx).await?;
     tx.commit().await?;
     let (mut categories, mut tags) = (Vec::new(), Vec::new());
     for (tag, name, count) in tuples {

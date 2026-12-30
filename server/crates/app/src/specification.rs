@@ -15,6 +15,7 @@ use std::sync::Arc;
 use tokio::sync::OnceCell;
 
 mod admin;
+mod compass;
 mod native;
 #[cfg(test)]
 mod tests;

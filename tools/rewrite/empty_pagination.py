@@ -33,4 +33,4 @@ def run(host,history,write):
 
 
 if __name__=='__main__':
-    rehearse(run)
+    rehearse(run, compass=True)

@@ -40,7 +40,7 @@ def wait_for_service(base):
 
 
 @contextmanager
-def servers(*, with_container=False):
+def servers(*, with_container=False, compass_schema=False):
     root = ROOT / "server/target"
     binary = root / os.environ.get("ASTERING_TEST_PROFILE", "debug") / "astering"
     if not binary.is_file():
@@ -51,14 +51,26 @@ def servers(*, with_container=False):
     if output("docker", "network", "inspect", "-f", "{{.Internal}}", NETWORK) != "true":
         raise SystemExit("Lab egress must be disabled")
     # An existing isolated identity database must already be provisioned.
-    assert output(*COMPOSE, "exec", "-T", "db", "psql", "-X", "-U", "lab",
-                  "-d", "identity", "-Atc", "SELECT current_database()") == "identity"
+    psql = (*COMPOSE, "exec", "-T", "db", "psql", "-X",
+            "-v", "ON_ERROR_STOP=1", "-U", "lab", "-d", "identity", "-qAtc")
+    assert output(*psql, "SELECT current_database()") == "identity"
+    schema = ROOT / "server/migrations"
+    # Interop only uses ordinary entries. Install the ACL dependency inside
+    # this isolated fixture and remove it again if we supplied it.
+    needs_compass = compass_schema and output(
+        *psql, "SELECT to_regclass('public.astering_compass_audiences') IS NULL"
+    ) == "t"
+    installed_compass = False
 
     # No references to production endpoints or credentials. The only service
     # sharing a database with this temporary v81 is the local candidate below.
     container = output(*COMPOSE, "run", "--pull", "never", "--rm", "--no-deps", "-d",
                        "-e", "ASTERING_DATABASE_DATABASE=identity", "baseline")
     try:
+        if needs_compass:
+            up = (schema / "0013_compass_audience.up.sql").read_text()
+            output(*psql, "BEGIN; " + up + " COMMIT;")
+            installed_compass = True
         go = f"http://{address(container)}:3456/api"
         wait_for_service(go)
         with socket.socket() as sock:
@@ -85,6 +97,9 @@ def servers(*, with_container=False):
                 server.wait(timeout=15)
     finally:
         subprocess.run(["docker", "stop", "-t", "5", container], check=True, stdout=subprocess.DEVNULL)
+        if installed_compass:
+            down = (schema / "0013_compass_audience.down.sql").read_text()
+            output(*psql, "BEGIN; " + down + " COMMIT;")
 
 
 def call(base, path, *, token=None, cookie=None, data=None, code=200, method=None):

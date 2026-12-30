@@ -452,7 +452,7 @@ def conflicts(go,base,accounts):
 
 
 if __name__=="__main__":
-    with identity["servers"]() as (go,base):
+    with identity["servers"](compass_schema=True) as (go,base):
         accounts=[drive["acl"]["register"](base) for _ in range(2)]
         checks(go,base,accounts)
         rollover(go,base,accounts)

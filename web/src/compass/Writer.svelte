@@ -9,7 +9,6 @@
 </script>
 
 <script lang="ts">
-	import type { CompassEntryBodyWritable } from '@sdk/types.gen'
 	import { onMount, onDestroy, tick, untrack } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { BookOpen, Save, Pin, PinOff, Eye, PenLine, Trash2, X } from '@lucide/svelte'
@@ -54,10 +53,12 @@
 		startCreationWindow,
 		type CreationWindow,
 	} from '../core/creation'
-	import { entryQuery, publishEntry, saveEntry, teamAuthor } from './api'
+	import { entryQuery, publishEntry, saveEntry, teamAuthor, type EntryWrite } from './api'
+	import { authorOnly, sameAudience, type AudienceChoice } from './audience'
 	import { prepareCompassHtml } from './readerHtml'
 	import { sanitizeCompass } from './sanitizeCompass'
 	import Writing from './Writing.svelte'
+	import EntryAudience from './EntryAudience.svelte'
 	import Article from './Article.svelte'
 	import Modal from '../drive/Modal.svelte'
 	let { lang, session, nav, verifyAccess, space, item }: SectionContext & { space?: Space; item?: Entry } =
@@ -80,6 +81,7 @@
 			(original ? writing(original) : emptyCompassDraftFields(isCompassKind(kind) ? kind : 'note')),
 	)
 	let version = $state(recovered?.baseRevision ?? original?.revision ?? 0)
+	let audienceDraft = $state.raw<AudienceChoice | undefined>(recovered?.audience)
 	let editKey = $state(0),
 		working = $state(false),
 		busy = $state(false),
@@ -106,11 +108,13 @@
 	let accessUnverified = $state(false)
 	let checkingAccess = $state(false)
 	let checkingSave = $state(false)
-	let uncertain: { revision: number; fields: CompassDraftFields; state: Entry['state'] } | undefined
+	let uncertain:
+		| { revision: number; fields: CompassDraftFields; state: Entry['state']; audience?: AudienceChoice }
+		| undefined
 	type CreationAttempt = CreationWindow & {
 		key: string
 		fields: CompassDraftFields
-		body: CompassEntryBodyWritable
+		body: EntryWrite
 	}
 	let creation = $state.raw<CreationAttempt>()
 	let creationStatus = $state(recovered?.creation)
@@ -121,6 +125,15 @@
 	const tagSeparator = /[,，、]/
 
 	let remote = $derived(base && item && base.revision > item.revision ? base : item)
+	let canChangeAudience = $derived(!!space?.team_id && (!id || orphan || !!remote?.can_manage_audience))
+	let savedAudience = $derived(remote?.restricted ? remote.audience : null)
+	let workingAudience = $derived(
+		audienceDraft !== undefined
+			? audienceDraft
+			: (savedAudience ?? (remote?.restricted ? authorOnly() : null)),
+	)
+	let audienceChanged = $derived(audienceDraft !== undefined && !sameAudience(audienceDraft, savedAudience))
+	let audienceUnavailable = $derived(audienceChanged && !canChangeAudience)
 	let blocked = $derived(
 		accessUnverified || !can(space?.max_permission ?? 0).write || (!!item && !can(item.max_permission).write),
 	)
@@ -149,7 +162,7 @@
 			remote ? writing(remote) : emptyCompassDraftFields(isCompassKind(kind) ? kind : 'note'),
 		).filter((k) => !id || k !== 'pinned'),
 	)
-	let dirty = $derived(!!changes.length)
+	let dirty = $derived(!!changes.length || audienceChanged)
 	let bodyBytes = $derived(utf8Bytes(form.content))
 	let photos = $derived(compassImageIds(form.content).length)
 	let quoteIssue = $derived(overrun(runeLength(form.quote), COMPASS_LIMITS.quote))
@@ -173,13 +186,22 @@
 	)
 	let subtitleIssue = $derived(overrun(subtitleCount, COMPASS_LIMITS.subtitle))
 	let invalidBody = $derived(bodyBytes > COMPASS_LIMITS.contentBytes || photos > 100)
-	let ready = $derived(!working && !busy && !blocked && !stale && !invalidBody && (dirty || !!tag.trim()))
+	let ready = $derived(
+		!working &&
+			!busy &&
+			!blocked &&
+			!stale &&
+			!invalidBody &&
+			!audienceUnavailable &&
+			(dirty || !!tag.trim()),
+	)
 	let checkingCreation = $derived(!!creationStatus && (!id || orphan))
 	let retryCreation = $derived(
 		creationStatus === 'unconfirmed' &&
 			!!creation &&
 			!creationExpired &&
 			!tag.trim() &&
+			sameAudience(creation.body.audience, workingAudience ?? undefined) &&
 			!changedCompassDraftFields(creation.fields, form).length,
 	)
 	$effect(() => {
@@ -225,6 +247,7 @@
 			baseRevision: version,
 			savedAt: new Date().toISOString(),
 			fields: form,
+			...(audienceDraft === undefined ? {} : { audience: audienceDraft }),
 			...(creationStatus ? { creation: creationStatus } : {}),
 		})
 		if (ok) last = readCompassStorage(key)
@@ -234,6 +257,7 @@
 	let first = true
 	$effect(() => {
 		void changes
+		void audienceDraft
 		if (first) {
 			first = false
 			if (recovered) return
@@ -334,6 +358,7 @@
 		base = remote
 		version = remote?.revision ?? 0
 		form = remote ? writing(remote) : emptyCompassDraftFields(isCompassKind(kind) ? kind : 'note')
+		audienceDraft = undefined
 		editKey++
 		tag = ''
 		tagIssue = ''
@@ -355,6 +380,9 @@
 		notice = zh ? '请检查草稿，确认后再保存。' : 'Review this draft before saving.'
 		await tick()
 		titleInput?.focus()
+	}
+	function changeAudience(next: AudienceChoice) {
+		audienceDraft = !orphan && sameAudience(next, savedAudience) ? undefined : next
 	}
 	async function restoreFromTrash() {
 		if (busy || blocked || remote?.state !== 'trashed') return
@@ -435,17 +463,24 @@
 				fresh.revision === attempt.revision + 1 &&
 				fresh.state === attempt.state &&
 				fresh.updated_by_id === session.user.id &&
-				!changedCompassDraftFields(attempt.fields, writing(fresh)).length
+				!changedCompassDraftFields(attempt.fields, writing(fresh)).length &&
+				(attempt.audience === undefined ||
+					sameAudience(attempt.audience, fresh.restricted ? fresh.audience : null))
 			) {
 				await publishEntry(session, fresh, life.signal, true)
 				version = fresh.revision
 				savedRevision = fresh.revision
 				error = ''
-				if (changedCompassDraftFields(form, attempt.fields).some((field) => field !== 'pinned')) {
+				const editingAudience = audienceDraft !== undefined && !sameAudience(audienceDraft, attempt.audience)
+				if (
+					changedCompassDraftFields(form, attempt.fields).some((field) => field !== 'pinned') ||
+					editingAudience
+				) {
 					form.pinned = fresh.pinned
 				} else {
 					dispose()
 					form = writing(fresh)
+					audienceDraft = undefined
 					stored = 'clean'
 				}
 			}
@@ -488,6 +523,7 @@
 		const existing = copy ? undefined : remote
 		if (existing?.state === 'trashed') return
 		const target = existing?.id
+		const audience = target ? (audienceChanged ? audienceDraft : undefined) : (workingAudience ?? undefined)
 		const sent = {
 			...form,
 			tags: [...form.tags],
@@ -495,6 +531,7 @@
 			pinned: existing?.pinned ?? form.pinned,
 			state: existing?.state ?? ('active' as const),
 			revision: existing?.revision,
+			...(audience === undefined ? {} : { audience }),
 		}
 		const previousCreation = creation
 		const previousStatus = creationStatus
@@ -544,10 +581,16 @@
 			version = next.revision
 			savedRevision = next.revision
 			form = writing(next)
+			audienceDraft = undefined
 		} catch (e) {
 			if (life.signal.aborted || session.signal.aborted) return
 			const response = e as { status?: number; code?: number; detail?: string } | undefined
-			error = problem(e, zh)
+			error =
+				audience && response?.code === 20103 && response.detail === 'invalid_audience'
+					? zh
+						? '部分对象已不可选。请核对可见范围后重试。'
+						: 'Some recipients are no longer eligible. Review visibility and try again.'
+					: problem(e, zh)
 			if (submitted) {
 				const status = response?.status
 				if (status === 409 && response?.detail === 'compass_creation_conflict') {
@@ -571,7 +614,7 @@
 			}
 			store()
 			if (existing && (!response?.status || response.status === 408 || response.status >= 500)) {
-				uncertain = { revision: existing.revision, fields: sent, state: sent.state }
+				uncertain = { revision: existing.revision, fields: sent, state: sent.state, audience }
 				if (session.site.online) await verifySave(existing.id)
 			}
 			if (existing && response?.status === 409 && response.code !== 20104) {
@@ -718,7 +761,10 @@
 					{remote.revision}.<br />
 					{zh ? '这份草稿基于版本' : 'Draft based on'}
 					{version} · {zh ? '存在差异的字段' : 'Different fields'}
-					{changes.map((k) => fields[k][zh ? 0 : 1]).join(' / ') || '—'}
+					{[
+						...changes.map((k) => fields[k][zh ? 0 : 1]),
+						...(audienceChanged ? [zh ? '可见范围' : 'Visibility'] : []),
+					].join(' / ') || '—'}
 				</p>
 				<div class="compare">
 					{#each [form, remote] as doc, i}
@@ -816,6 +862,33 @@
 				</button>
 			</div>
 			{#if error}<p class="issue" role="alert">{error}</p>{/if}
+			{#if audienceUnavailable}
+				<div class="cs-paper line">
+					<p class="issue" role="alert">
+						{zh
+							? '你已无法更改条目的可见范围。请放弃草稿中的可见范围更改后再保存。'
+							: 'You can no longer change who can view this entry. Discard the draft’s visibility changes to save.'}
+					</p>
+					<button class="action frame" disabled={busy} onclick={() => (audienceDraft = undefined)}>
+						{zh ? '放弃可见范围更改' : 'Discard visibility changes'}
+					</button>
+				</div>
+			{:else if canChangeAudience}
+				<EntryAudience
+					{lang}
+					{session}
+					space={sid}
+					value={workingAudience}
+					disabled={busy || working}
+					onchange={changeAudience}
+				/>
+			{:else if remote?.restricted}
+				<p>
+					{zh
+						? '此条目仅对作者和指定成员或组可见。'
+						: 'Only the author and selected members or groups can view this entry.'}
+				</p>
+			{/if}
 			{#if checkingCreation && !busy}
 				<div class="creation-check">
 					<p class="issue" role="alert">

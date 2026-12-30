@@ -62,7 +62,21 @@ pub(crate) async fn inspect(
         }
         _ => return Err(Problem::denied()),
     };
-    Ok(response.0)
+    let mut result = response.0;
+    remove_audience(&mut result);
+    if let Some(items) = result.get_mut("items").and_then(Value::as_array_mut) {
+        for item in items {
+            remove_audience(item);
+        }
+    }
+    Ok(result)
+}
+
+fn remove_audience(value: &mut Value) {
+    if let Some(object) = value.as_object_mut() {
+        object.remove("audience");
+        object.remove("can_manage_audience");
+    }
 }
 
 fn fields(data: &Value) -> Value {
@@ -79,6 +93,7 @@ fn fields(data: &Value) -> Value {
         "theme",
         "revision",
         "max_permission",
+        "restricted",
         "image_count",
         "content_bytes",
     ] {

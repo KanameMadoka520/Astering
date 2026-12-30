@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import requests
 
-from restore import candidate_binary, database, drive, dump, new, restore, verify_lab
+from restore import candidate_binary, database, drive, dump, new, old, restore, verify_lab
 from roundtrip import clients
 from traffic_http import config, sql
 
@@ -69,15 +69,18 @@ def run():
             pinned=True,
         )
 
-        with new(db, files) as base:
+        with old(db, files) as base:
             req, first = clients(base, ("mapper",))
             personal = spaces + "/" + str(req(spaces, {"title": "轨迹"}, status=201)["id"])
-            post(base, first, personal, key, body, 503)
-            assert count(entries) == before
-            assert sql(db, f"SELECT to_regclass('public.{table}') IS NULL") == "t"
             legacy_id = post(base, first, personal, None, body)["id"]
             assert count(entries) == before + 1
-        print("PASS unkeyed .81 creation, keyed write refused before migration, no auto-DDL")
+        with new(db, files) as base:
+            req, first = clients(base, ("mapper",))
+            assert req(personal + "/entries", status=500)
+            post(base, first, personal, key, body, 503)
+            assert count(entries) == before + 1
+            assert sql(db, f"SELECT to_regclass('public.{table}') IS NULL") == "t"
+        print("PASS old unkeyed creation and modern Compass reads/writes fail closed before migration")
         migrate("up")
         migrate("up")
         assert b"0010_compass_creations\tapplied" in migrate("list")

@@ -15,6 +15,7 @@ import requests
 from attachment_references import SequentialOld
 from avatar_contract import PRIVATE, png
 from identity_contract import login, user
+from archive_http import cli
 from restore import ROOT, database, dump, lab, new, old, restore, verify_lab
 from traffic_http import sql
 from versions_contract import Account, Site, path_of, setup
@@ -532,6 +533,7 @@ def main():
         restore(db, pg, dump("reference", pg))
         pg.unlink()
         files.mkdir()
+        cli(db, files, "migrate", "up")
         # The .81 process polls its scheduler every 15 seconds. Let it create
         # its lease in the expected directory without racing the file census
         # for uploads below. No attachment, lock or successful write is seeded.

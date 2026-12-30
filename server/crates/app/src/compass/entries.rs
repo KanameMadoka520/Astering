@@ -1,5 +1,7 @@
+use super::audience::Audience;
 use super::*;
 use crate::object::NamedJson;
+use sqlx::types::Json as DbJson;
 
 #[derive(Default, Serialize, Deserialize, PartialEq, sqlx::FromRow)]
 #[serde(default = "Fields::defaults")]
@@ -17,6 +19,7 @@ pub(super) struct Fields {
     pinned: bool,
     state: String,
     revision: i64,
+    audience: Option<DbJson<Audience>>,
 }
 
 pub(super) fn kind(value: &str) -> bool {
@@ -34,6 +37,9 @@ impl Fields {
     }
 
     async fn normalize(&mut self) -> Result<(Vec<i64>, String)> {
+        if let Some(audience) = &mut self.audience {
+            audience.0.normalize()?;
+        }
         self.title = self.title.trim().into();
         self.category = self.category.trim().into();
         if self.title.is_empty()
@@ -82,7 +88,9 @@ impl Fields {
 pub(super) const META:&str="id,space_id,kind,title,COALESCE(subtitle,'') subtitle,
     COALESCE(quote,'') AS quote,COALESCE(category,'') category,
     COALESCE(NULLIF(tags::text,'null'),'[]')::json tags,theme,pinned,state,revision,
-    created,updated,created_by_id,updated_by_id,COALESCE(excerpt,'') excerpt,image_count,content_bytes";
+    created,updated,created_by_id,updated_by_id,COALESCE(excerpt,'') excerpt,image_count,content_bytes,
+    (SELECT a.audience FROM astering_compass_audiences a WHERE a.entry_id=compass_entries.id) AS audience,
+    EXISTS(SELECT FROM compass_spaces s WHERE s.id=compass_entries.space_id AND s.team_id>0) AS team_space";
 
 #[derive(sqlx::FromRow)]
 pub(super) struct Entry {
@@ -95,12 +103,38 @@ pub(super) struct Entry {
     excerpt: String,
     image_count: i32,
     content_bytes: i64,
+    team_space: bool,
     #[sqlx(flatten)]
     fields: Fields,
 }
 
 impl Entry {
-    pub(super) fn json(&self, role: i32) -> Result<Value> {
+    fn can_manage_audience(&self, actor: &AccountActor, role: i32) -> bool {
+        self.team_space
+            && matches!(actor, AccountActor::Human(_))
+            && (role >= 2 || self.created_by_id == actor.id())
+    }
+
+    fn visibility_json(&self, row: &mut Value, actor: &AccountActor, role: i32) -> Result<()> {
+        let can_manage = self.can_manage_audience(actor, role);
+        row["restricted"] = self.fields.audience.is_some().into();
+        row["can_manage_audience"] = can_manage.into();
+        let data = row.as_object_mut().ok_or_else(Problem::invalid)?;
+        if can_manage {
+            data.insert("audience".into(), json!(&self.fields.audience));
+        } else {
+            data.remove("audience");
+        }
+        Ok(())
+    }
+
+    pub(super) fn json(&self, actor: &AccountActor, role: i32) -> Result<Value> {
+        let mut data = self.raw_json(role)?;
+        self.visibility_json(&mut data, actor, role)?;
+        Ok(data)
+    }
+
+    fn raw_json(&self, role: i32) -> Result<Value> {
         let mut data = serde_json::to_value(&self.fields).map_err(|_| Problem::invalid())?;
         data["id"] = self.id.into();
         data["space_id"] = self.space_id.into();
@@ -116,14 +150,16 @@ impl Entry {
     }
 }
 
-async fn load(db: &mut PgConnection, sid: i64, id: i64) -> Result<Entry> {
+async fn load(db: &mut PgConnection, sid: i64, id: i64, body: bool) -> Result<Entry> {
     sqlx::query_as(const_str::concat!(
         "SELECT ",
         META,
-        ",COALESCE(content,'') AS content FROM compass_entries WHERE id=$1 AND space_id=$2"
+        ",CASE WHEN $3 THEN COALESCE(content,'') ELSE '' END AS content
+            FROM compass_entries WHERE id=$1 AND space_id=$2"
     ))
     .bind(id)
     .bind(sid)
+    .bind(body)
     .fetch_optional(db)
     .await?
     .ok_or(ABSENT)
@@ -169,9 +205,10 @@ pub(super) async fn read_payload(
     let mut tx = snapshot(&app, &actor).await?;
     let sid = parent(&mut tx, id).await?;
     let role = access(&mut tx, actor.id(), sid, false).await?;
-    let row = load(&mut tx, sid, id).await?;
+    audience::visible(&mut tx, actor.id(), sid, id, false).await?;
+    let row = load(&mut tx, sid, id, true).await?;
     tx.commit().await?;
-    Ok(Json(row.json(role)?))
+    Ok(Json(row.json(&actor, role)?))
 }
 
 pub(super) async fn version(
@@ -193,14 +230,17 @@ pub(super) async fn version_payload(
     let mut tx = snapshot(&app, &actor).await?;
     let sid = parent(&mut tx, id).await?;
     let role = access(&mut tx, actor.id(), sid, false).await?;
-    let row = revision(&mut tx, sid, id, n, role).await?;
+    audience::visible(&mut tx, actor.id(), sid, id, false).await?;
+    let entry = load(&mut tx, sid, id, false).await?;
+    let mut row = revision(&mut tx, sid, id, n, role).await?;
+    entry.visibility_json(&mut row, &actor, role)?;
     tx.commit().await?;
     Ok(Json(row))
 }
 
 pub(super) enum Write {
     Create(i64, Fields),
-    Replace(i64, Fields),
+    Replace(i64, Fields, bool),
     Patch(i64, Value),
     ToolPatch(i64, Value),
     Restore(i64, i64, i64),
@@ -222,18 +262,46 @@ impl Write {
                 tx.commit().await?;
                 return Ok((sid, None, fields));
             }
-            Self::Replace(id, _)
+            Self::Replace(id, ..)
             | Self::Patch(id, _)
             | Self::ToolPatch(id, _)
             | Self::Restore(id, ..) => id,
         };
         let sid = parent(&mut tx, id).await?;
         let role = access(&mut tx, actor.id(), sid, false).await?;
-        let old = load(&mut tx, sid, id).await?;
+        audience::visible(&mut tx, actor.id(), sid, id, false).await?;
+        let old = load(&mut tx, sid, id, true).await?;
+        let manage_audience = old.can_manage_audience(actor, role);
+        let edits_audience = |patch: &Value| {
+            patch.get("audience").is_some()
+                || patch.as_array().is_some_and(|operations| {
+                    operations
+                        .iter()
+                        .any(|op| op["path"] == "/audience" || op["from"] == "/audience")
+                })
+        };
         let fields = match self {
-            Self::Replace(_, fields) => fields,
-            Self::Patch(_, patch) => Form::Entry.patch(old.json(role)?, patch, true)?,
-            Self::ToolPatch(_, patch) => Form::Entry.patch(old.json(role)?, patch, false)?,
+            Self::Replace(_, mut fields, supplied) => {
+                if supplied && old.team_space && !manage_audience {
+                    return Err(Problem::denied());
+                }
+                if !supplied {
+                    fields.audience = old.fields.audience.clone();
+                }
+                fields
+            }
+            Self::Patch(_, patch) => {
+                if old.team_space && !manage_audience && edits_audience(&patch) {
+                    return Err(Problem::denied());
+                }
+                Form::Entry.patch(old.raw_json(role)?, patch, true)?
+            }
+            Self::ToolPatch(_, patch) => {
+                if edits_audience(&patch) {
+                    return Err(Problem::denied());
+                }
+                Form::Entry.patch(old.raw_json(role)?, patch, false)?
+            }
             Self::Restore(_, n, expected) => {
                 if expected != old.fields.revision {
                     return Err(STALE);
@@ -243,6 +311,7 @@ impl Write {
                 fields.state = old.fields.state.clone();
                 fields.pinned = old.fields.pinned;
                 fields.revision = expected;
+                fields.audience = old.fields.audience.clone();
                 fields
             }
             Self::Create(..) => unreachable!(),
@@ -276,8 +345,21 @@ impl Write {
     ) -> Result<Json<Value>> {
         let (sid, old, mut f) = self.prepare(app, actor).await?;
         let (ids, excerpt) = f.normalize().await?;
-        let prepared =
-            Prepared::load(app, actor, sid, if allow_drive { &ids } else { &[] }).await?;
+        let target = old.as_ref().map(|row| row.id);
+        let previous = old.as_ref().and_then(|row| row.fields.audience.as_ref());
+        let next = f.audience.as_ref();
+        let audience_changed = previous != next;
+        if audience_changed && (!allow_drive || !matches!(actor, AccountActor::Human(_))) {
+            return Err(Problem::denied());
+        }
+        let prepared = Prepared::load(
+            app,
+            actor,
+            sid,
+            target,
+            if allow_drive { &ids } else { &[] },
+        )
+        .await?;
         let mut tx = actor.begin(app).await?;
         let role = access(&mut tx, actor.id(), sid, true).await?;
         // A receipt cannot grant access. Lock and authorize the requested
@@ -303,9 +385,10 @@ impl Write {
             }
             actor.revalidate(&mut tx).await?;
             tx.commit().await?;
-            return Ok(Json(row.json(role)?));
+            return Ok(Json(row.json(actor, role)?));
         }
-        let existing = if let Some(row) = old {
+        let existing = if let Some(row) = &old {
+            audience::visible(&mut tx, actor.id(), sid, row.id, true).await?;
             let revision = sqlx::query_scalar::<_, i64>(
                 "SELECT revision FROM compass_entries
                 WHERE id=$1 AND space_id=$2 FOR UPDATE",
@@ -318,16 +401,24 @@ impl Write {
             if revision != f.revision {
                 return Err(STALE);
             }
+            if audience_changed && !row.can_manage_audience(actor, role) {
+                return Err(Problem::denied());
+            }
             if row.fields == f {
                 actor.revalidate(&mut tx).await?;
                 tx.commit().await?;
-                return Ok(Json(row.json(role)?));
+                return Ok(Json(row.json(actor, role)?));
             }
             Some(row.id)
         } else {
             None
         };
-        prepared.ensure(&mut tx, actor, sid, &ids).await?;
+        if audience_changed && let Some(next) = next {
+            next.0
+                .validate(&mut tx, actor.id(), sid, previous.map(|a| &a.0))
+                .await?;
+        }
+        prepared.ensure(&mut tx, actor, sid, target, &ids).await?;
         let created = now();
         let sql = if existing.is_some() {
             "UPDATE compass_entries SET kind=$2,title=$3,subtitle=$4,content=$5,quote=$6,category=$7,tags=$8,
@@ -361,6 +452,24 @@ impl Write {
         }
         let id = query.fetch_optional(&mut *tx).await?.ok_or(STALE)?;
 
+        if audience_changed {
+            if let Some(next) = &f.audience {
+                sqlx::query(
+                    "INSERT INTO astering_compass_audiences(entry_id,audience) VALUES($1,$2)
+                    ON CONFLICT(entry_id) DO UPDATE SET audience=excluded.audience",
+                )
+                .bind(id)
+                .bind(next)
+                .execute(&mut *tx)
+                .await?;
+            } else {
+                sqlx::query("DELETE FROM astering_compass_audiences WHERE entry_id=$1")
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+        }
+
         // Preserve historical links even when an image disappears from this
         // version. Only a permanent delete releases all links for the entry.
         sqlx::query("UPDATE compass_entry_media SET current=false WHERE entry_id=$1 AND current AND NOT(file_id=ANY($2))")
@@ -377,13 +486,21 @@ impl Write {
             .execute(&mut *tx)
             .await?;
         }
-        let result = load(&mut tx, sid, id).await?.json(role)?;
-        let snapshot = serde_json::to_string(&result).map_err(|_| Problem::invalid())?;
+        let row = load(&mut tx, sid, id, true).await?;
+        let result = row.json(actor, role)?;
+        let mut historical = row.raw_json(role)?;
+        historical
+            .as_object_mut()
+            .ok_or_else(Problem::invalid)?
+            .remove("audience");
+        let snapshot = serde_json::to_string(&historical).map_err(|_| Problem::invalid())?;
         sqlx::query("INSERT INTO compass_revisions(entry_id,revision,title,kind,state,updated_by_id,created,content_bytes,snapshot)
             SELECT id,revision,title,kind,state,updated_by_id,updated,content_bytes,$2
             FROM compass_entries WHERE id=$1")
             .bind(id).bind(snapshot).execute(&mut *tx).await?;
-        touch(&mut tx, sid, created).await?;
+        if f.audience.is_none() {
+            touch(&mut tx, sid, created).await?;
+        }
         if let Some(receipt) = receipt {
             receipt.confirm(&mut tx, id).await?;
         }
@@ -424,7 +541,8 @@ pub(super) async fn replace(
     Path(id): Path<i64>,
     NamedJson(fields): NamedJson<Value>,
 ) -> Result<Json<Value>> {
-    Write::Replace(id, Form::Entry.decode(fields)?)
+    let supplied = fields.get("audience").is_some();
+    Write::Replace(id, Form::Entry.decode(fields)?, supplied)
         .save(&app, &actor)
         .await
 }
@@ -477,12 +595,14 @@ pub(super) async fn remove(
     }
     let mut tx = actor.begin(&app).await?;
     let sid = parent(&mut tx, id).await?;
-    if access(&mut tx, actor.id(), sid, true).await? < 2 {
+    let role = access(&mut tx, actor.id(), sid, true).await?;
+    audience::visible(&mut tx, actor.id(), sid, id, true).await?;
+    if role < 2 {
         return Err(Problem::denied());
     }
-    let (version, state) = sqlx::query_as::<_, (i64, String)>(
-        "SELECT revision,state FROM compass_entries
-        WHERE id=$1 AND space_id=$2 FOR UPDATE",
+    let (version, state, restricted) = sqlx::query_as::<_, (i64, String, bool)>(
+        "SELECT revision,state,EXISTS(SELECT FROM astering_compass_audiences WHERE entry_id=$1)
+        FROM compass_entries WHERE id=$1 AND space_id=$2 FOR UPDATE",
     )
     .bind(id)
     .bind(sid)
@@ -511,7 +631,9 @@ pub(super) async fn remove(
         .execute(&mut *tx)
         .await?;
     gc(&mut tx, sid).await?;
-    touch(&mut tx, sid, now()).await?;
+    if !restricted {
+        touch(&mut tx, sid, now()).await?;
+    }
     actor.revalidate(&mut tx).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)

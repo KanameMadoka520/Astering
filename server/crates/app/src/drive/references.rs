@@ -111,7 +111,9 @@ async fn locations_for(app: &Application, actor: &AccountActor, id: i64) -> Resu
                  THEN 'compass_trash' ELSE 'compass_entry' END,e.title,
                  '/compass/entries/'||e.id||CASE WHEN m.current THEN '' ELSE '/history' END,s.visible
               FROM compass_entry_media m LEFT JOIN compass_entries e ON e.id=m.entry_id AND e.space_id=m.space_id
-              LEFT JOIN spaces s ON s.id=e.space_id WHERE m.file_id=$2
+              LEFT JOIN spaces s ON s.id=e.space_id WHERE m.file_id=$2 AND
+                  (NOT EXISTS(SELECT FROM astering_compass_audiences acl WHERE acl.entry_id=e.id)
+                      OR s.visible AND astering_compass_entry_visible(e.id,e.created_by_id,$1))
           UNION ALL SELECT 'compass_background',title,'/compass/spaces/'||id||'/settings',visible
               FROM spaces WHERE background_file_id=$2
           UNION ALL SELECT 'project_history',p.title||' · '||v.name,'/projects/'||p.id||'/versions?version='||v.id,

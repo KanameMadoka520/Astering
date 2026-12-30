@@ -46,6 +46,8 @@ def isolated(root):
               END LOOP;
             END $$;""")
         assert sql("SELECT current_schema()")==schema
+        compass = (migrations/"0013_compass_audience.up.sql").read_text().replace("public.", "")
+        sql("BEGIN;" + compass + " COMMIT;")
         url=f"postgres://lab:{os.environ['LAB_PASSWORD']}@{os.environ['LAB_PG']}:5432/identity?options=-csearch_path%3D{schema}"
         def service(*,worker=False,fail=False,versions=False):
             return local(root,fail=fail,DATABASE_URL=url,ASTERING_JOBS_ACCOUNT_EXPIRY="1" if worker else "0",

@@ -25,6 +25,7 @@ const RECIPIENT_GRANTS: &str = "SELECT g.id,g.owner_id,o.username,g.source_id,to
             AND COALESCE(u.deletion_scheduled_at,TIMESTAMP '0001-01-01')=TIMESTAMP '0001-01-01'
             AND (g.expires_at IS NULL OR g.expires_at>now() AT TIME ZONE 'UTC') ORDER BY g.created,g.id";
 const DETACH: &str = "DELETE FROM ai_connection_shares WHERE owner_id=$1 AND source_id=ANY($2)";
+const MAX_FALLBACK_KEYS: usize = 7;
 
 type Actor = Extension<(Owner, Principal)>;
 pub(super) fn routes() -> Router<Api> {
@@ -33,10 +34,15 @@ pub(super) fn routes() -> Router<Api> {
         .route("/ai/prompt", get(prompt::preview))
         .route("/ai/models", post(diagnostics::models))
         .route("/ai/speech/providers", get(speech_presets))
-        .route("/ai/settings", get(settings).post(writer::save))
         .merge(share::routes())
         .route("/ai/settings/shared-choice", post(choose))
         .layer(DefaultBodyLimit::max(512 * 1024))
+        .route(
+            "/ai/settings",
+            get(settings)
+                .post(writer::save)
+                .layer(DefaultBodyLimit::max(1024 * 1024)),
+        )
         .route(
             "/ai/test",
             post(diagnostics::check).layer(DefaultBodyLimit::max(23 * 1024 * 1024)),
@@ -122,6 +128,7 @@ pub(super) struct ProfileVersion {
 }
 pub(super) struct Selection {
     pub provider: Provider,
+    pub fallback_keys: Vec<(String, Provider)>,
     pub destination: ring::digest::Digest,
     pub search: Option<SearchProvider>,
     pub persona: bool,
@@ -129,6 +136,32 @@ pub(super) struct Selection {
     pub image: bool,
     pub window: u64,
     pub context: astering_agent_runtime::ContextPolicy,
+}
+
+impl Selection {
+    pub fn credential_ids(&self) -> impl Iterator<Item = &str> {
+        std::iter::once("").chain(self.fallback_keys.iter().map(|(id, _)| id.as_str()))
+    }
+
+    pub fn credential(&self, id: &str) -> Option<&Provider> {
+        if id.is_empty() {
+            return Some(&self.provider);
+        }
+        self.fallback_keys
+            .iter()
+            .find_map(|(slot, provider)| (slot == id).then_some(provider))
+    }
+}
+
+pub(super) fn retry_credential(failure: astering_agent_runtime::Failure, emitted: bool) -> bool {
+    // These are explicit HTTP request rejections. Decode errors and
+    // interrupted requests can occur after billable model or provider work.
+    !emitted
+        && matches!(
+            failure,
+            astering_agent_runtime::Failure::Http(401 | 402 | 429)
+                | astering_agent_runtime::Failure::Credential(_)
+        )
 }
 
 fn read(inner: &Inner, owner: Owner) -> Result<Value> {
@@ -244,6 +277,12 @@ fn owned(c: &Value) -> Value {
         );
     }
     v["has_key"] = (!text(c, "api_key").is_empty()).into();
+    if let Some(keys) = c["fallback_keys"]
+        .as_array()
+        .filter(|keys| !keys.is_empty())
+    {
+        v["fallback_keys"] = Value::Array(keys.iter().map(|k| select(k, &["id"])).collect());
+    }
     v["resolved"] = capabilities(c);
     v["protocol"] = protocol(c).into();
     v
@@ -411,8 +450,21 @@ impl Catalog {
             )
             .ok()
         };
+        let fallback_keys = connection["fallback_keys"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .take(MAX_FALLBACK_KEYS)
+            .filter_map(|row| {
+                let id = text(row, "id");
+                let key = text(row, "api_key");
+                (!id.is_empty() && !key.is_empty())
+                    .then(|| (id.to_owned(), provider.with_credential(key.to_owned())))
+            })
+            .collect();
         Ok(Selection {
             provider,
+            fallback_keys,
             destination,
             search,
             persona: self.private["persona"] != "none",

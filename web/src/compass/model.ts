@@ -16,6 +16,7 @@ import type { CompassDraftFields } from './drafts'
 import type { Navigation } from '../core/navigation.svelte'
 import type { Session } from '../core/session'
 import type { Lang } from '../board/types'
+import { parseAudience, type AudienceChoice } from './audience'
 
 export type Context = { session: Session; lang: Lang; nav: Navigation }
 export type SectionContext = Context & { verifyAccess: (space: number, entry?: number) => Promise<boolean> }
@@ -96,6 +97,13 @@ export function normalizeEntry(source: CompassEntryBody, expected?: number, spac
 		!isCompassEntryTheme(source.theme)
 	)
 		throw new Error('Invalid entry')
+	const visibility = source as CompassEntryBody & {
+		audience?: AudienceChoice
+		restricted?: boolean
+		can_manage_audience?: boolean
+	}
+	const canManageAudience = visibility.can_manage_audience === true
+	const audience = canManageAudience ? parseAudience(visibility.audience) : undefined
 	return {
 		...source,
 		id: source.id,
@@ -112,6 +120,9 @@ export function normalizeEntry(source: CompassEntryBody, expected?: number, spac
 		category: source.category ?? '',
 		tags: source.tags ?? [],
 		max_permission: source.max_permission ?? 0,
+		audience,
+		restricted: visibility.restricted === true || !!audience,
+		can_manage_audience: canManageAudience,
 	}
 }
 export type Entry = ReturnType<typeof normalizeEntry>

@@ -63,13 +63,35 @@ def receipts(db):
     """)
 
 
+def compass_audience(db):
+    assert db in created
+    out(*psql, db, '-c', """
+        WITH creator AS (SELECT min(id) AS id FROM users),
+        team AS (
+            INSERT INTO teams(name,created_by_id)
+            SELECT 'Archive audience fixture',id FROM creator RETURNING id,created_by_id
+        ), space AS (
+            INSERT INTO compass_spaces(owner_id,team_id,title,theme,revision,created,updated)
+            SELECT created_by_id,id,'Archive audience fixture','aurora',1,now(),now() FROM team
+            RETURNING id,owner_id
+        ), entry AS (
+            INSERT INTO compass_entries(space_id,kind,title,theme,state,revision,created,updated,
+                created_by_id,updated_by_id,content_bytes)
+            SELECT id,'note','Archive audience fixture','inherit','active',1,now(),now(),owner_id,owner_id,0 FROM space
+            RETURNING id
+        )
+        INSERT INTO astering_compass_audiences(entry_id,audience)
+        SELECT id,'{"member_ids":[],"team_ids":[]}'::jsonb FROM entry;
+    """)
+
+
 def previous_revision(source, root, revision):
     # 7 predates receipt tables, 10 and 11 have identical data inventories
     # but different triggers. Keep all shared entries byte-for-byte identical.
     current = json.loads(source.read('MANIFEST.json'))
-    assert current['revision'] == 12
-    assert revision in (7, 10, 11)
-    receipts = {'cleanup_receipts': 8, 'note_creations': 9, 'compass_creations': 10, 'task_creations': 12}
+    assert current['revision'] == 13
+    assert revision in (7, 10, 11, 12)
+    receipts = {'cleanup_receipts': 8, 'note_creations': 9, 'compass_creations': 10, 'task_creations': 12, 'compass_audiences': 13}
     for relation in receipts:
         part = f'records/astering_{relation}.copy'
         assert source.read(part)
@@ -91,7 +113,7 @@ def previous_revision(source, root, revision):
         cli(older_db, files, 'dump', '-p', str(root), '-f', 'partial', fail=True)
         assert not (root/'partial.zip').exists()
         cli(older_db, files, 'migrate', 'up')
-        assert out(*psql, older_db, '-c', count) == '12'
+        assert out(*psql, older_db, '-c', count) == '13'
         assert out(*psql, older_db, '-c', watch) == 't'
         for relation, since in receipts.items():
             exists = f'SELECT EXISTS(SELECT FROM public.astering_{relation})'
@@ -127,6 +149,7 @@ def exercise():
         private.mkdir(parents=True)
         (private/'sample').write_bytes(b'\x00\x01\x02\xf0')
         receipts(b)
+        compass_audience(b)
         expected=manifest(b,fb)
         dump_args=['dump','--path',str(root),'-f','native']
         unsafe = private / 'bad:name'
@@ -148,6 +171,7 @@ def exercise():
             previous_revision(source, root, 7)
             previous_revision(source, root, 10)
             previous_revision(source, root, 11)
+            previous_revision(source, root, 12)
             for attack in ['../out','files/../../out','records/tasks.copy','files/.records/archive/sample']:
                 bad=root/'bad.zip'
                 with zipfile.ZipFile(bad,'w',compression=zipfile.ZIP_DEFLATED) as z:
@@ -168,6 +192,9 @@ def exercise():
         print('Native table and sequence data match except install timestamps. Files identical.',flush=True)
         with new(c,fc) as base:
             check(base,[one,two])
+        cli(c,fc,'migrate','rollback-additions',fail=True)
+        assert out(*psql, c, '-c', 'SELECT count(*) FROM astering_compass_audiences') == '1'
+        out(*psql, c, '-c', 'DELETE FROM astering_compass_audiences')
         cli(c,fc,'migrate','rollback-additions')
         with old(c,fc) as base:
             check(base,[one,two])

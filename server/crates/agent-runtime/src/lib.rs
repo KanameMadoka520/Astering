@@ -36,6 +36,8 @@ pub enum Failure {
     Transport,
     #[error("PROVIDER_HTTP_{0}")]
     Http(u16),
+    #[error("PROVIDER_HTTP_{0}")]
+    Credential(u16),
     #[error("PROVIDER_RESPONSE_INVALID")]
     Malformed,
     #[error("PROVIDER_STREAM_INTERRUPTED")]

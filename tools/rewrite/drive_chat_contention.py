@@ -8,6 +8,7 @@ from attachment_contention import wait_for_pair
 from drive_chat_pins import identifier, UNKNOWN
 from objects_conversations import DRIVE, attach, create
 from repair_http import sql
+from archive_http import cli
 from restore import database, dump, new, old, psql, restore, session, verify_lab
 
 verify_lab()
@@ -25,6 +26,7 @@ with database('a') as db, TemporaryDirectory(prefix='astering-chat-pin-process-r
         file_id = owner(DRIVE, files={'file': ('new.txt', payload, 'text/plain')}).json()['file_id']
     sql(db, f"INSERT INTO drive_chat_refs(owner_id,conversation_id,file_id,created) VALUES({uid},'{identifier(chat)}',{file_id},now())")
     usages = f'{DRIVE}/{file_id}/usages'
+    cli(db, files, "migrate", "up")
     with new(db, files) as writer, new(db, files) as observer, ThreadPoolExecutor(max_workers=2) as pool:
         start = session(writer, 'mapper')
         read = session(observer, 'mapper')

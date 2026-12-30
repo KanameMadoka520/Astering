@@ -112,8 +112,28 @@ struct Connection {
     kind: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     api_key: String,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "fallback_entries"
+    )]
+    fallback_keys: Option<Vec<FallbackKey>>,
     #[serde(skip_deserializing)]
     has_key: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct FallbackKey {
+    id: String,
+    #[serde(default)]
+    api_key: String,
+}
+
+fn fallback_entries<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<Vec<FallbackKey>>, D::Error> {
+    Ok(Option::<Vec<Object<FallbackKey>>>::deserialize(d)?
+        .map(|keys| keys.into_iter().map(|Object(key)| key).collect()))
 }
 
 fn socket(protocol: &str) -> bool {
@@ -190,6 +210,20 @@ impl Connection {
                 })
             || self.copy_key_from.chars().count() > 80
             || self.api_key.contains(char::is_control)
+            || self.fallback_keys.as_ref().is_some_and(|keys| {
+                keys.len() > MAX_FALLBACK_KEYS
+                    || self.kind != "chat" && !keys.is_empty()
+                    || keys.iter().any(|key| {
+                        key.id.is_empty()
+                            || key.id.len() > 80
+                            || !key
+                                .id
+                                .bytes()
+                                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+                            || key.api_key.len() > 4096
+                            || !key.api_key.bytes().all(|c| c.is_ascii_graphic())
+                    })
+            })
             || [
                 self.auto_compact_tokens,
                 self.context_window,
@@ -273,6 +307,49 @@ impl Connection {
         }
         Ok(())
     }
+
+    fn fallback_keys(&mut self, old: &Value) -> Result<()> {
+        let before = connections(old).iter().find(|c| text(c, "id") == self.id);
+        let saved = before
+            .and_then(|c| c["fallback_keys"].as_array())
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let same_destination = before.is_some_and(|c| {
+            self.kind == "chat" && protocol(c) == self.protocol && self.same_endpoint(c)
+        });
+        if self.fallback_keys.is_none() && !saved.is_empty() {
+            if !same_destination {
+                return Err(Error::InvalidPage);
+            }
+            self.fallback_keys = Some(serde_json::from_value(Value::Array(saved.to_vec()))?);
+        }
+        let Some(keys) = self.fallback_keys.as_mut() else {
+            return Ok(());
+        };
+        let mut ids = BTreeSet::new();
+        let mut secrets = BTreeSet::from([self.api_key.as_str()]);
+        for key in keys.iter_mut() {
+            if key.api_key.is_empty()
+                && same_destination
+                && let Some(previous) = saved.iter().find(|k| text(k, "id") == key.id)
+            {
+                key.api_key = text(previous, "api_key").into();
+            }
+            if key.api_key.trim().is_empty()
+                || !ids.insert(key.id.as_str())
+                || !secrets.insert(key.api_key.as_str())
+            {
+                return Err(Error::InvalidPage);
+            }
+        }
+        if !keys.is_empty() && self.api_key.is_empty() {
+            return Err(Error::InvalidPage);
+        }
+        if keys.is_empty() {
+            self.fallback_keys = None;
+        }
+        Ok(())
+    }
 }
 
 fn hash(data: &[u8]) -> String {
@@ -289,6 +366,7 @@ pub(super) fn version(c: &Value) -> Result<String> {
     let obj = redacted.as_object_mut().ok_or(Error::InvalidRecord)?;
     obj.remove("has_key");
     obj.remove("resolved");
+    obj.remove("fallback_keys");
     let clean: Connection = serde_json::from_value(redacted)?;
     let wire = serde_json::to_string(&clean)?
         .replace('&', "\\u0026")
@@ -330,6 +408,7 @@ impl Settings {
                 return Err(Error::InvalidPage);
             }
             c.key(old)?;
+            c.fallback_keys(old)?;
         }
         let mut next = old.clone();
         next["connections"] = json!(self.connections);
@@ -473,5 +552,57 @@ mod tests {
         let c = json!({"name":"A&B","id":"x","base_url":"https://synthetic.example/v1","kind":"chat","model":"small","api_key":"never-export","has_key":true,"input_types":["text","image"],"context_window":9000,"non_streaming":true});
         let expected=br#"{"context_window":9000,"input_types":["text","image"],"non_streaming":true,"protocol":"openai-chat","id":"x","name":"A\u0026B","base_url":"https://synthetic.example/v1","model":"small","kind":"chat","has_key":false}"#;
         assert_eq!(version(&c).unwrap(), hash(expected));
+    }
+
+    #[test]
+    fn fallback_key_updates_keep_legacy_clients_and_share_version_compatible() {
+        let owner = Owner::new(1).unwrap();
+        let mut c = json!({
+            "id": "test", "name": "Test", "base_url": "https://provider.example/v1",
+            "protocol": "openai-chat", "model": "small", "kind": "chat",
+            "api_key": "primary-fixture", "fallback_keys": [
+                {"id": "one", "api_key": "one-fixture"}, {"id": "two", "api_key": "two-fixture"}
+            ],
+        });
+        let catalog = Catalog {
+            owner,
+            routes: Default::default(),
+            private: json!({"connections":[c.clone()],"share_sources": {"test": "test-binding"}}),
+            grants: Vec::new(),
+        };
+        let apply = |connection: Value| {
+            serde_json::from_value::<Settings>(json!({"connections":[connection]}))
+                .unwrap()
+                .apply(&catalog)
+        };
+        assert_eq!(
+            owned(&c)["fallback_keys"],
+            json!([{"id":"one"}, {"id":"two"}])
+        );
+        c.as_object_mut().unwrap().remove("fallback_keys");
+        c.as_object_mut().unwrap().remove("api_key");
+        let (legacy, detached) = apply(c.clone()).unwrap();
+        assert!(detached.is_empty());
+        assert_eq!(
+            legacy["connections"][0]["fallback_keys"][0]["api_key"],
+            "one-fixture"
+        );
+        c["fallback_keys"] = json!([{"id":"two"}, {"id":"one","api_key":"rotated-fixture"}]);
+        let (updated, detached) = apply(c.clone()).unwrap();
+        assert!(detached.is_empty());
+        assert_eq!(
+            updated["connections"][0]["fallback_keys"],
+            json!([{"id":"two","api_key":"two-fixture"}, {"id":"one","api_key":"rotated-fixture"}])
+        );
+        c["fallback_keys"][1]["api_key"] = "primary-fixture".into();
+        assert!(matches!(apply(c.clone()), Err(Error::InvalidPage)));
+        c["fallback_keys"][1]["api_key"] = "another-fixture".into();
+        c["base_url"] = "https://other.example/v1".into();
+        c["api_key"] = "new-primary-fixture".into();
+        assert!(matches!(apply(c.clone()), Err(Error::InvalidPage)));
+        c["fallback_keys"] = json!([]);
+        let (cleared, detached) = apply(c).unwrap();
+        assert_eq!(detached, ["test-binding"]);
+        assert!(cleared["connections"][0]["fallback_keys"].is_null());
     }
 }

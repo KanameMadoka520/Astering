@@ -37,6 +37,21 @@ pub struct Provider {
     display: String,
 }
 impl Provider {
+    /// Use a different credential at the same resolved request destination.
+    pub fn with_credential(&self, secret: String) -> Self {
+        Self {
+            protocol: self.protocol.clone(),
+            model: self.model.clone(),
+            max_output_tokens: self.max_output_tokens,
+            streaming: self.streaming,
+            output_field: self.output_field.clone(),
+            secret: Zeroizing::new(secret),
+            url: self.url.clone(),
+            private: self.private.clone(),
+            display: self.display.clone(),
+        }
+    }
+
     pub fn new(
         base: &str,
         protocol: &str,
@@ -571,23 +586,31 @@ async fn decode_response(
 ) -> Result<()> {
     if !res.status().is_success() {
         let status = res.status().as_u16();
-        // Retry only an explicit context rejection. Never surface the
-        // provider body, which may contain parts of the prompt.
-        if matches!(status, 400 | 413 | 422) {
-            let mut reason = Vec::new();
-            while let Ok(Some(chunk)) = res.chunk().await {
-                if reason.len() + chunk.len() > 16384 {
-                    break;
-                }
-                reason.extend_from_slice(&chunk)
+        // Inspect only bounded rejection data. Never surface the provider
+        // body, which may contain parts of the prompt or the submitted key.
+        if matches!(status, 400 | 403 | 413 | 422)
+            && let Ok(Some(v)) =
+                tokio::time::timeout(Duration::from_secs(2), rejection_body(res)).await
+        {
+            let code = v["error"]["code"].as_str().unwrap_or_default();
+            if matches!(status, 400 | 403 | 422)
+                && [code, v["error"]["type"].as_str().unwrap_or_default()]
+                    .iter()
+                    .any(|value| {
+                        matches!(
+                            *value,
+                            "invalid_api_key" | "credit_balance_exhausted" | "insufficient_quota"
+                        )
+                    })
+            {
+                return Err(Failure::Credential(status));
             }
-            if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&reason) {
-                let code = v["error"]["code"].as_str().unwrap_or_default();
-                let text = v["error"]["message"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_ascii_lowercase();
-                if matches!(
+            let text = v["error"]["message"]
+                .as_str()
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            if status != 403
+                && (matches!(
                     code,
                     "context_length_exceeded" | "context_window_exceeded" | "input_too_long"
                 ) || [
@@ -597,10 +620,9 @@ async fn decode_response(
                     "prompt is too long",
                 ]
                 .iter()
-                .any(|message| text.contains(message))
-                {
-                    return Err(Failure::Context);
-                }
+                .any(|message| text.contains(message)))
+            {
+                return Err(Failure::Context);
             }
         }
         return Err(Failure::Http(status));
@@ -712,6 +734,17 @@ async fn decode_response(
         return Err(Failure::Limit);
     }
     result
+}
+
+async fn rejection_body(res: &mut reqwest::Response) -> Option<serde_json::Value> {
+    let mut reason = Vec::new();
+    while let Some(chunk) = res.chunk().await.ok()? {
+        if chunk.len() > 16384 - reason.len() {
+            return None;
+        }
+        reason.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&reason).ok()
 }
 
 /// Parse one operator-supplied root for one private HTTPS client only.

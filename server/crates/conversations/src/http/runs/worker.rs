@@ -324,7 +324,6 @@ impl Worker {
                 self.deliver_images(selection.image)
                     .await
                     .map_err(|e| e.to_string())?;
-                let api = &self.lease.api;
                 let ledger = self.model_ledger().await;
                 self.engine.set_ephemeral_input(ledger.as_ref());
                 if compact::automatic(&self.lease, &mut self.engine, &selection, false).await? {
@@ -332,51 +331,10 @@ impl Worker {
                     return Ok(None);
                 }
                 let visible = self.engine.definitions(&defs, selection.search.is_some());
-                let slot = self.lease.slot.clone();
-                let mut progress = |part: &str| {
-                    if required {
-                        return;
-                    }
-                    if let Some(t) = slot.turn.lock().as_mut()
-                        && let Value::String(text) = &mut t["result"]["reply"]
-                    {
-                        text.push_str(part)
-                    }
-                    slot.changed()
-                };
                 let started = now();
-                let answer = {
-                    let request = async {
-                        if let Some(ledger) = &ledger {
-                            api.gateway
-                                .request_with_evidence(
-                                    &selection.provider,
-                                    &self.engine.messages,
-                                    ledger,
-                                    &visible,
-                                    &mut progress,
-                                )
-                                .await
-                        } else {
-                            api.gateway
-                                .request(
-                                    &selection.provider,
-                                    &self.engine.messages,
-                                    &visible,
-                                    &mut progress,
-                                )
-                                .await
-                        }
-                    };
-                    tokio::pin!(request);
-                    loop {
-                        tokio::select! {
-                            result = &mut request => break result,
-                            _ = tokio::time::sleep(Duration::from_secs(2)) => { self.authorized().await?; }
-                        }
-                    }
-                };
-                self.authorized().await?;
+                let answer = self
+                    .request_model(&selection, ledger.as_ref(), &visible, required)
+                    .await?;
                 let answer = match answer {
                     Ok(reply) => reply,
                     Err(astering_agent_runtime::Failure::Context)
@@ -427,6 +385,86 @@ impl Worker {
         }
         Ok(None)
     }
+    async fn request_model(
+        &self,
+        selection: &Selection,
+        ledger: Option<&Message>,
+        tools: &[crate::Definition],
+        required: bool,
+    ) -> std::result::Result<
+        std::result::Result<astering_agent_runtime::Answer, astering_agent_runtime::Failure>,
+        String,
+    > {
+        use astering_agent_runtime::Failure;
+        let slot = &self.lease.slot;
+        let gateway = &self.lease.api.gateway;
+        let mut current = self.check_destination(selection).await?;
+        let mut result = Err(Failure::Unavailable);
+        for id in slot.credential_order(selection) {
+            let Some(provider) = current.credential(&id) else {
+                continue;
+            };
+            let mut emitted = false;
+            result = {
+                let mut progress = |part: &str| {
+                    emitted |= !part.is_empty();
+                    if required {
+                        return;
+                    }
+                    if let Some(t) = slot.turn.lock().as_mut()
+                        && let Value::String(text) = &mut t["result"]["reply"]
+                    {
+                        text.push_str(part)
+                    }
+                    slot.changed()
+                };
+                let request = async {
+                    let messages = &self.engine.messages;
+                    if let Some(ledger) = ledger {
+                        gateway
+                            .request_with_evidence(provider, messages, ledger, tools, &mut progress)
+                            .await
+                    } else {
+                        gateway
+                            .request(provider, messages, tools, &mut progress)
+                            .await
+                    }
+                };
+                tokio::pin!(request);
+                loop {
+                    tokio::select! {
+                        result = &mut request => break result,
+                        _ = tokio::time::sleep(Duration::from_secs(2)) => {
+                            self.check_destination(selection).await?;
+                        }
+                    }
+                }
+            };
+            let checked = self.check_destination(selection).await?;
+            match result {
+                Err(error) if retry_credential(error, emitted) => {
+                    current = checked;
+                    continue;
+                }
+                Ok(_) => slot.pin_credential(selection, id),
+                Err(_) => (),
+            }
+            break;
+        }
+        Ok(result)
+    }
+
+    async fn check_destination(
+        &self,
+        selection: &Selection,
+    ) -> std::result::Result<Selection, String> {
+        let checked = self.authorized().await?;
+        if selection.destination.as_ref() != checked.destination.as_ref() {
+            return Err("CONNECTION_CHANGED".into());
+        }
+        Ok(checked)
+    }
+
     async fn search(
         &mut self,
         call: &Call,
@@ -604,6 +642,7 @@ impl Worker {
                 return Err(Error::Changed);
             }
             doc.update(turn, &self.engine, false)?;
+            self.lease.slot.save_credentials(&mut doc)?;
             let bytes = doc.encode()?;
             let record = Record::parse(&bytes, id, true)?;
             account.replace(&files, stamp, &record, bytes, cancel, || access.guard())?;

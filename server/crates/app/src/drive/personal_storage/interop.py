@@ -247,7 +247,7 @@ def checks(go,base,root,accounts):
 
 
 if __name__=="__main__":
-    with identity["servers"]() as (go,server):
+    with identity["servers"](compass_schema=True) as (go,server):
         accounts=[drive["acl"]["register"](server) for _ in range(2)]
         with drive["local_server"](accounts[1][0]) as (rust,root):
             checks(go,rust,root,accounts)

@@ -44,6 +44,8 @@ impl Form {
             (_, "theme") => v
                 .as_str()
                 .is_some_and(|v| theme(v) || (self == Self::Entry && v == "inherit")),
+            (Self::Entry, "audience") => v.is_object(),
+            (Self::Entry, "restricted" | "can_manage_audience") => v.is_boolean(),
             (Self::Entry, "tags") => v
                 .as_array()
                 .is_some_and(|a| a.len() <= 24 && a.iter().all(Value::is_string)),

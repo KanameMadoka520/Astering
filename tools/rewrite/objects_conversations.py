@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 from objects_http import BUCKET, ephemeral
+from archive_http import cli
 from restore import database, drive, dump, new, old, restore, session, verify_lab
 
 
@@ -70,6 +71,7 @@ def exercise(db, files, options, mc):
     isolated(files, mc, {old_file: image})
     print("PASS .81 conversation and Drive share one object with no local numeric original")
 
+    cli(db, files, "migrate", "up")
     with new(db, files, objects=options) as base:
         owner = session(base, "mapper")
         reader = session(base, "reader")

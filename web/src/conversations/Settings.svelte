@@ -33,9 +33,11 @@
 		fetchSettings,
 		host,
 		modal,
+		officialOpenAI,
 		roles,
 		revokeOnly,
 		save,
+		savedFallbackKeys,
 		writable,
 		type ConnectionForm,
 		type Entry,
@@ -95,7 +97,9 @@
 	let removing = $state.raw<Connection>()
 	let sharing = $state.raw<{ entry: Connection; control: ShareControl; startWithGrants: boolean }>()
 	let shareOpener: HTMLButtonElement | undefined
-	let info = $derived(snapshot && (incoming ? { ...snapshot.data, shared_connections: incoming } : snapshot.data))
+	let info = $derived(
+		snapshot && (incoming ? { ...snapshot.data, shared_connections: incoming } : snapshot.data),
+	)
 	let unavailableShare = $derived.by(() => {
 		const current = info
 		return (
@@ -251,6 +255,9 @@
 		if (c && copy) {
 			draft.name = (c.name ?? '').slice(0, 84) + (zh ? ' · 副本' : ' · Copy')
 			if (c.has_key) draft.copy_key_from = c.id
+		} else if (c?.kind === 'chat') {
+			const keys = savedFallbackKeys(c)
+			if (keys.length) draft.fallback_keys = keys
 		}
 		editor = { draft, source: c, control: copy ? undefined : control(c?.id) }
 	}
@@ -278,8 +285,8 @@
 			!occupied &&
 			(!previous ||
 				(saved &&
-					connectionDraft(writable(saved), saved.has_key) ===
-						connectionDraft(writable(previous), previous.has_key)))
+					connectionDraft(writable(saved), saved.has_key, savedFallbackKeys(saved)) ===
+						connectionDraft(writable(previous), previous.has_key, savedFallbackKeys(previous))))
 		)
 	}
 	function blockChanged() {
@@ -551,21 +558,46 @@
 				</h2>
 				{#each connections as item, index (item.id)}
 					{const sharingInfo = $derived(control(item.id))}
+					{const backups = $derived(savedFallbackKeys(item).length)}
 					<article class="ar-unit ar-conn" data-arona-connection={item.id}>
 						<div>
 							<small>{String(index + 1).padStart(2, '0')} / {item.protocol}</small>
 							<h3>{item.name} {@render dictation(item.id)}</h3>
 							<p>{item.model} · {host(item.base_url)}</p>
 							<p>
-								{item.has_key ? (zh ? '已保存密钥' : 'Key saved') : zh ? '未保存密钥' : 'No key saved'}{item
-									.speech?.disabled
+								{backups
 									? zh
-										? ' · 已禁用'
-										: ' · Disabled'
-									: ''}
+										? `已保存主密钥与 ${backups} 个备用密钥`
+										: `Primary key and ${backups} backup ${backups === 1 ? 'key' : 'keys'} saved`
+									: item.has_key
+										? zh
+											? '已保存密钥'
+											: 'Key saved'
+										: zh
+											? '未保存密钥'
+											: 'No key saved'}{item.speech?.disabled ? (zh ? ' · 已禁用' : ' · Disabled') : ''}
 								{#each roles as role}{#if item.id === info[role]}
 										· {labels[role]}{/if}{/each}
 							</p>
+							{#if officialOpenAI(item)}
+								<div class="ar-openai-billing">
+									<a
+										href="https://platform.openai.com/settings/organization/billing/overview"
+										target="_blank"
+										rel="noopener noreferrer"
+									>
+										{zh ? 'OpenAI 账单与余额' : 'OpenAI billing and credits'}
+									</a>
+									<a href="https://platform.openai.com/usage" target="_blank" rel="noopener noreferrer">
+										{zh ? '查看用量' : 'View usage'}
+									</a>
+									<small>
+										{zh
+											? '组织余额只在 OpenAI 控制台中提供。普通模型密钥无法查询。'
+											: 'OpenAI shows organization credits in its dashboard. Standard model keys cannot retrieve them.'}
+									</small>
+								</div>
+							{/if}
 						</div>
 						<div class="ar-commands">
 							<button
@@ -653,7 +685,12 @@
 		>
 			<header>
 				<h2 id="remove-model">{zh ? '删除连接' : 'Delete connection'}</h2>
-				<button class="icon-key" aria-label={localize('misc.close', zh ? '关闭' : 'Close')} disabled={busy} onclick={cancelRemoval}>
+				<button
+					class="icon-key"
+					aria-label={localize('misc.close', zh ? '关闭' : 'Close')}
+					disabled={busy}
+					onclick={cancelRemoval}
+				>
 					<X size={20} />
 				</button>
 			</header>
@@ -662,7 +699,7 @@
 				<p>
 					{zh
 						? '此连接及其密钥将被移除，所有共享立即失效。使用此连接的默认设置将被清空。'
-						: 'This removes the connection and saved key, revokes all grants and clears matching defaults.'}
+						: 'This removes the connection and its saved keys, revokes all grants and clears matching defaults.'}
 				</p>
 				{#if error}<p class="issue" role="alert">{error}</p>{/if}
 			</div>
@@ -685,3 +722,15 @@
 		</dialog>
 	{/if}
 </section>
+
+<style>
+	.ar-openai-billing {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px 12px;
+		margin-top: 6px;
+	}
+	.ar-openai-billing small {
+		flex-basis: 100%;
+	}
+</style>

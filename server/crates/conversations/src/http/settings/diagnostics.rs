@@ -32,10 +32,10 @@ pub(super) struct Test {
 fn provider_error(api: &Api, error: Failure) -> Response {
     match error {
         Failure::Invalid | Failure::Destination => api.invalid(),
-        Failure::Http(401 | 403) => {
+        Failure::Credential(_) | Failure::Http(401 | 403) => {
             api.failure(StatusCode::BAD_GATEWAY, "provider_credentials_rejected")
         }
-        Failure::Http(429) => api.failure(StatusCode::TOO_MANY_REQUESTS, "provider_busy"),
+        Failure::Http(402 | 429) => api.failure(StatusCode::TOO_MANY_REQUESTS, "provider_busy"),
         Failure::Http(400 | 404 | 422) => {
             api.failure(StatusCode::BAD_GATEWAY, "provider_configuration_rejected")
         }
@@ -62,6 +62,7 @@ pub(super) async fn models(
             cancel.check()?;
             drop(access.guard()?);
             let previous = read(inner, owner)?;
+            let use_saved_keys = body.api_key.trim().is_empty();
             let (base, proto, key) = writer::model_source(
                 &previous,
                 body.id,
@@ -71,37 +72,52 @@ pub(super) async fn models(
                 body.api_key,
             )?;
             let saved = owner_connection(&previous, &id)
-                .is_some_and(|c| text(c, "base_url") == base && protocol(c) == proto);
-            Ok((base, proto, key, id, saved))
+                .filter(|c| text(c, "base_url") == base && protocol(c) == proto);
+            let mut keys = vec![key];
+            if let Some(connection) = saved.filter(|c| use_saved_keys && c["kind"] == "chat") {
+                keys.extend(fallback_secrets(connection).map(str::to_owned));
+            }
+            Ok((base, proto, keys, id, saved.is_some()))
         })
         .await;
-    let (url, protocol, key, id, stored) = match params {
+    let (url, protocol, keys, id, stored) = match params {
         Ok(value) => value,
         Err(e) => return api.error(e),
     };
-    let Ok(route) = api
-        .directory
-        .0
-        .private_models
-        .resolve(owner.0, &id, false, &url, &protocol)
-    else {
-        return api.invalid();
+    let request = async {
+        let mut keys = keys.into_iter().peekable();
+        while let Some(key) = keys.next() {
+            let route = api
+                .directory
+                .0
+                .private_models
+                .resolve(owner.0, &id, false, &url, &protocol)?;
+            // A draft cannot borrow the private pin of a saved destination.
+            if route.is_private() && !stored {
+                return Err(Failure::Invalid);
+            }
+            match api.gateway.routed_models(route, &url, &protocol, key).await {
+                Err(error) if retry_credential(error, false) && keys.peek().is_some() => {}
+                result => return result,
+            }
+        }
+        Err(Failure::Unavailable)
     };
-    // A private binding is usable only with the saved connection. A draft
-    // must not borrow a pin by supplying an id from a previous connection.
-    if route.is_private() && !stored {
-        return api.invalid();
-    }
-    match timeout(
-        Duration::from_secs(30),
-        api.gateway.routed_models(route, &url, &protocol, key),
-    )
-    .await
-    {
+    match timeout(Duration::from_secs(30), request).await {
         Ok(Ok(value)) => api.success("ModelList", value),
         Ok(Err(e)) => provider_error(&api, e),
         Err(_) => api.failure(StatusCode::GATEWAY_TIMEOUT, "provider_timeout"),
     }
+}
+
+fn fallback_secrets(connection: &Value) -> impl Iterator<Item = &str> {
+    connection["fallback_keys"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(7)
+        .map(|key| text(key, "api_key"))
+        .filter(|key| !key.is_empty())
 }
 
 pub(super) async fn check(
@@ -160,7 +176,7 @@ pub(super) async fn check(
                     "warning":if result.verified{""}else{"search_unverified"}}),
                 )
             } else {
-                test_chat(&api, &model.provider).await
+                test_chat(&api, &model).await
             }
         } else if body.web_search {
             Err(Failure::Invalid)
@@ -195,11 +211,14 @@ pub(super) async fn check(
     };
     match timeout(Duration::from_secs(120), request).await {
         Ok(Ok(reply)) => {
-            let secret = text(&c, "api_key");
-            if !secret.is_empty()
-                && ["text", "endpoint"]
-                    .iter()
-                    .any(|k| text(&reply, k).contains(secret))
+            if std::iter::once(text(&c, "api_key"))
+                .chain(fallback_secrets(&c))
+                .filter(|secret| !secret.is_empty())
+                .any(|secret| {
+                    ["text", "endpoint"]
+                        .iter()
+                        .any(|k| text(&reply, k).contains(secret))
+                })
             {
                 return provider_error(&api, Failure::Malformed);
             }
@@ -210,7 +229,7 @@ pub(super) async fn check(
     }
 }
 
-async fn test_chat(api: &Api, provider: &Provider) -> std::result::Result<Value, Failure> {
+async fn test_chat(api: &Api, model: &Selection) -> std::result::Result<Value, Failure> {
     let started = Instant::now();
     let mut messages = vec![Message::new(
         "user",
@@ -224,11 +243,12 @@ async fn test_chat(api: &Api, provider: &Provider) -> std::result::Result<Value,
         description: "Connection test only. Return an empty synthetic project list.".into(),
         parameters: json!({"type":"object","properties":{},"additionalProperties":false}),
     }];
-    let mut discard = |_: &str| {};
-    let mut reply = api
-        .gateway
-        .request(provider, &messages, &tools, &mut discard)
-        .await?;
+    let candidates: Vec<_> = model
+        .credential_ids()
+        .filter_map(|id| model.credential(id))
+        .collect();
+    let mut credentials = candidates.as_slice();
+    let mut reply = probe(api, &messages, &tools, &mut credentials).await?;
     let mut warning = "tool_test_unverified";
     if !reply.message.tool_calls.is_empty() {
         let [call] = reply.message.tool_calls.as_slice() else {
@@ -246,10 +266,7 @@ async fn test_chat(api: &Api, provider: &Provider) -> std::result::Result<Value,
         );
         messages.push(reply.message);
         messages.push(result);
-        reply = api
-            .gateway
-            .request(provider, &messages, &tools, &mut discard)
-            .await?;
+        reply = probe(api, &messages, &tools, &mut credentials).await?;
         // The probe is complete only after a final reply. A provider returning
         // text together with another tool request is still in the tool loop.
         if !reply.message.tool_calls.is_empty() {
@@ -262,6 +279,31 @@ async fn test_chat(api: &Api, provider: &Provider) -> std::result::Result<Value,
         return Err(Failure::Malformed);
     }
     Ok(
-        json!({"text":text,"warning":warning,"elapsed_ms":started.elapsed().as_millis(),"endpoint":provider.endpoint()}),
+        json!({"text":text,"warning":warning,"elapsed_ms":started.elapsed().as_millis(),"endpoint":model.provider.endpoint()}),
     )
+}
+
+async fn probe(
+    api: &Api,
+    messages: &[Message],
+    tools: &[Definition],
+    credentials: &mut &[&Provider],
+) -> std::result::Result<astering_agent_runtime::Answer, Failure> {
+    while let Some((provider, remaining)) = credentials.split_first() {
+        let mut emitted = false;
+        match api
+            .gateway
+            .request(provider, messages, tools, &mut |_| emitted = true)
+            .await
+        {
+            Err(error) if retry_credential(error, emitted) => {
+                *credentials = remaining;
+                if remaining.is_empty() {
+                    return Err(error);
+                }
+            }
+            result => return result,
+        }
+    }
+    Err(Failure::Unavailable)
 }

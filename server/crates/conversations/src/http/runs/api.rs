@@ -201,6 +201,7 @@ async fn dispatch(
             }
             let lease = worker::Lease::claim(copy, owner, id, actor.clone())?;
             let mut doc = Document::parse(&raw)?;
+            lease.slot.load_credentials(&doc)?;
             let append = matches!(command, Command::New(..));
             let source = document::Source {
                 inner,

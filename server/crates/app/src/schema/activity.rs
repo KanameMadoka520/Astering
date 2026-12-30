@@ -88,6 +88,8 @@ const NOTES: &str = "
     SELECT count(*) AS note_creations FROM astering_note_creations WHERE expires_at>now()";
 const COMPASS: &str = "
     SELECT count(*) AS compass_creations FROM astering_compass_creations WHERE expires_at>now()";
+const COMPASS_AUDIENCES: &str =
+    "SELECT count(*) AS compass_audiences FROM astering_compass_audiences";
 const TASKS: &str = "
     SELECT count(*) AS task_creations FROM astering_task_creations WHERE expires_at>now()";
 
@@ -108,6 +110,7 @@ pub(super) async fn read(db: &mut PgConnection, applied: usize) -> Check<Value> 
             "0009_note_creations" => &[NOTES],
             "0010_compass_creations" => &[COMPASS],
             "0012_task_creations" => &[TASKS],
+            "0013_compass_audience" => &[COMPASS_AUDIENCES],
             _ => return Err(UNAVAILABLE),
         };
         for sql in checks {

@@ -14,7 +14,10 @@ import type {
 } from '@sdk/types.gen'
 import { Failure, type Session } from '../core/session'
 
-export type Entry = ConnectionWritable
+type FallbackKey = { id: string; api_key?: string }
+type ConnectionWithFallbackKeys = Connection & { fallback_keys?: readonly { id: string }[] | null }
+export type Entry = ConnectionWritable & { fallback_keys?: FallbackKey[] }
+export const fallbackKeyLimit = 7
 export type Kind = NonNullable<Entry['kind']>
 export type Role = SharedChoiceWritable['role']
 export const roles: Role[] = ['assistant', 'cleanup', 'transcription']
@@ -22,8 +25,8 @@ export type Revision = { data: Settings; revision: string }
 
 // A saved key never enters the browser, and a newly typed one stays out of the snapshot.
 export function connectionDraft(entry: Entry | McpConnectionWritable, ...options: unknown[]) {
-	const { api_key, ...fields } = entry
-	return JSON.stringify([fields, !!api_key, ...options])
+	const { api_key, fallback_keys, ...fields } = entry as Entry
+	return JSON.stringify([fields, !!api_key, fallback_keys?.map((key) => [key.id, !!key.api_key]), ...options])
 }
 export function canDiscardConnection(changed: boolean, zh: boolean, physical: boolean) {
 	return (
@@ -53,8 +56,27 @@ export const channel = (kind: Kind) =>
 	})[kind] as Entry['protocol'][]
 
 export function writable(c: Connection): Entry {
-	const { has_key: _key, resolved: _resolved, ...rest } = c
+	const {
+		has_key: _key,
+		resolved: _resolved,
+		fallback_keys: _fallbackKeys,
+		...rest
+	} = c as ConnectionWithFallbackKeys
 	return { ...rest, speech: rest.speech ? { ...rest.speech } : undefined }
+}
+
+export function savedFallbackKeys(c?: Connection): FallbackKey[] {
+	return ((c as ConnectionWithFallbackKeys | undefined)?.fallback_keys ?? []).map(({ id }) => ({ id }))
+}
+
+export function officialOpenAI(c: Connection) {
+	if (!c.protocol?.startsWith('openai-')) return false
+	try {
+		const url = new URL(c.base_url ?? '')
+		return url.origin === 'https://api.openai.com' && !url.username && !url.password
+	} catch {
+		return false
+	}
 }
 
 export type ConnectionForm = { draft: Entry; words: string; input: string }
@@ -70,12 +92,20 @@ export function privateAddress(value: string) {
 }
 
 export function temporaryConnection({ draft, words, input }: ConnectionForm): ConnectionForm {
-	const { api_key: _key, ...fields } = draft
+	const { api_key: _key, fallback_keys, ...fields } = draft
 	for (const name of ['base_url', 'web_search_base_url'] as const) {
 		const value = fields[name]
 		if (value && privateAddress(value)) delete fields[name]
 	}
-	return { draft: { ...fields, speech: fields.speech ? { ...fields.speech } : undefined }, words, input }
+	return {
+		draft: {
+			...fields,
+			speech: fields.speech ? { ...fields.speech } : undefined,
+			fallback_keys: fallback_keys?.map(({ id }) => ({ id })),
+		},
+		words,
+		input,
+	}
 }
 
 export function asBody(data: Settings, change?: Entry, remove?: string): SettingsWritable {

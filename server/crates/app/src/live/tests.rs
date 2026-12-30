@@ -548,7 +548,8 @@ pub(crate) async fn install_domains(app: &Application) {
     DECLARE tbl text;
     BEGIN
       IF current_schema !~ '^live_[0-9a-f]{32}$' THEN RAISE EXCEPTION 'expected isolated schema'; END IF;
-      FOR tbl IN SELECT tablename FROM pg_tables WHERE schemaname='public' AND NOT EXISTS
+      FOR tbl IN SELECT tablename FROM pg_tables WHERE schemaname='public'
+        AND tablename<>'astering_compass_audiences' AND NOT EXISTS
         (SELECT FROM pg_tables own WHERE own.schemaname=current_schema AND own.tablename=pg_tables.tablename)
       LOOP
         EXECUTE format('CREATE TABLE %I (LIKE public.%I INCLUDING ALL)',tbl,tbl);
@@ -558,4 +559,10 @@ pub(crate) async fn install_domains(app: &Application) {
         END IF;
       END LOOP;
     END $block$;"#).execute(&app.0.pool).await.unwrap();
+    let compass =
+        include_str!("../../../../migrations/0013_compass_audience.up.sql").replace("public.", "");
+    sqlx::raw_sql(sqlx::AssertSqlSafe(compass))
+        .execute(&app.0.pool)
+        .await
+        .unwrap();
 }

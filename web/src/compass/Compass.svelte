@@ -18,7 +18,7 @@
 	import { library, newURL, entryURL, route, can, denied, type Context } from './model'
 	import { readLastCompassSpace, rememberCompassSpace, identity } from './storage'
 	import { previous } from './positions'
-	import { spaces, spaceQuery, entryQuery, saveBook, revoke, recheckAccess } from './api'
+	import { spaces, spaceQuery, entryQuery, saveBook, revoke, revokeEntry, recheckAccess } from './api'
 	import Library from './Library.svelte'
 	import Poster from './Poster.svelte'
 	import './compass.css'
@@ -33,17 +33,21 @@
 	const index = createQuery(() => spaces(session))
 	const row = createQuery(() => entryQuery(session, current.entry ?? 0))
 	let item = $derived(row.data?.id === current.entry ? row.data : undefined)
-	let selected = $derived(current.space || item?.space_id || 0)
+	let openedEntry = $state<{ entry: number; space: number }>()
+	let selected = $derived(
+		current.space || item?.space_id || (openedEntry?.entry === current.entry ? openedEntry?.space : 0) || 0,
+	)
 	const header = createQuery(() => spaceQuery(session, selected))
 	let space = $derived(header.data?.id === selected ? header.data : undefined)
 	// An entry list can report revoked membership before the next team
 	// header poll. Hide the old title and write actions at the same time.
 	let deniedSpace = $state<number>()
-	let deniedHeader = $derived(selected === deniedSpace || denied(header.error) || denied(row.error))
+	let deniedHeader = $derived(selected === deniedSpace || denied(header.error))
+	let deniedEntry = $derived(denied(row.error))
 	let verifyingPath = $state('')
 	let verification = 0
 	let obscure = $derived(deniedHeader || verifyingPath === path)
-	let unavailable = $derived(current.screen === 'missing' || deniedHeader)
+	let unavailable = $derived(current.screen === 'missing' || deniedHeader || deniedEntry)
 	let bad = $derived(unavailable || (header.isError && !space) || (row.isError && !item))
 	let ready = $derived(!bad && !!space && (!current.entry || !!item))
 	let listing = $derived(!index.isError ? (index.data ?? []) : [])
@@ -97,7 +101,15 @@
 		nav.go(library(to.id), true)
 	})
 	$effect(() => {
+		if (item) openedEntry = { entry: item.id, space: item.space_id }
+	})
+	$effect(() => {
 		if (deniedHeader) untrack(() => revoke(session, selected, current.entry))
+		else if (deniedEntry && current.entry)
+			untrack(() => {
+				verifyingPath = ''
+				revokeEntry(session, current.entry!, selected)
+			})
 		else if (space && ready) rememberCompassSpace(owner, space.id)
 	})
 	function retry() {
@@ -239,8 +251,17 @@
 						: 'Could not load this page.'}
 			</h1>
 			<div class="line">
-				<button class="action frame" onclick={() => nav.go('/compass')}>
-					{zh ? '返回星图' : 'Back to Compass'}
+				<button
+					class="action frame"
+					onclick={() => nav.go(deniedEntry && space && !deniedHeader ? library(space.id) : '/compass')}
+				>
+					{deniedEntry && space && !deniedHeader
+						? zh
+							? '返回书库'
+							: 'Back to library'
+						: zh
+							? '返回星图'
+							: 'Back to Compass'}
 				</button>
 				{#if !unavailable}
 					<button class="action solid" onclick={retry}>

@@ -29,7 +29,7 @@ def clients(base, names=('mapper','reader','editor','visitor')):
     return req, owner, *others
 
 
-def rehearse(exercise):
+def rehearse(exercise, *, compass=False):
     os.umask(0o077)
     verify_lab()
     with tempfile.TemporaryDirectory() as work, database('a') as db:
@@ -40,6 +40,9 @@ def rehearse(exercise):
         restore(db, archive, dump('reference', archive))
         previous = []
         for app, write in [(old, True), (new, True), (old, False)]:
+            if app is new and compass:
+                from archive_http import cli
+                cli(db, files, "migrate", "up")
             with app(db, files) as base:
                 exercise(base, previous, write)
                 print(app.__name__, 'passed', 'write' if write else 'reread', flush=True)

@@ -2324,6 +2324,18 @@ export type CompassEntryBody = {
      * User who saved this revision.
      */
     readonly updated_by_id?: number;
+    /**
+     * Omit on an update to preserve the audience. Null restores whole-space access. An object restricts the entry and its history to the author and selected current space members, including members of selected groups who also belong to the space team. Two empty arrays mean author-only.
+     */
+    audience?: CompassAudience | null;
+    /**
+     * The current viewer can change this team entry's audience.
+     */
+    readonly can_manage_audience?: boolean;
+    /**
+     * This entry has a selected audience. Recipient IDs are omitted from responses to viewers who cannot manage the audience.
+     */
+    readonly restricted?: boolean;
 };
 
 export type CompassRevision = {
@@ -2531,6 +2543,12 @@ export type Connection = {
      * Explicit search adapter; empty disables search. Independent of chat protocol and model name.
      */
     web_search_protocol?: '' | 'deepseek' | 'openai-responses' | 'openai-chat' | 'anthropic' | 'gemini';
+    /**
+     * Ordered backup credentials for a chat connection with a primary key. Omit to keep the saved list at the same endpoint and protocol. Send an empty array to remove all backups. Saved keys are returned as slot IDs only.
+     */
+    fallback_keys?: Array<{
+        id: string;
+    }>;
 };
 
 export type ConnectionSettings = {
@@ -9581,6 +9599,29 @@ export type Webhook = {
     readonly user_id?: number;
 };
 
+export type CompassAudience = {
+    member_ids: Array<number>;
+    team_ids: Array<number>;
+};
+
+export type CompassAudienceOption = {
+    id: number;
+    name: string;
+    username?: string;
+};
+
+export type PaginatedCompassAudienceOption = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    items?: Array<CompassAudienceOption>;
+    page?: number;
+    per_page?: number;
+    total?: number;
+    total_pages?: number;
+};
+
 export type ApiTokenWritable = {
     /**
      * The date when this key expires.
@@ -10496,6 +10537,10 @@ export type CompassEntryBodyWritable = {
      * Entry title.
      */
     title?: string;
+    /**
+     * Omit on an update to preserve the audience. Null restores whole-space access. An object restricts the entry and its history to the author and selected current space members, including members of selected groups who also belong to the space team. Two empty arrays mean author-only.
+     */
+    audience?: CompassAudience | null;
 };
 
 export type CompassSpaceBodyWritable = {
@@ -10623,6 +10668,16 @@ export type ConnectionWritable = {
      * Explicit search adapter; empty disables search. Independent of chat protocol and model name.
      */
     web_search_protocol?: '' | 'deepseek' | 'openai-responses' | 'openai-chat' | 'anthropic' | 'gemini';
+    /**
+     * Ordered backup credentials for a chat connection with a primary key. Omit to keep the saved list at the same endpoint and protocol. Send an empty array to remove all backups. Saved keys are returned as slot IDs only.
+     */
+    fallback_keys?: Array<{
+        /**
+         * Required for a new ID. Omit or leave empty to keep the secret for an existing ID at the same endpoint and protocol.
+         */
+        api_key?: string;
+        id: string;
+    }>;
 };
 
 export type ConnectionSettingsWritable = {
@@ -13729,6 +13784,14 @@ export type WebhookWritable = {
      * The target URL where the POST request with the webhook payload will be made.
      */
     target_url?: string;
+};
+
+export type PaginatedCompassAudienceOptionWritable = {
+    items?: Array<CompassAudienceOption>;
+    page?: number;
+    per_page?: number;
+    total?: number;
+    total_pages?: number;
 };
 
 export type AdminInviteLinksListData = {
@@ -25039,6 +25102,42 @@ export type ReactionsDeleteResponses = {
      */
     200: unknown;
 };
+
+export type CompassSpacesAudienceOptionsData = {
+    body?: never;
+    path: {
+        space: number;
+    };
+    query?: {
+        kind?: 'members' | 'groups';
+        q?: string;
+        /**
+         * Optional comma-separated selection of up to 100 IDs.
+         */
+        ids?: string;
+        page?: number;
+        per_page?: number;
+    };
+    url: '/compass/spaces/{space}/audience-options';
+};
+
+export type CompassSpacesAudienceOptionsErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type CompassSpacesAudienceOptionsError = CompassSpacesAudienceOptionsErrors[keyof CompassSpacesAudienceOptionsErrors];
+
+export type CompassSpacesAudienceOptionsResponses = {
+    /**
+     * OK
+     */
+    200: PaginatedCompassAudienceOption;
+};
+
+export type CompassSpacesAudienceOptionsResponse = CompassSpacesAudienceOptionsResponses[keyof CompassSpacesAudienceOptionsResponses];
 
 export type SystemTestMailData = {
     body: {

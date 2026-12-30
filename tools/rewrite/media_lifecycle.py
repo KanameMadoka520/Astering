@@ -4,6 +4,7 @@ from pathlib import Path
 import secrets
 from tempfile import TemporaryDirectory
 
+from archive_http import cli
 from restore import database, dump, restore, drive, new, old, verify_lab
 from roundtrip import clients
 from traffic_http import sql
@@ -152,6 +153,7 @@ def main():
             files.mkdir()
             archive=Path(work)/'seed'
             restore(db, archive, dump('reference', archive))
+            cli(db, files, "migrate", "up")
             print(before.__name__, 'to', after.__name__, flush=True)
             with before(db, files) as base:
                 state = stage(base)

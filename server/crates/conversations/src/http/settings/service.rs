@@ -24,6 +24,7 @@ pub struct TextModel {
     voice_profile: Option<String>,
     protocol: String,
     endpoint: String,
+    destination: ring::digest::Digest,
     model: String,
     window: u64,
     output: u64,
@@ -96,6 +97,7 @@ impl TextModel {
             voice_profile: None,
             model: p.model().into(),
             endpoint: p.endpoint().into(),
+            destination: selected.destination,
             protocol: p.protocol().into(),
             window: selected.window,
             output: p.max_output(),
@@ -117,54 +119,66 @@ impl TextModel {
     pub fn max_output(&self) -> u64 {
         self.output
     }
-    async fn current(&self) -> Result<Provider> {
+    async fn current(&self) -> Result<Selection> {
         let catalog = self.auth.catalog(Some(self.id.clone())).await?;
         let c = match &self.voice_profile {
             Some(profile) => catalog.voice_choice(profile)?.0,
             None => catalog.find(&self.id)?,
         };
-        let p = c.provider;
+        let p = &c.provider;
         if c.id != self.id
             || p.model() != self.model
             || p.protocol() != self.protocol
             || p.endpoint() != self.endpoint
+            || c.destination.as_ref() != self.destination.as_ref()
             || p.max_output() != self.output
             || c.window != self.window
             || p.streaming() != self.streaming
         {
             return Err(Error::Changed);
         }
-        Ok(p)
+        Ok(c)
     }
 
     pub async fn organize(&self, instructions: &str, source: String) -> Result<TextReply> {
-        let provider = self.current().await?;
+        let mut selection = self.current().await?;
+        let credentials: Vec<_> = selection.credential_ids().map(str::to_owned).collect();
         let prompt = [
             Message::new("system", instructions),
             Message::new("user", source),
         ];
-        let mut ignore = |_: &str| {};
-        let request = Network.request(&provider, &prompt, &[], &mut ignore);
-        tokio::pin!(request);
-        let mut review = tokio::time::interval(Duration::from_secs(2));
-        review.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        review.tick().await;
-        let reply = loop {
-            tokio::select! {
-                result=&mut request=>break result.map_err(|_|Error::Storage)?,
-                _=review.tick()=>{self.current().await?;}
+        for id in credentials {
+            let Some(provider) = selection.credential(&id) else {
+                continue;
+            };
+            let mut emitted = false;
+            let result = {
+                let mut progress = |part: &str| emitted |= !part.is_empty();
+                let request = Network.request(provider, &prompt, &[], &mut progress);
+                tokio::pin!(request);
+                loop {
+                    tokio::select! {
+                        result = &mut request => break result,
+                        _ = tokio::time::sleep(Duration::from_secs(2)) => { self.current().await?; }
+                    }
+                }
+            };
+            selection = self.current().await?;
+            let reply = match result {
+                Err(error) if retry_credential(error, emitted) => continue,
+                result => result.map_err(|_| Error::Storage)?,
+            };
+            if !reply.message.tool_calls.is_empty() {
+                return Err(Error::InvalidRecord);
             }
-        };
-        self.current().await?;
-        if !reply.message.tool_calls.is_empty() {
-            return Err(Error::InvalidRecord);
+            return Ok(TextReply {
+                text: reply.message.content,
+                model: reply.model,
+                input: reply.usage.input as i64,
+                output: reply.usage.output as i64,
+                partial: reply.usage.partial || !reply.usage.reported,
+            });
         }
-        Ok(TextReply {
-            text: reply.message.content,
-            model: reply.model,
-            input: reply.usage.input as i64,
-            output: reply.usage.output as i64,
-            partial: reply.usage.partial || !reply.usage.reported,
-        })
+        Err(Error::Storage)
     }
 }

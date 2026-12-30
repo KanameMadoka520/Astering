@@ -21,6 +21,12 @@ SOURCE = json.loads(SPEC.read_bytes())
 METHODS = {"get", "post", "put", "patch", "delete"}
 
 
+NATIVE_OPERATIONS = {
+    ("post", "/system/mail-settings/test"): "system-test-mail",
+    ("get", "/compass/spaces/{space}/audience-options"): "compass-spaces-audience-options",
+}
+
+
 def operations(doc):
     return {(verb, path): op["operationId"] for path, methods in doc["paths"].items()
             for verb, op in methods.items() if verb in METHODS}
@@ -183,6 +189,10 @@ await import(process.env.GENERATOR)
         for name, key in [("AdminUser", "is_protected"), ("Project", "owner_default"),
                           ("Project", "owner_protected")]:
             assert key in declaration(name) and key not in declaration(name + "Writable")
+        for key in ("can_manage_audience", "restricted"):
+            assert key in declaration("CompassEntryBody") and key not in declaration("CompassEntryBodyWritable")
+        assert "fallback_keys?" in declaration("Connection")
+        assert "api_key" not in declaration("Connection")
         assert "size?" in declaration("DrivePreviewData")
         for name in ("TimeEntriesCreate", "TimeEntriesTimerStop", "TimeEntriesDelete",
                      "TimeEntriesRead", "PatchTimeEntriesRead", "TimeEntriesUpdate"):
@@ -203,14 +213,14 @@ def sdk(binary, generate=False):
     doc = json.loads(body)
     canonical(doc)
     assert doc["servers"] == [{"url": "/api/v2"}]
-    expected = operations(SOURCE) | {("post", "/system/mail-settings/test"): "system-test-mail"}
+    expected = operations(SOURCE) | NATIVE_OPERATIONS
     assert operations(doc) == expected
-    assert len(set(operations(doc).values())) == 370
+    assert len(set(operations(doc).values())) == 371
     if generate:
         check_client(root, doc)
     json.dump(doc, sys.stdout, ensure_ascii=False, sort_keys=True, indent=2)
     print()
-    print("PASS 369 compatibility operations and native SMTP test, schemas and local references", file=sys.stderr)
+    print("PASS 369 compatibility operations plus SMTP test and Compass audience options", file=sys.stderr)
 
 
 def validate(spec, rule, value, label):
@@ -246,9 +256,8 @@ def published(host):
         current = response.json()
         assert current["openapi"] == version
         expected = {k: v for k, v in operations(SOURCE).items() if not withheld(k[1])}
-        expected[("post", "/system/mail-settings/test")] = "system-test-mail"
-        assert operations(current) == expected
-        assert len(operations(current)) == 356
+        assert operations(current) == expected | NATIVE_OPERATIONS
+        assert len(operations(current)) == 357
         yaml_text = request(host, base + ".yaml")
         assert yaml_text.headers["Content-Type"].startswith("application/openapi+yaml")
         assert yaml.load(yaml_text.content, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)) == current
@@ -279,7 +288,7 @@ def published(host):
         asset = url + "/" + renderer + ".standalone.js"
         assert "https://" not in page and asset in page and "Vikunja" not in page
         assert len(request(host, asset).content) > 800000
-    print("PASS installed 356 operations, both OpenAPI dialects in JSON/YAML, v1 Swagger and local docs")
+    print("PASS installed 357 operations, both OpenAPI dialects in JSON/YAML, v1 Swagger and local docs")
     standalone(host, doc)
     return doc
 
@@ -437,7 +446,7 @@ def module_filter(db, files):
                 if "time-entries" in path and "time_tracking" not in modules:
                     continue
                 expected.add((verb, path))
-            assert set(operations(current)) == expected, configuration
+            assert set(operations(current)) == expected | NATIVE_OPERATIONS.keys(), configuration
     print("PASS site-specific documentation with all modules disabled, administration only and time only")
 
 

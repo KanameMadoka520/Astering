@@ -54,6 +54,7 @@ const CHANGES: &[Change] = &[
     change!("0010_compass_creations", "astering_compass_creations"),
     change!("0011_project_access", "astering_project_access_signal()"),
     change!("0012_task_creations", "astering_task_creations"),
+    change!("0013_compass_audience", "astering_compass_audiences"),
 ];
 
 pub(super) const LATEST: usize = CHANGES.len();
@@ -157,6 +158,11 @@ pub(super) async fn serving(db: &sqlx::PgPool) -> bool {
            AND has_table_privilege('public.astering_task_creations', 'INSERT')
            AND has_table_privilege('public.astering_task_creations', 'UPDATE')
            AND has_table_privilege('public.astering_task_creations', 'DELETE')
+           AND has_table_privilege('public.astering_compass_audiences', 'SELECT')
+           AND has_table_privilege('public.astering_compass_audiences', 'INSERT')
+           AND has_table_privilege('public.astering_compass_audiences', 'UPDATE')
+           AND has_table_privilege('public.astering_compass_audiences', 'DELETE')
+           AND to_regprocedure('public.astering_compass_entry_visible(bigint,bigint,bigint)') IS NOT NULL
            AND (",
         include_str!("schema/access.sql"),
         ")
@@ -188,7 +194,19 @@ async fn revision(db: &mut PgConnection) -> Check<usize> {
         return Err(DRIFT);
     }
     for (i, c) in CHANGES.iter().enumerate() {
-        let present = if c.table.ends_with("()") {
+        let present = if c.key == "0013_compass_audience" {
+            let (function, relation): (bool, bool) = sqlx::query_as(
+                "SELECT to_regprocedure('public.astering_compass_entry_visible(bigint,bigint,bigint)') IS NOT NULL,
+                    to_regclass('public.astering_compass_audiences') IS NOT NULL",
+            )
+            .fetch_one(&mut *db)
+            .await
+            .map_err(|_| READ)?;
+            if function != relation {
+                return Err(DRIFT);
+            }
+            function
+        } else if c.table.ends_with("()") {
             sqlx::query_scalar("SELECT EXISTS(SELECT FROM pg_catalog.pg_proc WHERE pronamespace='public'::regnamespace AND proname=$1 AND pronargs=0)")
                 .bind(c.table.trim_end_matches("()"))
                 .fetch_one(&mut *db)
@@ -333,7 +351,11 @@ async fn revert(db: &mut PgConnection, from: usize) -> Check<()> {
                     .await
                     .map_err(|_| READ)?;
             if pending {
-                return Err(PENDING);
+                return Err(if c.key == "0013_compass_audience" {
+                    "Rollback refused: restricted Compass entries still exist"
+                } else {
+                    PENDING
+                });
             }
         }
         execute(db, down).await?;

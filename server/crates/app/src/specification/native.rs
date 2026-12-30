@@ -35,6 +35,19 @@ pub(super) fn catalog(source: &str) -> Result<Value, StatusCode> {
             json!("User session issued by /api/v2/login or a configured sign-in provider.");
         auth["APITokenAuth"]["description"] =
             json!("A scoped Astering API token created at /api/v2/tokens.");
+        doc["components"]["schemas"]["Connection"]["properties"]["fallback_keys"] = json!({
+            "type":"array",
+            "maxItems":7,
+            "description":"Ordered backup credentials for a chat connection with a primary key. Omit to keep the saved list at the same endpoint and protocol. Send an empty array to remove all backups. Saved keys are returned as slot IDs only.",
+            "items":{
+                "type":"object","additionalProperties":false,"required":["id"],
+                "properties":{
+                    "id":{"type":"string","minLength":1,"maxLength":80,"pattern":"^[A-Za-z0-9_-]+$"},
+                    "api_key":{"type":"string","maxLength":4096,"writeOnly":true,
+                        "description":"Required for a new ID. Omit or leave empty to keep the secret for an existing ID at the same endpoint and protocol."}
+                }
+            }
+        });
         doc["paths"]["/system/mail-settings/test"] = json!({"post": {
             "operationId":"system-test-mail",
             "summary":"Send a test email",
@@ -60,6 +73,7 @@ pub(super) fn catalog(source: &str) -> Result<Value, StatusCode> {
             }
         }});
         time::describe(&mut doc)?;
+        super::compass::describe(&mut doc)?;
         let run = &mut doc["components"]["schemas"]["Automation-runRequest"]["properties"];
         if !run["request_id"].is_object() {
             return Err(ERROR);

@@ -27,7 +27,7 @@
 	let stale = $state(false)
 	let endpoint = $derived(searchEndpoint(form))
 	const draft = $derived.by(() => {
-		const connection: Entry = { ...form }
+		const { fallback_keys: _fallbackKeys, ...connection } = form
 		if (connection.api_key || !preserve) delete connection.copy_key_from
 		return connection
 	})

@@ -61,18 +61,20 @@ pub(super) async fn visible(
         allowed[i] = match tool.module {
             Module::ProjectTasks => projects_visible(acl, options, row, &payload),
             Module::Compass => {
-                let key = if row.tool.ends_with("_space") {
-                    "id"
-                } else {
-                    "space_id"
-                };
-                let Some(space) = payload[key].as_i64().filter(|id| *id > 0) else {
+                let Some(id) = payload["id"].as_i64().filter(|id| *id > 0) else {
                     continue;
                 };
-                let need = if key == "id" { 2 } else { 1 };
-                compass::access(tx, user.id(), space, false)
+                let (space, entry) = if row.tool.ends_with("_space") {
+                    (id, None)
+                } else {
+                    let Some(space) = payload["space_id"].as_i64().filter(|id| *id > 0) else {
+                        continue;
+                    };
+                    (space, Some(id))
+                };
+                compass::historical_access(tx, user.id(), space, entry)
                     .await
-                    .is_ok_and(|r| r >= need)
+                    .is_ok()
             }
             Module::Notes => false,
         };

@@ -12,6 +12,7 @@ import time
 import requests
 
 from record_contention import compete
+from archive_http import cli
 from restore import compose, created, database, drive, dump, lab, out, restore, verify_lab
 from roundtrip import clients
 from traffic_http import candidate, sql
@@ -30,6 +31,7 @@ def pair(public):
         pg.unlink()
         files = folder / "files"
         files.mkdir()
+        cli(db, files, "migrate", "up")
         os.chown(files, 1000, 1000)
         enabled = "true" if public else "false"
         assert db in created

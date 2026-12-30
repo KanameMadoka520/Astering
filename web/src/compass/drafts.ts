@@ -3,6 +3,7 @@
 import { isCompassEntryTheme, isCompassKind, type CompassEntryTheme, type CompassKind } from './constants'
 import { COMPASS_IMAGE_ATTRIBUTE } from './images'
 import { compassStorageKey, readCompassJson, removeCompassStorage, writeCompassStorage } from './storage'
+import { parseAudience, type AudienceChoice } from './audience'
 
 /** Everything the writing desk edits. Pin and state are not here: they change elsewhere and must not be rolled back. */
 export type CompassDraftFields = {
@@ -39,6 +40,7 @@ export type CompassDraft = {
 	baseRevision: number
 	savedAt: string
 	fields: CompassDraftFields
+	audience?: AudienceChoice
 	creation?: 'unconfirmed' | 'conflict'
 }
 
@@ -90,6 +92,7 @@ export function loadCompassDraft(key: string, spaceId: number, entryId: number):
 		return null
 	const creation =
 		record.creation === 'unconfirmed' || record.creation === 'conflict' ? record.creation : undefined
+	const audience = parseAudience(record.audience)
 	return {
 		v: 1,
 		spaceId,
@@ -97,6 +100,7 @@ export function loadCompassDraft(key: string, spaceId: number, entryId: number):
 		baseRevision: typeof record.baseRevision === 'number' ? record.baseRevision : 0,
 		savedAt: typeof record.savedAt === 'string' ? record.savedAt : '',
 		fields,
+		...(audience === undefined ? {} : { audience }),
 		...(creation ? { creation } : {}),
 	}
 }

@@ -22,6 +22,9 @@ fn sdk_catalog() {
     assert_eq!(test_mail["operationId"], "system-test-mail");
     assert_eq!(test_mail["security"], json!([{"JWTKeyAuth":[]}]));
     assert!(test_mail["responses"]["204"].is_object());
+    let audience = &catalog["paths"]["/compass/spaces/{space}/audience-options"]["get"];
+    assert_eq!(audience["operationId"], "compass-spaces-audience-options");
+    assert_eq!(audience["security"], json!([{"JWTKeyAuth":[]}]));
     for path in [
         "/ai/automations",
         "/projects/{project}/tasks",
@@ -50,6 +53,9 @@ fn sdk_catalog() {
         env!("CARGO_PKG_LICENSE")
     );
     let fields = &catalog["components"]["schemas"];
+    let backups = &fields["Connection"]["properties"]["fallback_keys"];
+    assert_eq!(backups["maxItems"], 7);
+    assert_eq!(backups["items"]["properties"]["api_key"]["writeOnly"], true);
     let check = &fields["Task-routine-check-inRequest"];
     assert_eq!(check["required"], json!(["date", "completed"]));
     assert_eq!(check["properties"]["expected_current_amount"]["minimum"], 0);

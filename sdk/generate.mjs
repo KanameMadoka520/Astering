@@ -15,6 +15,27 @@ if (process.env.ASTERING_SDK_KEEP_V81 === '1') {
 	for (const [path, methods] of Object.entries(native.paths)) {
 		specification.paths[path] ??= methods
 	}
+	const schemas = specification.components.schemas
+	const nativeSchemas = native.components.schemas
+	for (const [schema, properties] of [
+		['Connection', ['fallback_keys']],
+		['CompassEntryBody', ['audience', 'can_manage_audience', 'restricted']],
+	]) {
+		for (const name of properties) {
+			const definition = nativeSchemas[schema].properties[name]
+			if (definition) schemas[schema].properties[name] = definition
+		}
+	}
+	for (const name of ['CompassAudience', 'CompassAudienceOption', 'PaginatedCompassAudienceOption']) {
+		if (nativeSchemas[name]) schemas[name] = nativeSchemas[name]
+	}
+	const path = '/compass/entries/{entry}'
+	for (const media of ['application/merge-patch+json', 'application/merge-patch+shorthand']) {
+		const patch = native.paths[path].patch.requestBody.content[media].schema.properties
+		if (patch.audience) {
+			specification.paths[path].patch.requestBody.content[media].schema.properties.audience = patch.audience
+		}
+	}
 }
 
 await createClient({

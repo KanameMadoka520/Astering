@@ -137,6 +137,7 @@ impl Worker {
                     }),
                     slot: Arc::new(Slot {
                         cancel: lease.slot.cancel.child_token(),
+                        credentials: Arc::clone(&lease.slot.credentials),
                         ..Default::default()
                     }),
                 },

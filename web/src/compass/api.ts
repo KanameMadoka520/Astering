@@ -4,6 +4,7 @@ import * as sdk from '@sdk/sdk.gen'
 import type { CompassEntryBodyWritable, CompassSpaceBodyWritable } from '@sdk/types.gen'
 import type { Session } from '../core/session'
 import { guard, invalidateDrive } from '../drive/service'
+import type { AudienceKind, AudienceOption } from './audience'
 import {
 	normalizeEntry,
 	normalizeSpace,
@@ -19,6 +20,7 @@ const index = ['compass', 'index'] as const
 const shelf = (n: number) => ['compass', 'space', n] as const
 const story = (n: number) => ['compass', 'entry', n] as const
 const short = { gcTime: 90000, staleTime: 15000 }
+const accessRefresh = 30000
 type Signal = { signal: AbortSignal }
 export function spaces(session: Session) {
 	return {
@@ -106,7 +108,7 @@ export function spaceQuery(session: Session, space: number) {
 		gcTime: 0,
 		refetchOnWindowFocus: 'always' as const,
 		refetchInterval: ({ state }: { state: { data?: Space } }) =>
-			state.data?.team_id ? 30000 : (false as const),
+			state.data?.team_id ? accessRefresh : (false as const),
 		queryFn: async ({ signal }: Signal) => {
 			const { data } = await sdk.compassSpacesRead({ client: session.client, path: { space }, signal })
 			guard(session, signal)
@@ -120,6 +122,11 @@ export function entryQuery(session: Session, entry: number) {
 		enabled: id(entry),
 		gcTime: 0,
 		refetchOnWindowFocus: 'always' as const,
+		refetchInterval: ({ state }: { state: { data?: Entry } }) => {
+			if (!state.data) return false as const
+			const header = session.cache.getQueryData<Space>([...shelf(state.data.space_id), 'header'])
+			return header?.team_id === 0 ? (false as const) : accessRefresh
+		},
 		queryFn: async ({ signal }: Signal) => {
 			const { data } = await sdk.compassEntriesRead({ client: session.client, path: { entry }, signal })
 			guard(session, signal)
@@ -132,11 +139,13 @@ export async function recheckAccess(session: Session, space: number, entry?: num
 	await Promise.all(keys.map((queryKey) => session.cache.invalidateQueries({ queryKey, exact: true })))
 	return keys.every((queryKey) => session.cache.getQueryState(queryKey)?.status === 'success')
 }
-export function entries(session: Session, space: number, book: Book = empty) {
+export function entries(session: Session, space: number, book: Book = empty, team = false) {
 	const query = filters(book)
 	return {
 		...short,
 		networkMode: 'online' as const,
+		refetchOnWindowFocus: team ? ('always' as const) : true,
+		refetchInterval: team ? accessRefresh : (false as const),
 		queryKey: [...shelf(space), 'entries', query],
 		queryFn: async ({ signal }: Signal) => {
 			const { data } = await sdk.compassEntriesList({
@@ -151,14 +160,50 @@ export function entries(session: Session, space: number, book: Book = empty) {
 		},
 	}
 }
-export function catalog(session: Session, space: number) {
+export function catalog(session: Session, space: number, team = false) {
 	return {
 		...short,
 		queryKey: [...shelf(space), 'topics'],
+		refetchOnWindowFocus: team ? ('always' as const) : true,
+		refetchInterval: team ? accessRefresh : (false as const),
 		queryFn: async ({ signal }: Signal) => {
 			const { data } = await sdk.compassTopicsList({ client: session.client, path: { space }, signal })
 			guard(session, signal)
 			return data
+		},
+	}
+}
+export type EntryWrite = CompassEntryBodyWritable
+export function audienceOptions(
+	session: Session,
+	space: number,
+	kind: AudienceKind,
+	query: { q?: string; ids?: string; page: number; per_page: number },
+	enabled: boolean,
+) {
+	return {
+		queryKey: [...shelf(space), 'audience-options', kind, query],
+		enabled,
+		gcTime: 0,
+		retry: false,
+		queryFn: async ({ signal }: Signal) => {
+			const rows: AudienceOption[] = []
+			let page = query.page
+			let pages = 1
+			do {
+				const { data } = await sdk.compassSpacesAudienceOptions({
+					client: session.client,
+					path: { space },
+					query: { ...query, page, kind },
+					cache: 'no-store',
+					signal,
+				})
+				guard(session, signal)
+				rows.push(...(data.items ?? []).filter((item) => id(item.id) && typeof item.name === 'string'))
+				pages = data.total_pages ?? 1
+				page++
+			} while (query.ids && page <= pages)
+			return { rows, pages }
 		},
 	}
 }
@@ -221,7 +266,7 @@ export async function saveBook(
 export async function saveEntry(
 	session: Session,
 	space: number,
-	body: CompassEntryBodyWritable,
+	body: EntryWrite,
 	signal: AbortSignal,
 	entry?: number,
 	creationKey?: string,
@@ -298,4 +343,18 @@ export function revoke(session: Session, space?: number, entry?: number) {
 	}
 	session.cache.removeQueries({ queryKey: index, type: 'inactive' })
 	void session.cache.invalidateQueries({ queryKey: index })
+}
+export function revokeEntry(session: Session, entry: number, space: number) {
+	if (session.signal.aborted) return
+	const queryKey = story(entry)
+	void session.cache.cancelQueries({ queryKey }, { revert: false })
+	session.cache.removeQueries({ queryKey, type: 'inactive' })
+	for (const query of session.cache.getQueryCache().findAll({ queryKey, type: 'active' })) {
+		// An observed query keeps its last successful data on refetch errors.
+		query.setState({ data: undefined })
+	}
+	if (space) {
+		session.cache.removeQueries({ queryKey: shelf(space), type: 'inactive' })
+		void session.cache.invalidateQueries({ queryKey: shelf(space), type: 'active' })
+	}
 }

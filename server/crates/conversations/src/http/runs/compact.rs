@@ -1,7 +1,7 @@
 //! Compact only a projection of terminal, public turns. A partial batch is
 //! never used as context. Keep all original turns, attachments and receipts.
 use super::{worker::Lease, *};
-use astering_agent_runtime::{Failure, Usage};
+use astering_agent_runtime::{Answer, Failure, ResponseDiagnostics, Usage};
 use serde_json::value::{RawValue, to_raw_value};
 
 #[derive(Deserialize)]
@@ -45,6 +45,7 @@ pub(super) async fn start(
             let mut out = Conversation::from_record(&row, &raw)?;
             let job = Job::new(lease, &out, selection)?;
             let mut doc = Document::parse(&raw)?;
+            job.lease.slot.load_credentials(&doc)?;
             doc.set("compacting", true)?;
             doc.set("compact_text", "")?;
             doc.set("compact_error", "")?;
@@ -80,6 +81,7 @@ struct Job<L = Lease> {
     limit: usize,
     started: Instant,
     requested: String,
+    destination: ring::digest::Digest,
     model: String,
     usage: Usage,
 }
@@ -187,6 +189,7 @@ impl Job {
             if !doc.get::<bool>("compacting")? || doc.turns()?.len() != self.through {
                 return Err(Error::Changed);
             }
+            self.lease.slot.save_credentials(&mut doc)?;
             doc.set("compacting", false)?;
             doc.set("compact_text", "")?;
             doc.set("compact_progress", &self.progress)?;
@@ -244,6 +247,7 @@ impl<L: std::borrow::Borrow<Lease>> Job<L> {
             limit,
             started: Instant::now(),
             requested: p.model().into(),
+            destination: selection.destination,
             model: p.model().into(),
             usage: Usage::default(),
         })
@@ -275,11 +279,62 @@ impl<L: std::borrow::Borrow<Lease>> Job<L> {
         if p.model() != self.requested
             || p.protocol() != self.progress["protocol"]
             || p.endpoint() != self.progress["endpoint"]
+            || selection.destination.as_ref() != self.destination.as_ref()
         {
             return Err("CONNECTION_CHANGED".into());
         }
         Ok(selection)
     }
+
+    async fn request(
+        &self,
+        selection: &Selection,
+        messages: &[Message],
+        delta: &mut (dyn FnMut(&str) + Send),
+    ) -> std::result::Result<
+        (
+            std::result::Result<Answer, Failure>,
+            Option<ResponseDiagnostics>,
+        ),
+        String,
+    > {
+        let lease = self.lease.borrow();
+        let mut result = (Err(Failure::Unavailable), None);
+        for id in lease.slot.credential_order(selection) {
+            let current = self.authorized().await?;
+            let Some(provider) = current.credential(&id) else {
+                continue;
+            };
+            let mut emitted = false;
+            result = {
+                let mut progress = |part: &str| {
+                    emitted |= !part.is_empty();
+                    delta(part);
+                };
+                let request =
+                    lease
+                        .api
+                        .gateway
+                        .request_with_diagnostics(provider, messages, &mut progress);
+                tokio::pin!(request);
+                loop {
+                    tokio::select! {
+                        result = &mut request => break result,
+                        _ = tokio::time::sleep(Duration::from_secs(2)) => { self.authorized().await?; }
+                    }
+                }
+            };
+            self.authorized().await?;
+            match result.0 {
+                Err(error) if retry_credential(error, emitted) => continue,
+                Ok(_) => lease.slot.pin_credential(&current, id),
+                Err(_) => (),
+            }
+            break;
+        }
+        Ok(result)
+    }
+
     async fn process(&mut self) -> std::result::Result<(), String> {
         let mut offset = 0;
         let mut batch = 0;
@@ -287,7 +342,8 @@ impl<L: std::borrow::Borrow<Lease>> Job<L> {
             let part = bounded(&self.history[offset..], self.limit);
             batch += 1;
             for attempt in 1..=2 {
-                let p = self.authorized().await?.provider;
+                let selection = self.authorized().await?;
+                let p = &selection.provider;
                 self.progress["batch"] = batch.into();
                 self.progress["attempt"] = attempt.into();
                 self.publish();
@@ -314,21 +370,7 @@ impl<L: std::borrow::Borrow<Lease>> Job<L> {
                     }
                     slot.changed()
                 };
-                let (answer, response) = {
-                    let request = self.lease.borrow().api.gateway.request_with_diagnostics(
-                        &p,
-                        &messages,
-                        &mut progress,
-                    );
-                    tokio::pin!(request);
-                    loop {
-                        tokio::select! {
-                            result=&mut request=>break result,
-                            _=tokio::time::sleep(Duration::from_secs(2))=>{self.authorized().await?;}
-                        }
-                    }
-                };
-                self.authorized().await?;
+                let (answer, response) = self.request(&selection, &messages, &mut progress).await?;
                 let usage = match (&answer, &response) {
                     (Ok(answer), _) => answer.usage,
                     (Err(_), Some(response)) => response.usage,

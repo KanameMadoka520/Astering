@@ -23,14 +23,25 @@ fn supported(mime: &str) -> bool {
 
 pub(crate) struct Prepared(BTreeMap<i64, (i64, i32, i32)>);
 
-async fn present(db: &mut PgConnection, sid: i64, ids: &[i64]) -> Result<BTreeSet<i64>> {
+async fn reusable(
+    db: &mut PgConnection,
+    sid: i64,
+    target: Option<i64>,
+    ids: &[i64],
+) -> Result<BTreeSet<i64>> {
     if sid == 0 || ids.is_empty() {
         return Ok(BTreeSet::new());
     }
-    let rows:Vec<i64>=sqlx::query_scalar("SELECT m.file_id FROM compass_media m JOIN compass_spaces s ON s.id=m.space_id
+    // A reference in another restricted entry must not grant the power to
+    // publish somebody else's image to a broader audience.
+    let rows: Vec<i64> = sqlx::query_scalar(
+        "SELECT m.file_id FROM compass_media m JOIN compass_spaces s ON s.id=m.space_id
         WHERE m.space_id=$1 AND m.file_id=ANY($2) AND (s.background_file_id=m.file_id OR EXISTS(
-           SELECT 1 FROM compass_entry_media e WHERE e.space_id=m.space_id AND e.file_id=m.file_id))")
-        .bind(sid).bind(ids).fetch_all(db).await?;
+           SELECT FROM compass_entry_media e
+           LEFT JOIN astering_compass_audiences a ON a.entry_id=e.entry_id
+           WHERE e.space_id=m.space_id AND e.file_id=m.file_id AND (e.entry_id=$3 OR a.entry_id IS NULL)))",
+    )
+    .bind(sid).bind(ids).bind(target).fetch_all(db).await?;
     Ok(rows.into_iter().collect())
 }
 
@@ -41,6 +52,7 @@ impl Prepared {
         app: &Application,
         actor: &AccountActor,
         sid: i64,
+        target: Option<i64>,
         ids: &[i64],
     ) -> Result<Self> {
         let mut files = BTreeMap::new();
@@ -48,7 +60,7 @@ impl Prepared {
             return Ok(Self(files));
         }
         let mut db = app.0.pool.acquire().await?;
-        let known = present(&mut db, sid, ids).await?;
+        let known = reusable(&mut db, sid, target, ids).await?;
         let missing: Vec<i64> = ids
             .iter()
             .copied()
@@ -98,12 +110,13 @@ impl Prepared {
         db: &mut PgConnection,
         actor: &AccountActor,
         sid: i64,
+        target: Option<i64>,
         ids: &[i64],
     ) -> Result<()> {
         if ids.is_empty() {
             return Ok(());
         }
-        let known = present(db, sid, ids).await?;
+        let known = reusable(db, sid, target, ids).await?;
         for &id in ids {
             if known.contains(&id) {
                 continue;
@@ -144,7 +157,15 @@ impl Mounted {
         sid: i64,
         id: i64,
     ) -> Result<Option<Self>> {
-        let file: Option<File> = if present(db, sid, &[id]).await?.contains(&id) {
+        let visible: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT FROM compass_media m JOIN compass_spaces s ON s.id=m.space_id
+            WHERE m.space_id=$1 AND m.file_id=$2 AND (s.background_file_id=m.file_id OR EXISTS (
+                SELECT FROM compass_entry_media m2 JOIN compass_entries e ON e.id=m2.entry_id AND e.space_id=m2.space_id
+                WHERE m2.space_id=m.space_id AND m2.file_id=m.file_id
+                    AND astering_compass_entry_visible(e.id,e.created_by_id,$3))))",
+        )
+        .bind(sid).bind(id).bind(actor.id()).fetch_one(&mut *db).await?;
+        let file: Option<File> = if visible {
             sqlx::query_as("SELECT f.id,''::text AS name,COALESCE(f.mime,'') mime,f.size,f.created
                 FROM files f LEFT JOIN drive_files d ON d.file_id=f.id WHERE f.id=$1 AND NOT COALESCE(d.purging,false)")
                 .bind(id).fetch_optional(db).await?

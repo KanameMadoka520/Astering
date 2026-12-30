@@ -177,6 +177,60 @@ pub(super) async fn run(app: Application) {
             .unwrap(),
         [false]
     );
+    let service = app.routes();
+    let another = api(
+        &service,
+        &token,
+        "POST",
+        &format!("/compass/spaces/{sid}/entries"),
+        json!({"title":"Whole team first"}),
+        201,
+    )
+    .await;
+    let shared_id = another["id"].as_i64().unwrap();
+    let update = invoke(
+        &app,
+        &reader,
+        "update_compass_entry",
+        json!({"id":shared_id,"revision":1,"title":"Reader update"}),
+    )
+    .await
+    .unwrap()
+    .to_string();
+    let previously_visible = astering_conversations::HistoricalResult {
+        tool: "update_compass_entry",
+        arguments: "{}",
+        result: &update,
+        request_content: true,
+        project_ids: &[],
+        has_operation: true,
+    };
+    assert_eq!(
+        app.history_access(&reader, &grants, &[previously_visible])
+            .await
+            .unwrap(),
+        [true]
+    );
+    api(
+        &service,
+        &token,
+        "PATCH",
+        &format!("/compass/entries/{shared_id}"),
+        json!({"revision":2,"audience":{"member_ids":[],"team_ids":[]}}),
+        200,
+    )
+    .await;
+    assert_eq!(
+        app.history_access(&reader, &grants, &[previously_visible])
+            .await
+            .unwrap(),
+        [false]
+    );
+    assert!(
+        invoke(&app, &reader, "get_compass_entry", json!({"id":shared_id}))
+            .await
+            .is_err()
+    );
     sqlx::query("DELETE FROM team_members WHERE user_id=73 AND team_id=$1")
         .bind(group)
         .execute(&app.0.pool)

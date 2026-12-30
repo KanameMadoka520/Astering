@@ -365,6 +365,7 @@
 				<div class="accent">
 					<small class="digits">
 						{kindName(row.kind, zh)} / {bins[status][zh ? 0 : 1]} · REV {row.revision}
+						{#if row.restricted}· {zh ? '限制可见' : 'Restricted visibility'}{/if}
 						{#if row.pinned}
 							· {zh ? '已置顶' : 'Guiding light'}{/if}
 					</small>
