@@ -84,8 +84,8 @@
 							: 'Email change cancelled.'
 						: user.pending_email
 							? zh
-								? '请在新邮箱中打开确认链接。'
-								: 'Open the confirmation link in your new inbox.'
+								? '已提交发送申请。请在新邮箱查收确认链接。'
+								: 'Confirmation email queued. Check your new inbox for the link.'
 							: zh
 								? '收件邮箱已更新。'
 								: 'Email updated.'
@@ -124,7 +124,9 @@
 			<aside>
 				<strong>{zh ? '等待确认' : 'Pending confirmation'} · {session.user.pending_email}</strong>
 				<p>
-					{zh ? '确认之前，原邮箱继续接收通知。' : 'Until verified, notifications go to your current email.'}
+					{zh
+						? '确认之前，原邮箱继续接收通知。如果新邮箱没有收到，请检查垃圾邮件或重发。'
+						: 'Until verified, notifications go to your current inbox. Check spam or resend if the link is missing.'}
 				</p>
 				<button class="action" disabled={busy} onclick={() => send('resend')}>
 					{localize('user.settings.updateEmailResend', zh ? '重发确认邮件' : 'Resend confirmation')}

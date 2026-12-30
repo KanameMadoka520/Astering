@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
 use zeroize::Zeroize;
 
+pub(super) mod test;
+
 use crate::operators::can_configure as allowed;
 pub(super) async fn access(State(app): State<Application>, actor: Actor) -> Json<Value> {
     app.envelope(
@@ -26,14 +28,6 @@ pub(super) enum Message {
 }
 impl Message {
     fn error(self, headers: &HeaderMap) -> Problem {
-        let zh = headers
-            .get("accept-language")
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|s| {
-                s.trim()
-                    .get(..2)
-                    .is_some_and(|v| v.eq_ignore_ascii_case("zh"))
-            });
         let (code, en, cn) = match self {
             Self::Required => (
                 400,
@@ -79,9 +73,16 @@ impl Message {
         Problem::Request(
             StatusCode::from_u16(code).expect("constant status"),
             0,
-            if zh { cn } else { en },
+            if chinese(headers) { cn } else { en },
         )
     }
+}
+fn chinese(headers: &HeaderMap) -> bool {
+    headers
+        .get("accept-language")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().get(..2))
+        .is_some_and(|v| v.eq_ignore_ascii_case("zh"))
 }
 
 // Go's encrypted record uses exported field names. Never expose this type as

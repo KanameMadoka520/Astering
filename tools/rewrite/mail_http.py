@@ -133,8 +133,22 @@ def test(db, files):
                 print('Loopback SMTP delivery, single-use reset and session revocation passed.',flush=True)
             # Password recovery and pending email changes are independent
             # fixtures. Each runs with a real, unmodified public throttle.
-            with new(db,files,local_smtp=smtp.server_address[1]) as base:
+            operator = int(out(*psql, db, '-c', "SELECT id FROM users WHERE username='mapper'"))
+            with new(db,files,local_smtp=smtp.server_address[1],operator=operator,mail_settings_admin=True) as base:
                 req,owner,reader,editor=clients(base,('mapper','reader','editor'))
+                mail = '/system/mail-settings'
+                revision = req(mail)['revision']
+                payload = {'recipient': 'guest@example.test', 'revision': revision}
+                req(mail+'/test', payload, who=reader, status=403)
+                req(mail+'/test', {**payload, 'revision': revision + 1}, status=409)
+                req(mail+'/test', {**payload, 'recipient': 'guest@example.test\nBcc: other@example.test'}, status=422)
+                assert smtp.queue.empty()
+                req(mail+'/test', payload, status=204)
+                assert 'This is a test email' in receive()
+                req(mail+'/test', payload, status=429)
+                assert smtp.queue.empty()
+                assert req(mail)['revision'] == revision
+                print('PASS SMTP test: role, revision, valid recipient, actual relay acceptance and cooldown', flush=True)
                 url='/user/settings/email'
                 for who,name,confirm in [(reader,'reader',False),(editor,'editor',True)]:
                     target=name+'-next@example.test'
@@ -152,6 +166,13 @@ def test(db, files):
                     assert profile['email']==(target if confirm else previous)
                     assert not profile.get('pending_email')
                 print('PASS pending address, confirmation mail, cancellation and consumed links',flush=True)
+            with new(db,files,local_smtp=smtp.server_address[1],operator=operator,mail_settings_admin=True) as base:
+                req,owner,reader,editor=clients(base,('mapper','reader','editor'))
+                r = owner.post(base+'/v2'+mail+'/test', json={
+                    'revision': revision, 'recipient': 'rejected@example.test',
+                }, headers={'Accept-Language': 'zh-CN'}, timeout=12)
+                assert r.status_code == 502 and '中继没有确认' in r.json()['detail']
+                assert 'rejected@example.test' not in r.text and smtp.queue.empty()
         finally:
             smtp.shutdown()
             forward.join(5)

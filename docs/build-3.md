@@ -81,8 +81,9 @@ python3 -B tools/rewrite/distribution/package.py "$archive" --commit "$revision"
 ~~~bash
 image_context="$(mktemp -d)"
 tar -xzf "$archive" -C "$image_context"
-base_image="$(awk '$1 == "FROM" {print $2; exit}' "$image_context/Dockerfile")"
-docker pull "$base_image"
+while IFS= read -r base_image; do
+  docker pull "$base_image"
+done < <(awk '$1 == "FROM" {print $2}' "$image_context/Dockerfile")
 docker build --network=none --pull=false -t astering:v3.0.0 "$image_context"
 docker run --network=none --read-only --rm --cap-drop=ALL astering:v3.0.0 version
 ~~~

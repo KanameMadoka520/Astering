@@ -37,7 +37,10 @@ async fn connect(c: &Runtime) -> Result<Client, &'static str> {
         relay.ehlo("astering.local").await.map_err(|_| "ehlo")?;
         return Ok(erased(relay));
     }
-    let mut server = builder.connect().await.map_err(|_| "secure connection")?;
+    let mut server = builder.connect().await.map_err(|error| match error {
+        mail_send::Error::Tls(_) => "tls",
+        _ => "secure connection",
+    })?;
     let mut caps = server.ehlo("astering.local").await.map_err(|_| "ehlo")?;
     if c.auth_type != "none" {
         let selected = match c.auth_type.as_str() {
@@ -60,6 +63,15 @@ async fn connect(c: &Runtime) -> Result<Client, &'static str> {
             .map_err(|_| "authentication")?;
     }
     Ok(erased(server))
+}
+
+pub(super) async fn check(c: &Runtime) -> Result<(), &'static str> {
+    if !c.enabled {
+        return Err("disabled");
+    }
+    let client = connect(c).await?;
+    let _ = timeout(Duration::from_secs(1), client.quit()).await;
+    Ok(())
 }
 
 pub(super) struct Idle {

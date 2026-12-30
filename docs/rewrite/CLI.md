@@ -42,6 +42,8 @@
 
 诊断默认只连接配置的 PostgreSQL。文件目录检查用私有、排他打开的新文件，先解除目录项，再验证写入和读回，不写入已有文件。默认不访问外部身份服务或邮件中继。选择 `doctor --probe-services` 才会尝试 SMTP TCP、LDAP 服务连接、OpenID 发现、已配置的 Redis 限流探针和 S3 只读探针。SMTP TCP 成功只确认能建立连接。须通过 `testmail` 确认中继是否接受具体邮件。超时后应先核对中继记录，以免重复发送。
 
+`astering testmail --check` 使用已保存的 SMTP 配置检查连接和认证，随后退出，不提交邮件。使用私有 CA 时，请把包含该 CA 的可信证书库提供给容器或主机。
+
 `astering doctor --probe-storage-write` 对配置的 S3 前缀执行一次独占写入、读回和条件删除。可以与 `--probe-services` 同时使用。只选择存储写入时仍会执行默认本机检查。S3 探针仅使用随机的 `.astering-doctor-<UUID>` 对象名和随机测试内容。开启版本管理的桶需要读取并删除该对象的确切版本。`--probe-services` 单独使用时仍只进行 S3 读取探针，本地目录沿用上述检查。
 
 S3 写入、读回和删除各有 8 秒上限，失败返回非零。`cleanup=not_created` 表示服务明确拒绝创建，`cleanup=removed` 表示已确认删除本次对象，`cleanup=unconfirmed` 表示仍需核查。根据输出中的 `key_suffix`，在配置桶的原件前缀下查看这一个确切的对象。若同时提供了 `version_id_urlencoded`，先对该值做 URL 解码，再核对对应版本。网络超时后的请求可能迟到，应确认对象和版本归属后再手工清理该单项。诊断不输出凭据、请求头、测试内容或私有文件名。

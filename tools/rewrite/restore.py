@@ -165,7 +165,7 @@ def old(db,files,*,operator=0,objects=None,background_probe=False):
 
 
 @contextmanager
-def new(db,files,*,restricted=False,automation_clock=False,bark_queue=False,hook_mode=None,local_smtp=None,cloud_probe=False,account_preview=False,operator=0,enable_registration=False,web_root=None,objects=None,navigation_socket=None,background_probe=False):
+def new(db,files,*,restricted=False,automation_clock=False,bark_queue=False,hook_mode=None,local_smtp=None,cloud_probe=False,account_preview=False,operator=0,enable_registration=False,web_root=None,objects=None,navigation_socket=None,background_probe=False,mail_settings_admin=False):
     assert db in created
     with socket.socket() as sock:
         sock.bind(("127.0.0.1",0))
@@ -192,6 +192,9 @@ def new(db,files,*,restricted=False,automation_clock=False,bark_queue=False,hook
         assert (web_root/'.vite/manifest.json').is_file()
         env["ASTERING_WEB_ROOT"]=str(web_root)
     env.update(mapper_operator(db,operator))
+    if mail_settings_admin:
+        assert operator
+        env["ASTERING_SETTINGS_ADMIN_IDS"] = str(operator)
     if local_smtp is not None:
         assert isinstance(local_smtp,int) and 1024 < local_smtp < 65536
         env.update(ASTERING_JOBS_MAIL="1",ASTERING_MAILER_ENABLED="true",

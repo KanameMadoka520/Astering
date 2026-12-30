@@ -6,10 +6,23 @@ const input = process.env.ASTERING_OPENAPI_INPUT || process.env.VIKUNJA_OPENAPI_
 if (!input) {
 	throw new Error('ASTERING_OPENAPI_INPUT must point to a local OpenAPI JSON file')
 }
+const native = JSON.parse(readFileSync(input, 'utf8'))
+let specification = native
+if (process.env.ASTERING_SDK_KEEP_V81 === '1') {
+	specification = JSON.parse(readFileSync(new URL('../server/contracts/sdk-v81.json', import.meta.url), 'utf8'))
+	// Keep the checked-in client's compatibility shapes and append new paths
+	// from the Rust catalog. Full native schema checks use the default mode.
+	for (const [path, methods] of Object.entries(native.paths)) {
+		specification.paths[path] ??= methods
+	}
+}
 
 await createClient({
-	input: JSON.parse(readFileSync(input, 'utf8')),
-	output: process.env.ASTERING_SDK_OUTPUT || fileURLToPath(new URL('./generated', import.meta.url)),
+	input: specification,
+	output: {
+		path: process.env.ASTERING_SDK_OUTPUT || fileURLToPath(new URL('./generated', import.meta.url)),
+		module: { extension: '.js' },
+	},
 	plugins: [
 		'@hey-api/typescript',
 		'@hey-api/sdk',

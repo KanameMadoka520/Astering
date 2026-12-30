@@ -203,13 +203,14 @@ def sdk(binary, generate=False):
     doc = json.loads(body)
     canonical(doc)
     assert doc["servers"] == [{"url": "/api/v2"}]
-    assert operations(doc) == operations(SOURCE)
-    assert len(set(operations(doc).values())) == 369
+    expected = operations(SOURCE) | {("post", "/system/mail-settings/test"): "system-test-mail"}
+    assert operations(doc) == expected
+    assert len(set(operations(doc).values())) == 370
     if generate:
         check_client(root, doc)
     json.dump(doc, sys.stdout, ensure_ascii=False, sort_keys=True, indent=2)
     print()
-    print("PASS 369 SDK operation IDs and methods, native schemas and local references", file=sys.stderr)
+    print("PASS 369 compatibility operations and native SMTP test, schemas and local references", file=sys.stderr)
 
 
 def validate(spec, rule, value, label):
@@ -244,8 +245,10 @@ def published(host):
         assert response.headers["Content-Type"].startswith("application/openapi+json")
         current = response.json()
         assert current["openapi"] == version
-        assert operations(current) == {k: v for k, v in operations(SOURCE).items() if not withheld(k[1])}
-        assert len(operations(current)) == 355
+        expected = {k: v for k, v in operations(SOURCE).items() if not withheld(k[1])}
+        expected[("post", "/system/mail-settings/test")] = "system-test-mail"
+        assert operations(current) == expected
+        assert len(operations(current)) == 356
         yaml_text = request(host, base + ".yaml")
         assert yaml_text.headers["Content-Type"].startswith("application/openapi+yaml")
         assert yaml.load(yaml_text.content, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)) == current
@@ -276,7 +279,7 @@ def published(host):
         asset = url + "/" + renderer + ".standalone.js"
         assert "https://" not in page and asset in page and "Vikunja" not in page
         assert len(request(host, asset).content) > 800000
-    print("PASS installed 355 operations, both OpenAPI dialects in JSON/YAML, v1 Swagger and local docs")
+    print("PASS installed 356 operations, both OpenAPI dialects in JSON/YAML, v1 Swagger and local docs")
     standalone(host, doc)
     return doc
 

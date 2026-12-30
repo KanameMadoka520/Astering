@@ -35,6 +35,30 @@ pub(super) fn catalog(source: &str) -> Result<Value, StatusCode> {
             json!("User session issued by /api/v2/login or a configured sign-in provider.");
         auth["APITokenAuth"]["description"] =
             json!("A scoped Astering API token created at /api/v2/tokens.");
+        doc["paths"]["/system/mail-settings/test"] = json!({"post": {
+            "operationId":"system-test-mail",
+            "summary":"Send a test email",
+            "description":"Requires a site-settings administrator session. Uses only the reviewed, saved SMTP revision. Pass 0 when configuration comes from the deployment environment. A 204 confirms SMTP acceptance. Inbox delivery depends on the relay and recipient.",
+            "security":[{"JWTKeyAuth":[]}],
+            "requestBody":{"required":true,"content":{"application/json":{"schema":{
+                "type":"object","additionalProperties":false,"required":["recipient","revision"],
+                "properties":{
+                    "recipient":{"type":"string","format":"email","maxLength":320},
+                    "revision":{"type":"integer","format":"int64","minimum":0}
+                }
+            }}}},
+            "responses":{
+                "204":{"description":"The SMTP relay accepted the test email."},
+                "401":{"description":"A valid session is required."},
+                "403":{"description":"Site-settings administrator permission is required."},
+                "409":{"description":"Reload the saved configuration before testing."},
+                "422":{"description":"Invalid input or SMTP is disabled."},
+                "429":{"description":"Another test is in progress or still in its cooldown."},
+                "500":{"description":"Could not read the saved configuration."},
+                "502":{"description":"The test failed or the relay did not confirm delivery."},
+                "504":{"description":"The test deadline elapsed and delivery may be unknown."}
+            }
+        }});
         time::describe(&mut doc)?;
         let run = &mut doc["components"]["schemas"]["Automation-runRequest"]["properties"];
         if !run["request_id"].is_object() {

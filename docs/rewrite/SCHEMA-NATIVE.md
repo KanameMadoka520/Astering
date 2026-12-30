@@ -6,8 +6,8 @@
 
 | 用途 | 使用的入口 | 覆盖范围 |
 | --- | --- | --- |
-| 生成包含可选模块的客户端 | 下方离线导出的 OpenAPI 3.1 JSON | 369 个方法和路径及其既有 operationId，使用相对服务器地址 `/api/v2`。 |
-| 查看单一部署的可用接口 | `/api/v2/docs`，`/api/v2/openapi.json` 和 `/api/v2/openapi.yaml` | 按站点模块与服务配置筛选。缺省未配置 OpenID、Unsplash、三个外部迁移提供方时有 355 个操作。 |
+| 生成包含可选模块的客户端 | 下方离线导出的 OpenAPI 3.1 JSON | 保留 369 个兼容操作和既有 operationId，另含原生 SMTP 测试，使用相对服务器地址 `/api/v2`。 |
+| 查看单一部署的可用接口 | `/api/v2/docs`，`/api/v2/openapi.json` 和 `/api/v2/openapi.yaml` | 按站点模块与服务配置筛选。缺省未配置 OpenID、Unsplash、三个外部迁移提供方时有 356 个操作。 |
 | 兼容只支持 OpenAPI 3.0 的工具 | `/api/v2/openapi-3.0.json` 和 `/api/v2/openapi-3.0.yaml` | 从同一站点文档生成 3.0.3，转换空值类型、示例、边界及二进制信息。 |
 | 校验单个响应 | `/api/v2/schemas/{name}.json` | 兼容省略后缀和 `/schemas/{name}.json`。内部引用改写为同站地址。 |
 | 维护 v1 集成 | `/api/v1/docs` 和 `/api/v1/docs.json` | Swagger 2.0，保留旧请求方法和模型名。新集成优先使用 v2。 |

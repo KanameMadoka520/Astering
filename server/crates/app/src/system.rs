@@ -15,9 +15,12 @@ mod metrics;
 mod settings;
 mod storage;
 
+use tokio::{sync::Mutex, time::Instant};
+
 pub(crate) struct System {
     mail: Arc<settings::Store>,
     pub(crate) delivery: mail::delivery::Dispatch,
+    mail_test: Mutex<Option<Instant>>,
     telemetry: metrics::Telemetry,
 }
 
@@ -63,16 +66,13 @@ impl System {
         let runtime = Self::settings(cfg)?
             .read()
             .map_err(|_| "Cannot read SMTP settings")?;
-        let body = format!(
-            "This is a test mail!\nIf you received this, Astering is correctly set up to send emails.\n\nGo to your instance: {}\n",
-            cfg.public_url
-        );
-        tokio::time::timeout(
-            std::time::Duration::from_secs(30),
-            mail::delivery::send(&runtime, recipient, "Test from Astering", &body),
-        )
-        .await
-        .map_err(|_| "Delivery timed out. Check the relay before retrying.")?
+        mail::delivery::test(&runtime, recipient, &cfg.public_url).await
+    }
+    pub(crate) async fn check_mail(cfg: &Config) -> std::result::Result<(), &'static str> {
+        let runtime = Self::settings(cfg)?
+            .read()
+            .map_err(|_| "Cannot read SMTP settings")?;
+        mail::delivery::check(&runtime).await
     }
 
     pub(crate) fn new(cfg: &mut Config) -> std::result::Result<Self, &'static str> {
@@ -83,6 +83,7 @@ impl System {
         Ok(Self {
             delivery: mail::delivery::Dispatch::new(cfg, mail.clone())?,
             mail,
+            mail_test: Mutex::default(),
             telemetry: metrics::Telemetry::new(cfg.files.clone()),
         })
     }
@@ -91,6 +92,10 @@ pub(crate) fn routes() -> Router<Application> {
     Router::new()
         .route("/system/settings-access", get(mail::access))
         .route("/system/mail-settings", get(mail::read).post(mail::update))
+        .route(
+            "/system/mail-settings/test",
+            axum::routing::post(mail::test::send),
+        )
         .route("/system/status", get(status))
 }
 async fn status(State(app): State<Application>, _: Actor) -> Result<Json<Value>> {

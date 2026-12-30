@@ -18,6 +18,10 @@ fn sdk_catalog() {
         }
     }
     assert_eq!(count, 369);
+    let test_mail = &catalog["paths"]["/system/mail-settings/test"]["post"];
+    assert_eq!(test_mail["operationId"], "system-test-mail");
+    assert_eq!(test_mail["security"], json!([{"JWTKeyAuth":[]}]));
+    assert!(test_mail["responses"]["204"].is_object());
     for path in [
         "/ai/automations",
         "/projects/{project}/tasks",

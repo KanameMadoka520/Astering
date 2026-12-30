@@ -131,6 +131,9 @@ def execute(work, args):
     )
     base = re.search(rb"^FROM (debian:trixie-slim@sha256:[a-f0-9]{64})$", dockerfile, re.M)
     check(base is not None, "Runtime base must be pinned")
+    trust = re.search(rb"^FROM (alpine:3\.24@sha256:[a-f0-9]{64}) AS trust$", dockerfile, re.M)
+    if b"COPY --from=trust" in dockerfile:
+        check(trust is not None, "The CA bundle image must be pinned")
     for name in ("smoke.py", "compose.yml"):
         content = source(args.commit, name)
         check(content == (REPO / PREVIEW / name).read_bytes(), "Review probe changes " + name)
@@ -177,7 +180,10 @@ def execute(work, args):
             **kwargs,
         )
 
-    docker("image", "inspect", POSTGRES, base.group(1).decode(), "--format", "{{.Id}}")
+    images = [POSTGRES, base.group(1).decode()]
+    if trust:
+        images.append(trust.group(1).decode())
+    docker("image", "inspect", *images, "--format", "{{.Id}}")
     check(not docker("image", "ls", "-q", tag), "Tag collision")
     for resource in ("network", "volume", "container"):
         check(

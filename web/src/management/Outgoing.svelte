@@ -3,7 +3,7 @@
 	import { createQuery } from '@tanstack/svelte-query'
 	import * as sdk from '@sdk/sdk.gen'
 	import { onDestroy } from 'svelte'
-	import { MailCheck, RotateCw, Save } from '@lucide/svelte'
+	import { MailCheck, RotateCw, Save, Send } from '@lucide/svelte'
 	import { sensitive, check, type PanelProps } from './access'
 	import { failure, mailDraft, validateMail } from './model'
 	import type { MailSettings, MailSettingsWritable } from '@sdk/types.gen'
@@ -30,7 +30,11 @@
 		busy = $state(false),
 		error = $state(''),
 		saved = $state(false),
-		stale = $state(false)
+		stale = $state(false),
+		recipient = $state(''),
+		testBusy = $state(false),
+		testError = $state(''),
+		testAccepted = $state(false)
 	let changed = $derived(
 		!!original && (!!secret || clear || JSON.stringify(mailDraft(original)) !== JSON.stringify(draft)),
 	)
@@ -50,6 +54,8 @@
 		saved = false
 		error = ''
 		stale = false
+		testError = ''
+		testAccepted = false
 	}
 	$effect(() => {
 		if (!original && read.data) reset(read.data)
@@ -75,7 +81,7 @@
 	}
 	async function submit(e: SubmitEvent) {
 		e.preventDefault()
-		if (!original || busy || stale || !changed || read.isFetching || (warning && !review)) return
+		if (!original || busy || testBusy || stale || !changed || read.isFetching || (warning && !review)) return
 		const body = { ...draft, clear_password: clear, ...(secret && !clear ? { password: secret } : {}) }
 		error = validateMail(original, body, zh)
 		if (error) return
@@ -97,6 +103,33 @@
 			review = false
 		}
 	}
+	async function sendTest(e: SubmitEvent) {
+		e.preventDefault()
+		if (!original?.enabled || changed || stale || busy || testBusy || read.isFetching || !recipient.trim())
+			return
+		testBusy = true
+		testError = ''
+		testAccepted = false
+		try {
+			await sdk.systemTestMail({
+				client: session.client,
+				body: { recipient: recipient.trim(), revision: original.revision ?? 0 },
+				headers: { 'Accept-Language': lang },
+				signal: ctl.signal,
+			})
+			check(session, ctl.signal)
+			testAccepted = true
+		} catch (e) {
+			if (ctl.signal.aborted) return
+			stale = e instanceof Failure && e.status === 409
+			testError =
+				e instanceof Failure && [422, 429, 502, 504].includes(e.status) && e.detail
+					? e.detail
+					: failure(e, zh)
+		} finally {
+			testBusy = false
+		}
+	}
 </script>
 
 <div class="mg-stack" style="max-width:920px">
@@ -106,7 +139,7 @@
 				? '站点邮件用于账号验证、密码重置和通知。'
 				: 'Site email is used for verification, password recovery and notifications.'}
 		</p>
-		<button class="action" disabled={busy || read.isFetching} onclick={reload}>
+		<button class="action" disabled={busy || testBusy || read.isFetching} onclick={reload}>
 			<RotateCw size={15} />{zh ? '重新加载' : 'Reload'}
 		</button>
 	</div>
@@ -120,9 +153,11 @@
 				if ((e.target as HTMLInputElement).name !== 'review') review = false
 				saved = false
 				error = ''
+				testAccepted = false
+				testError = ''
 			}}
 		>
-			<fieldset class="mg-stack mg-block" disabled={busy || read.isFetching}>
+			<fieldset class="mg-stack mg-block" disabled={busy || testBusy || read.isFetching}>
 				<div class="mg-line">
 					<label class="mg-check">
 						<input type="checkbox" bind:checked={draft.enabled} />{zh
@@ -265,7 +300,11 @@
 				<div class="mg-actions">
 					<button class="action primary" disabled={!changed || stale || (warning && !review)}>
 						<Save size={16} />
-						{busy ? (localize('misc.saving', zh ? '正在保存…' : 'Saving…')) : zh ? '保存发信配置' : 'Save mail settings'}
+						{busy
+							? localize('misc.saving', zh ? '正在保存…' : 'Saving…')
+							: zh
+								? '保存发信配置'
+								: 'Save mail settings'}
 					</button>
 					{#if changed}<button type="button" class="action" onclick={() => original && reset(original)}>
 							{zh ? '放弃修改' : 'Discard changes'}
@@ -273,11 +312,76 @@
 				</div>
 			</fieldset>
 		</form>
+		<form class="mg-stack mg-block" onsubmit={sendTest} aria-busy={testBusy}>
+			<h3>{zh ? '测试邮件投递' : 'Test mail delivery'}</h3>
+			<p class="mg-muted">
+				{changed || stale
+					? zh
+						? '先保存更改或重新加载配置，再发送测试邮件。'
+						: 'Save your changes or reload the settings before testing.'
+					: !original.enabled
+						? zh
+							? '启用 SMTP 发信并保存后即可测试。'
+							: 'Enable and save SMTP to test delivery.'
+						: zh
+							? '用已保存的发信配置发送一封测试邮件。请选择你可以查看的邮箱。'
+							: 'Send a test message with the saved settings. Use an inbox you can check.'}
+			</p>
+			<label class="test-address">
+				{zh ? '测试收件邮箱' : 'Test recipient'}
+				<input
+					type="email"
+					required
+					maxlength="320"
+					autocomplete="email"
+					placeholder="you@example.org"
+					bind:value={recipient}
+					disabled={testBusy}
+					oninput={() => {
+						testError = ''
+						testAccepted = false
+					}}
+				/>
+			</label>
+			<div class="mg-actions">
+				<button
+					class="action"
+					disabled={!original.enabled ||
+						changed ||
+						stale ||
+						busy ||
+						testBusy ||
+						read.isFetching ||
+						!recipient.trim()}
+				>
+					<Send size={16} />
+					{testBusy
+						? zh
+							? '正在发送测试邮件…'
+							: 'Sending test email…'
+						: zh
+							? '发送测试邮件'
+							: 'Send test email'}
+				</button>
+			</div>
+			{#if testError}<p class="mg-error" role="alert">{testError}</p>{/if}
+			{#if testAccepted}<p class="mg-safe mg-row" role="status">
+					<MailCheck size={18} />
+					{zh
+						? '邮件中继已接收测试邮件。请查收收件箱和垃圾邮件。'
+						: 'The SMTP relay accepted the test email. Check your inbox and spam folder.'}
+				</p>{/if}
+		</form>
 	{:else}<p role="status">{zh ? '正在读取发信配置…' : 'Reading mail settings…'}</p>{/if}
 </div>
 
 <style>
 	fieldset {
 		margin: 0;
+	}
+	.test-address {
+		display: grid;
+		gap: 0.4rem;
+		max-width: 24rem;
 	}
 </style>

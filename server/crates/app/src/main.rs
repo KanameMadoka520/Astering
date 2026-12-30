@@ -18,6 +18,7 @@ const HELP: &str = "Usage: astering [--config FILE] COMMAND
   healthcheck                              Probe PostgreSQL for up to two seconds
   doctor [--probe-services] [--probe-storage-write]
   testmail EMAIL                           Send one test message
+  testmail --check                          Check SMTP connection and authentication without sending
   migrate [status|list|activity|audit|audit-objects|init|up|rollback-additions]
   dump | restore                           Database and file archives
   repair COMMAND [--dry-run]               Inspect or fix inconsistent records
@@ -68,6 +69,9 @@ async fn serve() -> Result<(), &'static str> {
                 }
             }
             return Config::load()?.doctor(services, storage_write).await;
+        }
+        [cmd, flag] if cmd == "testmail" && flag == "--check" => {
+            return Config::load()?.check_mail().await;
         }
         [cmd, recipient] if cmd == "testmail" => return Config::load()?.testmail(recipient).await,
         [cmd, action] if cmd == "migrate" => return Config::load()?.migrate(action).await,

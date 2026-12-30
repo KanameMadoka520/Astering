@@ -40,6 +40,12 @@ impl Config {
         Ok(())
     }
 
+    pub async fn check_mail(&self) -> Outcome<()> {
+        System::check_mail(self).await?;
+        println!("SMTP connection and configured authentication succeeded. No message sent.");
+        Ok(())
+    }
+
     pub async fn doctor(mut self, probe: bool, storage_write: bool) -> Outcome<()> {
         println!(
             "Astering {} · {} {}",

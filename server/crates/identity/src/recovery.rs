@@ -578,7 +578,7 @@ pub(super) async fn update(
     api.cooldown.commit(uid, tx).await?;
     confirmation.send();
     notice.send();
-    Ok(api.action("We sent you an email with a link to confirm your new email address. Your current address stays active until you confirm."))
+    Ok(api.action("Your confirmation email was queued for the new address. Your current address stays active until you confirm."))
 }
 
 async fn pending(
@@ -628,5 +628,5 @@ pub(super) async fn resend(
         .await?;
     api.cooldown.commit(uid, tx).await?;
     notice.send();
-    Ok(api.action("We sent you email with a link to confirm your email address."))
+    Ok(api.action("Your confirmation email was queued for the new address."))
 }

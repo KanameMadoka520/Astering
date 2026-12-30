@@ -1,6 +1,9 @@
 # Use the extracted Linux runtime archive as context, or preview/image.sh
 # for a local build. The source checkout alone is not a runtime archive.
+FROM alpine:3.24@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6 AS trust
 FROM debian:trixie-slim@sha256:62bd423aeee912639ca8ee681c2b762cb3e25137e0a92b20be455898a9f034ad
+# The Debian slim image omits the system CA store used by SMTP.
+COPY --from=trust /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 # Pre-create the document directory so COPY's file mask cannot hide it.
 RUN mkdir -p /srv/astering/files /usr/share/doc/astering \
     && chown 10001:10001 /srv/astering/files && chmod 0700 /srv/astering/files

@@ -25039,3 +25039,57 @@ export type ReactionsDeleteResponses = {
      */
     200: unknown;
 };
+
+export type SystemTestMailData = {
+    body: {
+        recipient: string;
+        revision: number;
+    };
+    path?: never;
+    query?: never;
+    url: '/system/mail-settings/test';
+};
+
+export type SystemTestMailErrors = {
+    /**
+     * A valid session is required.
+     */
+    401: unknown;
+    /**
+     * Site-settings administrator permission is required.
+     */
+    403: unknown;
+    /**
+     * Reload the saved configuration before testing.
+     */
+    409: unknown;
+    /**
+     * Invalid input or SMTP is disabled.
+     */
+    422: unknown;
+    /**
+     * Another test is in progress or still in its cooldown.
+     */
+    429: unknown;
+    /**
+     * Could not read the saved configuration.
+     */
+    500: unknown;
+    /**
+     * The test failed or the relay did not confirm delivery.
+     */
+    502: unknown;
+    /**
+     * The test deadline elapsed and delivery may be unknown.
+     */
+    504: unknown;
+};
+
+export type SystemTestMailResponses = {
+    /**
+     * The SMTP relay accepted the test email.
+     */
+    204: void;
+};
+
+export type SystemTestMailResponse = SystemTestMailResponses[keyof SystemTestMailResponses];

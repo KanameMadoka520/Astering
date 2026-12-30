@@ -86,10 +86,11 @@ fn letter(notice: Notice) -> (&'static str, Zeroizing<String>) {
     body.push_str("\n\n如果这不是你的操作，请联系站点管理员。\nIf this was not you, contact your site administrator.\n\nAstering");
     (title, Zeroizing::new(body))
 }
-fn valid_address(address: &str) -> bool {
-    !address
-        .chars()
-        .any(|c| c.is_control() || c.is_whitespace() || "<>".contains(c))
+pub(in crate::system) fn valid_address(address: &str) -> bool {
+    address.len() <= 320
+        && !address
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || "<>".contains(c))
         && EmailAddress::is_valid(address)
 }
 // The business queue shares transport and TLS policy with account mail.
@@ -103,6 +104,28 @@ pub(in crate::system) async fn send(
     session::deliver(c.clone(), None, recipient, subject, text, Duration::ZERO)
         .await
         .map(drop)
+}
+
+pub(in crate::system) async fn test(
+    c: &Runtime,
+    recipient: &str,
+    public_url: &str,
+) -> Result<(), &'static str> {
+    let body = format!(
+        "这是一封 Astering 测试邮件。\nThis is a test email from Astering.\n\n{public_url}"
+    );
+    tokio::time::timeout(
+        Duration::from_secs(25),
+        send(c, recipient, "Test from Astering", &body),
+    )
+    .await
+    .map_err(|_| "timeout")?
+}
+
+pub(in crate::system) async fn check(c: &Runtime) -> Result<(), &'static str> {
+    tokio::time::timeout(Duration::from_secs(25), session::check(c))
+        .await
+        .map_err(|_| "timeout")?
 }
 
 #[cfg(test)]

@@ -144,6 +144,8 @@ def run(db,folder):
     with local_relay() as (config,messages):
         assert "network not probed" in cli("doctor",extra=config)
         assert "TCP connection accepted" in cli("doctor","--probe-services",extra=config)
+        assert "No message sent" in cli("testmail","--check",extra=config)
+        assert messages.empty()
         cli("testmail","guest@example.test\nBcc: other@example.test",fail=True,extra=config)
         cli("testmail","guest@example.test","extra",fail=True,extra=config)
         cli("testmail","blocked@example.test",fail=True,extra=config)
