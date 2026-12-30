@@ -237,3 +237,13 @@ flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu
 - pw356base 能到达新建任务的提案，但没有结束入口。第一次联测用错看板 API 路径，补上 views 段后才完成基线及复测。
 - [浏览器用例](../../web/tests/arona-live-pause-stop.mjs)使用[隔离模型](../../tools/rewrite/arona_pause_stop_peer.py)和真实 API。gate356a + pw356approval 的 `arona-pause-stop356c-chromium`、`arona-pause-stop356c-webkit` 都通过，1440 英文桌面与 320 中文触屏均核对按钮纵向中心、审核原名、完整页及浮窗的双向草稿、未授权账号拒绝、停止回执、真实两轮预算与下一轮发送。模型共收到五次请求，只有最后一次来自明确发送的新回合。两次结束均未新增模型请求或任务，三个回合状态依次为停止、停止、完成。
 - 复验时把 `A3_WEB` 指向独立构建，`ARONA_EVIDENCE` 指向新的私有目录，在隔离环境执行 `ENGINE=webkit tools/rewrite/lab run python3 -Bu tools/rewrite/arona_live.py pause-stop`。
+
+### 跨标签停止与重试　2026 年 12 月 30 日
+
+用户按下「结束」后，另一个窗口可能先批准、继续或重试，或者当前轮的权限状态已经变化。旧版在两标签页中复现了先前请求停止新执行的问题。只按消息编号拦截也不够，同一轮写入失败后重试会复用该编号。现在浏览器在点击当下生成停止目标，服务端在状态变更处比对。运行中的目标按轮次和本次执行共同定位，暂停目标另对状态和结束时间，压缩目标对开始时间。过期目标返回 409，客户端刷新相关会话并保留草稿，格式有误或提供多个目标头返回 400。缺少目标头仍保留旧客户端调用语义。运行标识不进持久对话或模型上下文。
+
+- 旧行为由 `sol-arona356/pause-race356b-*` 记录。只比对消息编号的中间版本在同一轮写入重试后仍会误停。另一次复测发现新的暂停状态隐藏了草稿。最终实现为等待审核、等待输入和暂停等状态提供未发送草稿的展开及复制入口。
+- `suite358-arona` 首轮 16 项有 15 项通过。Chromium 的 `mobile-composition` 在首次载入阿罗娜模块时进入资源失败提示，尚未发送内容。原日志没有失败响应，不能追溯确切原因。新增静态路径、HTTP 状态和资源类型诊断，不记录查询串、凭据或响应正文。此用例运行在只可访问隔离服务的浏览器网络中。
+- `suite358b-arona` 在同一安装包执行 Chromium、WebKit 各 8 项，全部通过。覆盖 `steer-recover`、`compact-stop`、`parallel-compact`、`pause-stop-race-active`、`pause-stop-race-paused`、`write-retry-stop-race`、`pause-stop`、`mobile-composition`。通过 `tools/rewrite/lab run python3 -Bu tools/rewrite/arona_live.py` 后接用例名复验，使用相互独立的证据目录。构建为 `opt357` 和 `pw358arelease`。
+- `reverse-proxy358c` 将同一归档实际装入隔离实例，通过 HTTPS 核对 257 个原始 JS 或 CSS、201 个 gzip 和 201 个 Brotli 响应。无浏览器路由拦截、允许 Service Worker，按 320、390、320 的宽度打开 `/ai`，脚本和样式均成功。该上下文的 27 条 Cache Storage 记录均为静态资源。此项覆盖当前版本的独立安装，真实代理与旧版缓存切换仍要单独检查。
+- `arona-board-video-358r` 在 1366、390、320 宽度先批准真实任务改名，然后在另一个提案待审时收回编辑权。第二次工具执行被拒绝。每次录像中看板均只做一次针对性回读，没有整页导航。桌面列表保持 305 px，两个手机宽度保持 440 px，未发送文字仍在。模型由隔离网络中的固定对端提供。

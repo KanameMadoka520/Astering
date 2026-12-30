@@ -167,3 +167,9 @@ tools/rewrite/lab run flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 pytho
 ```sh
 tools/rewrite/lab run python3 -Bu tools/rewrite/calendar_agenda.py pw356cal calendar-sharing-recheck webkit --task-share
 ```
+
+### 关闭任务后回到原时段　2026 年 12 月 30 日
+
+`calendar-agenda-task-share357r-webkit` 曾在 390 像素宽度下丢失焦点。追踪显示原按钮仍在文档内，抽屉也已消失。首次调用聚焦后，焦点仍留在页面主体。现在只在会话、日期、入口和元素仍然有效，且用户尚未把焦点移至其他控件时，下一帧再试一次。
+
+`calendar-agenda-reg-357bad-chromium` 在旧版复现。修复后，主动模拟首次失焦及用户改选的 Chromium、Firefox 和 WebKit 三组回归均通过。用与安装包相同的前端文件，WebKit 在 1440 及 390 像素各自然打开和关闭 10 次，20 次都回到原事项。`suite358-calendar` 在归档中的前端和服务上完成分享 3 项、返回 2 项、重复时刻提醒 2 项、零项目工作台 1 项，均通过。截图 `390-share-focus.png` 可见 12:15–12:45 原事项的焦点框。

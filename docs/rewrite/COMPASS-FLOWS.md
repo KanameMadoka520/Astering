@@ -120,3 +120,7 @@ flock "$L/heavy.lock" nice -n15 tools/rewrite/lab run \
 tools/rewrite/lab run python3 -Bu tools/rewrite/compass_flow.py pw356combined compass-flow-verify-local chromium writer-image-replacement --version candidate
 tools/rewrite/lab run python3 -Bu tools/rewrite/compass_flow.py pw356combined compass-flow-verify-retry webkit writer-image-recovery --version candidate
 ```
+
+### 归档复验　2026 年 12 月 30 日
+
+`compass-flow-357r-recovery-chromium` 约在成员打开共享页面时没有找到图片。原证据只有所有者页面，无法归因。增加成员端失败截图和网络隔离后，原构建的两次重复验证均通过。最新归档在 `suite358-compass` 用 Chromium 和 WebKit 各验证一次引用恢复和同名替换，共 4 项通过。检查包括两处对同一图片的引用、重试后恢复、选择保留原图以及 BMP 转 WebP。测试数据均为隔离的工作区副本。
