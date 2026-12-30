@@ -205,3 +205,14 @@ All six pairs of settled screenshots were byte-identical across 320, 390 and 136
 首次比较保留在 `measure.BXBd4b`，候选为 pw350h。反向实验 `compare.br_i0bpx` 中各打开 48 次，正文准备 113 → 48 次，模板解析 137 → 48 次，详情请求各 32 次。24 次图片打开共 25 → 24 次预览。相邻切换更快，部分首次打开和同页重开仍会更慢。允许保留读取失败后重新验证的成本，计时不外推至真机或公网。
 
 `task_preview_handoff.py` 支持 `--check-unrelated` 和 `--check-preview-recovery` 两个独立场景。pw351b 搭配 gate350h 的 Chromium、Firefox、WebKit 各两组通过，证据为 `handoff-351c` 与 `handoff-351d`。延迟详情响应后原图节点和浏览器选区不变。追加文本附件保持原图，移除附件或撤回项目读取权限后释放 Blob。旧 pw350i 的首张预览偶遇 503 后停在占位文字，pw351b 只自动补发一次并解码原节点，403、404 各保持一次请求。长时间要求退避的 503、限速响应、已离开的页面不会立即补发。
+
+## 万卡触屏正文的复测口径
+
+在已初始化且只含合成数据的隔离 lab 执行。提供冻结的 `ASTERING_TEST_PROFILE`、`ASTERING_LAB_DIR` 与已通过构建的 `BUNDLE`，下列目录名不可重复。命令使用本机 Chromium 与相同的预览依赖。`--smoke` 仅检查录制过程，不用于评估分位数。
+
+```bash
+tools/rewrite/lab run python3 -Bu tools/rewrite/board_reading.py "$BUNDLE" board-reading-local
+tools/rewrite/lab run python3 -Bu tools/rewrite/board_reading.py "$BUNDLE" board-reading-weak --weak
+```
+
+两种模式都从只读的 reference 导出副本，重新建三个数据库，每库启动独立服务，在 10,000 张卡、30 栏的 ATLAS 首栏预置 16、64 KiB 的图片正文与打勾清单。每轮新建 8 个触屏浏览器上下文。每类操作各有 24 个样本，按手指离开屏幕计时，分别测首次点卡片、前后切换相邻卡片、关闭后重开。主操作区和正文连同讨论区各在 DOM 就绪后的帧回调取样，标题由浏览器 Element Timing 单独记录。图片滚动到可见区后等待有效像素，单独记录等待时间，不把它当正文就绪。长任务按与操作时间窗口相交计数。弱网模式在浏览器专用的网络空间限速，双向分别共用每秒 96,000 字节，增加单向 90 毫秒延迟。两种模式均为 390 × 844、4 倍 CPU 降速，关闭 Service Worker，限制网络到测试端口。测试结束后回收副本。
