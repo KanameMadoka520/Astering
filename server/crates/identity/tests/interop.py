@@ -96,10 +96,12 @@ def servers(*, with_container=False, compass_schema=False):
                 server.terminate()
                 server.wait(timeout=15)
     finally:
-        subprocess.run(["docker", "stop", "-t", "5", container], check=True, stdout=subprocess.DEVNULL)
-        if installed_compass:
-            down = (schema / "0013_compass_audience.down.sql").read_text()
-            output(*psql, "BEGIN; " + down + " COMMIT;")
+        try:
+            subprocess.run(["docker", "stop", "-t", "5", container], check=True, stdout=subprocess.DEVNULL)
+        finally:
+            if installed_compass:
+                down = (schema / "0013_compass_audience.down.sql").read_text()
+                output(*psql, "BEGIN; " + down + " COMMIT;")
 
 
 def call(base, path, *, token=None, cookie=None, data=None, code=200, method=None):
