@@ -27,6 +27,14 @@ const initial = normalize(
 	'stars',
 )
 describe('Account preferences', () => {
+	it('uses the fetched theme even if the shell still shows the previous choice', () => {
+		const loaded = (color_schema: string) =>
+			normalize({ frontend_settings: { color_schema } }, 'zh-CN', 'dark').frontend_settings.color_schema
+		expect(loaded('light')).toBe('light')
+		expect(loaded('auto')).toBe('auto')
+		expect(loaded('starlight')).toBe('starlight')
+		expect(loaded('unknown')).toBe('dark')
+	})
 	it('starts on General and preserves old deep links', () => {
 		expect(section(new URL('https://ui.test/user/settings'))).toBe('general')
 		expect(section(new URL('https://ui.test/user/settings/password-update/'))).toBe('password-update')

@@ -3,7 +3,7 @@ import type { Session } from '../core/session'
 import type { Navigation } from '../core/navigation.svelte'
 import type { Lang } from '../board/types'
 import type { Theme } from '../shell/prefs'
-import { defaultsFor } from './preferred'
+import { accountTheme, defaultsFor } from './preferred'
 export { themes, relations, views, formats, currentTheme } from './preferred'
 export type Context = {
 	session: Session
@@ -43,6 +43,8 @@ function reminders(raw: unknown) {
 	)
 }
 export function normalize(raw: UserGeneralSettings, lang: import('../i18n/locales').Locale, theme: Theme) {
+	// The settings response can be newer than the shell on the first sign-in.
+	const savedTheme = accountTheme({ settings: raw }, theme)
 	const pref = defaultsFor(raw)
 	const f = data(raw.frontend_settings) ? raw.frontend_settings : {}
 	return {
@@ -59,7 +61,7 @@ export function normalize(raw: UserGeneralSettings, lang: import('../i18n/locale
 		frontend_settings: {
 			play_sound_when_done: yes(f.play_sound_when_done, true),
 			quick_add_magic_mode: text(f.quick_add_magic_mode, 'vikunja'),
-			color_schema: theme === 'stars' ? 'starlight' : (theme as string),
+			color_schema: savedTheme === 'stars' ? 'starlight' : (savedTheme as string),
 			allow_icon_changes: yes(f.allow_icon_changes, true),
 			filter_id_used_on_overview:
 				typeof f.filter_id_used_on_overview === 'number' ? f.filter_id_used_on_overview : 0,

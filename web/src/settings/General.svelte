@@ -38,7 +38,7 @@
 	const tracker = tracking()
 	const regional = createQuery(() => zones(session))
 	let base = $state.raw(untrack(() => normalize(initial, messages.choice, theme)))
-	let draft = $state(untrack(() => normalize(initial, messages.choice, theme)))
+	let draft = $state(untrack(() => structuredClone(base)))
 	let f = $derived(draft.frontend_settings)
 	let patch = $derived(draftChanges(base, draft))
 	let dirty = $derived(Object.keys(patch).length > 0)
@@ -58,7 +58,7 @@
 		if (initial === seen || busy || needsRefresh) return
 		seen = initial
 		untrack(() => {
-			const fresh = normalize(seen, messages.choice, accountTheme({ settings: seen }, theme))
+			const fresh = normalize(seen, messages.choice, theme)
 			if (!Object.keys(draftChanges(base, fresh)).length) return
 			const update = reconcileSettings(base, $state.snapshot(draft), fresh, true)
 			base = fresh

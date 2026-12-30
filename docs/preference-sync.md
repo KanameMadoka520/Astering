@@ -4,10 +4,10 @@
 
 ## 换设备后怎么用
 
-1. 在 **设置 → 模型与语音** 分别保存文字模型和语音连接，选好默认连接。使用他人的共享连接时，选择自己收到的授权即可。
+1. 点击 **模型与共享**，在 **模型与语音** 页面分别保存文字模型和语音连接，选好默认连接。使用他人的共享连接时，选择自己收到的授权即可。
 2. 打开阿罗娜，点击输入框附近的场景按钮，进入 **场景与偏好**。保存常用场景，选择 **设为默认**。模板明确指定的模型优先，选择「跟随阿罗娜默认连接」时则使用账号默认连接。
 3. 在另一台设备登录同一站点、同一账号。打开新对话，检查场景名和模型名。要保留当前输入或只在本轮尝试其他模型，可以继续使用临时选择。
-4. 在 **设置 → 通用设置 → 偏好云同步** 查看上次检查时间。点击 **立即同步** 可以重新读取已保存的设置。正在编辑的表单仍需点击保存。
+4. 在 **个人设置 → 常规与偏好 → 偏好云同步** 查看上次检查时间。点击 **立即同步** 可以重新读取已保存的设置。正在编辑的表单仍需点击保存。
 
 已撤销的共享连接不会自动替换为另一个可用服务。账号的默认模板只决定新对话如何开始。重新打开历史对话时，若无法确认原有写入范围，页面会先限制工具。核对提示，再选择需要的场景即可。切换模板不会改变项目本身的访问权限。
 
@@ -25,7 +25,7 @@
 
 ## 更新、冲突和断网
 
-- 账号自己的不同设备可以分别修改不同选项。展示类偏好只提交有变动的字段。两次直接设置同一项时，以服务器最后收到的有效更改为准。双端同时编辑通用设置时，页面保留本机未保存的字段。遇到冲突，可选择重置到云端值或核对后保存。
+- 账号自己的不同设备可以分别修改不同选项。展示类偏好只提交有变动的字段。两次直接设置同一项时，以服务器最后收到的有效更改为准。双端同时编辑个人设置时，页面保留本机未保存的字段。遇到冲突，可选择重置到云端值或核对后保存。
 - 模型连接和模板使用各自的版本检查。编辑期间收到新版本时，根据提示核对草稿。其他设备收到的是更新提醒，具体内容由登录后的设备重新读取。
 - 断网时，本页尚未发出的展示偏好会暂存在当前页面。请保持页面打开，恢复网络后再离开。若提交后未收到结果，使用「重试同步」确认重新提交。切换账号或关闭页面不会把待提交内容转交给另一个账号。
 - 首次访问相关模块时，会尝试导入旧浏览器中归属明确的偏好。服务器在同一账号的写入锁下只补空缺，既有设置优先。看板等按视图记忆的偏好限制保留数量。浏览器内的旧搜索历史、临时授权和原始草稿不会随迁移上传。
@@ -39,7 +39,7 @@
 
 ## English
 
-Sign in to the same Astering instance and account on each device. Save your connections in **Models & speech**, then choose **Set as default** in Arona’s **Scenarios and preferences**. A new chat uses the selected model and the permissions of that account. Reopening an older conversation may require selecting the scenario again before allowing changes. Revoked connections require a new selection.
+Sign in to the same Astering instance and account on each device. Open **Models & sharing** and save your connections on the **Models & speech** page, then choose **Set as default** in Arona’s **Scenarios and preferences**. A new chat uses the selected model and the permissions of that account. Reopening an older conversation may require selecting the scenario again before allowing changes. Revoked connections require a new selection.
 
 Use **Settings → General → Preference sync** to check for changes. Save editable forms first. Your appearance, board, calendar, reading, model and voice preferences follow the account. Device permissions, local model downloads, automatic listening and playback, temporary tool grants and drafts remain local. Confirm an external voice interpretation model on each device.
 
