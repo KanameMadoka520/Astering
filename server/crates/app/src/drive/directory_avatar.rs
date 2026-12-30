@@ -62,18 +62,22 @@ impl Application {
         pending.sync().await?;
         let mut file = File {
             id,
-            name: "avatar.png".into(),
+            name: String::new(),
             size: raw.len() as i64,
             mime: blob::mime(raw).into(),
             created: Some(Utc::now().naive_utc()),
         };
-        let (encoded, _) = images::prepare(store, &file, false, images::Use::Avatar).await?;
-        let png = encoded.ok_or(STORAGE)?;
-        if png.len() > store.limit {
+        let (replacement, _) = images::prepare(store, &file, false, images::Use::Avatar).await?;
+        let data = replacement.as_deref().unwrap_or(raw);
+        if data.len() > store.limit {
             return Err(LARGE);
         }
+        let mime = blob::mime(data);
+        file.name = upload::avatar_filename(mime)?;
+        file.size = data.len() as i64;
+        file.mime = mime.into();
         let reuse = match &previous {
-            Some(item) => self.same_directory_avatar(&item.file, &png).await?,
+            Some(item) => self.same_directory_avatar(&item.file, data, mime).await?,
             None => false,
         };
         let target = if reuse {
@@ -82,10 +86,10 @@ impl Application {
             }
             original
         } else {
-            pending.replace(&png).await?;
+            if let Some(data) = replacement {
+                pending.replace(&data).await?;
+            }
             pending.publish(store).await?;
-            file.size = png.len() as i64;
-            file.mime = "image/png".to_owned();
             id
         };
         let mut tx = self.0.pool.begin().await?;
@@ -126,17 +130,17 @@ impl Application {
         Ok(())
     }
 
-    async fn same_directory_avatar(&self, file: &File, png: &[u8]) -> Result<bool> {
-        if file.size != png.len() as i64 || file.mime != "image/png" {
+    async fn same_directory_avatar(&self, file: &File, data: &[u8], mime: &str) -> Result<bool> {
+        if file.size != data.len() as i64 || file.mime != mime {
             return Ok(false);
         }
         let opened = blob::open(&self.0.drive, file).await?;
-        let mut previous = Vec::with_capacity(png.len());
+        let mut previous = Vec::with_capacity(data.len());
         tokio::fs::File::from_std(opened.file)
-            .take(png.len() as u64 + 1)
+            .take(data.len() as u64 + 1)
             .read_to_end(&mut previous)
             .await
             .map_err(|_| STORAGE)?;
-        Ok(previous == png)
+        Ok(previous == data)
     }
 }

@@ -59,7 +59,15 @@
 	let attachment: number | undefined
 	let alive = true
 	onDestroy(() => (alive = false))
-	const imageTypes = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp', 'image/tiff']
+	const imageTypes = [
+		'image/png',
+		'image/apng',
+		'image/jpeg',
+		'image/gif',
+		'image/webp',
+		'image/bmp',
+		'image/tiff',
+	]
 	const pasteImage = Extension.create({
 		name: 'pasteTaskAttachment',
 		addProseMirrorPlugins() {

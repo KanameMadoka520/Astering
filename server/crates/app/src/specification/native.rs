@@ -144,10 +144,11 @@ pub(super) fn catalog(source: &str) -> Result<Value, StatusCode> {
         }));
         params.push(json!({"name":"If-None-Match","in":"header","schema":{"type":"string"}}));
         preview["responses"]["200"] = json!({
-            "description":"A bounded thumbnail. Images with transparency use PNG. Opaque images use JPEG.",
+            "description":"A bounded thumbnail. Animated images use GIF. Static images use PNG for transparency or JPEG for opaque pixels.",
             "headers":{"ETag":{"schema":{"type":"string"}}},
             "content":{
                 "image/jpeg":{"schema":{"type":"string","format":"binary"}},
+                "image/gif":{"schema":{"type":"string","format":"binary"}},
                 "image/png":{"schema":{"type":"string","format":"binary"}}
             }
         });

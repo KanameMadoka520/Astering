@@ -2,6 +2,7 @@ import { normalizeLists, drawBoxes, stages } from './checklist'
 import { taskAttachmentsPreview } from '@sdk/sdk.gen'
 import type { TaskAttachment } from '@sdk/types.gen'
 import { fragment, taskMarkup } from '../editor/clean'
+import { rasterPreview } from '../core/animatedImage'
 import { Failure, type Session } from '../core/session'
 import type { Card } from '../board/hierarchy'
 import type { Lang } from '../board/types'
@@ -162,7 +163,7 @@ export function attachPhoto(node: HTMLElement, session: Session, task: number, s
 						cache: 'no-cache',
 						signal,
 					})
-					if (!(data instanceof Blob) || data.type !== 'image/jpeg') throw new Error('No preview')
+					if (!rasterPreview(data)) throw new Error('No preview')
 					return data
 				},
 			})

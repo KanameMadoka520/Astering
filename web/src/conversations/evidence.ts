@@ -269,16 +269,20 @@ export function imageProposal(op: import('@sdk/types.gen').Operation) {
 		if (!drive && (!positive(id) || op.project_ids?.length !== 1 || (!onTask && op.project_ids[0] !== id)))
 			return
 		const name = drive ? 'Drive' : '#' + id + ' · ' + String(before.title ?? before.project_title ?? '')
-		const preview =
-			!remove &&
-			!onTask &&
-			hash(after.content_id) &&
-			hash(after.source_id) &&
-			typeof after.preview_jpeg === 'string' &&
-			after.preview_jpeg.length < 65536 &&
-			/^\/9j\/[a-zA-Z0-9+/]+={0,2}$/.test(after.preview_jpeg)
-				? 'data:image/jpeg;base64,' + after.preview_jpeg
-				: ''
+		let preview = ''
+		if (!remove && !onTask && hash(after.content_id) && hash(after.source_id)) {
+			const { preview_gif: gif, preview_jpeg: jpeg } = after
+			if (
+				typeof gif === 'string' &&
+				gif.length < 65536 &&
+				gif.length % 4 === 0 &&
+				gif === gif.trim() &&
+				/^R0lGOD(?:dh|lh)[a-zA-Z0-9+/]+={0,2}$/.test(gif)
+			)
+				preview = 'data:image/gif;base64,' + gif
+			else if (typeof jpeg === 'string' && jpeg.length < 65536 && /^\/9j\/[a-zA-Z0-9+/]+={0,2}$/.test(jpeg))
+				preview = 'data:image/jpeg;base64,' + jpeg
+		}
 		return {
 			name,
 			drive,

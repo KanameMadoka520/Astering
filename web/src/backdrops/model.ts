@@ -29,7 +29,7 @@ export function sameImage(a: Project, b: Project) {
 	return !hasImage(a) || (a.updated === b.updated && a.background_blur_hash === b.background_blur_hash)
 }
 export function raster(data: unknown): data is Blob {
-	return data instanceof Blob && data.size > 0 && /^image\/(?:png|jpe?g|bmp|gif|webp)$/i.test(data.type)
+	return data instanceof Blob && data.size > 0 && /^image\/(?:a?png|jpe?g|bmp|gif|webp)$/i.test(data.type)
 }
 export const imageId = (id: unknown): id is string =>
 	typeof id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(id)

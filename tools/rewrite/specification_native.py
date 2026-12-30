@@ -143,7 +143,7 @@ def canonical(doc):
     preview = doc["paths"]["/drive/files/{file}/preview"]["get"]
     size = next(p for p in preview["parameters"] if p["name"] == "size")
     assert size["schema"]["enum"] == ["sm", "md", "lg", "xl"]
-    assert set(preview["responses"]["200"]["content"]) == {"image/png", "image/jpeg"}
+    assert set(preview["responses"]["200"]["content"]) == {"image/png", "image/jpeg", "image/gif"}
     assert "ETag" in preview["responses"]["200"]["headers"] and "304" in preview["responses"]
 
 

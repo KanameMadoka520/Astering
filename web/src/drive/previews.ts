@@ -1,3 +1,4 @@
+import { rasterPreview } from '../core/animatedImage'
 import { groupedPreviews, guard, preview, previewSet, type PreviewSize } from './service'
 import type { Session } from '../core/session'
 
@@ -203,8 +204,7 @@ class Previews {
 		if (this.work.get(key) !== job || !job.subscribers.size || signal.aborted) return
 		try {
 			guard(this.session, signal)
-			if (!(blob instanceof Blob) || !/^image\/(png|jpeg)$/i.test(blob.type))
-				throw new Error('Unsupported preview')
+			if (!rasterPreview(blob)) throw new Error('Unsupported preview')
 			this.remove(key)
 			if (blob.size <= limit) {
 				while (this.cache.size && (this.bytes + blob.size > limit || this.cache.size >= 120))

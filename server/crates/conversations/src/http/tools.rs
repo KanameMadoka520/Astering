@@ -14,6 +14,7 @@ pub(crate) struct Backdrop {
     pub size: (u32, u32),
     pub tile: Vec<u8>,
     pub thumbnail: Vec<u8>,
+    pub animation: Option<Vec<u8>>,
     pub import: Option<Vec<u8>>,
 }
 /// Proof of an exact content-addressed image in the authenticated actor's
@@ -52,6 +53,9 @@ impl ChatImage {
     }
     pub fn preview_jpeg(&self) -> Option<&[u8]> {
         self.backdrop.as_ref().map(|b| b.thumbnail.as_slice())
+    }
+    pub fn preview_gif(&self) -> Option<&[u8]> {
+        self.backdrop.as_ref()?.animation.as_deref()
     }
     pub fn blur_tile_rgba(&self) -> Option<&[u8]> {
         self.backdrop.as_ref().map(|b| b.tile.as_slice())

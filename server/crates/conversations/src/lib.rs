@@ -10,6 +10,8 @@ mod storage;
 mod tests;
 
 #[cfg(feature = "http")]
+pub mod animated_image;
+#[cfg(feature = "http")]
 mod detail;
 #[cfg(feature = "http")]
 mod http;

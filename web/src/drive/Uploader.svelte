@@ -41,6 +41,8 @@
 
 <script lang="ts">
 	import { onDestroy } from 'svelte'
+	import { localize } from '../i18n/messages.svelte'
+	import { possibleAnimation } from '../core/animatedImage'
 	import { ArrowUpFromLine, Check, X } from '@lucide/svelte'
 	import { driveUpload, info, taskAttachmentsUpload, tasksRead } from '@sdk/sdk.gen'
 	import type { TaskAttachment } from '@sdk/types.gen'
@@ -112,6 +114,7 @@
 		longSide = $state(0),
 		quality = $state(88)
 	let images = $derived(files.filter(imageInput).length)
+	let hasPossibleAnimation = $derived(files.some(possibleAnimation))
 	let bitmapCount = $derived(bmpPixelLimit ? files.filter(isBitmap).length : 0)
 	let onlyBitmaps = $derived(bitmapCount > 0 && bitmapCount === images)
 	let rows = $state<Outcome[]>([])
@@ -429,12 +432,25 @@
 					</label>
 				</div>
 				<p class="hint">
-					{zh
-						? 'JPEG、PNG、WebP 和 BMP 在本机压缩。动图可能只保留首帧，其他格式保持原样。'
-						: 'JPEG, PNG, WebP and BMP are compressed locally. Animations may retain only the first frame. Other formats are unchanged.'}
+					{localize(
+						'imageUpload.compressStill',
+						zh
+							? 'JPEG、PNG、WebP 和 BMP 静态图片在本机压缩。'
+							: 'JPEG, PNG, WebP and BMP still images are compressed on this device.',
+					)}
 				</p>
 			{/if}
 		</fieldset>
+	{/if}
+	{#if stage === 'confirm' && hasPossibleAnimation}
+		<p class="hint">
+			{localize(
+				'imageUpload.animatedOriginals',
+				zh
+					? 'GIF、动画 PNG 和动画 WebP 将保留原件上传。'
+					: 'GIFs and animated PNG and WebP files are uploaded as originals.',
+			)}
+		</p>
 	{/if}
 	{#if locked}
 		<div class="progress">

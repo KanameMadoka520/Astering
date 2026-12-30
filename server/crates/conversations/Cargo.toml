@@ -7,6 +7,7 @@ license = "AGPL-3.0-or-later"
 
 [dependencies]
 astering-partial = { path = "../partial", optional = true }
+gif = { version = "0.14", default-features = false, features = ["std"], optional = true }
 image = { version = "0.25", default-features = false, features = ["png","jpeg","gif","webp"], optional = true }
 infer = { version = "0.19", default-features = false, optional = true }
 percent-encoding = { version = "2", optional = true }
@@ -30,7 +31,7 @@ tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 
 [features]
-http = ["dep:astering-partial","dep:astering-agent-runtime","dep:async-stream","dep:tokio-util","dep:url","dep:astering-identity", "dep:axum", "dep:sqlx", "dep:image", "dep:infer", "dep:percent-encoding", "dep:zip"]
+http = ["dep:astering-partial","dep:astering-agent-runtime","dep:async-stream","dep:tokio-util","dep:url","dep:astering-identity", "dep:axum", "dep:sqlx", "dep:image", "dep:gif", "dep:infer", "dep:percent-encoding", "dep:zip"]
 
 [dependencies.astering-identity]
 path = "../identity"

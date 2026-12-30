@@ -3,7 +3,7 @@
 use super::{MIB, Store, images};
 use crate::config::setting;
 use astering_agent_runtime::{async_trait, checked_get};
-use axum::{body::Bytes, http::header};
+use axum::http::header;
 use md5::Md5;
 use sha2::{Digest, Sha256};
 use std::{
@@ -34,7 +34,10 @@ impl Source for Http {
         let mut response = checked_get(url)
             .await
             .ok()?
-            .header(header::ACCEPT, "image/jpeg,image/png,image/webp,image/gif")
+            .header(
+                header::ACCEPT,
+                "image/jpeg,image/png,image/apng,image/webp,image/gif",
+            )
             .send()
             .await
             .ok()?;
@@ -56,7 +59,7 @@ impl Source for Http {
             .to_ascii_lowercase();
         if !matches!(
             mime.as_str(),
-            "image/jpeg" | "image/png" | "image/webp" | "image/gif"
+            "image/jpeg" | "image/png" | "image/apng" | "image/webp" | "image/gif"
         ) {
             return None;
         }
@@ -79,7 +82,7 @@ struct Key {
 }
 struct Loaded {
     expires: Instant,
-    png: Option<Bytes>,
+    thumbnail: Option<images::Thumbnail>,
 }
 #[derive(Default)]
 struct Cache(Mutex<VecDeque<(Key, Arc<OnceCell<Loaded>>)>>);
@@ -111,10 +114,10 @@ impl Cache {
         };
         let mut available = BYTES;
         entries.retain(|(_, cell)| {
-            let Some(png) = cell.get().and_then(|v| v.png.as_ref()) else {
+            let Some(thumbnail) = cell.get().and_then(|v| v.thumbnail.as_ref()) else {
                 return true;
             };
-            if let Some(remaining) = available.checked_sub(png.len()) {
+            if let Some(remaining) = available.checked_sub(thumbnail.data.len()) {
                 available = remaining;
                 true
             } else {
@@ -177,7 +180,7 @@ impl Provider {
             waiters: Semaphore::new(24),
         })
     }
-    async fn load(&self, store: &Store, address: &str, width: u32) -> Option<Bytes> {
+    async fn load(&self, store: &Store, address: &str, width: u32) -> Option<images::Thumbnail> {
         let _slot = self.slots.acquire().await.ok()?;
         let mut url = self.base.clone();
         // This is the public Gravatar identifier expected by .81 mirrors. It
@@ -203,7 +206,7 @@ impl Provider {
         id: i64,
         email: &str,
         width: u32,
-    ) -> Option<Bytes> {
+    ) -> Option<images::Thumbnail> {
         let _wait = self.waiters.try_acquire().ok()?;
         let address = zeroize::Zeroizing::new(email.to_lowercase());
         let key = Key {
@@ -212,33 +215,33 @@ impl Provider {
             address: Sha256::digest(address.as_bytes()).into(),
         };
         let cell = self.cache.cell(key)?;
-        let png = timeout(
+        let thumbnail = timeout(
             Duration::from_secs(6),
             cell.get_or_init(|| async {
-                let png = timeout(
+                let thumbnail = timeout(
                     crate::config::outgoing(5),
                     self.load(store, &address, width),
                 )
                 .await
                 .ok()
                 .flatten();
-                let ttl = if png.is_some() {
+                let ttl = if thumbnail.is_some() {
                     self.lifetime
                 } else {
                     self.lifetime.min(Duration::from_secs(5))
                 };
                 Loaded {
                     expires: Instant::now() + ttl,
-                    png,
+                    thumbnail,
                 }
             }),
         )
         .await
         .ok()?
-        .png
+        .thumbnail
         .clone();
         self.cache.trim();
-        png
+        thumbnail
     }
 }
 

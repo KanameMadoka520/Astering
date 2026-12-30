@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { localize } from '../i18n/messages.svelte'
+	import { keepAnimatedOriginal } from '../core/animatedImage'
 	import { openView } from '../core/viewLoader'
 	import { onMount, tick } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
@@ -55,6 +56,7 @@
 	let image = $state(false),
 		pending = $state(false),
 		webp = $state(false)
+	let animated = $state<boolean>()
 	let recovery = $state(false)
 	let now = $derived(source?.kind === 'unsplash' ? author(source.image.info) : undefined)
 	let previewBox = $state<HTMLElement>(),
@@ -101,6 +103,7 @@
 		selected = undefined
 		image = false
 		webp = false
+		animated = undefined
 	}
 	async function verifyAccess() {
 		checkingAccess = true
@@ -132,6 +135,10 @@
 		chosenAgainst = before
 		selected = plate?.id
 		webp = !!plate
+		if (choice.kind === 'upload')
+			void keepAnimatedOriginal(choice.file).then((original) => {
+				if (!life.signal.aborted && !session.signal.aborted && source === choice) animated = original
+			})
 		void tick().then(() => previewBox?.scrollIntoView({ block: 'nearest' }))
 	}
 	function file(input: HTMLInputElement) {
@@ -219,7 +226,15 @@
 	}
 	async function write(candidate: Source, before?: Snapshot) {
 		const current = record.data
-		if (locked || !allowed || !current || !before || recovery) return
+		if (
+			locked ||
+			!allowed ||
+			!current ||
+			!before ||
+			recovery ||
+			(candidate.kind === 'upload' && animated === undefined)
+		)
+			return
 		if (
 			before.tag && current.tag ? before.tag !== current.tag : !sameImage(before.project, current.project)
 		) {
@@ -227,7 +242,7 @@
 			erase = undefined
 			return
 		}
-		if (candidate.kind === 'upload') candidate = { ...candidate, webp }
+		if (candidate.kind === 'upload') candidate = { ...candidate, webp: webp && animated === false }
 		notice = issue = ''
 		busy = true
 		loaded = rate = 0
@@ -352,7 +367,14 @@
 				</div>
 				{#if !concealed && source?.kind === 'upload'}
 					<p class="hint"><bdi>{source.file.name}</bdi> · {size(source.file.size)}</p>
-					{#if imageInput(source.file)}
+					{#if animated}
+						<p class="hint">
+							{localize(
+								'imageUpload.backgroundAnimatedOriginal',
+								zh ? '上传动图原件作为背景。' : 'The original animation is uploaded as the background.',
+							)}
+						</p>
+					{:else if animated === false && imageInput(source.file)}
 						<label class="check">
 							<input type="checkbox" disabled={busy || recovery} bind:checked={webp} />{zh
 								? '压缩为 WebP'
@@ -374,9 +396,10 @@
 					{/if}
 				{:else if !concealed && source?.kind === 'drive'}
 					<p class="hint">
-						<bdi>{source.item.file.name}</bdi> · {zh
-							? '复用网盘原件，预览为缩略图。'
-							: 'Uses the original Drive file. Thumbnail shown.'}
+						<bdi>{source.item.file.name}</bdi> · {localize(
+							'imageUpload.driveBackgroundPreview',
+							zh ? '使用网盘原件。此处显示预览。' : 'Uses the original Drive file. Preview shown.',
+						)}
 					</p>
 				{:else if !concealed && now}<a href={now.url} rel="noreferrer noopener" target="_blank">
 						{now.name} · Unsplash ↗
@@ -427,7 +450,11 @@
 						{#if source}
 							<button
 								class="action solid"
-								disabled={locked || !image || recovery || !allowed}
+								disabled={locked ||
+									!image ||
+									recovery ||
+									!allowed ||
+									(source.kind === 'upload' && animated === undefined)}
 								onclick={() => source && write(source, chosenAgainst)}
 							>
 								<Check size={16} />{zh ? '应用背景' : 'Apply background'}
@@ -476,7 +503,7 @@
 								hidden
 								aria-label={zh ? '图片文件' : 'Image file'}
 								type="file"
-								accept="image/png,image/jpeg,image/gif,image/bmp,image/webp"
+								accept="image/png,image/apng,image/jpeg,image/gif,image/bmp,image/webp"
 								bind:this={ownFile}
 								onchange={(e) => file(e.currentTarget)}
 							/>

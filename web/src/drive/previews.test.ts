@@ -105,6 +105,31 @@ describe('Drive thumbnails', () => {
 })
 
 describe('Viewport preview sets', () => {
+	it('publishes GIF data from single and grouped preview responses', async () => {
+		const { queue, leave } = library()
+		const animation = new Blob(['GIF89a'], { type: 'image/gif' })
+		vi.spyOn(service, 'groupedPreviews').mockReturnValueOnce(false).mockReturnValue(true)
+		vi.spyOn(service, 'preview').mockResolvedValue(animation)
+		const grouped = vi.spyOn(service, 'previewSet').mockImplementation(async (_session, ids) => {
+			const data = new FormData()
+			for (const id of ids) data.append(String(id), animation, 'preview.gif')
+			return data
+		})
+		const seen = [vi.fn(), vi.fn(), vi.fn()]
+		const off = seen.map((fn, i) => queue.subscribe(i + 1, 'sm', fn))
+		await vi.waitFor(() => {
+			for (const fn of seen) expect(fn).toHaveBeenCalledWith(expect.stringMatching(/^blob:/))
+		})
+		expect(grouped.mock.calls[0][1]).toEqual([2, 3])
+		for (const fn of seen) {
+			const loaded = await fetch(fn.mock.lastCall?.[0])
+			expect(loaded.headers.get('content-type')).toBe('image/gif')
+			expect(await loaded.text()).toBe('GIF89a')
+		}
+		for (const close of off) close()
+		leave()
+	})
+
 	it('shows the leading photo while both four-photo sets are still decoding', async () => {
 		const { queue, leave } = library()
 		vi.spyOn(service, 'groupedPreviews').mockReturnValue(true)

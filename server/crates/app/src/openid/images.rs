@@ -96,7 +96,7 @@ impl Pending {
                 .is_some_and(|mime| {
                     matches!(
                         mime,
-                        "image/png" | "image/jpeg" | "image/webp" | "image/gif"
+                        "image/png" | "image/apng" | "image/jpeg" | "image/webp" | "image/gif"
                     )
                 })
         {

@@ -273,7 +273,10 @@ impl Gateway for Network {
         let mut response = client
             .get(url)
             .timeout(Duration::from_secs(12))
-            .header("Accept", "image/png,image/jpeg,image/webp,image/gif")
+            .header(
+                "Accept",
+                "image/png,image/apng,image/jpeg,image/webp,image/gif",
+            )
             .send()
             .await
             .map_err(|_| Failure::Transport)?;
@@ -291,7 +294,12 @@ impl Gateway for Network {
             .trim();
         if !matches!(
             mime,
-            "image/png" | "image/jpeg" | "image/webp" | "image/gif" | "application/octet-stream"
+            "image/png"
+                | "image/apng"
+                | "image/jpeg"
+                | "image/webp"
+                | "image/gif"
+                | "application/octet-stream"
         ) {
             return Err(Failure::Malformed);
         }

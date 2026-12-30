@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { rasterPreview } from '../core/animatedImage'
 	import { localize } from '../i18n/messages.svelte'
 	import { openView } from '../core/viewLoader'
 	import { shortcut } from '../board/shortcut'
@@ -227,7 +228,7 @@
 					if ((data.type !== pdfType && data.type !== binary) || (await data.slice(0, 5).text()) !== '%PDF-')
 						throw Error()
 					guard(session, signal)
-				} else if (data.type !== 'image/jpeg') throw Error()
+				} else if (!rasterPreview(data)) throw Error()
 				url = URL.createObjectURL(pdf ? data.slice(0, data.size, pdfType) : data)
 				preview = url
 			} catch {

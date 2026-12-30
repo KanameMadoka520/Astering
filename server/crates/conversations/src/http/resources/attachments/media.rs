@@ -66,7 +66,11 @@ pub(super) fn inspect(name: &str, data: &[u8], drive: i64) -> Result<ChatAttachm
     }
     let name = clean(name).ok_or(Error::InvalidAttachment)?;
     let mime = content_type(data);
-    if is_image(mime) {
+    if is_image(mime)
+        && crate::animated_image::validate(data)
+            .map_err(|_| Error::InvalidAttachment)?
+            .is_none()
+    {
         decode(data)?;
     }
     Ok(ChatAttachment {

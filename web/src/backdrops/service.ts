@@ -40,10 +40,12 @@ export async function save(
 	s.check()
 	if (!writable(before.project) || s.guest) throw new Failure(403)
 	let file: File | undefined
+	let compressed = false
 	if (source.kind === 'upload') {
 		if (!raster(source.file)) throw new Failure(400)
 		file = await encode(source.file, { webp: source.webp, quality: 88, longSide: 2560 }, signal)
-		if (source.webp && file.type !== 'image/webp') throw new Failure(400)
+		compressed = source.webp && file !== source.file
+		signal.throwIfAborted()
 	}
 	// Old servers have no conditional mutation support. Minimize the race
 	// window there. On 3.0 the authoritative check happens under a write lock.
@@ -59,7 +61,7 @@ export async function save(
 				await sdk.projectsBackgroundUpload({
 					...args,
 					body: { background: file! },
-					headers: { ...headers, 'X-Vikunja-Image-Mode': source.webp ? 'webp' : 'original' },
+					headers: { ...headers, 'X-Vikunja-Image-Mode': compressed ? 'webp' : 'original' },
 					fetch: s.upload(progress),
 				})
 			).data

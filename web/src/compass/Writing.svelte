@@ -60,7 +60,7 @@
 	const failedPhotos = new SvelteMap<HTMLElement, FailedPhoto>()
 	const isMissing = (reason: unknown) => reason instanceof Failure && reason.status === 404
 	let hasMissing = $derived([...failedPhotos.values()].some((photo) => photo.missing))
-	const formats = 'image/jpeg,image/png,image/webp,image/gif,image/bmp'
+	const formats = 'image/jpeg,image/png,image/apng,image/webp,image/gif,image/bmp'
 	const localImage = (file: File) => isBitmap(file) || isCompassImageType(file.type)
 	let anchor: number | undefined
 	$effect(() => {

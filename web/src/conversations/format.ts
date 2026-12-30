@@ -1,4 +1,5 @@
 import type { ChatTurn, ChatAttachment, ModelStep } from '@sdk/types.gen'
+import { keepAnimatedOriginal } from '../core/animatedImage'
 import { tokenCount } from './report'
 
 export const isImage = (file: ChatAttachment) => /^image\/(png|gif|webp|jpeg)$/i.test(file.mime ?? '')
@@ -77,6 +78,7 @@ export function safeLink(raw: string | undefined) {
 }
 
 export async function asWebp(file: File) {
+	if (await keepAnimatedOriginal(file)) return file
 	const source = await createImageBitmap(file)
 	const canvas = document.createElement('canvas')
 	try {

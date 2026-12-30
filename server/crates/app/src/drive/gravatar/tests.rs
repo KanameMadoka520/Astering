@@ -52,9 +52,10 @@ async fn private_raster_user_and_size_scoped_cached() {
     assert_eq!(a, b);
     assert_eq!(a, c);
     let png = a.unwrap();
-    assert!(png.starts_with(b"\x89PNG"));
-    assert!(!png.windows(5).any(|s| s == b"never"));
-    let image = image::load_from_memory(&png).unwrap();
+    assert_eq!(png.mime, "image/png");
+    assert!(png.data.starts_with(b"\x89PNG"));
+    assert!(!png.data.windows(5).any(|s| s == b"never"));
+    let image = image::load_from_memory(&png.data).unwrap();
     assert_eq!((image.width(), image.height()), (32, 16));
     assert_eq!(
         provider.picture(&store, 82, "guest@example.test", 32).await,

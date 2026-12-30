@@ -553,6 +553,13 @@ impl crate::ChatImage {
             return Err(Error::InvalidAttachment);
         }
         source.name = media::clean(&source.name).ok_or(Error::InvalidAttachment)?;
+        let format = image::guess_format(&data).map_err(|_| Error::InvalidAttachment)?;
+        let animation = crate::animated_image::read(std::io::Cursor::new(&data), format)
+            .map_err(|_| Error::InvalidAttachment)?
+            .map(|animation| animation.thumbnail_with_limit(192, 144, 48 * 1024 - 3))
+            .transpose()
+            .map_err(|_| Error::InvalidAttachment)?
+            .flatten();
         let picture = media::decode(&data)?;
         let tile = picture
             .resize_exact(32, 32, FilterType::Nearest)
@@ -574,6 +581,7 @@ impl crate::ChatImage {
                 size,
                 tile,
                 thumbnail,
+                animation,
                 import: (file == 0).then_some(data),
             }),
         })

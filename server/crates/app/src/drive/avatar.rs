@@ -113,8 +113,8 @@ async fn serve(
         if let Some(image)=image && sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM users
            WHERE id=$1 AND username=$2 AND email=$3 AND avatar_provider='gravatar' AND status=0 AND COALESCE(bot_owner_id,0)=0)")
             .bind(u.id).bind(username).bind(addr).fetch_one(&mut *db).await?{
-            let tag=format!("user-v2-{:x}",Sha256::digest(&image));
-            return Ok(blob::image_response(&headers,&tag,"image/png",image.into_response()));
+            let tag=format!("user-v2-{:x}",Sha256::digest(&image.data));
+            return Ok(blob::image_response(&headers,&tag,image.mime,image.data.into_response()));
         }
     }
     if let Some(u) = &user

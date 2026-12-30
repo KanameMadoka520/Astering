@@ -7,7 +7,13 @@
 export const COMPASS_IMAGE_ATTRIBUTE = 'data-compass-image'
 
 // The server only mounts these; SVG and formats a browser cannot draw never reach a reader.
-export const COMPASS_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'] as const
+export const COMPASS_IMAGE_TYPES = [
+	'image/jpeg',
+	'image/png',
+	'image/apng',
+	'image/gif',
+	'image/webp',
+] as const
 
 export const COMPASS_IMAGE_LIMITS = {
 	// Distinct images per entry body.
@@ -117,6 +123,7 @@ export function compassImageExtension(mime: string): string {
 		case 'image/jpeg':
 			return 'jpg'
 		case 'image/png':
+		case 'image/apng':
 			return 'png'
 		case 'image/gif':
 			return 'gif'

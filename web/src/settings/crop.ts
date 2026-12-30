@@ -1,3 +1,5 @@
+import { keepAnimatedOriginal } from '../core/animatedImage'
+
 export type Crop = { left: number; top: number; side: number }
 export function square(width: number, height: number, x: number, y: number, zoom: number): Crop {
 	if (!(width > 0 && height > 0 && x >= 0 && x <= 100 && y >= 0 && y <= 100 && zoom >= 1 && zoom <= 4))
@@ -13,6 +15,8 @@ export async function picture(
 	signal: AbortSignal,
 ) {
 	if (!area && !webp) return file
+	signal.throwIfAborted()
+	if (await keepAnimatedOriginal(file)) return file
 	signal.throwIfAborted()
 	const canvas = document.createElement('canvas')
 	const width = area?.side ?? img.naturalWidth,

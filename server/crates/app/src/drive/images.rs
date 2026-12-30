@@ -1,6 +1,7 @@
 //! Bounded CPU and decoded image memory. Previews never serve original bytes.
 pub(super) mod batch;
 use super::*;
+use astering_conversations::animated_image::{self, Animation};
 use axum::{body::Bytes, response::IntoResponse};
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
 use std::{
@@ -19,10 +20,10 @@ const LIMIT: Problem = Problem::Request(
 const INVALID: Problem = Problem::Request(StatusCode::BAD_REQUEST, 0, "Uploaded file is no image.");
 const CACHE_BYTES: usize = 24 * MIB;
 
-#[derive(Clone)]
-struct Thumbnail {
-    data: Bytes,
-    mime: &'static str,
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct Thumbnail {
+    pub(super) data: Bytes,
+    pub(super) mime: &'static str,
 }
 struct Entry {
     id: i64,
@@ -60,23 +61,53 @@ impl Cache {
     }
 }
 
-fn decode(source: impl Read + Seek + 'static) -> Result<DynamicImage> {
-    let mut image = ImageReader::new(BufReader::new(source))
-        .with_guessed_format()
-        .map_err(|_| NO_PREVIEW)?;
-    if !matches!(
-        image.format(),
-        Some(
-            ImageFormat::Png
-                | ImageFormat::Jpeg
-                | ImageFormat::Gif
-                | ImageFormat::WebP
-                | ImageFormat::Bmp
-                | ImageFormat::Tiff
-        )
-    ) {
-        return Err(NO_PREVIEW);
+enum Raster<'a> {
+    Static(DynamicImage),
+    Animated(Animation<'a>),
+}
+
+impl Raster<'_> {
+    fn first_frame(self) -> Result<DynamicImage> {
+        match self {
+            Self::Static(raster) => Ok(raster),
+            Self::Animated(animation) => animation.first_frame().map_err(animation_error),
+        }
     }
+}
+
+fn animation_error(error: image::ImageError) -> Problem {
+    match error {
+        image::ImageError::Limits(_) => LIMIT,
+        _ => NO_PREVIEW,
+    }
+}
+
+fn decode<T>(
+    source: impl Read + Seek,
+    operation: impl FnOnce(Raster<'_>) -> Result<T>,
+) -> Result<T> {
+    let mut source = BufReader::new(source);
+    let format = ImageReader::new(&mut source)
+        .with_guessed_format()
+        .map_err(|_| NO_PREVIEW)?
+        .format()
+        .filter(|format| {
+            matches!(
+                format,
+                ImageFormat::Png
+                    | ImageFormat::Jpeg
+                    | ImageFormat::Gif
+                    | ImageFormat::WebP
+                    | ImageFormat::Bmp
+                    | ImageFormat::Tiff
+            )
+        })
+        .ok_or(NO_PREVIEW)?;
+    if let Some(animation) = animated_image::read(&mut source, format).map_err(animation_error)? {
+        return operation(Raster::Animated(animation));
+    }
+    source.rewind().map_err(|_| NO_PREVIEW)?;
+    let mut image = ImageReader::with_format(source, format);
     let mut limits = Limits::default();
     limits.max_image_width = Some(65_536);
     limits.max_image_height = Some(65_536);
@@ -96,13 +127,13 @@ fn decode(source: impl Read + Seek + 'static) -> Result<DynamicImage> {
     if let Some(orientation) = orientation {
         raster.apply_orientation(orientation)
     }
-    Ok(raster)
+    operation(Raster::Static(raster))
 }
 
 async fn process<T: Send + 'static>(
     store: &Store,
     source: impl Read + Seek + Send + 'static,
-    operation: impl FnOnce(DynamicImage) -> Result<T> + Send + 'static,
+    operation: impl FnOnce(Raster<'_>) -> Result<T> + Send + 'static,
 ) -> Result<T> {
     // Give bursts from the picker and the board a short FIFO wait. Do not
     // retain unbounded file handles or release a decoder while still blocking.
@@ -117,7 +148,7 @@ async fn process<T: Send + 'static>(
     drop(waiting);
     tokio::task::spawn_blocking(move || {
         let _slot = permit;
-        operation(decode(source)?)
+        decode(source, operation)
     })
     .await
     .map_err(|_| NO_PREVIEW)?
@@ -130,7 +161,10 @@ pub(super) async fn validate(store: &Store, item: &File) -> Result<()> {
 // Bytes shares the gateway's bounded payload and retains its permit even if
 // the request is cancelled while the decoder is running.
 pub(super) async fn validate_proxy(store: &Store, bytes: Bytes) -> Result<()> {
-    process(store, Cursor::new(bytes), |_| Ok(())).await
+    process(store, Cursor::new(bytes), |raster| {
+        raster.first_frame().map(|_| ())
+    })
+    .await
 }
 
 pub(super) async fn validate_pending(store: &Store, item: &File) -> Result<()> {
@@ -153,6 +187,7 @@ async fn shape(store: &Store, source: blob::Opened) -> Result<(i32, i32)> {
         return Err(NO_PREVIEW);
     }
     process(store, source.file, |raster| {
+        let raster = raster.first_frame()?;
         Ok((raster.width() as i32, raster.height() as i32))
     })
     .await
@@ -177,18 +212,9 @@ pub(super) async fn avatar(
 
 /// Remote responses are always decoded, bounded and re-encoded. Do not
 /// forward a service's content headers, trailing metadata, or untrusted SVG.
-pub(super) async fn external_avatar(store: &Store, data: Vec<u8>, width: u32) -> Result<Bytes> {
+pub(super) async fn external_avatar(store: &Store, data: Vec<u8>, width: u32) -> Result<Thumbnail> {
     process(store, Cursor::new(data), move |raster| {
-        let mut out = Cursor::new(Vec::new());
-        let scaled = if raster.width() <= width && raster.height() <= width {
-            raster
-        } else {
-            raster.thumbnail(width, width)
-        };
-        scaled
-            .write_to(&mut out, ImageFormat::Png)
-            .map_err(|_| NO_PREVIEW)?;
-        Ok(Bytes::from(out.into_inner()))
+        render_thumbnail(raster, width, width, true)
     })
     .await
 }
@@ -223,36 +249,13 @@ async fn thumbnail(
         return Err(NO_PREVIEW);
     }
     let kind = if avatar { "avatar" } else { "thumb" };
-    let tag = format!("{kind}-v1-{}-{width}", source.etag);
+    let tag = format!("{kind}-v2-{}-{width}", source.etag);
     let height = if avatar { width } else { width * 4 };
     let image = match store.previews.get(&tag) {
         Some(cached) => cached,
         None => {
             let thumb = process(store, source.file, move |raster| {
-                let scaled = if raster.width() <= width && raster.height() <= height {
-                    raster
-                } else {
-                    raster.thumbnail(width, height)
-                };
-                let mut out = Cursor::new(Vec::new());
-                let transparent =
-                    scaled.color().has_alpha() && scaled.to_rgba8().pixels().any(|p| p.0[3] != 255);
-                let mime = if avatar || transparent {
-                    scaled
-                        .write_to(&mut out, ImageFormat::Png)
-                        .map_err(|_| NO_PREVIEW)?;
-                    "image/png"
-                } else {
-                    scaled
-                        .to_rgb8()
-                        .write_to(&mut out, ImageFormat::Jpeg)
-                        .map_err(|_| NO_PREVIEW)?;
-                    "image/jpeg"
-                };
-                Ok(Thumbnail {
-                    data: Bytes::from(out.into_inner()),
-                    mime,
-                })
+                render_thumbnail(raster, width, height, avatar)
             })
             .await?;
             store.previews.put(Entry {
@@ -266,14 +269,58 @@ async fn thumbnail(
     Ok((tag, image))
 }
 
+fn render_thumbnail(
+    raster: Raster<'_>,
+    width: u32,
+    height: u32,
+    avatar: bool,
+) -> Result<Thumbnail> {
+    let raster = match raster {
+        Raster::Animated(animation) => {
+            let bytes = animation
+                .thumbnail(width, height)
+                .map_err(animation_error)?;
+            return Ok(Thumbnail {
+                data: Bytes::from(bytes),
+                mime: "image/gif",
+            });
+        }
+        Raster::Static(raster) => raster,
+    };
+    let scaled = if raster.width() <= width && raster.height() <= height {
+        raster
+    } else {
+        raster.thumbnail(width, height)
+    };
+    let mut out = Cursor::new(Vec::new());
+    let transparent =
+        scaled.color().has_alpha() && scaled.to_rgba8().pixels().any(|p| p.0[3] != 255);
+    let mime = if avatar || transparent {
+        scaled
+            .write_to(&mut out, ImageFormat::Png)
+            .map_err(|_| NO_PREVIEW)?;
+        "image/png"
+    } else {
+        scaled
+            .to_rgb8()
+            .write_to(&mut out, ImageFormat::Jpeg)
+            .map_err(|_| NO_PREVIEW)?;
+        "image/jpeg"
+    };
+    Ok(Thumbnail {
+        data: Bytes::from(out.into_inner()),
+        mime,
+    })
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Use {
     Avatar,
     Background,
 }
 
-/// Validate both client-converted WebP and original uploads by decoding.
-/// Without a preservation header the server applies the .81 conversion.
+/// Apply the legacy conversion to static uploads without a preservation header.
+/// Animated sources keep their original bytes after all frames are validated.
 pub(super) async fn prepare(
     store: &Store,
     item: &File,
@@ -289,6 +336,8 @@ pub(super) async fn prepare(
     }
     process(store, source.file, move |raster| {
         use image::imageops::FilterType;
+        let preserve = preserve || matches!(raster, Raster::Animated(_));
+        let raster = raster.first_frame()?;
         let mut hash = String::new();
         if matches!(usage, Use::Background) {
             let tile = raster.resize_exact(32, 32, FilterType::Nearest).to_rgba8();
@@ -353,9 +402,92 @@ mod tests {
             use std::io::{Seek, Write};
             file.write_all(&bytes).unwrap();
             file.rewind().unwrap();
-            assert_eq!(decode(file).unwrap().width(), 5);
+            assert_eq!(
+                decode(file, |raster| raster.first_frame()).unwrap().width(),
+                5
+            );
         }
         assert!(!blob::raster(blob::mime(b"<svg></svg>")));
         assert!(!blob::raster(blob::mime(b"<html>not an image</html>")));
+    }
+
+    #[tokio::test]
+    async fn animated_upload_and_size_specific_previews_keep_both_frames() {
+        use axum::{body::to_bytes, http::header};
+        use image::{AnimationDecoder, Delay, Frame, Rgba, RgbaImage, codecs::gif};
+
+        let mut bytes = Vec::new();
+        {
+            let mut gif = gif::GifEncoder::new(&mut bytes);
+            for color in [Rgba([255, 0, 0, 255]), Rgba([0, 0, 255, 255])] {
+                gif.encode_frame(Frame::from_parts(
+                    RgbaImage::from_pixel(96, 48, color),
+                    0,
+                    0,
+                    Delay::from_numer_denom_ms(90, 1),
+                ))
+                .unwrap();
+            }
+        }
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::new(
+            root.path().to_owned(),
+            "https://test.example/",
+            "synthetic-64-character-application-secret-which-has-no-external-purpose",
+            Default::default(),
+        )
+        .unwrap();
+        let item = File {
+            id: 1,
+            name: "test.gif".into(),
+            mime: "image/gif".into(),
+            size: bytes.len() as i64,
+            created: None,
+        };
+        std::fs::write(root.path().join("1"), &bytes).unwrap();
+
+        let (replacement, _) = prepare(&store, &item, false, Use::Avatar).await.unwrap();
+        assert!(replacement.is_none());
+        let (replacement, blurhash) = prepare(&store, &item, false, Use::Background)
+            .await
+            .unwrap();
+        assert!(replacement.is_none());
+        assert!(!blurhash.is_empty());
+        assert_eq!(std::fs::read(root.path().join("1")).unwrap(), bytes);
+
+        for width in [16, 32, 48, 64, 128, 256, 512, 1024] {
+            let response = avatar(&store, item.clone(), width, HeaderMap::new())
+                .await
+                .unwrap();
+            assert_eq!(response.headers()[header::CONTENT_TYPE], "image/gif");
+            assert_eq!(response.headers()[header::VARY], "Authorization, Cookie");
+            assert_eq!(
+                response.headers()[header::CACHE_CONTROL],
+                "private, no-cache"
+            );
+            let tag = response.headers()[header::ETAG].clone();
+            let rendered = to_bytes(response.into_body(), MIB).await.unwrap();
+            let frames = gif::GifDecoder::new(Cursor::new(rendered))
+                .unwrap()
+                .into_frames()
+                .collect_frames()
+                .unwrap();
+            assert_eq!(frames.len(), 2);
+            assert_eq!(frames[0].buffer().width(), width.min(96));
+            assert_ne!(
+                frames[0].buffer().get_pixel(0, 0),
+                frames[1].buffer().get_pixel(0, 0)
+            );
+
+            let mut conditional = HeaderMap::new();
+            conditional.insert(header::IF_NONE_MATCH, tag);
+            let unchanged = avatar(&store, item.clone(), width, conditional)
+                .await
+                .unwrap();
+            assert_eq!(unchanged.status(), StatusCode::NOT_MODIFIED);
+            assert_eq!(unchanged.headers()[header::CONTENT_TYPE], "image/gif");
+        }
+        let result = preview(&store, item, 32, HeaderMap::new()).await.unwrap();
+        assert_eq!(result.headers()[header::CONTENT_TYPE], "image/gif");
     }
 }

@@ -85,6 +85,35 @@ it('accepts a bounded local JPEG preview and never embeds external addresses', (
 	expect(imageProposal({ ...proposal('/9j/AAAA'), project_ids: [8] })).toBeUndefined()
 })
 
+it('prefers a bounded GIF preview and falls back to the local JPEG for invalid animation data', () => {
+	const jpeg = '/9j/AAAA'
+	const proposal = (gif: unknown, source = 'a'.repeat(64), tool = 'set_project_background') => ({
+		tool,
+		project_ids: [7],
+		before: JSON.stringify({ project_id: 7 }),
+		after: JSON.stringify({
+			preview_jpeg: jpeg,
+			preview_gif: gif,
+			content_id: 'b'.repeat(64),
+			source_id: source,
+		}),
+	})
+	for (const gif of ['R0lGODlhAA==', 'R0lGODdhAA=='])
+		expect(imageProposal(proposal(gif))?.preview).toBe('data:image/gif;base64,' + gif)
+	for (const gif of [
+		'R0lGODlh' + 'a'.repeat(65528),
+		'R0lGODlhAA=',
+		'R0lGODlhAA==\n',
+		'R0lGODlhAAA\n',
+		'data:image/gif;base64,R0lGODlhAA==',
+		'https://example.test/preview.gif',
+		['R0lGODlhAA=='],
+	])
+		expect(imageProposal(proposal(gif))?.preview).toBe('data:image/jpeg;base64,' + jpeg)
+	expect(imageProposal(proposal('R0lGODlhAA==', 'external'))?.preview).toBe('')
+	expect(imageProposal(proposal('R0lGODlhAA==', 'a'.repeat(64), 'clear_project_background'))?.preview).toBe('')
+})
+
 it('previews the confirmed destination and refreshes only the affected board', () => {
 	const operation = {
 		...receipt,

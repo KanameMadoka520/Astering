@@ -1,4 +1,12 @@
 {
+  "imageUpload": {
+    "chatCompressStill": "Convert still PNG, JPEG and BMP to WebP",
+    "animatedOriginals": "GIFs and animated PNG and WebP files are uploaded as originals.",
+    "avatarAnimatedOriginal": "The original animation is uploaded. The avatar uses a centered crop when displayed.",
+    "backgroundAnimatedOriginal": "The original animation is uploaded as the background.",
+    "driveBackgroundPreview": "Uses the original Drive file. Preview shown.",
+    "compressStill": "JPEG, PNG, WebP and BMP still images are compressed on this device."
+  },
   "aiSharing": {
     "manage": "Manage sharing",
     "manageTitle": "Share my connections",

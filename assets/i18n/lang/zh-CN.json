@@ -1,4 +1,12 @@
 {
+	"imageUpload": {
+		"chatCompressStill": "将静态 PNG、JPEG 和 BMP 转为 WebP 后上传",
+		"animatedOriginals": "GIF、动画 PNG 和动画 WebP 将保留原件上传。",
+		"avatarAnimatedOriginal": "上传动图原件，显示头像时按原图居中裁切。",
+		"backgroundAnimatedOriginal": "上传动图原件作为背景。",
+		"driveBackgroundPreview": "使用网盘原件。此处显示预览。",
+		"compressStill": "JPEG、PNG、WebP 和 BMP 静态图片在本机压缩。"
+	},
 	"aiSharing": {
 		"manage": "共享管理",
 		"manageTitle": "共享我的连接",

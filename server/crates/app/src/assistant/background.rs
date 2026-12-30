@@ -136,6 +136,9 @@ async fn locked(
     if let Some(preview) = source.and_then(ChatImage::preview_jpeg) {
         after["preview_jpeg"] = STANDARD.encode(preview).into();
     }
+    if let Some(preview) = source.and_then(ChatImage::preview_gif) {
+        after["preview_gif"] = STANDARD.encode(preview).into();
+    }
     let plan = Plan {
         project_ids: project.iter().map(|p| p.0).collect(),
         version,

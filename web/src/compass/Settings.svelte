@@ -476,7 +476,7 @@
 								<ImagePlus size={16} />{zh ? '上传背景' : 'Upload background'}
 								<input
 									type="file"
-									accept="image/jpeg,image/png,image/webp,image/gif"
+									accept="image/jpeg,image/png,image/apng,image/webp,image/gif"
 									class="hidden-input"
 									disabled={busy}
 									onchange={(e) => {

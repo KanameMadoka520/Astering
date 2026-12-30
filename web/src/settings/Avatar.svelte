@@ -4,6 +4,7 @@
 	import { Camera, ImageUp, Upload, X } from '@lucide/svelte'
 	import type { Context } from './model'
 	import { avatar, changeAvatar, uploadAvatar, message } from './service'
+	import { keepAnimatedOriginal } from '../core/animatedImage'
 	import { picture, square } from './crop'
 	import { size } from '../drive/model'
 	let { nav, session, lang }: Pick<Context, 'nav' | 'session' | 'lang'> = $props()
@@ -28,7 +29,10 @@
 		zoom = $state(1),
 		crop = $state(false),
 		webp = $state(false)
-	let area = $derived(width && height && crop ? square(width, height, x, y, zoom) : undefined)
+	let animated = $state<boolean>()
+	let area = $derived(
+		width && height && crop && animated === false ? square(width, height, x, y, zoom) : undefined,
+	)
 	let busy = $state(false),
 		done = $state(false),
 		issue = $state(''),
@@ -39,7 +43,7 @@
 	let valid = $derived(
 		!busy && now && pick && pick !== 'upload'
 			? pick !== now?.provider
-			: !busy && !!now && !!selected && !!width && !!height,
+			: !busy && !!now && !!selected && !!width && !!height && animated !== undefined,
 	)
 	let modified = $derived(!!now && (pick !== now.provider || !!selected))
 	let fileAction = $derived(selected ? (zh ? '更换图片' : 'Replace image') : zh ? '选择图片' : 'Choose image')
@@ -63,6 +67,7 @@
 	function clear() {
 		if (local) URL.revokeObjectURL(local)
 		selected = undefined
+		animated = undefined
 		local = ''
 		width = height = 0
 		zoom = 1
@@ -93,7 +98,7 @@
 		clear()
 		issue = ''
 		done = false
-		if (!/^image\/(?:png|webp|jpeg|gif|bmp)$/i.test(next.type) || next.size > 50 * 1024 * 1024) {
+		if (!/^image\/(?:a?png|webp|jpeg|gif|bmp)$/i.test(next.type) || next.size > 50 * 1024 * 1024) {
 			issue = zh
 				? '请选 50 MiB 以内的 PNG、WebP、JPEG、GIF 或 BMP。'
 				: 'Choose a PNG, WebP, JPEG, GIF or BMP up to 50 MiB.'
@@ -101,6 +106,9 @@
 		}
 		selected = next
 		local = URL.createObjectURL(next)
+		void keepAnimatedOriginal(next).then((original) => {
+			if (!life.signal.aborted && selected === next) animated = original
+		})
 	}
 	async function save() {
 		if (!valid) return
@@ -111,12 +119,13 @@
 			if (pick === 'upload' && selected && img) {
 				const ctrl = new AbortController()
 				upload = ctrl
-				const converted = await picture(selected, img, area, webp, ctrl.signal)
+				const original = selected
+				const converted = await picture(original, img, area, webp && animated === false, ctrl.signal)
 				const start = performance.now()
 				inFlight = true
 				loaded = rate = 0
 				total = undefined
-				await uploadAvatar(session, ctrl.signal, converted, webp, (n, t) => {
+				await uploadAvatar(session, ctrl.signal, converted, webp && converted !== original, (n, t) => {
 					loaded = n
 					total = t
 					rate = (n * 1000) / Math.max(1, performance.now() - start)
@@ -180,7 +189,7 @@
 							type="file"
 							aria-label={fileAction}
 							aria-describedby={selected ? 'avatar-selected-file' : undefined}
-							accept="image/png,image/webp,image/jpeg,image/gif,image/bmp"
+							accept="image/png,image/apng,image/webp,image/jpeg,image/gif,image/bmp"
 							onchange={(e) => choose(e.currentTarget)}
 						/>
 					</label>
@@ -210,6 +219,7 @@
 										issue = zh ? '无法解码图片，请更换文件。' : 'Choose a decodable image.'
 										clear()
 									}}
+									style:object-fit={animated ? 'cover' : undefined}
 									style:width={area ? (100 * width) / area.side + '%' : '100%'}
 									style:height={area ? (100 * height) / area.side + '%' : '100%'}
 									style:left={area ? (-100 * area.left) / area.side + '%' : '0'}
@@ -217,46 +227,57 @@
 								/>
 							{/key}
 						</div>
-						<label class="check">
-							<input type="checkbox" bind:checked={crop} />{zh ? '裁剪为方形' : 'Crop to square'}
-						</label>
-						{#if crop}
-							<label>
-								{zh ? '缩放' : 'Zoom'}<input type="range" min="1" max="4" step=".05" bind:value={zoom} />
+						{#if animated}
+							<p>
+								{localize(
+									'imageUpload.avatarAnimatedOriginal',
+									zh
+										? '上传动图原件，显示头像时按原图居中裁切。'
+										: 'The original animation is uploaded. The avatar uses a centered crop when displayed.',
+								)}
+							</p>
+						{:else if animated === false}
+							<label class="check">
+								<input type="checkbox" bind:checked={crop} />{zh ? '裁剪为方形' : 'Crop to square'}
 							</label>
-							<div class="grid">
+							{#if crop}
 								<label>
-									{zh ? '水平位置' : 'Horizontal'}<input
-										type="range"
-										min="0"
-										max="100"
-										step="1"
-										bind:value={x}
-									/>
+									{zh ? '缩放' : 'Zoom'}<input type="range" min="1" max="4" step=".05" bind:value={zoom} />
 								</label>
-								<label>
-									{zh ? '垂直位置' : 'Vertical'}<input
-										type="range"
-										min="0"
-										max="100"
-										step="1"
-										bind:value={y}
-									/>
-								</label>
-							</div>
+								<div class="grid">
+									<label>
+										{zh ? '水平位置' : 'Horizontal'}<input
+											type="range"
+											min="0"
+											max="100"
+											step="1"
+											bind:value={x}
+										/>
+									</label>
+									<label>
+										{zh ? '垂直位置' : 'Vertical'}<input
+											type="range"
+											min="0"
+											max="100"
+											step="1"
+											bind:value={y}
+										/>
+									</label>
+								</div>
+							{/if}
+							<label class="check">
+								<input type="checkbox" bind:checked={webp} />{zh ? '压缩为 WebP' : 'Compress as WebP'}
+							</label>
+							<p>
+								{crop || webp
+									? zh
+										? '上传处理后的静态图片，最长边 1024 像素。'
+										: 'Uploads a still picture up to 1024 px on the longest side.'
+									: zh
+										? '上传原图可能保留 EXIF 和拍摄位置等元数据。'
+										: 'The original may contain EXIF data such as location.'}
+							</p>
 						{/if}
-						<label class="check">
-							<input type="checkbox" bind:checked={webp} />{zh ? '压缩为 WebP' : 'Compress as WebP'}
-						</label>
-						<p>
-							{crop || webp
-								? zh
-									? '上传处理后的静态图片，最长边 1024 像素。'
-									: 'Uploads a still picture up to 1024 px on the longest side.'
-								: zh
-									? '上传原图可能保留 EXIF 和拍摄位置等元数据。'
-									: 'The original may contain EXIF data such as location.'}
-						</p>
 					{/if}
 				{:else if pick === 'gravatar'}
 					<p>

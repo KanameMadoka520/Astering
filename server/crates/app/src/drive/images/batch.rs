@@ -114,6 +114,7 @@ fn multipart(
             let name = match mime {
                 "image/jpeg" => "preview.jpg",
                 "image/png" => "preview.png",
+                "image/gif" => "preview.gif",
                 _ => return Err(NO_PREVIEW),
             };
             chunks.push(Bytes::from(format!(
@@ -229,5 +230,27 @@ mod tests {
         );
         let body = to_bytes(partial.into_body(), 1024).await.unwrap();
         assert!(!body.windows(8).any(|s| s == b"name=\"3\""));
+    }
+
+    #[tokio::test]
+    async fn multipart_carries_animated_gif_parts() {
+        let reply = multipart(
+            &HeaderMap::new(),
+            8,
+            1,
+            vec![(
+                2,
+                "animated".into(),
+                Thumbnail {
+                    data: Bytes::from_static(b"GIF89a-test"),
+                    mime: "image/gif",
+                },
+            )],
+        )
+        .unwrap();
+        let body = to_bytes(reply.into_body(), 1024).await.unwrap();
+        let body = std::str::from_utf8(&body).unwrap();
+        assert!(body.contains(r#"filename="preview.gif""#));
+        assert!(body.contains("Content-Type: image/gif\r\n\r\nGIF89a-test"));
     }
 }

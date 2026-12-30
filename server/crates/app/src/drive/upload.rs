@@ -226,17 +226,21 @@ pub(super) async fn picture(
         item.file.mime = blob::mime(&data).into();
     }
     if matches!(usage, images::Use::Avatar) {
-        let ext = match item.file.mime.as_str() {
-            "image/jpeg" => "jpg",
-            "image/png" => "png",
-            "image/webp" => "webp",
-            "image/bmp" => "bmp",
-            "image/tiff" => "tiff",
-            "image/gif" => "gif",
-            _ => return Err(Problem::invalid()),
-        };
-        item.file.name = format!("avatar.{ext}");
+        item.file.name = avatar_filename(&item.file.mime)?;
     }
     item.pending.publish(&app.0.drive).await?;
     Ok((item, hash))
+}
+
+pub(super) fn avatar_filename(mime: &str) -> Result<String> {
+    let ext = match mime {
+        "image/jpeg" => "jpg",
+        "image/png" => "png",
+        "image/webp" => "webp",
+        "image/bmp" => "bmp",
+        "image/tiff" => "tiff",
+        "image/gif" => "gif",
+        _ => return Err(Problem::invalid()),
+    };
+    Ok(format!("avatar.{ext}"))
 }

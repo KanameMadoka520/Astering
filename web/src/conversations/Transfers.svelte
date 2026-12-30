@@ -2,6 +2,7 @@
 	import { localize } from '../i18n/messages.svelte'
 	import { onDestroy, untrack } from 'svelte'
 	import { CircleCheck, CloudUpload, RotateCw, X } from '@lucide/svelte'
+	import { possibleAnimation } from '../core/animatedImage'
 	import { type Session, Failure } from '../core/session'
 	import { invalidateDrive } from '../drive/service'
 	import { asWebp, size } from './format'
@@ -71,7 +72,7 @@
 		try {
 			const file = convert ? await asWebp(row.file) : row.file
 			signal.throwIfAborted()
-			if (convert) row.converted = file.name
+			if (file !== row.file) row.converted = file.name
 			row.total = file.size
 			row.phase = 'sending'
 			const start = performance.now()
@@ -173,13 +174,26 @@
 		? '文件保存在个人网盘，移除聊天附件不删除网盘原件。发送后，图片和可读文本可供模型查看。'
 		: 'Files stay in your drive when detached. The model may see images and readable text after you send.'}
 </p>
+{#if pending.some((row) => possibleAnimation(row.file))}
+	<p>
+		{localize(
+			'imageUpload.animatedOriginals',
+			zh
+				? 'GIF、动画 PNG 和动画 WebP 将保留原件上传。'
+				: 'GIFs and animated PNG and WebP files are uploaded as originals.',
+		)}
+	</p>
+{/if}
 {#if running}
 	<button class="action" onclick={stop}>{zh ? '取消剩余上传' : 'Cancel remaining uploads'}</button>
 {:else if compressed === undefined && pending.length}
 	<button class="action solid" onclick={() => start(false)}>{zh ? '上传原件' : 'Upload originals'}</button>
 	{#if pending.some((row) => convertible(row.file))}
 		<button class="action" onclick={() => start(true)}>
-			{zh ? '将 PNG、JPEG 和 BMP 转为 WebP 后上传' : 'Convert PNG, JPEG and BMP to WebP'}
+			{localize(
+				'imageUpload.chatCompressStill',
+				zh ? '将静态 PNG、JPEG 和 BMP 转为 WebP 后上传' : 'Convert still PNG, JPEG and BMP to WebP',
+			)}
 		</button>
 	{/if}
 {:else}

@@ -45,7 +45,12 @@
 		try {
 			return JSON.stringify(
 				JSON.parse(value),
-				(key, field) => (key === 'preview_jpeg' && typeof field === 'string' ? '[JPEG]' : field),
+				(key, field) => {
+					if (typeof field !== 'string') return field
+					if (key === 'preview_jpeg') return '[JPEG]'
+					if (key === 'preview_gif') return '[GIF]'
+					return field
+				},
 				2,
 			)
 		} catch {
