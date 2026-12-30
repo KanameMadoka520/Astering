@@ -94,3 +94,9 @@ run=account-flow-native-$(date +%Y%m%d%H%M%S)
 flock "$L/interactive.lock" tools/rewrite/lab run python3 -Bu tools/rewrite/account_flow_devices.py pw353arelease "$run-layout" 390 --version candidate --native --layout --isolated
 flock "$L/interactive.lock" tools/rewrite/lab run python3 -Bu tools/rewrite/account_flow_devices.py pw353arelease "$run-signout" 390 --version candidate --native --race --isolated
 ```
+
+## 2026 年 12 月 30 日　fbfa0d57b233 的通知与重试
+
+`mobile-355s-check` 有 12 组通过、1 组失败。1440 像素的设置流程在收到任务通知后，用 Chromium 的 Network.getResponseBody 再读正文时出现资源已释放错误。旧记录不计通过。更新用例后，`notice355-check` 在 390 和 1440 重新执行了两组设置和通知流程。现在要求目标源真实任务 GET 完成且返回 200、页面出现预期任务标题，并用独立请求核对任务编号和标题。原文档没有变化，重复通知未打开第二层收件箱，退出后旧通知也不能再打开页面。
+
+本包最终证据使用 11 个独立成功记录和 `account-flow-native-355t-settings1440`、`account-flow-native-355t-settings390`，共 13 组。三种浏览器保留模拟 .78 宿主的会话切换、失效、转写 503 重试和未发送草稿检查。320、390、844 三组布局核对返回、复制和取消，390 另核对旋转后的编辑与服务端读回。Android 实机 E037、E146 保持待验证。

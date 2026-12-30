@@ -1,5 +1,12 @@
 # Astering 3.0 交接
 
+**2026 年 12 月 30 日 09:48　工作台、看板与阿罗娜回归**　已验证的自用运行包对应 `fbfa0d57b233`，后续浏览器用例修订 `eea85465c`。详见[实测与限制](CANDIDATE-355.zh-CN.md)、[万卡阅读](BOARD-DETAIL.md)、[常用操作](ASSISTIVE-PERF.md)和[模拟移动端](ANDROID-BROWSER-PARITY.md)。
+
+- `pw355c-web`、`dist355a`、`stage-355a`、`prepare355` 核对代码与包内字节，`witness354optb` 158/158、`verify-witness354optb` 369 项、`probe-sdk354-finalb` 九组通过。后端来自相同 Rust 源码树的离线编译，见 `dist354a`。数据库和归档见 `release354-engines`、`release354-support`，实际启动、回退和独立试用数据转移见 `verified355-trials`。
+- 已验证 `nav-replay-355s` 七组、`verified355retry-agent` 七组、`notebook-parity-355iso-*` 三组、`sc-355opt-cases` 十二组、`board-project-section-355r` 与 `355rflat` 四个视口和布局组合。原有中断和失败按单项保留。首轮 `mobile-355s-check` 有一项失败，`notice355-check` 补测两种宽度。初次时间线文字失败未查明直接原因，三个浏览器在独立回环网络通过。
+- `assistive-perf-355qb`、`foot-355qa-*`、`board-reading-355weak` 及 `board-reading-355localb` 完成。切换反馈达标，手机热切换仍有长任务。已清理中断的两台隔离服务、四个测试库和八个目录，保留原始记录和截图。长时间连续负载已取消，无须补跑。
+- 生产 .81 未切换。下次有安卓设备时按[真机步骤](ANDROID-DEVICE.md)继续 E037 和 E146。当前的自用包不对外分发。最近一致性备份及恢复、真实代理和外发对账仍需在正式切换窗口核对。
+
 **2026 年 12 月 30 日 08:25 手机横屏与版本回退**　最新自用运行包对应 `81f68bdb73dd`。详见[实测和限制](CANDIDATE-353.zh-CN.md)、[中文指南](OPERATOR-GUIDE.zh-CN.md)和[移动端检查](ANDROID-BROWSER-PARITY.md)。生产站点继续使用 .81。长时负载已取消，无须补跑。
 
 - `pw353c-web`、`dist353a`、`stage-353a` 和 `prepare353` 已核对。初次准备离线元数据时缺少本机索引，改用完整的本机 Cargo 缓存后成功。服务端沿用 `opt351` 二进制及对应 SDK、多数据库记录。浏览器测试使用从运行归档解出的 `pw353arelease`，私有依赖清单的 SHA-256 为 `4693d4dd388134321df26fbee208b137c84f08b2b5a25dc4de91585543d2e0d1`。部署包不包含该清单。
