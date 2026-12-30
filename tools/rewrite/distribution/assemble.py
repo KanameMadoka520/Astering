@@ -41,7 +41,7 @@ INPUTS = [
     "frontend/src/i18n/lang",
     "frontend/src/i18n/index.ts",
     "frontend/src/assets/arona/README.md",
-    "frontend/src/assets/arona/arona.png",
+    "frontend/src/assets/arona/assistant-orbit.svg",
     "docs/rewrite/ARTWORK.md",
     "docs/brand-identity.md",
     "pkg/modules/mcp/filter_syntax.md",

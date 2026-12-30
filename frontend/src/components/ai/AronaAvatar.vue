@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import portrait from '@/assets/arona/arona.png'
+import portrait from '@/assets/arona/assistant-orbit.svg?url'
 
 withDefaults(defineProps<{size?: 'small' | 'normal' | 'large'}>(), {size: 'normal'})
 </script>

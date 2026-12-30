@@ -1,0 +1,23 @@
+# Astering 3.0.0 · Third-party license provenance
+
+Use [the additional notice](../web/public/credits/ADDITIONAL-THIRD-PARTY-NOTICES.txt) with the original [neverpanic MIT license](../web/public/credits/neverpanic-upstream-0.0.6-LICENSE.txt) and the [SPDX MIT reference](../web/public/credits/SPDX-MIT-reference.txt). These supplemental notices apply to the bundled versions in 3.0.0. Keep them alongside the original aggregate notices.
+
+## neverpanic
+
+- Scalar API Reference 1.44.20 bundles `../../node_modules/.pnpm/neverpanic@0.0.5_typescript@5.9.3/node_modules/neverpanic/dist/index.js`. This is a path in `package/dist/browser/webpack-stats.json` in the same npm archive as `package/dist/browser/standalone.js`, whose SHA-256 is `f349c815d31be09d11e386726da989e3af50c2f1885910764b51f5b0fae9e28e`. The latter matches Astering's frozen embedded Scalar script. See the [official Scalar npm archive](https://registry.npmjs.org/@scalar/api-reference/-/api-reference-1.44.20.tgz) and `web/viewer-provenance.json`.
+- Neverpanic npm 0.0.5 originated at `5dd16b45143edd8901da1c42b7ecaf336a6fc87f`. The [upstream Git comparison](https://github.com/bgrcs/neverpanic/compare/5dd16b45143edd8901da1c42b7ecaf336a6fc87f...46d970d194d1b9e451d4bbc3279e7212d3a1803e) shows 0.0.6 is one direct successor commit, changing only `package.json` and adding `LICENSE`. The original archives [0.0.5](https://registry.npmjs.org/neverpanic/-/neverpanic-0.0.5.tgz) and [0.0.6](https://registry.npmjs.org/neverpanic/-/neverpanic-0.0.6.tgz) have identical `dist/index.js` SHA-256 `0b0a8265a1d4a55e4824b5fda04f58798055249d5954765d223ca6d58ed3a0a2`. README and TypeScript declaration bytes are also equal. Both archive SRIs match npm metadata.
+- Original upstream LICENSE and the 0.0.6 tar LICENSE match byte-for-byte at SHA-256 `d653353747e9370b5a28e6e949763930bec86849fbd8baa20d4b416539403cdd`. This supports adding the MIT text to the inventory as the license published upstream for the identical code, with source version 0.0.6 and embedded version 0.0.5. An inventory may retain a provenance note that 0.0.5 originally had no declaration. This documents the provenance of the existing embedded script bytes.
+
+## Declared MIT components
+
+For the five rows below, npm archives pass SHA-512 SRI checks. Fixed Git trees and current upstream default trees had no file named LICENSE, COPYING or NOTICE. Archive package manifests and README sections furnish declarations, and the ReDoc fork link resolves to a site homepage. The SPDX wording may accompany the declarations as reference. Independent project-specific original texts are still unverified.
+
+| Component | Upstream primary evidence | SHA-256 of supporting file |
+| --- | --- | --- |
+| `workerize-loader@1.3.0` | [Redocly-fork README](https://raw.githubusercontent.com/Redocly/workerize-loader/6897b3fa5784c8f4970c81e04dbc8025f3c60938/README.md) includes MIT and Jason Miller. Its built `rpc-wrapper.js` is byte-identical to [official npm archive](https://registry.npmjs.org/workerize-loader/-/workerize-loader-1.3.0.tgz), SHA-256 `a2e669e15b433058ae3233080418e7eaefbf268f5b6be26ba52edbd9f69edfe3`. | README `c06b587892173a82f6d923ce24bcefd49d2b4dd18f36afe2dc06b3aea1e6af76` |
+| `@replit/codemirror-css-color-picker@6.3.0` | [npm archive](https://registry.npmjs.org/@replit/codemirror-css-color-picker/-/codemirror-css-color-picker-6.3.0.tgz) manifest declares MIT and lists author Faris Masad. | manifest `b81da7b52ad94aa62933bd3f38e20a113702f247fa0ec9f9023157e0d95b00b1` |
+| `packrup@0.1.2` | [npm archive](https://registry.npmjs.org/packrup/-/packrup-0.1.2.tgz) README identifies MIT, copyright 2022–present, and Harlan Wilton. | README `d813683981414a7a39021bc456be45cc007b06da2677e0b1728bd3267e104fdc` |
+| `brotli@1.3.3` | [npm archive](https://registry.npmjs.org/brotli/-/brotli-1.3.3.tgz) README declares MIT and manifest declares MIT and lists author Devon Govett. Google Apache-2.0 texts remain in the PDF notice. | manifest `387b47d00ea96cab9b4c521629fbcdc7621053ac061812526f3c69700924cef5`, README `8a8bac543fccf52a64708ff3315ca2be90e3e4c270634df1e4e4b51f0ee9c5d7` |
+| `dfa@1.2.0` | [npm archive](https://registry.npmjs.org/dfa/-/dfa-1.2.0.tgz) README declares MIT and manifest declares MIT and lists author Devon Govett. | manifest `96c0ce3cc17b34aabd58fd442157766d9e244cba735e54ee4fe10d7841f0460c`, README `30bd445925aa53205ff7f9afa6a43e21358fab656e471df6e028431aefc426c7` |
+
+The machine-readable component inventory in the Linux release records the remaining provenance gaps. Check the original upstream materials for the actual dependency versions when updating either viewer.

@@ -34,3 +34,7 @@ d984bc9124e174ebc5440cc311db9797408ff2ba2edec5c15a9bcf9834f003cb  src/terrain/mi
 ### 工作区转盘
 
 [工作区转盘](WORKSPACE-DIAL.md)参考同一版本的 YHMX 终端构图。切角压板、环形游标、等高线与八种工作区的等轴剖面为 Astering 新绘制的 SVG 和 CSS。操作符号复用项目已有的 Lucide，字形使用已有 Anybody 和 Martian Mono，见站点字体声明。
+
+## 3.0 公开发行版的助手头像
+
+[Orbit 轨道助手](../../frontend/src/assets/arona/assistant-orbit.svg) 最初创作于 `f96b9a4d0`。Svelte 和旧版 Vue 共用此文件。公开源码快照和运行包均不包含自用部署曾采用的游戏头像。历史来源见[原署名说明](../../frontend/src/assets/arona/README.md)。

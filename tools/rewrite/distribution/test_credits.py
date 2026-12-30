@@ -80,7 +80,17 @@ class CreditTests(unittest.TestCase):
             item["path"] for item in components["embedded:docs:scalar:@scalar/components@0.19.4"]["texts"]
         })
         neverpanic = components["embedded:docs:scalar:neverpanic@0.0.5"]
-        self.assertEqual(neverpanic["issues"], ["license-declaration-unavailable", "license-text-unavailable"])
+        self.assertEqual(neverpanic["version"], "0.0.5")
+        self.assertEqual(neverpanic["license"], "MIT")
+        self.assertEqual(neverpanic["issues"], [])
+        self.assertEqual(neverpanic["same_code_license"]["version"], "0.0.6")
+        self.assertIn("neverpanic-upstream-0.0.6-LICENSE.txt", {item["path"] for item in neverpanic["texts"]})
+        self.assertIn("license-text-unavailable", components["embedded:docs:scalar:packrup@0.1.2"]["issues"])
+        (notices / "neverpanic-upstream-0.0.6-LICENSE.txt").write_text("unverified")
+        with self.assertRaisesRegex(ValueError, "Upstream attribution bytes differ"):
+            credits.add_viewers(credits.Inventory(notices.parent), source, proof)
+        shutil.copyfile(source / "web/public/credits/neverpanic-upstream-0.0.6-LICENSE.txt",
+                        notices / "neverpanic-upstream-0.0.6-LICENSE.txt")
         (notices / credits.VIEWER_NOTICE).write_text("Altered notice")
         with self.assertRaisesRegex(ValueError, "Upstream attribution bytes differ"):
             credits.add_viewers(credits.Inventory(notices.parent), source, proof)

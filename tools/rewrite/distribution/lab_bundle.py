@@ -18,10 +18,16 @@ class Bundle:
         ):
             raise ValueError("Invalid bundle directory, revision or SHA-256")
         folder = lab / self.directory
-        path = folder / f"Astering-v3.0.0-dev-linux-amd64-{self.revision[:12]}.tar.gz"
-        if folder.is_symlink() or path.is_symlink() or not path.is_file():
+        candidates = [
+            folder / f"Astering-v{version}-linux-amd64-{self.revision[:12]}.tar.gz"
+            for version in ("3.0.0", "3.0.0-dev")
+        ]
+        if folder.is_symlink() or any(p.is_symlink() for p in candidates):
             raise ValueError("Expected a regular local release archive")
-        return path
+        present = [p for p in candidates if p.exists()]
+        if len(present) != 1 or not present[0].is_file():
+            raise ValueError("Expected exactly one local release archive")
+        return present[0]
 
 
 ORIGINAL = Bundle(

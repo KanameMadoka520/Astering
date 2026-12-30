@@ -43,6 +43,17 @@ class LabRelease(unittest.TestCase):
         self.assertEqual(selected, self.bundle)
         self.assertEqual(selected.locate(self.root), self.archive)
 
+    def test_release_archive_and_ambiguous_names(self):
+        release = self.folder / "Astering-v3.0.0-linux-amd64-111111111111.tar.gz"
+        release.touch()
+        with self.assertRaises(ValueError):
+            self.bundle.locate(self.root)
+        self.archive.unlink()
+        self.assertEqual(self.bundle.locate(self.root), release)
+        self.archive.symlink_to(self.folder / "does-not-exist")
+        with self.assertRaises(ValueError):
+            self.bundle.locate(self.root)
+
     def test_rejects_directory_aliases_and_shortened_pins(self):
         for key, value in (
             ("directory", "../dist325a"),

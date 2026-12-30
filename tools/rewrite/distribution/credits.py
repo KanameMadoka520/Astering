@@ -550,8 +550,8 @@ def add_assets(inventory, source, site, in_tree, emoji_proof=None):
          "CC-BY-NC-4.0", ("YHMX.txt", "YHMX-MIT.txt", "CC-BY-NC-4.0.txt"), ()),
         ("yhmx-notebook-recorder-compact", "assets/field-recorder-sm-*.webp", "web/src/notes/field-recorder-sm.webp",
          "CC-BY-NC-4.0", ("YHMX.txt", "YHMX-MIT.txt", "CC-BY-NC-4.0.txt"), ()),
-        ("arona-artwork", "assets/arona-*.png", "web/src/conversations/arona.png",
-         None, (), ("redistribution-grant-unavailable",)),
+        ("astering-orbit", "assets/assistant-orbit-*.svg", "frontend/src/assets/arona/assistant-orbit.svg",
+         "AGPL-3.0-or-later", (), ()),
         ("emoji-index", "assets/emojis-*.json", "frontend/public/emojis.json",
          None, (), ("asset-provenance-unavailable", "license-text-unavailable")),
     )
@@ -570,13 +570,6 @@ def add_assets(inventory, source, site, in_tree, emoji_proof=None):
             local = inventory.credits / credit
             if local.is_file():
                 texts.append((credit, contained(inventory.credits, local)))
-            else:
-                issues.append("attribution-text-unavailable")
-        if name == "arona-artwork":
-            notice = "frontend/src/assets/arona/README.md"
-            old_art = source / "frontend/src/assets/arona/arona.png"
-            if old_art.is_file() and (source / notice).is_file() and file_hash(old_art) == file_hash(path):
-                texts.append(("Arona origin and rightsholder notice", contained(source, source / notice)))
             else:
                 issues.append("attribution-text-unavailable")
         if name == "anybody":
@@ -757,9 +750,30 @@ def add_viewers(inventory, source, proof=None):
             issues = []
             license_name = release["license"] or release.get("license_from_text", {}).get("name")
             attribution = release.get("partial_attribution")
+            texts = [(VIEWER_NOTICE, notice)] if sections or attribution else []
+            extension = {}
+            if name == "scalar" and identity == "neverpanic@0.0.5":
+                # The next upstream tag added LICENSE without changing the shipped JS.
+                # Preserve the actual embedded release and record the evidence separately.
+                for filename, digest in (
+                    ("neverpanic-upstream-0.0.6-LICENSE.txt",
+                     "d653353747e9370b5a28e6e949763930bec86849fbd8baa20d4b416539403cdd"),
+                    ("ADDITIONAL-THIRD-PARTY-NOTICES.txt",
+                     "f333ceb91fb748f6c24287752b1a3e9d56b9f71745d0ab94139cd0a3838142b9"),
+                    ("SPDX-MIT-reference.txt",
+                     "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5"),
+                ):
+                    texts.append((filename, origin_notice(inventory, filename, {"notice_sha256": digest})))
+                license_name = "MIT"
+                extension["same_code_license"] = {
+                    "version": "0.0.6",
+                    "commit": "46d970d194d1b9e451d4bbc3279e7212d3a1803e",
+                    "module": "dist/index.js",
+                    "sha256": "0b0a8265a1d4a55e4824b5fda04f58798055249d5954765d223ca6d58ed3a0a2",
+                }
             if not license_name:
                 issues.append("license-declaration-unavailable")
-            if not sections:
+            if not sections and not extension:
                 issues.append("license-text-unavailable")
             inventory.add({
                 "id": f"embedded:docs:{name}:{identity}",
@@ -767,8 +781,9 @@ def add_viewers(inventory, source, proof=None):
                 "scopes": ["server-runtime"], "artifacts": ["astering"],
                 "embedded_in": component["id"], "source": release["url"],
                 "integrity": release["integrity"], "notice_sections": sections,
+                **extension,
                 **({"attribution_section": sha256(attribution["text"].encode())} if attribution else {}),
-            }, [(VIEWER_NOTICE, notice)] if sections or attribution else (), issues)
+            }, texts, issues)
 
 
 def generate(source, site, web_modules_path, cargo):

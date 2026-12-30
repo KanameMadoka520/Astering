@@ -28,6 +28,9 @@
 		['ReDoc', 'redoc-LICENSE'],
 		['ReDoc · JS', 'redoc.standalone.js.LICENSE'],
 		['Scalar', 'scalar-LICENSE'],
+		['Additional notices / 补充声明', 'ADDITIONAL-THIRD-PARTY-NOTICES'],
+		['MIT · neverpanic', 'neverpanic-upstream-0.0.6-LICENSE'],
+		['MIT · SPDX', 'SPDX-MIT-reference'],
 	] as const
 </script>
 

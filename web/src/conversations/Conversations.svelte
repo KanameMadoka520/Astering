@@ -37,7 +37,7 @@
 	import { listen, limit } from './transfers'
 	import History from './History.svelte'
 	import { chatLink, type Dock } from './companion'
-	import arona from './arona.png'
+	import arona from '../../../frontend/src/assets/arona/assistant-orbit.svg?no-inline'
 	import CompactionEvidence from './CompactionEvidence.svelte'
 	import Agent from './Agent.svelte'
 	import './conversations.css'

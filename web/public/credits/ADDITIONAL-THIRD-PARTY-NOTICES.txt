@@ -1,0 +1,56 @@
+Astering 3.0.0 — Additional third-party notices
+
+Keep this notice with the existing site/credits/ component inventory and
+notices when the listed components are included in the distribution.
+
+neverpanic 0.0.5 — embedded in Scalar API Reference 1.44.20
+Upstream: https://github.com/bgrcs/neverpanic
+Original version archive: https://registry.npmjs.org/neverpanic/-/neverpanic-0.0.5.tgz
+Upstream MIT license: neverpanic-upstream-0.0.6-LICENSE.txt
+License source:
+https://raw.githubusercontent.com/bgrcs/neverpanic/46d970d194d1b9e451d4bbc3279e7212d3a1803e/LICENSE
+License SHA-256:
+d653353747e9370b5a28e6e949763930bec86849fbd8baa20d4b416539403cdd
+
+The 0.0.5 archive predates the license file. The upstream 0.0.6 commit
+adds the MIT license by Bruno Silva and updates package.json. The two
+published versions contain byte-for-byte identical dist/index.js, the
+input module listed in Scalar's bundled module statistics. The attached
+MIT text is copied verbatim from the upstream 0.0.6 license file and
+matches the license in the 0.0.6 npm archive.
+
+Declared MIT licenses
+
+The following components have upstream MIT declarations. The project-
+specific standalone license texts could not be located in the published
+archives or versioned upstream source trees reviewed. The attached
+SPDX-MIT-reference.txt contains the standard MIT wording as a reference.
+Author names below follow upstream notices or package metadata.
+
+* workerize-loader 1.3.0, Redocly fork embedded in ReDoc 2.5.2.
+  The fork README attributes the MIT license to Jason Miller.
+  https://github.com/Redocly/workerize-loader/blob/6897b3fa5784c8f4970c81e04dbc8025f3c60938/README.md#license
+
+* @replit/codemirror-css-color-picker 6.3.0, embedded in Scalar 1.44.20.
+  The npm manifest declares MIT and lists Faris Masad as author.
+  https://registry.npmjs.org/@replit/codemirror-css-color-picker/6.3.0
+
+* packrup 0.1.2, embedded in Scalar 1.44.20.
+  The upstream README credits Harlan Wilton and gives 2022–present in
+  its MIT statement.
+  https://github.com/harlan-zw/packrup/blob/0185f9a29923c5e4e2a098c7547dfa9c5617e249/README.md#license
+
+* brotli 1.3.3, embedded in pdfmake 0.3.13.
+  The npm manifest declares MIT and lists Devon Govett as author.
+  The embedded Google decoder code carries Apache-2.0 notices,
+  reproduced in site/credits/pdfmake-embedded-NOTICE.txt.
+  https://registry.npmjs.org/brotli/1.3.3
+
+* dfa 1.2.0, embedded in pdfmake 0.3.13.
+  The npm manifest declares MIT and lists Devon Govett as author.
+  https://registry.npmjs.org/dfa/1.2.0
+
+SPDX standard MIT text source:
+https://raw.githubusercontent.com/spdx/license-list-data/67703f3a37fea2bb626dd88c4ac8adb7f8113209/text/MIT.txt
+Standard text SHA-256:
+b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5

@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+	<title>Astering · Orbit</title>
+	<defs>
+		<linearGradient id="sky" x2=".28" y2="1">
+			<stop stop-color="#f2fcff"/>
+			<stop offset="1" stop-color="#50b8fc"/>
+		</linearGradient>
+		<linearGradient id="visor" x2=".15" y2="1">
+			<stop stop-color="#24496e"/>
+			<stop offset=".6" stop-color="#102c50"/>
+			<stop offset="1" stop-color="#061735"/>
+		</linearGradient>
+		<clipPath id="scope"><circle cx="64" cy="64" r="64"/></clipPath>
+	</defs>
+	<g clip-path="url(#scope)">
+		<rect width="128" height="128" fill="url(#sky)"/>
+		<path d="M-8 71Q38 3 143 37M-8 113Q51 46 141 56" fill="none" stroke="#fff" stroke-width="2.5"/>
+		<path fill="#1584d9" d="M12 128C14 105 36 96 64 96s50 9 52 32"/>
+		<path fill="#fbfdff" d="M30 128C31 110 43 108 64 108s33 2 34 20"/>
+		<g transform="rotate(-7 64 70)">
+			<path fill="none" stroke="#0a3864" stroke-width="6" stroke-linecap="round" d="m47 38-7-15"/>
+			<circle cx="39" cy="21" r="8" fill="#007cda" stroke="#fff" stroke-width="3"/>
+			<rect x="4" y="58" width="120" height="37" rx="14" fill="#0b68bc" stroke="#092842" stroke-width="4"/>
+			<path fill="#b3d8f8" stroke="#0d2943" stroke-width="5" d="M14 76C14 46 32 30 64 30s50 16 50 46q0 34-50 34T14 76Z"/>
+			<path fill="#fff" d="M17 72C17 46 38 33 64 33s47 13 47 39q0 29-47 29T17 72Z"/>
+			<rect x="23" y="51" width="82" height="46" rx="22" fill="url(#visor)"/>
+			<path d="M48 68v12m32-12v12" fill="none" stroke="#96f4ff" stroke-width="11" stroke-linecap="round"/>
+			<path d="M59 83q5 5 10 0" fill="none" stroke="#efffff" stroke-width="3.5" stroke-linecap="round"/>
+			<path fill="#fff" d="m92 12 6 15 15 6-15 6-6 15-6-15-15-6 15-6Z"/>
+			<path fill="#ffe000" stroke="#113453" stroke-linejoin="round" stroke-width="3" d="m92 16 5 12 12 5-12 5-5 12-5-12-12-5 12-5Z"/>
+		</g>
+	</g>
+</svg>
