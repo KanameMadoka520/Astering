@@ -23,6 +23,7 @@ const context = await browser.newContext({
 const errors = []
 await context.route('**/*', (route) => {
 	const url = new URL(route.request().url())
+	if (url.protocol === 'blob:' && url.origin === base) return route.continue()
 	if (url.origin === base && !/\/ai\/test\/?$/.test(url.pathname)) return route.continue()
 	errors.push('outbound browser HTTP request')
 	return route.abort()
@@ -65,7 +66,46 @@ try {
 	await page.locator('button[type=submit]').click()
 	await settings.locator('[data-tab=transcription]').click()
 	await settings.locator('[data-connection-add]').click()
+	const mimoModel = 'mimo-v2.5-asr'
+	await changePreset(mimoModel)
+	const streaming = dialog.getByRole('checkbox', {
+		name: text('使用非流式回复', 'Disable streaming'),
+		exact: true,
+	})
+	await expect(streaming).toBeVisible()
+	await expect(streaming).not.toBeChecked()
+	await streaming.check()
+	await secret.fill(crypto.randomUUID())
+	const savingMimo = saveResponse()
+	await save.click()
+	const mimoResponse = await savingMimo
+	assert.equal(mimoResponse.status(), 200)
+	const mimo = (await mimoResponse.json()).connections.find((row) => row.model === mimoModel)
+	assert.ok(mimo?.id)
+	assert.equal(mimo.non_streaming, true)
+	await expect(dialog).toHaveCount(0)
+	await page.reload({ waitUntil: 'domcontentloaded' })
+	await settings.locator('[data-tab=transcription]').click()
+	await settings.locator(`[data-arona-connection="${mimo.id}"] [data-edit]`).click()
+	await expect(streaming).toBeChecked()
+	await streaming.uncheck()
+	const updatingMimo = saveResponse()
+	await save.click()
+	const updatedMimo = await updatingMimo
+	assert.equal(updatedMimo.status(), 200)
+	assert.equal(
+		(await updatedMimo.json()).connections.find((row) => row.id === mimo.id).non_streaming ?? false,
+		false,
+	)
+	await expect(dialog).toHaveCount(0)
+	await settings.locator(`[data-arona-connection="${mimo.id}"] [data-edit]`).click()
+	await expect(streaming).not.toBeChecked()
+	await dialog.getByRole('button', { name: text('关闭', 'Close'), exact: true }).click()
+	await expect(dialog).toHaveCount(0)
+
+	await settings.locator('[data-connection-add]').click()
 	await changePreset(pattern)
+	await expect(streaming).toHaveCount(0)
 	await expect(region).toHaveValue('beijing')
 	await expect(endpoint).toHaveValue(beijing)
 	await expect(workspace).not.toBeVisible()
@@ -106,7 +146,8 @@ try {
 		const file = !!payload.audio
 		diagnostics.push(file ? 'WAV fixture' : 'handshake')
 		if (file) {
-			assert.equal(payload.filename, 'silence.wav')
+			assert.equal(payload.filename, 'recording.wav')
+			assert.ok(!JSON.stringify(payload).includes('private-test-sample'))
 			assert.ok(Buffer.from(payload.audio, 'base64').equals(silentWav()))
 		} else assert.equal(payload.filename ?? '', '')
 		await route.fulfill({
@@ -127,8 +168,11 @@ try {
 	await expect(handshake).toBeVisible()
 	await dialog
 		.locator('[data-speech-file]')
-		.setInputFiles({ name: 'silence.wav', mimeType: 'audio/wav', buffer: silentWav() })
+		.setInputFiles({ name: 'private-test-sample.wav', mimeType: 'audio/wav', buffer: silentWav() })
 	await expect(handshake).toHaveCount(0)
+	const sample = dialog.locator('audio')
+	await expect(sample).toBeVisible()
+	await expect.poll(() => sample.evaluate((node) => node.duration)).toBeCloseTo(0.2, 2)
 	await expect(audioTest).toBeEnabled()
 	await audioTest.click()
 	await expect(dialog.getByText('Synthetic recording accepted.')).toBeVisible()
@@ -317,7 +361,7 @@ try {
 	assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
 	assert.deepEqual(errors, [])
 	console.log(
-		'PASS Alibaba standard and workspace endpoints, scoped keys, retained recognition settings and synthetic diagnostics',
+		'PASS MiMo streaming settings, Alibaba endpoints, scoped keys, retained recognition settings and diagnostics',
 		engine,
 		width,
 		language,

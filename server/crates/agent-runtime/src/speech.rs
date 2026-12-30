@@ -48,6 +48,7 @@ pub struct Speech {
     peer: Option<crate::trusted_models::SocketPin>,
     display: String,
     rate: Option<u32>,
+    non_streaming: bool,
 }
 
 #[derive(Serialize)]
@@ -212,7 +213,15 @@ impl Speech {
             url,
             display,
             rate,
+            non_streaming: false,
         })
+    }
+    pub fn with_non_streaming(mut self, non_streaming: bool) -> Self {
+        self.non_streaming = non_streaming;
+        self
+    }
+    pub fn file_streaming(&self) -> bool {
+        self.protocol == "mimo-asr" && !self.non_streaming
     }
     pub fn routed(mut self, route: crate::trusted_models::ModelRoute<'_>) -> Result<Self> {
         if self.private.is_some() || self.peer.is_some() {
@@ -357,8 +366,7 @@ impl Speech {
                 Some(client) => client.clone(),
                 None => transport::checked_client(&self.url).await?,
             };
-            let text = upload::send(&client, self, filename, &audio).await?;
-            Ok((text, None))
+            upload::send(&client, self, filename, &audio, started).await
         })
         .await
         .map_err(|_| Failure::Interrupted)??;

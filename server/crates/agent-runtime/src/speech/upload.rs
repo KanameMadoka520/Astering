@@ -57,7 +57,7 @@ fn payload(c: &Speech, ext: &str, audio: &[u8]) -> Result<Value> {
         return Ok(json!({"model":c.model,"input":{"messages":messages},"parameters":params}));
     }
     content["input_audio"]["format"] = json!(ext);
-    let mut body = json!({"model":c.model,"stream":false});
+    let mut body = json!({"model":c.model,"stream":c.file_streaming()});
     let mut parts = vec![];
     if c.protocol == "openai-audio" {
         body["modalities"] = json!(["text"]);
@@ -114,7 +114,8 @@ pub(super) async fn send(
     c: &Speech,
     filename: &str,
     audio: &[u8],
-) -> Result<String> {
+    started: Instant,
+) -> Result<(String, Option<u64>)> {
     let name = filename
         .rsplit(['/', '\\'])
         .next()
@@ -144,6 +145,16 @@ pub(super) async fn send(
     if !resp.status().is_success() {
         return Err(Failure::Http(resp.status().as_u16()));
     }
+    if c.protocol == "mimo-asr"
+        && resp
+            .headers()
+            .get("content-type")
+            .and_then(|h| h.to_str().ok())
+            .and_then(|content_type| content_type.split(';').next())
+            .is_some_and(|media_type| media_type.trim().eq_ignore_ascii_case("text/event-stream"))
+    {
+        return mimo_stream(resp, started).await;
+    }
     let mut bytes = Vec::new();
     while let Some(chunk) = resp.chunk().await.map_err(|_| Failure::Interrupted)? {
         if bytes.len() + chunk.len() > MAX_BODY {
@@ -152,7 +163,103 @@ pub(super) async fn send(
         bytes.extend(chunk);
     }
     let body: Value = serde_json::from_slice(&bytes).map_err(|_| Failure::Malformed)?;
-    parse(&c.protocol, &body)
+    Ok((parse(&c.protocol, &body)?, None))
+}
+
+#[derive(Default)]
+struct MimoTranscript {
+    text: String,
+    first_text_ms: Option<u64>,
+    stopped: bool,
+}
+impl MimoTranscript {
+    fn add(&mut self, data: &[u8], started: Instant) -> Result<bool> {
+        if data.trim_ascii() == b"[DONE]" {
+            return Ok(true);
+        }
+        let frame: Value = serde_json::from_slice(data).map_err(|_| Failure::Malformed)?;
+        if !frame.is_object() {
+            return Err(Failure::Malformed);
+        }
+        if !frame["error"].is_null() || frame["type"] == "error" {
+            return Err(Failure::Interrupted);
+        }
+        let choice = &frame["choices"][0];
+        if let Some(text) = choice["delta"]["content"].as_str() {
+            if !text.trim().is_empty() {
+                self.first_text_ms.get_or_insert(elapsed(started));
+            }
+            self.text.push_str(text);
+        }
+        match choice["finish_reason"].as_str() {
+            Some("stop") => self.stopped = true,
+            Some("length") => return Err(Failure::Limit),
+            Some(_) => return Err(Failure::Interrupted),
+            None => {}
+        }
+        Ok(false)
+    }
+
+    fn finish(self) -> Result<(String, Option<u64>)> {
+        if self.text.trim().is_empty() || self.text.contains('\0') {
+            return Err(Failure::Malformed);
+        }
+        Ok((self.text, self.first_text_ms))
+    }
+}
+
+async fn mimo_stream(
+    mut response: reqwest::Response,
+    started: Instant,
+) -> Result<(String, Option<u64>)> {
+    let mut transcript = MimoTranscript::default();
+    let mut total = 0;
+    let mut line = Vec::new();
+    let mut event = Vec::new();
+    let mut provider_error = false;
+    loop {
+        let chunk = response.chunk().await.map_err(|_| Failure::Interrupted)?;
+        let bytes = if let Some(chunk) = &chunk {
+            if chunk.len() > MAX_BODY - total {
+                return Err(Failure::Oversize);
+            }
+            total += chunk.len();
+            chunk.as_ref()
+        } else {
+            // Some compatible servers close immediately after their final data line.
+            b"\n\n"
+        };
+        for part in bytes.split_inclusive(|byte| *byte == b'\n') {
+            line.extend_from_slice(part);
+            if line.last() != Some(&b'\n') {
+                continue;
+            }
+            line.pop();
+            let field = line.strip_suffix(b"\r").unwrap_or(&line);
+            if field.is_empty() {
+                if provider_error {
+                    return Err(Failure::Interrupted);
+                }
+                if !event.is_empty() && transcript.add(&event, started)? {
+                    return transcript.finish();
+                }
+                event.clear();
+            } else if let Some(data) = field.strip_prefix(b"data:") {
+                event.extend_from_slice(data.strip_prefix(b" ").unwrap_or(data));
+                event.push(b'\n');
+            } else if let Some(kind) = field.strip_prefix(b"event:") {
+                provider_error = kind.trim_ascii() == b"error";
+            }
+            line.clear();
+        }
+        if chunk.is_none() {
+            return if transcript.stopped {
+                transcript.finish()
+            } else {
+                Err(Failure::Interrupted)
+            };
+        }
+    }
 }
 fn parse(protocol: &str, v: &Value) -> Result<String> {
     let text = match protocol {
@@ -190,7 +297,154 @@ fn parse(protocol: &str, v: &Value) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::{Json, Router, body::Bytes, routing::post};
+    use axum::{
+        Json, Router,
+        body::{Body, Bytes},
+        routing::post,
+    };
+    use futures_util::{StreamExt, stream};
+
+    async fn mimo_fixture(
+        non_streaming: bool,
+        content_type: &'static str,
+        chunks: Vec<Bytes>,
+        keep_open: bool,
+    ) -> Result<(String, Option<u64>)> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let service = Router::new().route(
+            "/v1/chat/completions",
+            post(move |Json(body): Json<Value>| {
+                let chunks = chunks.clone();
+                async move {
+                    assert_eq!(body["stream"], !non_streaming);
+                    assert_eq!(body["model"], "mimo-v2.5-asr");
+                    assert_eq!(body["asr_options"], json!({"language":"zh"}));
+                    assert_eq!(body["messages"], json!([{"role":"user","content":[{
+                        "type":"input_audio",
+                        "input_audio":{"data":"data:audio/wav;base64,Zml4dHVyZQ==","format":"wav"}
+                    }]}]));
+                    let chunks = stream::iter(chunks.into_iter().map(Ok::<_, std::io::Error>));
+                    let tail = stream::pending().take(usize::from(keep_open));
+                    (
+                        [("content-type", content_type)],
+                        Body::from_stream(chunks.chain(tail)),
+                    )
+                }
+            }),
+        );
+        let server = tokio::spawn(async move {
+            axum::serve(listener, service).await.unwrap();
+        });
+        let mut speech = Speech::new(
+            "https://speech.example.test/v1",
+            "mimo-asr",
+            "mimo-v2.5-asr",
+            String::new(),
+            SpeechOptions {
+                language: "zh".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .with_non_streaming(non_streaming);
+        speech.url.set_scheme("http").unwrap();
+        speech.url.set_ip_host(address.ip()).unwrap();
+        speech.url.set_port(Some(address.port())).unwrap();
+        let client = Client::builder().no_proxy().build().unwrap();
+        let result = tokio::time::timeout(
+            Duration::from_secs(3),
+            send(&client, &speech, "voice.wav", b"fixture", Instant::now()),
+        )
+        .await;
+        server.abort();
+        result.expect("MiMo request must complete without waiting for the open stream to close")
+    }
+
+    #[tokio::test]
+    async fn mimo_accepts_json_when_streaming_is_off_or_the_provider_replies_with_json() {
+        for non_streaming in [false, true] {
+            assert_eq!(
+                mimo_fixture(
+                    non_streaming,
+                    "application/json",
+                    vec![Bytes::from_static(
+                        br#"{"choices":[{"message":{"content":"Hello world"}}]}"#,
+                    )],
+                    false,
+                )
+                .await,
+                Ok(("Hello world".into(), None)),
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn mimo_stream_reports_first_text_and_finishes_before_the_upstream_closes() {
+        let frames = concat!(
+            ": keepalive\r\n\r\n",
+            "data: {\"choices\":[\r\n",
+            "data: {\"delta\":{\"content\":\"转写\"}}]}\r\n\r\n",
+            "data: {\"choices\":[{\"delta\":{\"content\":\" world\"},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: {\"choices\":[],\"usage\":{\"completion_tokens\":2}}\n\n",
+            "data: [DONE]\n\n",
+        );
+        let chunks = frames
+            .as_bytes()
+            .chunks(17)
+            .map(Bytes::from_static)
+            .collect();
+        let (text, first_text_ms) =
+            mimo_fixture(false, "text/event-stream; charset=utf-8", chunks, true)
+                .await
+                .unwrap();
+        assert_eq!(text, "转写 world");
+        assert!(first_text_ms.is_some_and(|ms| ms > 0));
+    }
+
+    #[tokio::test]
+    async fn mimo_stream_requires_completion_and_keeps_failures_bounded() {
+        let completed = Bytes::from_static(
+            b"data: {\"choices\":[{\"delta\":{\"content\":\"confirmed\"},\"finish_reason\":\"stop\"}]}",
+        );
+        let (text, _) = mimo_fixture(false, "text/event-stream", vec![completed], false)
+            .await
+            .unwrap();
+        assert_eq!(text, "confirmed");
+        for (frame, expected) in [
+            (
+                "data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n",
+                Failure::Interrupted,
+            ),
+            (
+                "data: {\"choices\":[{\"delta\":{\"content\":\"partial\"},\"finish_reason\":\"length\"}]}\n\n",
+                Failure::Limit,
+            ),
+            (
+                "event: error\ndata: {\"message\":\"private-text\"}\n\n",
+                Failure::Interrupted,
+            ),
+            ("data: not json\n\n", Failure::Malformed),
+        ] {
+            let result = mimo_fixture(
+                false,
+                "text/event-stream",
+                vec![Bytes::from_static(frame.as_bytes())],
+                false,
+            )
+            .await;
+            assert_eq!(result, Err(expected));
+        }
+        let result = mimo_fixture(
+            false,
+            "text/event-stream",
+            vec![Bytes::from(vec![b'x'; MAX_BODY + 1])],
+            false,
+        )
+        .await;
+        assert_eq!(result, Err(Failure::Oversize));
+    }
+
     #[tokio::test]
     async fn synthetic_transcribers() {
         for protocol in [
@@ -241,8 +495,10 @@ mod tests {
             c.url = Url::parse(&format!("http://{addr}/")).unwrap();
             let client = Client::builder().no_proxy().build().unwrap();
             assert_eq!(
-                send(&client, &c, "../x.wav", b"fixture").await.unwrap(),
-                "转写"
+                send(&client, &c, "../x.wav", b"fixture", Instant::now())
+                    .await
+                    .unwrap(),
+                ("转写".into(), None)
             );
             task.abort();
         }

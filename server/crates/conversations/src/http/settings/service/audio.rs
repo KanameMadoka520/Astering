@@ -40,6 +40,7 @@ pub(in crate::http::settings) fn provider(c: &Value) -> Result<Speech> {
         text(c, "api_key").to_owned(),
         options,
     )
+    .map(|speech| speech.with_non_streaming(c["non_streaming"] == true))
     .map_err(|_| Error::InvalidPage)
 }
 impl Catalog {
@@ -245,5 +246,26 @@ impl SpeechModel {
     ) -> Result<()> {
         let p = self.current().await?;
         self.watch(p.stream(mode, frames, events)).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mimo_file_streaming_follows_the_saved_connection() {
+        let mut connection = json!({
+            "kind": "transcription",
+            "protocol": "mimo-asr",
+            "base_url": "https://speech.example.test/v1",
+            "model": "mimo-v2.5-asr",
+            "speech": {"language": "zh"}
+        });
+        assert!(provider(&connection).unwrap().file_streaming());
+        connection["non_streaming"] = json!(false);
+        assert!(provider(&connection).unwrap().file_streaming());
+        connection["non_streaming"] = json!(true);
+        assert!(!provider(&connection).unwrap().file_streaming());
     }
 }

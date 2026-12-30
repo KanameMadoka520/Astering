@@ -460,6 +460,16 @@
 					</p>
 				{/if}
 				{#if voice}
+					{#if form.protocol === 'mimo-asr'}
+						<label class="ar-switch">
+							<input
+								type="checkbox"
+								checked={form.non_streaming}
+								onchange={(e) => (form.non_streaming = e.currentTarget.checked)}
+							/>
+							{zh ? '使用非流式回复' : 'Disable streaming'}
+						</label>
+					{/if}
 					<label>
 						{zh ? '语言提示' : 'Language hint'}<input
 							placeholder="auto"
@@ -697,7 +707,7 @@
 					{localize('misc.cancel', zh ? '取消' : 'Cancel')}
 				</button>
 				<button data-connection-save class="action primary" type="submit" disabled={blocked}>
-					{busy ? (localize('misc.saving', zh ? '正在保存…' : 'Saving…')) : zh ? '保存连接' : 'Save connection'}
+					{busy ? localize('misc.saving', zh ? '正在保存…' : 'Saving…') : zh ? '保存连接' : 'Save connection'}
 				</button>
 			{/if}
 		</footer>
