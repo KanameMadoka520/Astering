@@ -207,3 +207,25 @@ python3 -Bu tools/rewrite/installed_proxy.py reverse-proxy325b "${bundle[@]}"
 ### 用实际归档复验浏览器
 
 在隔离环境运行 `tools/rewrite/distribution/assemble.py` 时按需附加 `--keep-test-manifest`。打包器在已核验归档旁单独保存 `test-vite-manifest.json`，并打印该文件的 SHA-256。它包含构建依赖图，只供本机浏览器定位资源与测量流量。发布和安装都不需要该文件，勿复制到静态目录。复测时核对归档 SHA-256、完整 Git 版本与清单 SHA-256，再在私有临时目录给测试器提供清单和从同一归档提取的 `site`。运行包中没有 `.vite` 目录。无此参数时输出保持原样。
+
+## 2026 年 12 月 30 日　同一条链路上的回执和回退
+
+[隔离演练](../../tools/rewrite/bridge_cutover.py)校验自用运行包 `3fbcffdfa973`、提取的 Rust 程序及本机已锁定的 .81 镜像。输入仅为合成项目和停用的自动化，使用一次性数据库、文件树和只监听临时 Unix 套接字的 [Nginx 实例](../../tools/rewrite/bridge_cutover_proxy.py)。每次改变路由都先检查配置、平滑加载并通过原 worker 的 pidfd 验证退出。每段写入前后均有维护期，进入维护后检查 503 和上游状态。
+
+```bash
+export ASTERING_LAB_DIR="$L"
+ARCHIVE="$L/dist358a/Astering-v3.0.0-dev-linux-amd64-3fbcffdfa973.tar.gz"
+flock "$L/heavy.lock" tools/rewrite/lab run python3 -Bu tools/rewrite/bridge_cutover.py "$ARCHIVE" bridge-cutover358check
+```
+
+每次选新的证据目录。首轮 `bridge-cutover358a` 测试误以为笔记、星图各有单独的能力声明。按现有契约改查 `/info` 三个声明和 OpenAPI 五条路径。原包复跑 `bridge-cutover358b` 退出 0。结果见该目录的 `summary.json` 和 `checks.exit`。
+
+| 站点阶段 | 实际结果 |
+| --- | --- |
+| .81 无保护对照 | 同一键两次普通任务新建分别写入 ID 1 和 2。另对五类路径验证旧客户端无键写入。 |
+| 3.0 | 单条和批量任务、笔记、星图文章、自动化首次和原键同内容重放均为 201，返回相同业务 ID。原键改内容均为 409。留存任务附件原字节。 |
+| 停写后恢复副本 | 比对 137 个表及序列、4 份文件。三张回执表共 4 条生效记录阻止迁移撤回，拒绝前后快照相同。仅在可销毁合成副本内把这三张表的到期时刻置于过去，随后成功撤回。原库不变。真实交接必须遵守回执有效期。 |
+| .81 带保护回退 | 五种普通带键新建都由 Nginx 返回 409 与 `no-store`，上游状态均为 `-`。五条专用路径由 .81 返回 404 或 405。没有新增业务记录。旧客户端无键创建仍成功。 |
+| 再升 3.0 | 旧端原写入、3.0 写入、旧端回退后写入按 ID 核对，附件内容一致，其他用户仍受权限限制，自动化未执行。另用新键先投普通路径再投专用路径，两次返回同一任务 ID，库中只多一条。 |
+
+这些结果不覆盖线上代理或真实用户的发送队列。正式交接前仍须核对该站全部代理入口、回执时效、运行中的 worker 与待投递记录。
