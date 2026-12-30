@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-<h1 align="center">Astering 3.0</h1>
+<h1 align="center">Astering 3.1</h1>
 <p align="center"><b>Self-hosted projects, schedules and field notes with an optional AI assistant</b></p>
 <p align="center">
   <a href="README.md">简体中文</a> ·
@@ -20,7 +20,17 @@ Astering grew out of [Vikunja](https://github.com/go-vikunja/vikunja). It helps 
 
 ![The workbench combines the next task, a project index and an interactive coastal landscape](docs/screenshots/3.0/workbench.png)
 
-## Install 3.0.0
+## A personal meal and water journal
+
+The current `3.1.0` source includes [Wellness](docs/wellness.md#english). Log a drink, add a meal photo, ask Arona for an estimate and review your week, the past 30 days, a calendar month or a full year. Entries are private by default. You can grant each friend permission to view your entries and separately let them request an analysis. Avatars, task covers, attachment previews and Drive thumbnails support animated images.
+
+| Daily journal | Year in review |
+| --- | --- |
+| [![Journal with hydration progress and meals](docs/screenshots/3.1/journal.png)](docs/screenshots/3.1/journal.png) | [![Daily hydration and meal trends](docs/screenshots/3.1/year.png)](docs/screenshots/3.1/year.png) |
+
+Screenshots use synthetic data. [Build the current source](docs/build-3.md) for these features. Back up your instance and run the [database migration](docs/wellness.md#english) before upgrading.
+
+## Install the published 3.0.0 packages
 
 | Target | Downloads and instructions |
 | --- | --- |

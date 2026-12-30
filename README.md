@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-<h1 align="center">Astering 3.0</h1>
+<h1 align="center">Astering 3.1</h1>
 <p align="center"><b>Aster的AI集成工业系统</b><br>记录行动，让一路走来的点滴渐成星群。</p>
 <p align="center">
   <a href="README.en.md">English</a> ·
@@ -21,7 +21,17 @@ Astering 是面向个人和小团队的自托管项目管理与记录系统，�
 
 ![工作台将今日待办和项目索引放在可交互的海岸地形旁](docs/screenshots/3.0/workbench.png)
 
-## 获取 3.0.0
+## 从一餐、一杯水开始
+
+当前源码 `3.1.0` 的 [休养生息](docs/wellness.md) 可以记录饮食和饮水，按周、近 30 天、月历和年度热力图回看。餐食可附照片，一键请阿罗娜用自己的默认模型点评。记录默认私密，你可以逐人开放查看和分析权限。头像、任务封面、附件及网盘缩略图也支持播放动图。
+
+| 日常记录 | 一年回顾 |
+| --- | --- |
+| [![水杯进度和当天的饮食记录](docs/screenshots/3.1/journal.png)](docs/screenshots/3.1/journal.png) | [![按天查看饮水和餐食趋势](docs/screenshots/3.1/year.png)](docs/screenshots/3.1/year.png) |
+
+截图使用模拟记录。要部署这些功能，请[从当前源码构建](docs/build-3.md)，并按[升级说明](docs/wellness.md#部署与验证)先完成备份和数据库迁移。
+
+## 已发布的 3.0.0 安装包
 
 | 我要做什么 | 入口 |
 | --- | --- |
