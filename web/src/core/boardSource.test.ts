@@ -25,6 +25,38 @@ beforeEach(() => {
 const moving = { id: 14, project_id: 7, bucket_id: 8 }
 const target = { id: 9, tasks: [{ id: 14 }, { id: 15 }], count: 2 }
 
+it('restores each filtered page before selecting a lane, including a parent outside that lane', async () => {
+	const cache = new QueryClient()
+	const session = { cache, check: vi.fn(), client: {} } as unknown as Session
+	const { getBoard } = boardSource(session, { id: 7 }, { id: 17, bucket_configuration_mode: 'filter' })
+	cache.setQueryData(getBoard.queryKey, [{ id: 8, count: 26, tasks: Array.from({ length: 26 }) }])
+	for (const [id, description] of [
+		[11, 'First'],
+		[12, 'Next'],
+	] as const) {
+		const ref = { id, project_id: 7 }
+		handlers.projectViewBucketsTasksList.mockResolvedValueOnce({
+			data: {
+				shared_relation_descriptions: true,
+				items: [
+					{ id: 8, count: 26, tasks: [{ id: id + 2, related_tasks: { parenttask: [ref] } }] },
+					{ id: 9, tasks: [{ ...ref, description }] },
+				],
+			},
+		})
+	}
+	const result = await getBoard.queryFn({ signal: new AbortController().signal })
+	const requests = handlers.projectViewBucketsTasksList.mock.calls.map(([args]) => args)
+	expect(requests.map((request) => request.query.page ?? 1)).toEqual([1, 2])
+	for (const request of requests)
+		expect(request.headers).toEqual({ 'X-Astering-Board': 'shared-descriptions-v1' })
+	expect(result[0].tasks?.map((row) => row.related_tasks?.parenttask?.[0]?.description)).toEqual([
+		'First',
+		'Next',
+	])
+	cache.clear()
+})
+
 it.each([true, false])(
 	'waits for the replacement network verdict after another tab cancels an open task (mounted %s)',
 	async (mounted) => {

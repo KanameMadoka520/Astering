@@ -125,6 +125,16 @@ pub(super) fn catalog(source: &str) -> Result<Value, StatusCode> {
     admin::describe(&mut doc, v2)?;
     if v2 {
         grant_revisions(&mut doc)?;
+        let board = &mut doc["paths"]["/projects/{project}/views/{view}/buckets/tasks"]["get"];
+        board["parameters"].as_array_mut().ok_or(ERROR)?.push(json!({
+            "name":"X-Astering-Board", "in":"header", "required":false,
+            "description":"Opt in to sharing duplicate relation descriptions within this response. Without this header each relation retains its text.",
+            "schema":{"type":"string","enum":["shared-descriptions-v1"]}
+        }));
+        doc["components"]["schemas"]["BucketsWithTasksBodyBody"]["properties"]["shared_relation_descriptions"] = json!({
+            "type":"boolean", "readOnly":true,
+            "description":"Only when true, restore a missing related_tasks description from the top-level task with matching id and project_id in these items. Never borrow from another response or cached task. An explicit empty string stays empty."
+        });
         let calendar = &mut doc["paths"]["/tasks/calendar"]["get"];
         calendar["parameters"].as_array_mut().ok_or(ERROR)?.push(json!({
             "name":"X-Astering-Calendar-Pages","in":"header",

@@ -40,16 +40,31 @@ pub(super) async fn cards(
     State(app): State<Application>,
     actor: SharedActor,
     Path((p, v)): Path<(ProjectId, ViewId)>,
+    headers: axum::http::HeaderMap,
     RawQuery(q): RawQuery,
-) -> Result<Json<Value>> {
+) -> Result<impl axum::response::IntoResponse> {
     let page = Page::parse(q.as_deref(), app.0.page_max)?;
-
-    let (_, lanes) = select(&app, &actor, p, v, page, Slice::All).await?;
-    let total = lanes.len();
-    Ok(app.envelope(
-        "BucketsWithTasksBodyBody",
-        json!({"items":lanes,"total":total}),
+    let shared = shared_requested(&headers);
+    let subset = if shared {
+        Slice::SharedDescriptions
+    } else {
+        Slice::All
+    };
+    let (_, lanes) = select(&app, &actor, p, v, page, subset).await?;
+    let mut body = json!({"total": lanes.len()});
+    body["items"] = Value::Array(lanes);
+    if shared {
+        body["shared_relation_descriptions"] = true.into();
+    }
+    Ok((
+        [(axum::http::header::VARY, "X-Astering-Board")],
+        app.envelope("BucketsWithTasksBodyBody", body),
     ))
+}
+
+fn shared_requested(headers: &axum::http::HeaderMap) -> bool {
+    let mut values = headers.get_all("x-astering-board").iter();
+    values.next().is_some_and(|v| v == "shared-descriptions-v1") && values.next().is_none()
 }
 pub(crate) async fn legacy_groups(
     app: &Application,
@@ -66,6 +81,7 @@ pub(crate) async fn legacy_groups(
 }
 enum Slice {
     All,
+    SharedDescriptions,
     Metadata,
     One(i64),
 }
@@ -287,6 +303,9 @@ async fn select(
     let mut items = tasks::hydrate(&mut tx, &scope, actor, &ids, Some(v), &page).await?;
     crate::time_entries::expand(app, &mut tx, actor, &page, &mut items).await?;
     tx.commit().await?;
+    if matches!(subset, Slice::SharedDescriptions) {
+        share_descriptions(&ids, &mut items);
+    }
     for (index, lid, id) in keys {
         if let Some(mut item) = if mode == 2 {
             items.get(&id).cloned()
@@ -298,4 +317,95 @@ async fn select(
         }
     }
     Ok((view, lanes))
+}
+
+// Only top-level cards from this authorized page can supply text. Keep
+// off-page targets self-contained, including across filters and projects.
+// Borrow each group in turn so the index never copies the long strings.
+fn share_descriptions(ids: &[i64], cards: &mut std::collections::BTreeMap<i64, Value>) {
+    // The Web client uses JS numbers. Never introduce an ambiguous reference.
+    let safe_id = |id: &i64| (1..=9_007_199_254_740_991).contains(id);
+    for source in ids {
+        let Some(groups) = cards
+            .get_mut(source)
+            .and_then(|card| card.get_mut("related_tasks"))
+            .and_then(Value::as_object_mut)
+            .filter(|m| !m.is_empty())
+        else {
+            continue;
+        };
+        let mut groups = std::mem::take(groups);
+        for related in groups
+            .values_mut()
+            .filter_map(Value::as_array_mut)
+            .flatten()
+        {
+            let Some(top) = related["id"]
+                .as_i64()
+                .filter(safe_id)
+                .and_then(|id| cards.get(&id))
+            else {
+                continue;
+            };
+            if top["project_id"].as_i64().filter(safe_id).is_some()
+                && top["project_id"] == related["project_id"]
+                && top["description"]
+                    .as_str()
+                    .is_some_and(|text| !text.is_empty())
+                && top["description"] == related["description"]
+                && let Some(row) = related.as_object_mut()
+            {
+                row.remove("description");
+            }
+        }
+        // The map of cards was borrowed immutably while processing the groups.
+        if let Some(card) = cards.get_mut(source) {
+            card["related_tasks"] = Value::Object(groups);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sharing_requires_one_supported_header() {
+        let mut headers = axum::http::HeaderMap::new();
+        let key = "x-astering-board";
+        assert!(!shared_requested(&headers));
+        headers.insert(key, "shared-descriptions-v2".parse().unwrap());
+        assert!(!shared_requested(&headers));
+        headers.insert(key, "shared-descriptions-v1".parse().unwrap());
+        assert!(shared_requested(&headers));
+        headers.append(key, "shared-descriptions-v1".parse().unwrap());
+        assert!(!shared_requested(&headers));
+    }
+
+    #[test]
+    fn only_identical_nonempty_text_on_the_same_page_is_shared() {
+        let top = json!({"id":8,"project_id":2,"title":"Parent","description":"同一份"});
+        let peers = json!([
+            {"id":9,"project_id":2,"description":"同一份"},
+            {"id":8,"project_id":7,"description":"同一份"},
+            {"id":8,"project_id":2,"description":"短版"},
+            {"id":8,"project_id":2,"description":""},
+            {"id":10,"project_id":2,"description":""}
+        ]);
+        let child = json!({"id":1,"related_tasks":{"parenttask":[top],"related":peers,"old":null}});
+        let mut cards = std::collections::BTreeMap::from([
+            (1, child),
+            (8, top.clone()),
+            (10, json!({"id":10,"project_id":2,"description":""})),
+        ]);
+        share_descriptions(&[1, 8, 10], &mut cards);
+        assert_eq!(cards[&8], top);
+        let groups = &cards[&1]["related_tasks"];
+        assert_eq!(groups["related"], peers);
+        assert!(groups["old"].is_null());
+        assert_eq!(
+            groups["parenttask"],
+            json!([{"id":8,"project_id":2,"title":"Parent"}])
+        );
+    }
 }

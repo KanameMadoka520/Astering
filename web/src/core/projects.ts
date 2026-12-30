@@ -4,6 +4,7 @@ import { receiptRoute } from './creation'
 import { instanceQuery, supportsCreationReceipt } from './instanceInfo'
 import { ownsFilter, sourceWritable } from '../filters/access'
 import { projectPages } from './projectPages'
+import { boardHeaders, readBoardPage } from './boardDescriptions'
 import { completed } from '../board/cards'
 import type { Relation } from '../board/types'
 import * as api from '@sdk/sdk.gen'
@@ -216,12 +217,13 @@ export function boardSource(
 			if (!lanes) {
 				const { data } = await api.projectViewBucketsTasksList({
 					client,
+					headers: boardHeaders,
 					path,
 					query: { ...query, page },
 					signal,
 				})
 				session.check()
-				lanes = data.items ?? []
+				lanes = readBoardPage(data)
 				pages.set(page, lanes)
 			}
 			return lanes.find((b) => b.id === id)?.tasks ?? []
@@ -238,10 +240,16 @@ export function boardSource(
 	const getBoard = {
 		queryKey,
 		queryFn: async ({ signal }: { signal: AbortSignal }) => {
-			const { data } = await api.projectViewBucketsTasksList({ client, path, query, signal })
+			const { data } = await api.projectViewBucketsTasksList({
+				client,
+				headers: boardHeaders,
+				path,
+				query,
+				signal,
+			})
 			session.check()
 			const existing = snapshot()
-			const lanes = data.items ?? []
+			const lanes = readBoardPage(data)
 			if (!existing) return lanes
 			// Keep the user's loaded pages across refetches. Avoid fetching any unopened lane tail.
 			const pages = new Map<number, Bucket[]>()
