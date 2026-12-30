@@ -730,6 +730,7 @@
 {/if}
 {#if draft}
 	<Create
+		{nav}
 		{session}
 		{lang}
 		{projects}

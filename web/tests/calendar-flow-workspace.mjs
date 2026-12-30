@@ -138,6 +138,16 @@ export async function workspaceEmpty({ actor, go, shot, make, expect, legacy }) 
 			}
 		}
 	}
+	if (!legacy) {
+		await go(person, '/calendar')
+		await page.getByRole('button', { name: 'Schedule', exact: true }).tap()
+		const editor = page.getByRole('dialog').filter({ hasText: 'You need a writable project' })
+		await expect(editor).toBeVisible()
+		await expect(editor.getByRole('button', { name: 'Save event' })).toHaveCount(0)
+		await editor.getByRole('button', { name: 'Open projects', exact: true }).tap()
+		await expect(page).toHaveURL(/\/projects$/)
+		await expect(editor).toHaveCount(0)
+	}
 	await go(person, '/')
 	const panel = legacy ? page.locator('[data-empty="no-projects"]') : page.locator('.desk')
 	const newLink = panel.getByRole('link', { name: 'New project', exact: true })

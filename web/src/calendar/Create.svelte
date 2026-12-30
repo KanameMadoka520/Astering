@@ -8,6 +8,7 @@
 	import Modal from '../drive/Modal.svelte'
 	import { projectChoice } from '../settings/preferred'
 	let {
+		nav,
 		session,
 		projects,
 		lang,
@@ -22,7 +23,7 @@
 		zone: string
 		onclose: () => void
 		onopen: (id: number) => void
-	} & Omit<Context, 'nav'> = $props()
+	} & Context = $props()
 	let zh = $derived(lang === 'zh-CN')
 	let accessible = $derived(
 		projects.filter((p) => p.id && p.id > 0 && !p.is_archived && (p.max_permission ?? 0) >= 1),
