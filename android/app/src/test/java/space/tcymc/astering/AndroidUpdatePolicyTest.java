@@ -50,14 +50,18 @@ public final class AndroidUpdatePolicyTest {
 
     @Test public void threeClientChecksNextAndroidRelease() throws Exception {
         String current = "v3.0.0-aster.82";
-        String next = "v3.0.1-aster.83";
+        String next = "v3.1.0-aster.83";
         JSONObject installed = release(current, "astering-" + current + "-android.apk");
         JSONObject future = release(next, "astering-" + next + "-android.apk");
         assertNull(AndroidUpdatePolicy.newest(new JSONArray().put(installed), 82));
         AndroidUpdatePolicy.Update update = AndroidUpdatePolicy.newest(new JSONArray().put(future).put(installed), 82);
         assertNotNull(update);
         assertEquals(83, update.code());
-        assertEquals("3.0.1-aster.83", update.version());
+        assertEquals("3.1.0-aster.83", update.version());
+        assertNull(AndroidUpdatePolicy.newest(new JSONArray().put(future).put(installed), 83));
+        assertEquals(83, AndroidUpdatePolicy.newest(new JSONArray()
+            .put(release("v3.1.0", "astering-" + next + "-android.apk"))
+            .put(installed).put(future), 82).code());
     }
 
     @Test public void draftsPrereleasesAndUnknownReleaseStatesAreIgnored() throws Exception {

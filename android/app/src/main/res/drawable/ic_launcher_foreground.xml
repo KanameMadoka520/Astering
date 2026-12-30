@@ -1,6 +1,13 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="384" android:viewportHeight="384">
-    <group android:translateX="64" android:translateY="64">
-        <path android:fillColor="#0f172a" android:pathData="M24,209L124,47H195L69,209Z M132,143L189,100L232,209H179L154,143Z" />
-        <path android:fillColor="#0284c7" android:pathData="M216,44L222,60L238,66L222,72L216,88L210,72L194,66L210,60Z" />
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="576"
+    android:viewportHeight="576">
+    <!-- Center the 256-unit Web artwork in the adaptive icon's 66dp safe zone. -->
+    <group android:translateX="160" android:translateY="160">
+        <path android:fillColor="#171819"
+            android:pathData="M0 0H256V189.44L189.44 256H0Z" />
+        <path android:fillColor="#ffef00"
+            android:pathData="M128 50Q138 118 206 128Q138 138 128 206Q118 138 50 128Q118 118 128 50Z" />
     </group>
 </vector>

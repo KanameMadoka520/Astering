@@ -10,6 +10,8 @@
 
 [站点标识 SVG](../web/src/art/astering.svg)是图形母版，用于启动页、站点页眉与浏览器标签页。阿罗娜使用自己的[模块头像](../assets/arona/README.md)，账户个人头像由用户管理。
 
+Android 从 3.1.0-aster.83 开始使用同一矢量母版。彩色前景在 108 dp 画布上居中，保留黑底板的斜切角。系统主题图标使用独立的 52 dp 单色星形，按系统色板上色。详见[Android 自适应图标规范](https://developer.android.com/develop/ui/compose/system/icon_design_adaptive)和[应用图标前景](../android/app/src/main/res/drawable/ic_launcher_foreground.xml)。
+
 ## 历史方案：斜切 A 与星蓝配色
 
 从 `aster.52` 起，标识采用两块不对称的斜切面和一道光隙。第一眼呈现向上的方向感，第二眼可以读出 Astering 的 A。最初采用炭黑、信号黄与白灰，以平面色、粗实体与留白建立张力。
