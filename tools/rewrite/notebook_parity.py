@@ -16,6 +16,8 @@ from urllib.parse import urlsplit
 
 import requests
 
+from browser_env import browser_env
+from browser_loopback import browser_test
 from compass_flow import loopback, receipt_rollback
 from drive_flow import legacy_backend
 from notebook import browser_backend, terminate
@@ -92,12 +94,7 @@ def backend_for(version, args, db, root, files, host=None):
 
 
 def run_version(version, args, evidence):
-    allowed = ("PATH", "HOME", "TMPDIR", "LANG", "PLAYWRIGHT_BROWSERS_PATH",
-               "LD_LIBRARY_PATH", "XDG_DATA_DIRS", "XDG_RUNTIME_DIR", "GIO_EXTRA_MODULES",
-               "GST_PLUGIN_PATH_1_0", "__EGL_VENDOR_LIBRARY_DIRS", "LIBGL_DRIVERS_PATH",
-               "LIBGL_ALWAYS_SOFTWARE", "EGL_PLATFORM")
-    env = {key: os.environ[key] for key in allowed if key in os.environ}
-    env.update(GIO_USE_PROXY_RESOLVER="dummy", GSETTINGS_BACKEND="memory", ENGINE="chromium")
+    env = browser_env(evidence.parent, "chromium")
     with database("b") as db, tempfile.TemporaryDirectory() as work:
         root = Path(work)
         archive = root / "base"
@@ -112,8 +109,10 @@ def run_version(version, args, evidence):
         is_jobs = args.suite in ("jobs", "shared-job", "checkpoint", "apply-receipt", "apply-408", "transcript-job")
         token = secrets.token_hex(32) if is_jobs else None
         fixture = (
-            private_peer(root, DOMAIN, Path(__file__).with_name("notebook").joinpath("organization_peer.py").read_text(),
-                         {"token": token.encode()})
+            private_peer(
+                root, DOMAIN, (ROOT / "tools/rewrite/notebook/organization_peer.py").read_text(),
+                {"token": token.encode()},
+            )
             if is_jobs else nullcontext((None, None, None))
         )
         with (fixture as (host, events, mode),
@@ -124,12 +123,14 @@ def run_version(version, args, evidence):
             env.update(LAB_ORIGIN=origin, NOTEBOOK_EVIDENCE=str(output))
             if rollback:
                 env['RECEIPT_LEGACY_ORIGIN'] = rollback
+                print("Browser network uses two host loopback origins for the rollback receipt", flush=True)
             peer = dict(base=BASE, key=token, connection=CONNECTION, mode=str(mode)) if is_jobs else None
-            result = subprocess.run(
-                ["node", "tests/notebook-parity.mjs"], cwd=ROOT / "web", env=env, text=True,
-                input=json.dumps(dict(password=os.environ["LAB_LOGIN"], version=version, suite=args.suite,
-                                      peer=peer)), timeout=180,
-            ).returncode
+            payload = json.dumps(dict(password=os.environ["LAB_LOGIN"], version=version, suite=args.suite, peer=peer))
+            # The rollback route calls a second real .81 origin from Node.
+            result = browser_test(
+                origin, "tests/notebook-parity.mjs", cwd=ROOT / "web", env=env,
+                isolated=rollback is None, timeout=180, payload=payload,
+            )
             if is_jobs:
                 trace = events()
                 (output / "provider.txt").write_text("\n".join(trace) + "\n")

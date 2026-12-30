@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
-import { actor, button, expect, visit, witness } from './history-journey-fixture.mjs'
+import { actor, button, expect, step, visit, witness } from './history-journey-fixture.mjs'
 
 const output = process.env.HISTORY_EVIDENCE
 const origin = process.env.LAB_ORIGIN
@@ -168,12 +168,14 @@ async function journey(person, records, width, weak) {
 }
 
 async function retainedStation(owner, records) {
+	step('prepare non-favorite station')
 	const title = baseTitle + ' · South'
 	const { id } = await owner.json('/projects', { title, identifier: 'COAST-S' })
 	const path = '/projects/' + id
 	const task = await owner.json(path + '/tasks', { title: 'Calibration ledger · South' })
 	const target = { title, id, task, path, code: 'COAST-S' }
 	for (const width of [390, 1366]) {
+		step(width + ' open retained station directly')
 		const { page, context } = await actor('reader', { width })
 		currentPage = page
 		await visit(page, '/?view=current&scope=all', station(page, records[0]))
@@ -184,10 +186,12 @@ async function retainedStation(owner, records) {
 		await expect(summary(page)).toHaveText(task.title)
 		await expect(primary(page)).toHaveAttribute('href', new RegExp('^' + path + '(/|$)'))
 		await expect(primary(page).locator('.station-code')).toHaveText(target.code)
+		step(width + ' keep retained station on reload')
 		await page.reload()
 		await expect(summary(page)).toHaveText(task.title)
 		await expect(station(page, target)).toHaveAttribute('aria-pressed', 'true')
 		await shot(page, width + '-retained-station')
+		step(width + ' switch away from retained station')
 		await button(map(page), 'Project list').click()
 		await expect(map(page).locator('.directory .select[aria-pressed=true]')).toContainText(title)
 		await button(map(page), 'Back to map').click()
@@ -196,6 +200,7 @@ async function retainedStation(owner, records) {
 		assert(next, 'A favourite project was expected next to the retained station')
 		await choose(page, next, width === 390)
 		await expect(station(page, target)).toHaveCount(0)
+		step(width + ' locate retained station from project list')
 		const preview = button(page, 'Preview ' + title)
 		await visit(page, '/projects', preview)
 		await preview.click()
@@ -212,6 +217,7 @@ async function retainedStation(owner, records) {
 }
 
 async function withdraw(owner, member, records) {
+	step('390 open station as a project member')
 	const { page } = member
 	const target = records[1]
 	await visit(page, '/?station=' + target.id + '&view=current', station(page, target))
@@ -227,6 +233,7 @@ async function withdraw(owner, member, records) {
 		await route.fulfill({ status: 503, contentType: 'application/problem+json', body: '{}' })
 	}
 	await page.route(unavailable, temporary)
+	step('390 verify station is hidden during the access check')
 	try {
 		await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
 		await expect.poll(() => reads).toBe(1)
@@ -240,6 +247,7 @@ async function withdraw(owner, member, records) {
 	} finally {
 		release()
 	}
+	step('390 handle temporary 503 and retry the station')
 	const retry = button(page.locator('.agenda'), 'Retry')
 	await expect(retry).toBeVisible()
 	if (!observe) {
@@ -251,20 +259,23 @@ async function withdraw(owner, member, records) {
 	await expect(summary(page)).toHaveText(target.task.title)
 	await expect(station(page, target)).toHaveAttribute('aria-pressed', 'true')
 	assert.equal(reads, 1)
+	step('390 remove access and verify the backend denial')
 	const removed = await owner.request(target.path + '/users/editor', undefined, 'DELETE')
 	assert(removed.ok())
 	const forbidden = await member.request(target.path)
 	assert([403, 404].includes(forbidden.status()))
-	const catalog = page.waitForResponse((response) => {
-		return response.ok() && response.request().method() === 'GET' && new URL(response.url()).pathname === '/api/v2/projects'
+	step('390 receive the refreshed project catalog and observe revocation')
+	const catalog = page.waitForEvent('requestfinished', async (request) => {
+		const url = new URL(request.url())
+		if (url.origin !== origin || url.pathname !== '/api/v2/projects' || request.method() !== 'GET') return false
+		return (await request.response())?.ok() ?? false
 	})
-	const [refresh] = await Promise.all([
+	await Promise.all([
 		catalog,
 		page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))),
-			expect(page.getByText('This project is no longer on the map.', { exact: true }).first()).toBeVisible(),
+		expect(page.getByText('This project is no longer on the map.', { exact: true }).first()).toBeVisible(),
 	])
-	await refresh.finished()
-	await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+	step('390 verify the revoked station is absent from the workspace')
 	await expect(page.locator('.desk .catalog')).not.toContainText(target.title)
 	await expect(station(page, target)).toHaveCount(0)
 	await expect(page.locator('.desk')).not.toContainText(target.title)
@@ -278,6 +289,7 @@ async function withdraw(owner, member, records) {
 		await expect(page.locator('.station-status')).toHaveText('Select a station to open its project.')
 	}
 	await shot(page, '390-revoked-station')
+	step('390 choose an accessible station after revocation')
 	await choose(page, records[0], true)
 	await member.context.close()
 }
@@ -299,8 +311,8 @@ await witness(async () => {
 		await owner.context.close()
 		console.log(observe ? 'Original station flow captured' : 'Station identity verified')
 	} catch (error) {
+		console.error(error.stack || error.message)
 		await currentPage?.screenshot({ path: join(output, 'failure.png') }).catch(() => undefined)
-		console.error(error.message)
 		throw error
 	}
 })

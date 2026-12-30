@@ -5,26 +5,18 @@ import os
 from pathlib import Path
 import re
 import signal
-import subprocess
 from tempfile import TemporaryDirectory
 
 from access_flow import candidate_with_flags
 from account_flow import browser_origin, terminate
+from browser_env import browser_env
+from browser_loopback import browser_test
 from identity_contract import LIMITS
 from restore import ROOT, database, dump, old, restore, verify_lab
 
 
 def run(version, args, evidence):
-    keys = (
-        "PATH", "HOME", "TMPDIR", "LANG", "PLAYWRIGHT_BROWSERS_PATH", "LD_LIBRARY_PATH",
-        "XDG_RUNTIME_DIR", "XDG_DATA_DIRS", "GIO_EXTRA_MODULES", "GST_PLUGIN_PATH_1_0",
-        "__EGL_VENDOR_LIBRARY_DIRS", "LIBGL_DRIVERS_PATH", "LIBGL_ALWAYS_SOFTWARE", "EGL_PLATFORM",
-    )
-    env = {key: os.environ[key] for key in keys if key in os.environ}
-    env.update(GIO_USE_PROXY_RESOLVER="dummy", GSETTINGS_BACKEND="memory")
-    launcher = evidence.parent / "wk-browser"
-    if args.engine == "webkit" and launcher.is_file():
-        env["BROWSER_PATH"] = str(launcher)
+    env = browser_env(evidence.parent, args.engine)
 
     with database("b") as db, TemporaryDirectory() as work:
         root = Path(work)
@@ -41,10 +33,10 @@ def run(version, args, evidence):
         )
 
         def browser(origin):
-            return subprocess.run(
-                ["node", f"tests/history-journey-{args.suite}.mjs"],
-                cwd=ROOT / "web", env={**env, "LAB_ORIGIN": origin}, timeout=360,
-            ).returncode
+            return browser_test(
+                origin, f"tests/history-journey-{args.suite}.mjs", cwd=ROOT / "web",
+                env={**env, "LAB_ORIGIN": origin}, isolated=True, timeout=360,
+            )
 
         if version == "legacy":
             with old(db, files) as service, browser_origin(service) as origin:

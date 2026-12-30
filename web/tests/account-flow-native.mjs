@@ -242,14 +242,20 @@ async function notifications() {
 	await settled(page)
 	await expect(page).toHaveURL(home + '/projects')
 	assert.equal(fetched.length, 0)
-	const response = page.waitForResponse(
-		(response) => new URL(response.url()).pathname === '/api/v2' + taskURL && response.ok(),
-	)
-	void response.catch(() => {})
-	await notify(page, event)
-	assert.equal((await (await response).json()).title, 'Bridge notification task')
+	// Chromium can release a response body before the native event handler returns.
+	// Verify the browser's own completed request, the rendered task and a separate authoritative read.
+	const received = page.waitForEvent('requestfinished', async (request) => {
+		const url = new URL(request.url())
+		if (url.origin !== home || url.pathname !== '/api/v2' + taskURL || request.method() !== 'GET') return false
+		return (await request.response())?.status() === 200
+	})
 	const taskTitle = page.getByText('Bridge notification task', { exact: true }).first()
-	await expect(taskTitle).toBeVisible()
+	await Promise.all([received, notify(page, event), expect(taskTitle).toBeVisible()])
+	const stored = await call(taskURL)
+	assert.equal(stored.status(), 200)
+	const savedTask = await stored.json()
+	assert.equal(savedTask.id, taskId)
+	assert.equal(savedTask.title, 'Bridge notification task')
 	const taskElement = await taskTitle.elementHandle()
 	const taskAddress = page.url()
 	assert.equal(await page.evaluate(() => performance.timeOrigin), initial)
