@@ -1,16 +1,13 @@
-# Astering 3.0 candidate operator guide
+# Astering 3.0.0 operator guide
 
-[简体中文](OPERATOR-GUIDE.zh-CN.md)
+[简体中文](OPERATOR-GUIDE.zh-CN.md) · [Download](https://github.com/KanameMadoka520/Astering/releases/tag/v3.0.0) · [Fresh installation](../../deploy/standalone/README.md) · [Upgrade](../upgrade-3.md)
 
-Use this guide to run the Rust service and its bundled Svelte web client on your own Linux machine. The commands assume a separate environment, synthetic data and an approved local archive. The existing .81 site keeps running in its own environment. This guide uses a separate database, file tree, configuration and loopback address. The README's SQLite installation example applies to .81. The current candidate uses PostgreSQL with the `public` schema.
+The Linux amd64 release combines the Rust service with its Svelte client. Use PostgreSQL with the `public` schema. For Docker, start with the Compose instructions above. For a native installation, begin with section 1 and use a Git checkout of the matching tag for verification. Existing sites should rehearse on an isolated copy before migrating.
 
-| Area | Status |
-| --- | --- |
-| Local candidate package | Recorded Linux amd64 packages support archive verification, installation into an empty database, task and attachment checks, and upgrade, rollback and re-upgrade rehearsals with synthetic data. |
-| Artwork and dependencies | The self-use package retains the original Arona avatar. See `site/credits/` for third-party licenses, notices and sources. External distribution requires separate verification of rights for the avatar and other assets. |
-| Release and target environment | The final package and its end-to-end acceptance, actual host identity and proxy/TLS, restoration of the latest consistent backup, and reconciliation of external deliveries still need target-specific verification. Physical Android devices, background recording in WebView and actual reminder delivery are separate acceptance items. |
+This guide uses a separate database, file tree, configuration and loopback address. Historical [build receipts](DISTRIBUTION.md) and [container rehearsals](HANDOVER.md) apply only to their respective revisions. The public release includes an original assistant avatar. See the [asset inventory](DEPENDENCIES.md) and [physical device test scope](ANDROID-DEVICE.md).
 
-Match the archive's commit and digest to the [package records](DISTRIBUTION.md), [container rehearsal](HANDOVER.md), [dependency and asset inventory](DEPENDENCIES.md) and [current status](STATUS.md). Each record applies to its stated revision.
+<details>
+<summary>Earlier private ZIP kits only · trial and data transfer</summary>
 
 ## Quick trial from the private ZIP
 
@@ -35,9 +32,11 @@ The launcher verifies both the archive and installed files. It rejects an instan
 
 The personal ZIP carries personal content. Preserve account identities, existing sharing permissions, service secrets and external connection settings through a separate instance backup. Export Compass content and Arona conversations separately, and download Drive files that you saved outside task attachments. To move the whole instance, stop writes and back up the database, file directory, original secrets and configuration together. Include the objects and their version inventory from the same point in time if you use object storage. Verify the restore on an isolated copy.
 
+</details>
+
 ## 1. Verify the archive
 
-Obtain the archive from a trusted local source, and obtain its expected commit and SHA-256 from the independently retained delivery record. Run the first command in the extracted private kit or a matching source checkout. The verifier uses the Python 3.11+ standard library. If you have only the trusted tar.gz, use the independent digest check in section 2 and confirm the matching revision in the delivery record. Set `ARCHIVE` to the archive's absolute local path, `REVISION` to the recorded commit and `ARCHIVE_SHA256` to the recorded digest. Establish the source's provenance before checking the digest and manifest.
+Obtain the archive from a trusted local source, and obtain its expected commit and SHA-256 from the independently retained delivery record. Run the first command in a source checkout of the matching release tag. The verifier uses the Python 3.11+ standard library. If you have only the trusted tar.gz, use the independent digest check in section 2 and confirm the matching revision in the delivery record. Set `ARCHIVE` to the archive's absolute local path, `REVISION` to the recorded commit and `ARCHIVE_SHA256` to the recorded digest. Establish the source's provenance before checking the digest and manifest.
 
 ```bash
 python3 -B tools/rewrite/distribution/package.py "$ARCHIVE" \

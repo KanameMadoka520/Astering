@@ -1,0 +1,62 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="frontend/public/images/brand/wordmark-dark.svg">
+    <img alt="Astering" src="frontend/public/images/brand/wordmark.svg" width="300">
+  </picture>
+</p>
+
+<h1 align="center">Astering 3.0</h1>
+<p align="center"><b>Self-hosted projects, schedules and field notes with an optional AI assistant</b></p>
+<p align="center">
+  <a href="README.md">简体中文</a> ·
+  <a href="https://github.com/KanameMadoka520/Astering/releases/tag/v3.0.0">Release</a> ·
+  <a href="deploy/standalone/README.md">Install</a> ·
+  <a href="docs/rewrite/OPERATOR-GUIDE.en.md">Operator guide</a> ·
+  <a href="docs/architecture-3.md">Architecture</a>
+</p>
+
+Astering grew out of [Vikunja](https://github.com/go-vikunja/vikunja). It helps individuals and small teams keep the original notes behind a project alongside the tasks, decisions and files that came out of them. Record a site visit, turn the transcript into an action list, then follow each item through to review. You can work without a model or give Arona access to specific tools and projects.
+
+![The workbench combines the next task, a project index and an interactive coastal landscape](docs/screenshots/3.0/workbench.png)
+
+## Install 3.0.0
+
+| Target | Downloads and instructions |
+| --- | --- |
+| New Docker installation on Linux amd64 | [Docker image](https://github.com/KanameMadoka520/Astering/releases/download/v3.0.0/astering-v3.0.0-linux-amd64.docker.tar.gz) · [Compose kit](https://github.com/KanameMadoka520/Astering/releases/download/v3.0.0/astering-v3.0.0-compose.tar.gz) · [Setup](deploy/standalone/README.md) |
+| Native Linux amd64 | [Binary and web client](https://github.com/KanameMadoka520/Astering/releases/download/v3.0.0/astering-v3.0.0-linux-amd64.tar.gz) · [Operator guide](docs/rewrite/OPERATOR-GUIDE.en.md) |
+| Android 8.0+ on ARM64 | [Signed APK](https://github.com/KanameMadoka520/Astering/releases/download/v3.0.0/astering-v3.0.0-aster.82-android.apk) · [Android sources](android/) |
+| Source and checksums | [Source snapshot](https://github.com/KanameMadoka520/Astering/releases/download/v3.0.0/astering-v3.0.0-source.tar.gz) · [SHA256SUMS](https://github.com/KanameMadoka520/Astering/releases/download/v3.0.0/SHA256SUMS) · [Release notes](docs/release-3.0.0.md) |
+
+**New installation.** Verify the two Docker archives and load the local image. Follow the [Compose instructions](deploy/standalone/README.md) to create a private configuration, provision PostgreSQL and create the first user. The app binds to `127.0.0.1:13458`. Registration and outbound jobs are disabled in this configuration. Set up [HTTPS](docs/rewrite/REVERSE-PROXY.en.md) before remote access.
+
+**Existing installation.** Rehearse on an isolated copy and verify a restorable backup of the database, files, service secret and configuration before switching. The native database is PostgreSQL. Read the [operator guide](docs/rewrite/OPERATOR-GUIDE.en.md) before migrating from `2.7.1-aster.81`. Run `migrate init` only on an empty database. Once users have resumed writing, preserve the latest data through any rollback.
+
+**Android.** Version `3.0.0-aster.82` uses the same package identity and signing certificate as the preceding release. Enter your own HTTPS URL on first launch. Existing users can check for updates in client settings. Save recordings and drafts before installing the upgrade. Offline speech models can be downloaded separately.
+
+## Working with Astering
+
+The screenshots come from a synthetic coastal trail project in an isolated installation.
+
+[![A four-column board with parent and child tasks, labels and review stages](docs/screenshots/3.0/board.png)](docs/screenshots/3.0/board.png)
+
+- **Plan and review.** Group tasks by parent, focus on one group, track time and move work through the board. Compare project checkpoints before restoring. Comments, actual routine check-ins and current access rights survive a content restore.
+- **Capture context.** Keep timestamped transcripts and edited notes separately. Reuse a drive file across tasks. Images saved as task attachments survive removal of the originating conversation.
+- **Schedule work.** Compare dates across projects, inspect a day in detail, sync through CalDAV and set up recurring actions.
+- **Delegate deliberately.** Arona can inspect selected notes, check for existing tasks, propose changes or use allowed tools. Each operation is subject to the current user's access. You can control model connections, MCP servers, tools and review policies independently. Check the destination before sending content to external models, speech providers or tools.
+
+| Schedule | Field notes |
+| --- | --- |
+| [![Monthly calendar and daily agenda](docs/screenshots/3.0/calendar.png)](docs/screenshots/3.0/calendar.png) | [![Note library and long-form editor](docs/screenshots/3.0/note.png)](docs/screenshots/3.0/note.png) |
+
+## For developers
+
+[`server/`](server/) is a Rust workspace using Axum, Tokio, SQLx and PostgreSQL. The service hosts the API, CalDAV, background work and the bundled [Svelte 5 web client](web/). Vite compiles the TypeScript application. Three.js powers optional terrain views. The [agent runtime](server/crates/agent-runtime/) handles model, speech and MCP protocols. [Android](android/) provides a WebView, origin-scoped native bridge, recording, notifications and updates.
+
+The legacy Go and Vue trees remain available for compatibility checks and shared client assets. The release Dockerfile takes an unpacked Linux runtime archive as its build context. For a build from a Git checkout see the [build guide](docs/build-3.md), [architecture map](docs/architecture-3.md) and [contribution guide](CONTRIBUTING.md).
+
+## Credits and licensing
+
+Thank you to [Vikunja and its contributors](README.upstream.md) and [YHMX](https://github.com/KanameMadoka520/YHMX). The application code is distributed under [AGPL-3.0-or-later](LICENSE). Artwork, fonts and third-party components have their own terms, including CC BY-NC 4.0 for certain YHMX visuals. The public release uses an [original assistant avatar](frontend/src/assets/arona/README.md). Consult the [artwork inventory](docs/rewrite/ARTWORK.md), [additional license evidence](docs/license-evidence-3.md) and `site/credits/` in the runtime package.
+
+[Security reporting](.github/SECURITY.md) · [Issues](https://github.com/KanameMadoka520/Astering/issues)

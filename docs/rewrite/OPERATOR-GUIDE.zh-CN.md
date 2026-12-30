@@ -1,16 +1,13 @@
-# Astering 3.0 候选版自用指南
+# Astering 3.0.0 自托管指南
 
-[English](OPERATOR-GUIDE.en.md)
+[English](OPERATOR-GUIDE.en.md) · [下载](https://github.com/KanameMadoka520/Astering/releases/tag/v3.0.0) · [首次安装](../../deploy/standalone/README.md) · [升级](../upgrade-3.md)
 
-本指南适用于在 Linux 本机使用 Rust 服务和随包 Svelte 网页。所有命令都以独立环境、合成数据和已核准的本地运行包为前提。旧版 .81 继续在原环境运行，本指南只使用独立的数据库、文件目录、配置和回环地址。README 中的 .81 SQLite 新装示例属于旧版。当前候选版使用 PostgreSQL 的 `public` 模式。
+正式版提供 Linux amd64 运行包、Docker 镜像和新装配置。Rust 服务提供随包 Svelte 网页。原生数据库使用 PostgreSQL 的 `public` 模式。常规新装推荐阅读上方的 Compose 指南。使用运行包时从第 1 节开始，已有数据应先阅读升级说明。
 
-| 范围 | 当前状态 |
-| --- | --- |
-| 本地候选包 | 已有固定提交的 Linux amd64 包证据。可在本机核对归档、从空库安装、验证任务和附件，并在合成数据上演练升级、撤回和再次升级。 |
-| 自用美术与依赖 | 自用包保留原阿罗娜头像。包内的第三方许可、署名与来源说明见 `site/credits/`。对外分发需另核头像及其他资源的授权范围。 |
-| 正式发布与实际现场 | 最终交付包及其端到端验收、目标主机的身份和代理/TLS、最近一致性备份的恢复、外部投递对账仍需按实际目标验证。Android 物理设备、WebView 后台录音和实际提醒送达是独立的验收项。 |
+下面使用独立数据库、文件树、配置和回环地址。历史演练的包摘要和版本对应[分发记录](DISTRIBUTION.md)及[容器演练](HANDOVER.md)。公开版使用原创助手头像，参见[组件与资源来源](DEPENDENCIES.md)和[实际设备验收边界](ANDROID-DEVICE.md)。
 
-按包的提交与摘要对应[分发记录](DISTRIBUTION.md)、[容器演练证据](HANDOVER.md)、[依赖与资源来源](DEPENDENCIES.md)和[当前状态](STATUS.md)。历史证据适用于各自记录的版本。
+<details>
+<summary>仅限早期内部 ZIP 用户的启动与转移步骤</summary>
 
 ## 交付 ZIP 快速试用
 
@@ -35,16 +32,18 @@ bash start-local.sh init 5432 astering_trial_349f astering_trial_349f "$HOME/.as
 
 个人 ZIP 用于接续个人内容。账户身份、原有共享权限、服务密钥与外部连接配置需另行保全。星图内容、未附到任务的网盘原件和阿罗娜会话需要分别导出或下载。需要保留整套实例时，请在停止写入后一起备份数据库、文件目录、原密钥和配置。若使用对象存储，还要保存同一时点的对象原件与版本清单。用独立副本验证恢复。
 
+</details>
+
 ## 1. 核对运行包
 
-从可信的本地来源取得归档，并从独立留存的交付记录取得源码提交和预期 SHA-256。解开自用交付 ZIP，在根目录用 Python 3.11 或更高版本运行下列命令。校验器只依赖标准库，也能在匹配的源码检出中运行。仅持有可信的 tar.gz 时，用第 2 节的独立摘要核对，另从交付记录确认对应提交。`ARCHIVE` 为本地归档的绝对路径，`REVISION` 和 `ARCHIVE_SHA256` 分别是交付记录的提交与摘要。先核对来源，再验证摘要和清单。
+从可信的本地来源取得归档，并从独立留存的交付记录取得源码提交和预期 SHA-256。在正式标签的源码根目录用 Python 3.11 或更高版本运行下列命令。校验器只依赖标准库，也能在匹配的源码检出中运行。仅持有可信的 tar.gz 时，用第 2 节的独立摘要核对，另从交付记录确认对应提交。`ARCHIVE` 为本地归档的绝对路径，`REVISION` 和 `ARCHIVE_SHA256` 分别是交付记录的提交与摘要。先核对来源，再验证摘要和清单。
 
 ```bash
 python3 -B tools/rewrite/distribution/package.py "$ARCHIVE" \
   --commit "$REVISION" --sha256 "$ARCHIVE_SHA256"
 ```
 
-以下是可选的开发验收。需要匹配的 Git 工作树、Python 的 requests 依赖、Docker、Compose 和本地已缓存的构建与数据库镜像。仅使用交付 ZIP 时可直接进入第 2 节。它使用随机实验项目和私有网络，数据库与应用均无宿主端口映射。预期结果包括版本一致、空库初始化成功、网页和静态资源可用，以及替换应用后任务和原始附件仍可读取。
+以下是可选的开发验收。需要匹配的 Git 工作树、Python 的 requests 依赖、Docker、Compose 和本地已缓存的构建与数据库镜像。无需开发演练时可直接进入第 2 节。它使用随机实验项目和私有网络，数据库与应用均无宿主端口映射。预期结果包括版本一致、空库初始化成功、网页和静态资源可用，以及替换应用后任务和原始附件仍可读取。
 
 ```bash
 python3 -B tools/rewrite/distribution/rehearse.py "$ARCHIVE" \

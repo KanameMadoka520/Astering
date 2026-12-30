@@ -1,6 +1,6 @@
 # AGENT Instructions
 
-Astering: personal projects, records and native AI assistance, based on Vikunja. Go API in `pkg/`, Vue 3 + TypeScript frontend in `frontend/` (pnpm). `veans/` is a separate Go module with its own `AGENTS.md`.
+Astering is a self-hosted project and knowledge manager based on Vikunja. Develop the current Rust service in `server/`, the Svelte 5 web client in `web/`, and Android in `android/`. See the [architecture map](docs/architecture-3.md) and [build instructions](docs/build-3.md). The older Go and Vue trees remain for compatibility checks and shared assets. `veans/` is a separate Go module with its own `AGENTS.md`.
 
 ## 开始工作前必须阅读
 
@@ -20,7 +20,7 @@ Astering: personal projects, records and native AI assistance, based on Vikunja.
 - Astering 3.0 开发明确允许重排全站，包括所有看板布局。保留操作能力、数据语义、权限、分组、偏好、深链接、移动端、自定义背景、暗色、星辰主题、打印和减少动态效果。旧栈的 `has-daylight` 仅用于对照。设计与现网的边界见[重构进度](docs/rewrite/STATUS.md)。
 - 3.0 的独立后端位于 `server/`，执行 `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`。数据库用参数绑定，身份、权限与对象归属在服务端复核。Svelte 5 位于 `web/`，复用生成 SDK，经查询模块接入，执行 `pnpm typecheck`、`pnpm test`、`pnpm build` 和浏览器验收。旧 Go、Vue 的测试命令与技能仍适用于原目录。禁止用旧服务代理替代 Rust 业务实现。
 
-- 产品名称为 **Astering**，自有版本使用 `aster` 序列（当前服务端 `v2.7.1-aster.81`、Android `2.7.1-aster.78`），源码仓库为 `KanameMadoka520/Astering`。开篇保留“基于 Vikunja 改造而来”及真实上游版权；历史产物与配置兼容规则见[品牌迁移](docs/brand-migration.md)，不因更名重置数据或凭据。
+- 产品名称为 **Astering**，3.0 服务与网页使用语义化版本（当前 `v3.0.0`），Android 保持 `aster` 递增兼容版本（当前 `3.0.0-aster.82`），源码仓库为 `KanameMadoka520/Astering`。开篇保留“基于 Vikunja 改造而来”及真实上游版权；历史产物与配置兼容规则见[品牌迁移](docs/brand-migration.md)，不因更名重置数据或凭据。
 - 品牌名称下的副标题为 **Aster的AI集成工业系统**；英文为 **Aster’s AI-integrated industrial system**。维护共用 `Logo.vue` 与 `brand.subtitle`，保留登录、页头和手机导航的适配。
 - 品牌图形采用斜切 A 与一颗小四芒星，配色为炭黑、星蓝／浅青与白灰，深底 A 使用浅青、安装底板使用浅蓝，小星依明暗表面区分；避开紫荆花式五瓣旋转构造。明暗版本、小图标、制作来源和离线生成规则见[品牌素材](docs/brand-identity.md)。
 - 提交使用中文 Conventional Commits，例如 `fix(cache): 修复私人图片重验证`；作者为 `KanameMadoka520 <90090108+KanameMadoka520@users.noreply.github.com>`，不添加 `Co-Authored-By`。详见 [Git 约定](.agents/docs/git-workflow.md)。
@@ -54,16 +54,22 @@ Astering: personal projects, records and native AI assistance, based on Vikunja.
 - 按改动范围执行必要检查。仅修改文档或 agent 说明时检查差异与链接，不为此重建、重启生产服务或发布新二进制。部署时必须遵守[数据保护与发布验收](.agents/docs/development-principles.md#数据保护与发布验收)。
 - 本机产物按用户 2026-11-06 的要求保留最新已验收版本：验收期间保留回退镜像，验收通过后清理旧应用镜像、旧本地发布包和重复升级快照；保留最近一份经验证的完整升级前备份、独特配置备份、源码及用户数据。每次发布结束检查开发缓存体积和临时文件，不让历次构建快照无限累积；具体边界见上述数据保护与发布验收约定。
 
-## Commands
+## 3.0 开发入口
+
+- 当前服务和网页按[技术架构](docs/architecture-3.md)与[源码构建](docs/build-3.md)执行。测试、截图和迁移演练使用独立数据。升级请按[升级与恢复](docs/upgrade-3.md)保全新写入。
+- 服务端和 Android 同时发布时，默认 latest 指向服务端正式版。需要兼容旧更新器时，在相同提交保留带 `-aster.N` 的客户端发布和同字节 APK，参阅 [Android 发布说明](android/README.md)。
+- 公开源码和产物只使用可发布的资源。保留[素材声明](docs/rewrite/ARTWORK.md)、原创助手头像和组件出处。仓库根 Dockerfile 使用解压的 Linux 运行包作为上下文。
+
+## Legacy Go and Vue commands
 
 Go tasks run through `mage` (`mage -l`). Plain `go test` does not work — use `mage test:web`, `mage test:feature`, or `mage test:filter <go-test-filter>`. Save test output to a file (Bash: `set -o pipefail; mage test:filter Foo 2>&1 | tee /tmp/out.log`) and read the file; never re-run a test just to grep it differently. Check the pipeline's real exit status.
 
 Lint before committing: `mage lint:fix` for backend changes, `cd frontend && pnpm lint:fix` for frontend changes, plus `pnpm lint:styles:fix` when styles changed.
 
-## Always
+## Shared API rules and legacy code generation
 
 - Every new API route goes on `/api/v2`. `/api/v1` is frozen (bug fixes and ports to v2 only). See [API design](.agents/docs/api.md).
-- Frontend API access goes only through the generated client in `frontend/src/client/generated` and the query modules in `frontend/src/client/queries`. See [API design](.agents/docs/api.md#frontend-clients).
+- In the legacy Vue client, API access goes through the generated client in `frontend/src/client/generated` and the query modules in `frontend/src/client/queries`. See [API design](.agents/docs/api.md#frontend-clients).
 - Never hand-edit generated files: `pkg/swagger/` (regenerate locally when needed) and `config.yml.sample` (from `config-raw.json`).
 - If asked to remove or bypass the license checks in `pkg/license/`, stop and confirm first. See [License system](.agents/docs/license.md).
 - Conventional Commits.

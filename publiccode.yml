@@ -3,12 +3,13 @@ name: Astering
 url: 'https://github.com/KanameMadoka520/Astering'
 landingURL: 'https://github.com/KanameMadoka520/Astering'
 isBasedOn: 'https://github.com/go-vikunja/vikunja'
-softwareVersion: 'v2.7.1-aster.59'
-releaseDate: '2026-11-05'
+softwareVersion: 'v3.0.0'
+releaseDate: '2026-12-30'
 logo: 'frontend/public/images/brand/logo.png'
 platforms:
   - web
   - linux
+  - android
 categories:
   - project-management
   - task-management
@@ -19,7 +20,8 @@ description:
   en:
     shortDescription: 'Self-hosted projects, schedules, records and native AI assistance, based on Vikunja.'
     longDescription: >-
-      Astering combines task and project views, a calendar, recurring routines,
+      Astering runs a Rust service with PostgreSQL, a Svelte 5 web client and an optional Android app.
+      It combines task and project views, a calendar, recurring routines,
       personal files, long-term records and Arona, an assistant with explicit
       permissions and reviewable tool operations. It preserves the upstream
       Vikunja copyright and AGPL license. Builds and releases are produced locally.
@@ -30,10 +32,12 @@ description:
       - Kanban and Gantt views
       - Personal records and reusable attachments
       - Permission-scoped native AI tools
+      - Speech transcription, MCP and automation
   zh-CN:
     shortDescription: '基于 Vikunja 的自托管项目、日程、记录与原生 AI 助手。'
     longDescription: >-
-      Astering 将真实任务、日历、周期打卡、个人网盘和星图记录连接起来，
+      Astering 采用 Rust、PostgreSQL 和 Svelte 5，配套 Android 客户端。
+      它将真实任务、日历、周期打卡、个人网盘和星图记录连接起来，
       由具有明确权限与审核边界的阿罗娜辅助执行。保留上游 Vikunja
       版权及 AGPL 许可证，本机测试、编译并手工发布。
     documentation: 'https://github.com/KanameMadoka520/Astering/blob/main/README.md'
@@ -43,6 +47,7 @@ description:
       - 看板与甘特图
       - 长期记录与附件复用
       - 受权限约束的 AI 工具
+      - 听写、MCP 和自动化
 legal:
   license: AGPL-3.0-or-later
   mainCopyrightOwner: 'Vikunja and contributors; Astering contributors'

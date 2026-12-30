@@ -8,14 +8,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        Please fill out this issue template to report a bug.
-        
-        1. Feature requests, questions and deployment problems can use a blank issue in this repository.
-        2. Report this fork's issues here; upstream community services do not support Astering-specific changes.
-        3. Make sure you are using the latest release and
-           take a moment to check that your issue hasn't been reported before.
-        4. Please give all relevant information below for bug reports, because
-           incomplete details will be handled as an invalid report and closed.
+        请使用可复现的示例数据。截图、录音和日志中请遮去账号信息和个人内容。
+        Include the exact steps, expected behavior and actual result. For other questions, use a blank issue.
   - type: checkboxes
     id: searched
     attributes:
@@ -36,11 +30,22 @@ body:
       description: Astering version (or commit reference) of your instance
     validations:
       required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: 相关模块 / Area
+      options:
+        - Web · Svelte
+        - Server · Rust / PostgreSQL
+        - Android · WebView / recording / notifications
+        - Assistant · speech / model / MCP
+        - Installation / migration
+        - Other
   - type: input
     id: browser-version
     attributes:
-      label: Browser and version
-      description: If your issue is related to a frontend problem, please provide the browser and version you used to reproduce it.
+      label: 浏览器或设备 / Browser or device
+      description: Include browser and OS versions. For Android include the app version, device and WebView version.
   - type: dropdown
     id: can-reproduce
     attributes:
