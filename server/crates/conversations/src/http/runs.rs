@@ -39,6 +39,7 @@ pub(crate) struct Live {
 #[derive(Default)]
 pub(crate) struct Slot {
     cancel: CancellationToken,
+    execution: std::sync::OnceLock<Uuid>,
     turn: Mutex<Option<Value>>,
     compact: Mutex<Option<Value>>,
     queue: Arc<tokio::sync::Mutex<Vec<Value>>>,
@@ -50,6 +51,18 @@ impl Live {
     }
 }
 impl Slot {
+    // A retry or a continuation reuses the turn ID but leases a fresh slot.
+    // Expose its identity only on running wire snapshots, never in the record.
+    fn execution_id(&self) -> Uuid {
+        *self.execution.get_or_init(Uuid::new_v4)
+    }
+
+    fn identify(&self, turn: &mut ChatTurn) {
+        if turn.status == "running" {
+            turn.execution_id = Some(self.execution_id());
+        }
+    }
+
     pub(super) fn compacting(&self) -> bool {
         self.compact.lock().is_some()
     }
@@ -68,6 +81,7 @@ impl Slot {
             && let Ok(snapshot) = serde_json::from_value(turn.clone())
         {
             *last = snapshot;
+            self.identify(last);
         }
     }
 }

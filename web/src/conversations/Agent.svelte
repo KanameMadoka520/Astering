@@ -2,7 +2,7 @@
 	import { localize } from '../i18n/messages.svelte'
 	import Deferred from '../shell/Deferred.svelte'
 	import { openView } from '../core/viewLoader'
-	import { chooseRemotes, precondition } from './precondition'
+	import { chooseRemotes, precondition, stopTarget } from './precondition'
 	import { continuation, scopeFailure } from './recovery'
 	import ReportButton from './ReportButton.svelte'
 	import { diagnosticStop, tokenCount } from './report'
@@ -420,7 +420,7 @@
 		verification?.abort()
 		tidy.reset()
 	})
-	function explain(error: unknown) {
+	function explain(error: unknown, stopping = false) {
 		if (error instanceof Failure) {
 			if (error.detail === 'mcp_selection_changed')
 				return zh
@@ -430,6 +430,10 @@
 				return zh
 					? '模板或模型配置有变。本次未发送，请核对后发送。'
 					: 'The profile or model changed. Nothing sent. Review your selection before sending.'
+			if (error.status === 409 && stopping)
+				return zh
+					? '会话进度已变化，这次停止请求未生效。请查看最新回复。'
+					: 'The conversation moved on. Nothing was stopped. Check the latest reply.'
 			if (error.status === 409)
 				return zh
 					? '会话已更新，请确认最近的回复再操作。'
@@ -556,6 +560,14 @@
 		draft.nextGroup = undefined
 		draft.grant = undefined
 	}
+	function stop() {
+		const target = stopTarget(chat)
+		if (target) return perform({ stop: target })
+		if (id && !session.signal.aborted) {
+			draft.failure = explain(new Failure(409), true)
+			void refreshDraft(session, id)
+		}
+	}
 	async function perform(command: Parameters<typeof issue>[2]) {
 		const owner = session
 		if (lock || owner.signal.aborted) return
@@ -583,7 +595,7 @@
 				if (draft.preset && profile)
 					void rememberProfile(owner, active, profile, draft.applied ? undefined : draft.profileRevision)
 			}
-			if ('stop' in command && running) draft.queue.stop(running)
+			if ('stop' in command && 'running' in command.stop) draft.queue.stop(command.stop.running.id)
 			await issue(owner, active, command)
 			if (owner.signal.aborted || owner !== session) return
 			if ('send' in command) confirmMessage(command.send.request_id)
@@ -595,7 +607,7 @@
 					? zh
 						? '无法创建对话，请先检查会话数量是否已达上限。'
 						: 'Could not start a chat. Check your conversation limit.'
-					: explain(e)
+					: explain(e, 'stop' in command)
 			// The landing composer may have been promoted to a new route. Its
 			// successor still needs the corrected catalog on a stale selection.
 			if (e instanceof Failure) {
@@ -921,7 +933,7 @@
 					? '可以继续编辑，压缩完成后即可发送。'
 					: 'You can keep editing and send after the summary is ready.'}
 			</span>
-			<button class="action" disabled={lock} onclick={() => perform({ stop: true })}>
+			<button class="action" disabled={lock} onclick={stop}>
 				<Square size={13} fill="currentColor" />{zh ? '停止压缩' : 'Stop'}
 			</button>
 		</div>
@@ -965,7 +977,7 @@
 	{/if}
 	{#if !chat.compacting && resume.stop}
 		<div class="ar-row ar-waiting">
-			<button class="action" disabled={lock} onclick={() => perform({ stop: true })}>
+			<button class="action" disabled={lock} onclick={stop}>
 				<Square size={13} fill="currentColor" />{zh ? '结束本回合并保留记录' : 'End turn and keep record'}
 			</button>
 		</div>
@@ -976,7 +988,7 @@
 				choices={last.result?.choices ?? []}
 				{lock}
 				onanswer={(answer) => perform({ review: { turn_id: last?.id, decision: 'answer', answer } })}
-				onstop={() => perform({ stop: true })}
+				onstop={stop}
 			/>
 		{/key}
 	{:else if !chat.compacting && operation}
@@ -1171,7 +1183,7 @@
 					<button
 						class="icon-key ar-stop"
 						disabled={lock}
-						onclick={() => perform({ stop: true })}
+						onclick={stop}
 						title={zh ? '停止执行' : 'Stop'}
 						aria-label={zh ? '停止执行' : 'Stop'}
 					>
@@ -1195,7 +1207,7 @@
 </div>
 {#snippet pausedActions()}
 	<div class="ar-paused-actions">
-		<button class="action" disabled={lock} onclick={() => perform({ stop: true })}>
+		<button class="action" disabled={lock} onclick={stop}>
 			{zh ? '结束本回合' : 'End turn'}
 		</button>
 		{#if operation}

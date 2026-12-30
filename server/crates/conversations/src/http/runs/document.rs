@@ -37,15 +37,31 @@ impl Document {
     }
     /// Stopping a paused .81 turn is a durable cancellation. Preserve
     /// unknown extension fields, other turns and retained model contexts.
-    pub fn stop_paused(&mut self) -> Result<bool> {
+    pub fn stop_paused(&mut self, target: &precondition::Stop) -> Result<bool> {
+        use precondition::Stop;
         let mut turns = self.turns()?;
         let n = turns.len();
         let Some(last) = turns.last_mut() else {
-            return Ok(false);
+            return match target {
+                Stop::Legacy => Ok(false),
+                _ => Err(Error::Changed),
+            };
         };
         let mut turn = Self::parse(last.get().as_bytes())?;
+        let current = turn.get::<String>("status")?;
+        match target {
+            Stop::Legacy => {}
+            Stop::Paused {
+                id,
+                status,
+                finished,
+            } if status == &current
+                && turn.get::<String>("id")? == id.to_string()
+                && turn.get::<Option<String>>("finished")? == *finished => {}
+            _ => return Err(Error::Changed),
+        }
         if !matches!(
-            turn.get::<String>("status")?.as_str(),
+            current.as_str(),
             "awaiting_approval" | "awaiting_input" | "paused"
         ) {
             return Ok(false);

@@ -118,6 +118,8 @@ pub(crate) struct ChatTurn {
     pub retryable: bool,
     #[serde(skip_deserializing, skip_serializing_if = "String::is_empty")]
     pub resume_policy: String,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub execution_id: Option<crate::Uuid>,
     #[serde(deserialize_with = "null_vec")]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<ChatAttachment>,

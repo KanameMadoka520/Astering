@@ -211,6 +211,7 @@ fn requested_headers(headers: &HeaderMap) -> Result<Option<HeaderValue>, ()> {
                 | "x-astering-task-updated"
                 | "x-astering-settings-version"
                 | "x-astering-profile-version"
+                | "x-astering-stop-target"
                 | "x-astering-mcp-revisions"
                 | "x-astering-account-intent"
                 | "x-astering-drive-index"
@@ -320,7 +321,7 @@ mod tests {
         const PATH: &str = "/api/v2/ai/conversations/8c72bc83-8332-4939-9b97-274bd0411933/messages";
         const SITE: &str = "https://self.test";
         const CLIENT: &str = "https://client.test";
-        const HEADERS: &str = "Authorization, content-type, X-Astering-Settings-Version, X-Astering-Profile-Version, x-astering-mcp-revisions, X-Astering-Drive-Index, X-Astering-Speech-Binding, X-Astering-Catalog, X-Astering-Calendar-Pages";
+        const HEADERS: &str = "Authorization, content-type, X-Astering-Settings-Version, X-Astering-Profile-Version, X-Astering-Stop-Target, x-astering-mcp-revisions, X-Astering-Drive-Index, X-Astering-Speech-Binding, X-Astering-Catalog, X-Astering-Calendar-Pages";
         async fn apply_test(
             State(policy): State<Arc<Origins>>,
             req: Request,

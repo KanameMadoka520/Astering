@@ -1,5 +1,31 @@
 import { describe, expect, it } from 'vitest'
-import { chooseRemotes, precondition, versioned } from './precondition'
+import type { Conversation } from '@sdk/types.gen'
+import { chooseRemotes, precondition, stopTarget, versioned } from './precondition'
+
+describe('stop preconditions', () => {
+	it('keeps only the pause the reader saw, even when the last turn changes in place', () => {
+		const turn = { id: 'a', status: 'awaiting_input' as const, prompt: 'private', finished: '1' }
+		const chat: Conversation = { turns: [turn] }
+		const target = stopTarget(chat)
+		turn.finished = '2'
+		const current = { id: 'b', status: 'running' as const, execution_id: 'first' }
+		chat.turns!.push(current)
+		expect(target).toEqual({ paused: { id: 'a', status: 'awaiting_input', finished: '1' } })
+		const stop = stopTarget(chat)
+		current.execution_id = 'retry'
+		expect(stop).toEqual({ running: { id: 'b', execution: 'first' } })
+		expect(stopTarget(chat)).toEqual({ running: { id: 'b', execution: 'retry' } })
+	})
+	it('guards a manual compact by its own start and sends nothing for incomplete or terminal records', () => {
+		const chat: Conversation = { compacting: true, turns: [{ id: 'a', status: 'completed' }] }
+		expect(stopTarget(chat)).toBeUndefined()
+		expect(stopTarget({ ...chat, compact_progress: { started: '1' } })).toEqual({ compact: '1' })
+		expect(stopTarget({ ...chat, compacting: false })).toBeUndefined()
+		expect(stopTarget({ turns: [{ status: 'running' }] })).toBeUndefined()
+		expect(stopTarget({ turns: [{ id: 'a', status: 'running' }] })).toBeUndefined()
+		expect(stopTarget({})).toBeUndefined()
+	})
+})
 
 describe('request scope preconditions', () => {
 	it('pins selected revisions without forwarding secrets or endpoint metadata', () => {

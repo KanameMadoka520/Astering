@@ -1,5 +1,6 @@
 import { withSteering } from './steering.svelte'
 import { isConversationId } from './identifier'
+import type { StopTarget } from './precondition'
 import { clearComposition } from './composition.svelte'
 import { markRead, status } from './companion'
 import { follow, forgetObserver, ledgerFor, type Receipts } from './observer'
@@ -62,7 +63,9 @@ export async function fetchRecord(session: Session, id: string, signal: AbortSig
 
 export function cacheRecord(session: Session, id: string, data?: Conversation) {
 	if (!data) return session.cache.getQueryData<Conversation | null>(detail(id))
-	return session.cache.setQueryData<Conversation | null>(detail(id), (current) => current === undefined ? data : current)
+	return session.cache.setQueryData<Conversation | null>(detail(id), (current) =>
+		current === undefined ? data : current,
+	)
 }
 
 export function record(session: Session, id: string, enabled = true, seeded = false) {
@@ -319,13 +322,16 @@ export { settings } from './modelQuery'
 type Command =
 	| { send: RunInputWritable; headers?: Record<string, string> }
 	| { review: ReviewInputWritable }
-	| { stop: true }
+	| { stop: StopTarget }
 	| { compact: string }
 
 export async function issue(session: Session, id: string, command: Command) {
 	const args = { ...account(session), path: { id } }
 	if ('stop' in command) {
-		await sdk.tcyAiConversationsStop(args)
+		await sdk.tcyAiConversationsStop({
+			...args,
+			headers: { 'x-astering-stop-target': JSON.stringify(command.stop) },
+		})
 		session.check()
 		void invalidate(session, id)
 		return
@@ -432,7 +438,13 @@ function watchRun(session: Session, id: string, turn: string) {
 		}
 	}
 }
-async function reconcileRun(session: Session, id: string, turn: string, signal: AbortSignal, ledger: Receipts) {
+async function reconcileRun(
+	session: Session,
+	id: string,
+	turn: string,
+	signal: AbortSignal,
+	ledger: Receipts,
+) {
 	const { data } = await sdk.tcyAiConversationsRead({ client: session.client, signal, path: { id } })
 	session.check()
 	signal.throwIfAborted()

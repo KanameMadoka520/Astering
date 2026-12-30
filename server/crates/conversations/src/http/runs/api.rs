@@ -236,6 +236,9 @@ async fn dispatch(
             )?;
             account.replace(&files, stamp, &record, bytes, cancel, || access.guard())?;
             lease.slot.set(turn.clone());
+            if let Some(last) = out.turns.last_mut() {
+                lease.slot.identify(last);
+            }
             // The task owns its lifecycle from durable admission onward. Dropping
             // an HTTP response or event subscriber must never cancel the run.
             let watch = lease.slot.clone();
@@ -262,16 +265,22 @@ async fn stop(
     State(api): State<Api>,
     Extension((owner, actor)): Actor,
     path: ChatPath,
+    headers: HeaderMap,
 ) -> Response {
-    let Some(id) = resources::id_of(path) else {
+    let (Some(id), Some(target)) = (resources::id_of(path), precondition::Stop::read(&headers))
+    else {
         return api.invalid();
     };
     let access = api.access(actor);
     // Stopping a live run should not wait behind provider I/O. If admission was
     // racing us, check the slot again under this conversation's writer lock.
-    if let Some(slot) = api.directory.0.live.get(owner, id) {
-        slot.cancel.cancel();
-        return StatusCode::CREATED.into_response();
+    if !target.paused()
+        && let Some(slot) = api.directory.0.live.get(owner, id)
+    {
+        return match target.cancel(&slot) {
+            Ok(()) => StatusCode::CREATED.into_response(),
+            Err(error) => api.error(error),
+        };
     }
     let result = api
         .directory
@@ -281,16 +290,19 @@ async fn stop(
             let writer = account.writer(id);
             let _guard = writer.lock();
             cancel.check()?;
-            if let Some(slot) = inner.live.get(owner, id) {
+            // A paused turn can still have a lease while a provider closes.
+            // Its durable checkpoint under this writer is authoritative.
+            if !target.paused()
+                && let Some(slot) = inner.live.get(owner, id)
+            {
                 let _auth = access.guard()?;
-                slot.cancel.cancel();
-                return Ok(());
+                return target.cancel(&slot);
             }
             let files = inner.files(owner)?;
             let (stamp, raw) = files.load_record(id)?;
             Record::from_bytes(&raw, id)?;
             let mut doc = Document::parse(&raw)?;
-            if doc.stop_paused()? {
+            if doc.stop_paused(&target)? {
                 let bytes = doc.encode()?;
                 let record = Record::from_bytes(&bytes, id)?;
                 account.replace(&files, stamp, &record, bytes, cancel, || access.guard())?;
@@ -449,7 +461,7 @@ async fn snapshot(api: &Api, owner: Owner, id: Uuid) -> Result<Value> {
 
 // A live snapshot can be taken from memory. Reload the durable snapshot on
 // completion, interruption, or a switch to another turn.
-fn live_snapshot(slot: &Slot, previous: &Value) -> Option<Value> {
+pub(super) fn live_snapshot(slot: &Slot, previous: &Value) -> Option<Value> {
     if let Some(active) = slot.compact.lock().as_ref() {
         let mut next = previous.clone();
         next["compact_progress"] = active["compact_progress"].clone();
@@ -461,7 +473,8 @@ fn live_snapshot(slot: &Slot, previous: &Value) -> Option<Value> {
     if raw["status"] != "running" || raw["id"] != previous["turn"]["id"] {
         return None;
     }
-    let turn = serde_json::from_value::<ChatTurn>(raw).ok()?;
+    let mut turn = serde_json::from_value::<ChatTurn>(raw).ok()?;
+    slot.identify(&mut turn);
     Some(json!({
         "turn":turn,
         "compactions":previous["compactions"],

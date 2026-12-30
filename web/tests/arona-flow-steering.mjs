@@ -51,6 +51,7 @@ async function journey(width, user, otherUser) {
 		const path = chats + '/' + first.id
 		const turn = {
 			id: randomUUID(),
+			execution_id: randomUUID(),
 			status: 'running',
 			prompt: 'Start a fixture run.',
 			started,
@@ -88,7 +89,11 @@ async function journey(width, user, otherUser) {
 		})
 		await page.route(base + path + '/stop', (route) => {
 			stops++
+			assert.deepEqual(JSON.parse(route.request().headers()['x-astering-stop-target']), {
+				running: { id: turn.id, execution: turn.execution_id },
+			})
 			turn.status = 'completed'
+			delete turn.execution_id
 			turn.result = { reply: 'The fixture run finished.' }
 			finish()
 			return route.fulfill({ status: 204 })

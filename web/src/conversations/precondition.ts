@@ -1,4 +1,27 @@
-import type { McpConnection, Settings } from '@sdk/types.gen'
+import type { ChatTurn, Conversation, McpConnection, Settings } from '@sdk/types.gen'
+
+export type StopTarget =
+	| { running: { id: string; execution: string } }
+	| { compact: string }
+	| { paused: { id: string; status: 'awaiting_approval' | 'awaiting_input' | 'paused'; finished?: string } }
+
+// Take a value snapshot before a partial conversation is expanded or the
+// network yields. A subsequent refresh must never retarget the click.
+export function stopTarget(chat: Conversation): StopTarget | undefined {
+	if (chat.compacting) {
+		const started = chat.compact_progress?.started
+		return started ? { compact: started } : undefined
+	}
+	const turn = chat.turns?.at(-1)
+	if (!turn?.id) return
+	const { id, status, finished } = turn
+	if (status === 'running') {
+		const execution = (turn as ChatTurn & { execution_id?: string }).execution_id
+		return execution ? { running: { id, execution } } : undefined
+	}
+	if (status === 'awaiting_approval' || status === 'awaiting_input' || status === 'paused')
+		return { paused: { id, status, finished } }
+}
 
 // A private UI field, retained by TanStack structural sharing. The model
 // configuration version is an opaque public revision, never an API key.

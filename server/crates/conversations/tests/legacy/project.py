@@ -84,6 +84,8 @@ use serde::{Deserialize, Serialize};"""
             if (name, key) == ("ChatTurn", "retryable"):
                 yield '    #[serde(skip_deserializing, skip_serializing_if = "String::is_empty")]'
                 yield '    pub resume_policy: String,'
+                yield '    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]'
+                yield '    pub execution_id: Option<crate::Uuid>,'
             if (name, key) == ("Usage", "cached"):
                 yield '    #[serde(skip_serializing_if = "Option::is_none")]'
                 yield '    pub cache_created: Option<i64>,'
