@@ -22,7 +22,7 @@ Astering grew out of [Vikunja](https://github.com/go-vikunja/vikunja). It helps 
 
 ## Use your preferences across devices
 
-Choose a default scenario in Arona on your desktop and open a fresh chat on your phone. The same account uses the saved model and tool scope. Board density, table columns, calendar settings and Compass reading preferences follow you too.
+In Arona, select **New conversation** or reopen an earlier chat. Each new turn uses your account default when you have not selected a profile for the chat. The built-in default is **Full access**. Use **Choose profile and model** beside the message box to switch profiles. Open **Scenarios, permissions and preferences…** to save a custom profile or set your default. Saved profiles, board density, table columns, calendar settings and Compass reading preferences sync across devices.
 
 Visit **Settings → General → Preference sync** to check for changes. Drafts and device permissions stay local. [See the sync guide](docs/preference-sync.md#english).
 
@@ -62,7 +62,7 @@ The screenshots come from a synthetic coastal trail project in an isolated insta
 - **Plan and review.** Group tasks by parent, focus on one group, track time and move work through the board. Compare project checkpoints before restoring. Comments, actual routine check-ins and current access rights survive a content restore.
 - **Capture context.** Keep timestamped transcripts and edited notes separately. Reuse a drive file across tasks. Images saved as task attachments survive removal of the originating conversation.
 - **Schedule work.** Compare dates across projects, inspect a day in detail, sync through CalDAV and set up recurring actions.
-- **Delegate deliberately.** Arona can inspect selected notes, check for existing tasks, propose changes or use allowed tools. Each operation is subject to the current user's access. You can control model connections, MCP servers, tools and review policies independently. Check the destination before sending content to external models, speech providers or tools.
+- **Delegate deliberately.** Arona can inspect selected notes, check for existing tasks, propose changes or use allowed tools. Each operation is subject to the current user's access. The built-in profiles are **Full access**, **Chat only**, **Ask**, **Review each change**, **Assist** and **Batch**. Full access enables reads, writes and supported deletions in Projects & tasks, Compass, Notes and Wellness with no step-by-step approval. It enables automatic search and read-only subagents. MCP connections are selected separately for each chat. The selected model can receive chat content and relevant tool results, while selected MCP services receive their call arguments.
 
 | Schedule | Field notes |
 | --- | --- |

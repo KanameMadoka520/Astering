@@ -11,7 +11,7 @@
 
 ## 在对话里打卡
 
-从「日常」点「让阿罗娜帮我记」。选一个能看图的模型，打开后确认文字草稿，附上照片再发送。新建对话只开放本人的休养生息，按次审核新增和修改，不开放删除或其他业务模块，不改变常用模板。也可以在阿罗娜已有场景中将「休养生息」从默认关闭改为只读或读写。会话的总权限、审核和删除设置继续生效。
+从「日常」点「让阿罗娜帮我记」。选一个能看图的模型，打开后确认文字草稿，附上照片再发送。新建对话只开放本人的休养生息，按次审核新增和修改，不开放删除或其他业务模块，不改变常用模板。普通聊天的「全权限」模板包含本人的休养生息读写权限。也可在「场景与偏好」中把这个模块设为关闭、只读或读写。会话的总权限、审核和删除设置继续生效。
 
 | 想做的事 | 可以这么说 |
 | --- | --- |
@@ -77,7 +77,7 @@ Use **Settings** to choose your focus or custom instructions. **Ask Arona** uses
 
 Your journal is private by default. Share by exact username to grant access to past and future meal and water entries and meal photos. Each person grants access independently. The circle combines mutual friends. One-way shares are available in the person picker. Enabling analysis separately allows the recipient to send a meal to their own provider. A friend's comment is visible only to the author and that friend. Revocation prevents further access but cannot retract data already delivered.
 
-**Log with Arona** opens a draft for a new conversation with journal access only. Pick a vision model for pictures. Review the proposed changes before saving. Existing scenarios default to no wellness access. Set the module to read-only for questions or read and write for logging. A meal keeps its own picture when the conversation is removed.
+**Log with Arona** opens a draft for a new conversation with journal access only. Pick a vision model for pictures. Review the proposed changes before saving. The Full access profile for ordinary chat includes read and write access to your journal. You can also set the Wellness module to off, read-only or read and write in Scenarios and preferences. A meal keeps its own picture when the conversation is removed.
 
 **Sleep** groups nighttime rest and naps by wake date. **Reviews** compares a day, week, month, quarter, year or custom range of up to 3,660 days to the preceding period of the same length. Only days logged for that metric enter its average. Sleep and reviews remain private. Generation uses your model, both sets of totals, up to 32 short meal samples, preferences and focus. Sleep statistics require an explicit choice. Photos, comments and sleep notes are excluded. Deleting a review keeps the journal.
 

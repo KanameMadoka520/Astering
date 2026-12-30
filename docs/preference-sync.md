@@ -5,11 +5,22 @@
 ## 换设备后怎么用
 
 1. 点击 **模型与共享**，在 **模型与语音** 页面分别保存文字模型和语音连接，选好默认连接。使用他人的共享连接时，选择自己收到的授权即可。
-2. 打开阿罗娜，点击输入框附近的场景按钮，进入 **场景与偏好**。保存常用场景，选择 **设为默认**。模板明确指定的模型优先，选择「跟随阿罗娜默认连接」时则使用账号默认连接。
+2. 在阿罗娜点击 **新建对话**。点击输入框旁的模板和模型按钮，在 **工作模板** 中选择本次使用的模板。点击 **场景、权限与偏好…** 进入 **场景与偏好**，可用 **保存为新模板** 保存自定义设置，再选 **设为默认**。你主动选择的模型优先，其次是模板指定的模型。模板跟随阿罗娜默认连接时使用账号默认模型。
 3. 在另一台设备登录同一站点、同一账号。打开新对话，检查场景名和模型名。要保留当前输入或只在本轮尝试其他模型，可以继续使用临时选择。
 4. 在 **个人设置 → 常规与偏好 → 偏好云同步** 查看上次检查时间。点击 **立即同步** 可以重新读取已保存的设置。正在编辑的表单仍需点击保存。
 
-已撤销的共享连接不会自动替换为另一个可用服务。账号的默认模板只决定新对话如何开始。重新打开历史对话时，若无法确认原有写入范围，页面会先限制工具。核对提示，再选择需要的场景即可。切换模板不会改变项目本身的访问权限。
+新对话和重新打开的历史对话在没有明确选择模板时，都按账号默认模板开始新一轮。没有设置账号默认时使用「全权限」。主动设为默认的内置或自定义模板优先。单独为对话选过模板或模型后，点击 **恢复账号默认模板和模型** 即可继续跟随账号设置。进行中的任务沿用启动时的配置。已撤销的共享连接需要重新选择。
+
+| 内置模板 | 用途 |
+| --- | --- |
+| 全权限（`full`） | 内置默认。项目与任务、星图、个人笔记和休养生息读写，允许删除，免逐步审批。在连接支持搜索时自动判断是否联网，可使用只读子代理。 |
+| 仅对话（`chat`） | 聊天，不使用业务工具、联网搜索或子代理。 |
+| 查询与建议（`ask`） | 查询项目和任务，给出建议。 |
+| 计划并逐项审核（`plan`） | 修改项目和任务前逐项审核。 |
+| 协助执行（`assist`） | 在智能审核策略下协助处理项目和任务。 |
+| 批量处理（`batch`） | 使用较高的执行额度处理成批项目和任务操作，逐项审核。 |
+
+所有模板都受当前账号的实际项目和数据权限约束。MCP 连接在当前对话独立勾选。发送消息后，当前模型可能收到对话内容及本轮用到的业务数据。联网搜索会向搜索服务发送查询，MCP 调用会向所选服务发送参数。
 
 ## 同步范围
 
@@ -39,7 +50,20 @@
 
 ## English
 
-Sign in to the same Astering instance and account on each device. Open **Models & sharing** and save your connections on the **Models & speech** page, then choose **Set as default** in Arona’s **Scenarios and preferences**. A new chat uses the selected model and the permissions of that account. Reopening an older conversation may require selecting the scenario again before allowing changes. Revoked connections require a new selection.
+Sign in to the same Astering instance and account on each device. Open **Models & sharing** and save your connections on the **Models & speech** page. In Arona, select **New conversation**, then use **Choose profile and model** beside the message box to select a **Profile**. Open **Scenarios, permissions and preferences…** to **Save as new** or **Make default**. Connections that have been revoked require a new selection.
+
+New chats and reopened chats use your account default for new turns when you have not selected a profile for the chat. A custom or built-in profile that you set as the account default takes precedence over **Full access**, the built-in default. Work already in progress keeps the settings it started with.
+
+| Built-in profile | What it does |
+| --- | --- |
+| Full access (`full`) | Enables reads, writes and supported deletions in Projects & tasks, Compass, Notes and Wellness with no step-by-step approval. Enables automatic search where supported and read-only subagents. |
+| Chat only (`chat`) | Chats with business tools, web search and subagents off. |
+| Ask (`ask`) | Reads projects and tasks and offers suggestions. |
+| Review each change (`plan`) | Asks you to review each change to projects and tasks. |
+| Assist (`assist`) | Works on projects and tasks under the smart review policy. |
+| Batch (`batch`) | Uses higher execution limits for batches of project and task operations with review for each change. |
+
+Every operation remains within the current account’s access to projects and data. Select MCP connections separately for each chat. When you send a message, the selected model may receive conversation content and business data used in that turn. Search services receive search queries, and selected MCP services receive tool call arguments.
 
 Use **Settings → General → Preference sync** to check for changes. Save editable forms first. Your appearance, board, calendar, reading, model and voice preferences follow the account. Device permissions, local model downloads, automatic listening and playback, temporary tool grants and drafts remain local. Confirm an external voice interpretation model on each device.
 
