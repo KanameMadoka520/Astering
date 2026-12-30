@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { appendFileSync } from 'node:fs'
 import { chromium, expect as baseExpect } from '@playwright/test'
+import { collectBoardWaterfall } from './board-reading-waterfall.mjs'
 
 const { LAB_ORIGIN: base, LAB_LOGIN, BOARD_ISOLATED_CLONE, LONG_BODY_RUN } = process.env
 assert.match(base ?? '', /^http:\/\/127\.0\.0\.1:[1-9]\d+$/)
 assert.match(BOARD_ISOLATED_CLONE ?? '', /^rehearsal_[a-f0-9]{12}_a$/)
 assert.ok(LAB_LOGIN)
-const { fixture, rounds, turn, slow } = JSON.parse(LONG_BODY_RUN)
+const { fixture, rounds, turn, slow, publicAssets } = JSON.parse(LONG_BODY_RUN)
 const expect = baseExpect.configure({ timeout: 50000 })
 
 function observe() {
@@ -24,6 +25,8 @@ function observe() {
 	}
 	let current,
 		serial = 0
+	const timings = []
+	window.longBodyTimings = () => timings
 	const ms = (value) => Math.round(value * 10) / 10
 	const afterFrame = (action) => requestAnimationFrame(() => setTimeout(action, 0))
 	window.beginLongBody = (record) => {
@@ -37,6 +40,7 @@ function observe() {
 			(task) => task.startTime < sample.body && task.startTime + task.duration > sample.up,
 		)
 		const paint = paints.get(sample.label)
+		timings.push({ up: sample.up, primary: sample.primary, body: sample.body, title: paint ?? null })
 		return {
 			titlePaint: paint ? ms(paint - sample.up) : null,
 			primary: ms(sample.primary - sample.up),
@@ -197,7 +201,8 @@ async function trial(shape, round) {
 		const adjacent = pair[round % 2]
 		await expect(page.locator('[data-board] [data-station]')).toHaveCount(30)
 		await card(first).scrollIntoViewIfNeeded()
-		const boardMs = Math.round(performance.now() - navStart)
+		const boardAt = performance.now()
+		const boardMs = Math.round(boardAt - navStart)
 		await page.waitForTimeout(360)
 
 		async function touch(control) {
@@ -268,6 +273,16 @@ async function trial(shape, round) {
 		const reopenResult = await sample('reopen', adjacent, card(adjacent))
 		for (const result of [firstResult, adjacentResult, reopenResult])
 			appendFileSync(process.env.MEASURE_TARGET, JSON.stringify({ ...result, turn, slow, boardMs }) + '\n')
+		const waterfall = await page.evaluate(collectBoardWaterfall, {
+			clockOrigin: performance.timeOrigin,
+			navStart,
+			boardAt,
+			publicAssets,
+		})
+		appendFileSync(
+			process.env.WATERFALL_TARGET,
+			JSON.stringify({ turn, slow, shape, round, boardMs, chromium: browser.version(), ...waterfall }) + '\n',
+		)
 	} catch (error) {
 		console.error('Stage', stage, 'fixture network', JSON.stringify(network))
 		throw error

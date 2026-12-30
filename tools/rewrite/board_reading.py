@@ -20,6 +20,8 @@ from preview import preview_root
 from restore import ROOT, candidate_binary, database, dump, new, out, psql, restore, verify_lab
 
 SCRIPT = 'tests/board-long-reading.mjs'
+WATERFALL_SCRIPT = 'tests/board-reading-waterfall.mjs'
+PUBLIC_ASSET = re.compile(r'[a-zA-Z0-9._-]+-[a-zA-Z0-9_-]{8}\.[a-z0-9]+')
 
 
 def sha(path):
@@ -125,6 +127,10 @@ def rollup(rows):
 def series(lab, web, target, root, *, slow, smoke):
     # The fixture and up to eight browser contexts sign in to a fresh server.
     count, rounds = (1, 1) if smoke else (3, 4)
+    waterfall = target.with_name('waterfalls.jsonl')
+    public_assets = sorted(p.name for p in (web / 'assets').iterdir()
+                           if PUBLIC_ASSET.fullmatch(p.name) and p.is_file())
+    assert public_assets
     archive = root / 'reference.dump'
     snapshot = dump('reference', archive)
     print('Reference', snapshot.hex())
@@ -145,8 +151,9 @@ def series(lab, web, target, root, *, slow, smoke):
                 env = browser_env(lab, 'chromium')
                 env.update(
                     LAB_ORIGIN=origin, LAB_LOGIN=os.environ['LAB_LOGIN'], BOARD_ISOLATED_CLONE=db,
-                    LONG_BODY_RUN=json.dumps(dict(fixture=fixture, rounds=rounds, turn=turn, slow=slow)),
-                    MEASURE_TARGET=str(target),
+                    LONG_BODY_RUN=json.dumps(dict(fixture=fixture, rounds=rounds, turn=turn, slow=slow,
+                                                  publicAssets=public_assets)),
+                    MEASURE_TARGET=str(target), WATERFALL_TARGET=str(waterfall),
                 )
                 status = browser_test(
                     origin, SCRIPT, cwd=ROOT / 'web', env=env, isolated=True,
@@ -160,6 +167,12 @@ def series(lab, web, target, root, *, slow, smoke):
     assert all(row['slow'] == slow for row in rows)
     assert Counter(row['phase'] for row in rows) == {
         phase: count * rounds * 2 for phase in ('first', 'adjacent', 'reopen')
+    }
+    journeys = [json.loads(line) for line in waterfall.read_text().splitlines()]
+    assert len(journeys) == count * rounds * 2
+    keys = ('turn', 'round', 'shape', 'slow', 'boardMs')
+    assert {tuple(row[k] for k in keys) for row in journeys} == {
+        tuple(row[k] for k in keys) for row in rows if row['phase'] == 'first'
     }
     rollup(rows)
 
@@ -179,7 +192,8 @@ def main():
     web = preview_root(args.bundle)
     assert (lab / (args.bundle + '-bundle.exit')).read_text().strip() == '0'
     app = candidate_binary()
-    check = [app, web / '.vite/manifest.json', Path(__file__), ROOT / 'web' / SCRIPT]
+    check = [app, web / '.vite/manifest.json', Path(__file__), ROOT / 'web' / SCRIPT,
+             ROOT / 'web' / WATERFALL_SCRIPT]
     inputs = {path.name: sha(path) for path in check}
     build = dict(bundle=args.bundle, profile=app.parent.name, weak=args.weak, smoke=args.smoke, inputs=inputs)
     print('Freeze', build)
