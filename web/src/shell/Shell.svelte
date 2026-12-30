@@ -1831,8 +1831,14 @@
 		}
 		main.illustrated > :global(.dispatch),
 		main.illustrated > :global(.cs),
-		main.illustrated > :global(.storage-ui) {
+		main.illustrated > :global(.storage-ui),
+		main.illustrated > :global(.sharing-ui),
+		main.illustrated > :global(.browser) {
 			background-color: transparent;
+		}
+		main.illustrated > :global(.browser > header),
+		main.illustrated > :global(.ar-page .ar-desk) {
+			background-color: color-mix(in srgb, var(--surface) 58%, transparent);
 		}
 	}
 	.rail-error {
