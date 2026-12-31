@@ -82,6 +82,8 @@ flowchart LR
 
 [聊天工具](../server/crates/app/src/assistant/catalog/wellness_fields.rs)由独立的休养生息权限控制。交互会话可按需发现工具，自动化和子代理默认不提供这组工具。照片按已发送的附件标识关联校验。餐饮和饮水组合写入同一事务，保存操作编号，不把照片内容放进工具返回文本。
 
+[餐食图库](../server/crates/app/src/wellness/gallery.rs)逐张暂存并在提交时校验归属、版本和完整顺序。每条照片读取请求都复核当前访问权。[分析模块](../server/crates/conversations/src/http/settings/service/wellness/album.rs)按模型窗口、实际编码字节和服务商的明确拒绝信号分组。图片结果只在内存中传给汇总步骤。长请求使用同一编号轮询进度，数据库中的操作记录保护已经发出的调用。重启不会重放可能已计费的调用。
+
 [相机照片](../server/crates/conversations/src/camera.rs)按文件头识别 HEIC，限制像素、尺寸、并行解码和输出大小。网页原生解码可用时优先本地生成预览。兼容转换按请求的最长边返回 JPEG，缺省 4096 像素，转换接口不留存原件。模型、预览及原件下载各有自己的权限检查和体积预算。参见[使用与验收](wellness.md)。
 
 ## 阿罗娜、语音与存储
@@ -102,7 +104,7 @@ Android 在 WebView 内打开用户手动确认的 HTTPS 站点。网页在同�
 
 - 在线笔记听写由原生前台录音服务连接 `/api/v2/notes/live`。本机识别把待同步文字按站点和账号加密暂存，向 `/api/v2/notes/{id}/segments/import` 补传并等待服务端确认。[录音服务](../android/app/src/main/java/space/tcymc/astering/RecordingService.java) · [文字待同步队列](../android/app/src/main/java/space/tcymc/astering/TranscriptOutbox.java)
 - 系统通知通过独立的只读设备授权、后台任务和通知快照工作。到点提醒由系统按已同步的数据处理。[通知同步](../android/app/src/main/java/space/tcymc/astering/NotificationSyncWorker.java) · [服务端设备通知](../server/crates/app/src/client_notifications.rs) · [桥接端点与验证](rewrite/ANDROID.md)
-- 服务端和网页当前版本为 3.4.1。配套 [Android 客户端](../android/README.md) 为 `3.1.0-aster.83`，独立版本码为 83。APK 独立发布于 GitHub Release，客户端更新走正式 Release 的校验和系统安装流程。[Android 版本配置](../android/app/build.gradle) · [客户端更新](../android/app/src/main/java/space/tcymc/astering/AndroidUpdater.java) · [设备测试边界](rewrite/ANDROID-DEVICE.md)
+- 服务端和网页当前版本为 3.5.0。配套 [Android 客户端](../android/README.md) 为 `3.1.0-aster.83`，独立版本码为 83。APK 独立发布于 GitHub Release，客户端更新走正式 Release 的校验和系统安装流程。[Android 版本配置](../android/app/build.gradle) · [客户端更新](../android/app/src/main/java/space/tcymc/astering/AndroidUpdater.java) · [设备测试边界](rewrite/ANDROID-DEVICE.md)
 
 ## 自托管与升级边界
 

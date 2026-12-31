@@ -5,11 +5,11 @@
   </picture>
 </p>
 
-<h1 align="center">Astering 3.4</h1>
+<h1 align="center">Astering 3.5</h1>
 <p align="center"><b>Self-hosted projects, schedules and field notes with an optional AI assistant</b></p>
 <p align="center">
   <a href="README.md">简体中文</a> ·
-  <a href="https://github.com/KanameMadoka520/Astering/releases/tag/v3.4.1">Release</a> ·
+  <a href="https://github.com/KanameMadoka520/Astering/releases/tag/v3.5.0">Release</a> ·
   <a href="deploy/standalone/README.md">Install</a> ·
   <a href="docs/rewrite/OPERATOR-GUIDE.en.md">Operator guide</a> ·
   <a href="docs/architecture-3.md">Architecture</a> ·
@@ -20,6 +20,14 @@ Astering grew out of [Vikunja](https://github.com/go-vikunja/vikunja). It helps 
 
 ![The workbench combines the next task, a project index and an interactive coastal landscape](docs/screenshots/3.0/workbench.png)
 
+## Log a meal from several photos
+
+Select photos together or add more as you go. Arona can estimate a range using a typical portion when weights are missing. Large sets are processed in groups, then combined into one comment for the meal. You can also send several pictures in chat and ask Arona to save them as a single meal.
+
+Switching models on a shared connection updates the recipient’s default and linked profiles. No new invitation or copy of the owner's key is needed.
+
+[Meal photos](docs/wellness.md#english) · [Shared models](docs/ai-connection-sharing.md) · [3.5.0 upgrade notes](docs/release-3.5.0.md#english)
+
 ## Share a note and follow the edits
 
 Open a note, choose **Share** below the title and enter an exact username. Give the person **Viewer** or **Editor** access. All notes start private. Sharing includes the existing article, future edits and all saved transcript segments.
@@ -28,7 +36,7 @@ Open a note, choose **Share** below the title and enter an exact username. Give 
 - **Dictate independently.** Each editor uses their own speech connection. Saved segments name their contributor. Arona’s private draft becomes visible to others only when you put it in the document.
 - **Review changes.** Choose **Activity** to follow contributions and access changes. Team Compass entries show the author, last editor, audience and revision history.
 
-[Guide to shared writing](docs/shared-writing.md#english) · [Release notes](docs/release-3.4.1.md#english)
+[Guide to shared writing](docs/shared-writing.md#english) · [Release notes](docs/release-3.5.0.md#english)
 
 ## Use your preferences across devices
 
@@ -46,16 +54,16 @@ Ask Arona to comment using your own model and preferences. Compare days, weeks, 
 | --- | --- |
 | [![Monthly review and hydration chart](docs/screenshots/3.2/review.png)](docs/screenshots/3.2/review.png) | [![Sleep trends by wake date](docs/screenshots/3.2/sleep.png)](docs/screenshots/3.2/sleep.png) |
 
-Screenshots use synthetic data. Use the packages below or [build the current source](docs/build-3.md). Verify the backup and [upgrade path](docs/release-3.4.1.md#english) before switching versions.
+Screenshots use synthetic data. Use the packages below or [build the current source](docs/build-3.md). Verify the backup and [upgrade path](docs/release-3.5.0.md#english) before switching versions.
 
-## Install 3.4.1
+## Install 3.5.0
 
 | Target | Downloads and instructions |
 | --- | --- |
-| New Docker installation on Linux amd64 | [Docker image](https://github.com/KanameMadoka520/Astering/releases/download/v3.4.1/astering-v3.4.1-linux-amd64.docker.tar.gz) · [Compose kit](https://github.com/KanameMadoka520/Astering/releases/download/v3.4.1/astering-v3.4.1-compose.tar.gz) · [Setup](deploy/standalone/README.md) |
-| Native Linux amd64 | [Binary and web client](https://github.com/KanameMadoka520/Astering/releases/download/v3.4.1/astering-v3.4.1-linux-amd64.tar.gz) · [Operator guide](docs/rewrite/OPERATOR-GUIDE.en.md) |
-| Android 8.0+ on ARM64 | [Signed APK](https://github.com/KanameMadoka520/Astering/releases/download/v3.4.1/astering-v3.1.0-aster.83-android.apk) · [Android sources](android/) |
-| Source and checksums | [Source snapshot](https://github.com/KanameMadoka520/Astering/releases/download/v3.4.1/astering-v3.4.1-source.tar.gz) · [SHA256SUMS](https://github.com/KanameMadoka520/Astering/releases/download/v3.4.1/SHA256SUMS) · [Release notes](docs/release-3.4.1.md) |
+| New Docker installation on Linux amd64 | [Docker image](https://github.com/KanameMadoka520/Astering/releases/download/v3.5.0/astering-v3.5.0-linux-amd64.docker.tar.gz) · [Compose kit](https://github.com/KanameMadoka520/Astering/releases/download/v3.5.0/astering-v3.5.0-compose.tar.gz) · [Setup](deploy/standalone/README.md) |
+| Native Linux amd64 | [Binary and web client](https://github.com/KanameMadoka520/Astering/releases/download/v3.5.0/astering-v3.5.0-linux-amd64.tar.gz) · [Operator guide](docs/rewrite/OPERATOR-GUIDE.en.md) |
+| Android 8.0+ on ARM64 | [Signed APK](https://github.com/KanameMadoka520/Astering/releases/download/v3.5.0/astering-v3.1.0-aster.83-android.apk) · [Android sources](android/) |
+| Source and checksums | [Source snapshot](https://github.com/KanameMadoka520/Astering/releases/download/v3.5.0/astering-v3.5.0-source.tar.gz) · [SHA256SUMS](https://github.com/KanameMadoka520/Astering/releases/download/v3.5.0/SHA256SUMS) · [Release notes](docs/release-3.5.0.md) |
 
 **New installation.** Verify the two Docker archives and load the local image. Follow the [Compose instructions](deploy/standalone/README.md) to create a private configuration, provision PostgreSQL and create the first user. The app binds to `127.0.0.1:13458`. Registration and outbound jobs are disabled in this configuration. Set up [HTTPS](docs/rewrite/REVERSE-PROXY.en.md) before remote access.
 

@@ -5,11 +5,11 @@
   </picture>
 </p>
 
-<h1 align="center">Astering 3.4</h1>
+<h1 align="center">Astering 3.5</h1>
 <p align="center"><b>Aster的AI集成工业系统</b><br>记录行动，让一路走来的点滴渐成星群。</p>
 <p align="center">
   <a href="README.en.md">English</a> ·
-  <a href="https://github.com/KanameMadoka520/Astering/releases/tag/v3.4.1">下载 3.4.1</a> ·
+  <a href="https://github.com/KanameMadoka520/Astering/releases/tag/v3.5.0">下载 3.5.0</a> ·
   <a href="deploy/standalone/README.md">安装</a> ·
   <a href="docs/upgrade-3.md">升级</a> ·
   <a href="docs/architecture-3.md">技术架构</a> ·
@@ -21,6 +21,14 @@ Astering 是面向个人和小团队的自托管项目管理与记录系统，�
 
 ![工作台将今日待办和项目索引放在可交互的海岸地形旁](docs/screenshots/3.0/workbench.png)
 
+## 用一组照片记一餐
+
+在「休养生息」选中几张餐食照片，或继续拍照追加。保存后点击「阿罗娜分析」。当餐食可以辨认却没有称重时，阿罗娜会尝试用常见份量估算。照片过多时分批看，最后只发布一条整餐点评。也可以直接在聊天里让她把几张照片记到同一餐。
+
+共享的模型换了型号，好友的默认助手和场景模板会跟着更新。共享方保留撤销权，接收人无需重新填写密钥。
+
+[多图打卡指南](docs/wellness.md) · [共享模型](docs/ai-connection-sharing.md) · [3.5.0 更新与数据库升级](docs/release-3.5.0.md)
+
 ## 一起写笔记，随时看清谁改了什么
 
 在「笔记」里打开一篇文档，点击标题下的「共享」，输入完整用户名并选择「查看者」或「编辑者」。新旧笔记默认都归个人所有。共享前请确认你愿意让对方看到已有和后续的正文、原始转录。
@@ -29,7 +37,7 @@ Astering 是面向个人和小团队的自托管项目管理与记录系统，�
 - **各自听写**　在「转录 · 听写」里选择自己的连接。已保存的分段标有录入人。阿罗娜整理的草稿仅自己可见，加入正文后大家才能看到。
 - **回看贡献**　点击「协作记录」查看谁在何时改了什么。在团队星图，打开条目即可看到作者、最后编辑人、可见范围和版本历史。
 
-[共享与共同编辑指南](docs/shared-writing.md) · [3.4.1 发布说明](docs/release-3.4.1.md)
+[共享与共同编辑指南](docs/shared-writing.md) · [3.5.0 发布说明](docs/release-3.5.0.md)
 
 ## 换设备，沿用同一套偏好
 
@@ -47,17 +55,17 @@ Astering 是面向个人和小团队的自托管项目管理与记录系统，�
 | --- | --- |
 | [![逐日查看记录，选择参与复盘的指标](docs/screenshots/3.2/review.png)](docs/screenshots/3.2/review.png) | [![按醒来日期查看睡眠时间和趋势](docs/screenshots/3.2/sleep.png)](docs/screenshots/3.2/sleep.png) |
 
-截图使用模拟记录。可使用下方发行包或[从源码构建](docs/build-3.md)。已有站点请按[升级说明](docs/release-3.4.1.md)核验备份和数据库状态。
+截图使用模拟记录。可使用下方发行包或[从源码构建](docs/build-3.md)。已有站点请按[升级说明](docs/release-3.5.0.md)核验备份和数据库状态。
 
-## 获取 3.4.1
+## 获取 3.5.0
 
 | 我要做什么 | 入口 |
 | --- | --- |
-| 在新服务器部署 | [Linux amd64 Docker 镜像](https://github.com/KanameMadoka520/Astering/releases/download/v3.4.1/astering-v3.4.1-linux-amd64.docker.tar.gz) · [Compose 新装包](https://github.com/KanameMadoka520/Astering/releases/download/v3.4.1/astering-v3.4.1-compose.tar.gz) · [逐步安装](deploy/standalone/README.md) |
-| 在 Linux 直接运行 | [Rust 可执行文件与完整网页](https://github.com/KanameMadoka520/Astering/releases/download/v3.4.1/astering-v3.4.1-linux-amd64.tar.gz) · [安装与 systemd](docs/rewrite/PRIVATE-INSTALL.md) |
+| 在新服务器部署 | [Linux amd64 Docker 镜像](https://github.com/KanameMadoka520/Astering/releases/download/v3.5.0/astering-v3.5.0-linux-amd64.docker.tar.gz) · [Compose 新装包](https://github.com/KanameMadoka520/Astering/releases/download/v3.5.0/astering-v3.5.0-compose.tar.gz) · [逐步安装](deploy/standalone/README.md) |
+| 在 Linux 直接运行 | [Rust 可执行文件与完整网页](https://github.com/KanameMadoka520/Astering/releases/download/v3.5.0/astering-v3.5.0-linux-amd64.tar.gz) · [安装与 systemd](docs/rewrite/PRIVATE-INSTALL.md) |
 | 从 2.7.1-aster.81 迁移 | [升级、备份和回退](docs/upgrade-3.md) · [存储转换](docs/rewrite/SOURCE-TRANSFER.md) |
-| 在 Android 上使用 | [下载签名 APK](https://github.com/KanameMadoka520/Astering/releases/download/v3.4.1/astering-v3.1.0-aster.83-android.apk) · [连接站点、录音和通知](docs/android-client.md) |
-| 阅读和复现这一版 | [源码快照](https://github.com/KanameMadoka520/Astering/releases/download/v3.4.1/astering-v3.4.1-source.tar.gz) · [文件校验值](https://github.com/KanameMadoka520/Astering/releases/download/v3.4.1/SHA256SUMS) · [版本说明](docs/release-3.4.1.md) |
+| 在 Android 上使用 | [下载签名 APK](https://github.com/KanameMadoka520/Astering/releases/download/v3.5.0/astering-v3.1.0-aster.83-android.apk) · [连接站点、录音和通知](docs/android-client.md) |
+| 阅读和复现这一版 | [源码快照](https://github.com/KanameMadoka520/Astering/releases/download/v3.5.0/astering-v3.5.0-source.tar.gz) · [文件校验值](https://github.com/KanameMadoka520/Astering/releases/download/v3.5.0/SHA256SUMS) · [版本说明](docs/release-3.5.0.md) |
 
 **首次安装**使用 PostgreSQL 和独立文件卷。按[安装指南](deploy/standalone/README.md)校验并载入镜像，初始化空库，创建第一个账户。默认只在本机 `127.0.0.1:13458` 提供服务，注册和外发任务关闭。正式访问请配置自己的 [HTTPS 域名](docs/rewrite/REVERSE-PROXY.zh-CN.md)。
 
