@@ -8,13 +8,16 @@ from base64 import b64encode
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from datetime import date, timedelta
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
 from secrets import token_hex
+from struct import pack
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
-from uuid import uuid4
+from uuid import UUID, uuid4
+from zlib import compress, crc32
 
 import requests
 
@@ -29,6 +32,7 @@ ROOT = "/wellness"
 SETTINGS = ROOT + "/settings"
 ENTRIES = ROOT + "/entries"
 COMMENTS = ROOT + "/comments"
+PHOTO_UPLOADS = ROOT + "/photo-uploads"
 CONNECTION = "journal"
 MODELS = {"mapper": "lab-wellness-owner", "reader": "lab-wellness-reader"}
 OWNER_PREFERENCE = "Synthetic owner preference marker"
@@ -39,6 +43,7 @@ PEER = r"""
 from http.server import HTTPServer
 from pathlib import Path
 from base64 import b64decode
+from hashlib import sha256
 import json
 import runpy
 import ssl
@@ -62,34 +67,78 @@ class WellnessPeer(common["Peer"]):
         assert not request.get("tools")
         system, user = request["messages"]
         assert system["role"] == "system" and user["role"] == "user"
-        assert "calorie_range" in system["content"]
+        assert "calorie_range" in system["content"] or any(
+            name in system["content"] for name in ("Photo batch", "Meal synthesis")
+        )
+        instructions = system["content"]
+        second_look = "Second look" in instructions
+        photo_batch = "Photo batch" in instructions
+        synthesis = "Meal synthesis" in instructions
+        mode_file = Path("mode")
+        mode = mode_file.read_text()
+        scenario, *expected_pictures = mode.split()
+        grouped = scenario.startswith("batch-") or photo_batch or synthesis
+        if not grouped:
+            print(("second look " if second_look else "analysis ") + side)
         content = user["content"]
-        has_image = isinstance(content, list)
-        if has_image:
-            assert side == "owner"
-            text, image = content
-            assert text["type"] == "text" and image["type"] == "image_url"
-            header, data = image["image_url"]["url"].split(",", 1)
-            assert header == "data:image/jpeg;base64"
-            decoded = b64decode(data, validate=True)
-            assert decoded.startswith(bytes.fromhex("ffd8ff")) and decoded.endswith(bytes.fromhex("ffd9"))
+        pictures = []
+        if isinstance(content, list):
+            assert side == "owner" or mode == "second-look-unknown-hold"
+            text, *images = content
+            assert text["type"] == "text" and images
+            for image in images:
+                assert image["type"] == "image_url"
+                header, data = image["image_url"]["url"].split(",", 1)
+                assert header == "data:image/jpeg;base64"
+                decoded = b64decode(data, validate=True)
+                assert decoded.startswith(bytes.fromhex("ffd8ff")) and decoded.endswith(bytes.fromhex("ffd9"))
+                pictures.append(decoded)
             content = text["text"]
         meal = json.loads(content)
+        if grouped:
+            assert side == "owner" and not second_look
+            result = self.grouped_result(key, meal, pictures, photo_batch, synthesis, scenario, expected_pictures)
+            if result is None:
+                return
+        else:
+            assert len(pictures) <= 1
+            if second_look:
+                assert pictures and self.server.last_photo == (key, pictures)
+            elif pictures:
+                self.server.last_photo = key, pictures
+            result = self.single_result(side, meal, language, preference, bool(pictures), second_look, mode)
+        output = json.dumps(result)
+        message = {"role": "assistant", "content": output}
+        if request.get("stream"):
+            self.respond([
+                {"model": model, "choices": [{"index": 0, "delta": message}]},
+                {"model": model, "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
+            ], True)
+        else:
+            self.respond({"model": model, "choices": [{"message": message, "finish_reason": "stop"}]})
+
+    def single_result(self, side, meal, language, preference, has_image, second_look, mode):
         assert meal["meal"] == "lunch"
         assert meal["language"] == language
-        assert meal["focus"] == "custom"
-        assert meal["private_preference"] == preference
-        assert meal["description"] in {"Fixture rice and greens", "Fixture rice and tofu"}
-        assert has_image == (side == "owner")
-        if meal["description"] == "Fixture rice and greens":
-            assert meal["user_estimated_kcal"] == 540
+        if not second_look or "focus" in meal:
+            assert meal["focus"] == "custom"
+        if not second_look or "private_preference" in meal:
+            assert meal["private_preference"] == preference
+        description = meal.get("description", "")
+        assert description in {"Fixture rice and greens", "Fixture rice and tofu", "", "Fixture text only"}
+        if mode == "second-look-unknown-hold":
+            assert side == "reader" and has_image and not second_look
         else:
-            assert meal["user_estimated_kcal"] is None
-        print("analysis " + side)
+            assert has_image == (side == "owner" and description != "Fixture text only")
+        expected_kcal = 540 if description == "Fixture rice and greens" else None
+        if not second_look or "user_estimated_kcal" in meal:
+            assert meal["user_estimated_kcal"] == expected_kcal
+        if second_look:
+            assert has_image
         deadline = time.monotonic() + 8
-        while Path("mode").read_text() == "hold" and time.monotonic() < deadline:
+        mode_file = Path("mode")
+        while (mode := mode_file.read_text()) in {"", "hold", "second-look-unknown-hold"} and time.monotonic() < deadline:
             time.sleep(0.03)
-        mode = Path("mode").read_text()
         result = {
             "calorie_range": {"low": 410, "high": 560},
             "analysis": "Synthetic " + side + " analysis",
@@ -101,15 +150,66 @@ class WellnessPeer(common["Peer"]):
             result["suggestion"] = preference
         elif mode == "alternate":
             result["calorie_range"] = {"low": 390, "high": 550}
-        output = json.dumps(result)
-        message = {"role": "assistant", "content": output}
-        if request.get("stream"):
-            self.respond([
-                {"model": model, "choices": [{"index": 0, "delta": message}]},
-                {"model": model, "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
-            ], True)
-        else:
-            self.respond({"model": model, "choices": [{"message": message, "finish_reason": "stop"}]})
+        elif mode == "second-look-unknown" or (mode == "second-look-estimate" and not second_look):
+            result["calorie_range"] = None
+        return result
+
+    def grouped_result(self, key, meal, pictures, photo_batch, synthesis, mode, expected_pictures):
+        if mode == "batch-album":
+            # The first merge exceeds this synthetic model's context. It can
+            # only accept two observations at a time, never original images.
+            if synthesis:
+                assert not pictures and not photo_batch
+                indices = [batch["analysis"] for batch in meal["batches"]]
+                print("merge " + " ".join(indices))
+                if len(indices) > 2:
+                    body = b'{"error":{"code":"context_length_exceeded"}}'
+                    self.send_response(400)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return None
+                result = ",".join(indices)
+            else:
+                assert photo_batch
+                indices = [expected_pictures.index(sha256(pic).hexdigest()) for pic in pictures]
+                result = ",".join(map(str, indices))
+                print("photos " + result)
+            return {"analysis": result, "suggestion": "Synthetic", "calorie_range": {"low": 220, "high": 390}}
+        if synthesis:
+            print("meal synthesis")
+            assert not pictures and not photo_batch and self.server.grouped_key == key
+            assert [batch["analysis"] for batch in meal["batches"]] == ["Synthetic batch 3", "Synthetic batch 2"]
+            assert [batch["suggestion"] for batch in meal["batches"]] == ["Synthetic note 3", "Synthetic note 2"]
+            assert [batch["calorie_range"] for batch in meal["batches"]] == [
+                {"low": 330, "high": 480}, {"low": 220, "high": 320},
+            ]
+            return {
+                "calorie_range": {"low": 460, "high": 700},
+                "analysis": "Synthetic combined analysis", "suggestion": "Synthetic combined suggestion",
+            }
+        count = len(pictures)
+        if not photo_batch:
+            print(f"analysis owner {count} photos")
+            assert count == len(set(pictures)) == 5
+            assert [sha256(picture).hexdigest() for picture in pictures] == expected_pictures
+            assert meal["user_estimated_kcal"] is None and not meal["description"]
+            self.server.grouped_key = key
+            self.server.grouped_pictures = pictures
+            self.send_error(413)
+            return None
+        print(f"photo batch {count}")
+        assert count in (2, 3) and self.server.grouped_key == key
+        originals = self.server.grouped_pictures
+        assert pictures == (originals[:3] if count == 3 else originals[3:])
+        if mode == "batch-failure" and count == 2:
+            self.send_error(503)
+            return None
+        return {
+            "calorie_range": {"low": 110 * count, "high": 160 * count},
+            "analysis": f"Synthetic batch {count}", "suggestion": f"Synthetic note {count}",
+        }
 
 
 tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -142,14 +242,15 @@ class Journal:
         self.who = who
         self.nonpublic = nonpublic
 
-    def request(self, path, body=None, *, status=200, method=None, params=None, headers=None):
-        verb = method or ("GET" if body is None else "POST")
+    def request(self, path, body=None, *, status=200, method=None, params=None, headers=None, files=None):
+        verb = method or ("GET" if body is None and files is None else "POST")
         response = self.who.request(
             verb,
             self.base + path,
             json=body,
             params=params,
             headers=headers,
+            files=files,
             timeout=14,
             allow_redirects=False,
         )
@@ -436,6 +537,210 @@ def revoked(owner, peer, user_ids, when, manual, estimated, owner_answers, peer_
     print("PASS revoke during analysis, stale share edits and revoked photo/comment visibility")
 
 
+def second_look(owner, peer, admin, user_ids, keys, day, events, mode):
+    image = b64encode(PNG).decode()
+    visible, unclear, manual, text = [
+        owner.json(ENTRIES, payload, status=201)
+        for payload in (
+            entry("lunch", day, "11:10", photo=image),
+            entry("lunch", day, "11:30", photo=image),
+            entry("lunch", day, "12:04", photo=image, description="Fixture rice and greens", kcal=540),
+            entry("lunch", day, "12:35", description="Fixture text only"),
+        )
+    ]
+    binding = owner.json(SETTINGS)["model"]["binding"]
+    for meal, scenario, expected, calls in (
+        (visible, "second-look-estimate", (410, 560), ["analysis owner", "second look owner"]),
+        (unclear, "second-look-unknown", (None, None), ["analysis owner", "second look owner"]),
+        (manual, "second-look-estimate", (410, 560), ["analysis owner", "second look owner"]),
+        (text, "second-look-unknown", (None, None), ["analysis owner"]),
+    ):
+        before = events()
+        mode.write_text(scenario)
+        request = command(meal, "zh") | {"model_binding": binding}
+        answer = analyze(owner, meal, request)
+        assert analyze(owner, meal, request) == answer
+        assert events() == before + calls
+        (saved,) = owner.json(f"{ENTRIES}/{meal['id']}/comments")["items"]
+        assert saved["id"] == answer["id"] and saved["kind"] == "arona"
+        assert saved["used_image"] is (meal is not text) and saved["model"] == MODELS["mapper"]
+        assert (saved["kcal_low"], saved["kcal_high"]) == expected
+
+    rows = {row["id"]: row for row in owner.listed("mine", day)}
+    assert (rows[manual["id"]]["kcal_low"], rows[manual["id"]]["kcal_high"]) == (540, 540)
+    (legacy_photo,) = rows[visible["id"]]["photo_ids"]
+    legacy_path = f"{ENTRIES}/{visible['id']}/photo"
+    assert owner.request(legacy_path).content == owner.request(
+        legacy_path, params={"photo_id": legacy_photo},
+    ).content
+    (summary,) = owner.summary(day, day)
+    assert (summary["kcal_low"], summary["kcal_high"], summary["kcal_count"]) == (950, 1100, 2)
+
+    before = events()
+    analyze(admin, visible, command(visible, "en"), status=404)
+    assert events() == before
+    reader = user_ids["reader"]
+    grant(owner, reader, "reader", True)
+    configure(peer, "reader", keys["reader"], supports_image=True)
+    previous = owner.json(f"{ENTRIES}/{unclear['id']}/comments")["items"]
+    mode.write_text("second-look-unknown-hold")
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(analyze, peer, unclear, command(unclear, "en"), 404)
+        try:
+            deadline = monotonic() + 5
+            while events() != before + ["analysis reader"]:
+                if monotonic() >= deadline or future.done():
+                    raise AssertionError("The first photo analysis did not reach the held provider")
+                sleep(0.04)
+            owner.request(f"{ROOT}/shares/{reader}", method="DELETE", status=204)
+        finally:
+            mode.write_text("second-look-estimate")
+        future.result(timeout=10)
+    assert events() == before + ["analysis reader"]
+    assert owner.json(f"{ENTRIES}/{unclear['id']}/comments")["items"] == previous
+    print("PASS photo second look, single saved comment, replay, unknown and manual values, and revocation")
+
+
+def distinct_photo(index):
+    def chunk(tag, data):
+        return pack("!I", len(data)) + tag + data + pack("!I", crc32(tag + data))
+
+    width = 8 + index
+    pixels = (b"\0" + bytes((index * 30 % 256, 50, 180)) * width) * 8
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", pack("!IIBBBBB", width, 8, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", compress(pixels))
+        + chunk(b"IEND", b"")
+    )
+
+
+def upload_photo(journal, index):
+    result = journal.json(
+        PHOTO_UPLOADS, files={"file": (f"meal-{index}.png", distinct_photo(index), "image/png")}, status=201,
+    )
+    assert str(UUID(result["id"])) == result["id"]
+    return result["id"]
+
+
+def multiple_photos(owner, peer, admin, user_ids, day, events, mode):
+    originals = [upload_photo(owner, index) for index in range(5)]
+    extra = upload_photo(owner, 5)
+    foreign = upload_photo(peer, 6)
+    discarded = upload_photo(owner, 7)
+    peer.request(f"{PHOTO_UPLOADS}/{discarded}", method="DELETE", status=404)
+    owner.request(f"{PHOTO_UPLOADS}/{discarded}", method="DELETE", status=204)
+    before_rows = row_ids(owner.listed("mine", day))
+    payload = entry("lunch", day, "14:36", photo_ids=originals)
+    for rejected in ([extra, foreign], [extra, discarded]):
+        error = owner.json(ENTRIES, payload | {"photo_ids": rejected}, status=404)
+        assert error["detail"] == "wellness_photo_unavailable"
+    owner.json(ENTRIES, payload | {"photo_ids": [extra, extra]}, status=422)
+    assert row_ids(owner.listed("mine", day)) == before_rows
+
+    saved = owner.json(ENTRIES, payload, status=201)
+    assert owner.json(ENTRIES, payload, status=201) == saved
+    owner.request(f"{PHOTO_UPLOADS}/{originals[0]}", method="DELETE", status=404)
+    path = f"{ENTRIES}/{saved['id']}"
+    photo_path = path + "/photo"
+
+    def readback():
+        return next(row for row in owner.listed("mine", day) if row["id"] == saved["id"])
+
+    assert readback()["photo_ids"] == originals
+    bytes_by_id = {
+        photo_id: owner.request(photo_path, params={"photo_id": photo_id}).content for photo_id in originals
+    }
+    assert len(set(bytes_by_id.values())) == 5
+    assert owner.request(photo_path).content == bytes_by_id[originals[0]]
+    for journal in (peer, admin):
+        journal.request(photo_path, params={"photo_id": originals[1]}, status=404)
+
+    error = owner.json(
+        path, edit_body(payload, saved["revision"], description="Rejected draft", photo_ids=[extra, foreign]),
+        method="PUT", status=404,
+    )
+    assert error["detail"] == "wellness_photo_unavailable"
+    unchanged = readback()
+    assert unchanged["revision"] == saved["revision"]
+    assert unchanged["description"] == "" and unchanged["photo_ids"] == originals
+
+    removed = originals[3]
+    ordered = [originals[4], originals[2], extra, originals[0], originals[1]]
+    edited = owner.json(path, edit_body(payload, saved["revision"], photo_ids=ordered), method="PUT")
+    owner.request(photo_path, params={"photo_id": removed}, status=404)
+    assert owner.request(photo_path).content == bytes_by_id[ordered[0]]
+    assert readback()["photo_ids"] == ordered
+    without_photos = {key: value for key, value in payload.items() if key != "photo_ids"}
+    edited = owner.json(path, edit_body(without_photos, edited["revision"]), method="PUT")
+    assert readback()["photo_ids"] == ordered
+    current = edited | {"id": saved["id"]}
+    reader = user_ids["reader"]
+    grant(owner, reader, "reader", False)
+    assert peer.request(photo_path, params={"photo_id": ordered[1]}).content == bytes_by_id[ordered[1]]
+    before = events()
+    analyze(peer, current, command(current, "en"), status=403)
+    assert events() == before
+    owner.request(f"{ROOT}/shares/{reader}", method="DELETE", status=204)
+    peer.request(photo_path, params={"photo_id": ordered[1]}, status=404)
+
+    expected_bytes = [owner.request(photo_path, params={"photo_id": photo_id}).content for photo_id in ordered]
+    digests = " ".join(sha256(data).hexdigest() for data in expected_bytes)
+    batch_calls = ["analysis owner 5 photos", "photo batch 3", "photo batch 2"]
+    binding = owner.json(SETTINGS)["model"]["binding"]
+    before = events()
+    mode.write_text("batch-failure " + digests)
+    analyze(owner, current, command(current, "zh") | {"model_binding": binding}, status=502)
+    assert events() == before + batch_calls
+    assert owner.json(path + "/comments")["items"] == []
+    assert readback()["kcal_low"] is None
+
+    before = events()
+    mode.write_text("batch-estimate " + digests)
+    request = command(current, "zh") | {"model_binding": binding}
+    answer = analyze(owner, current, request)
+    assert analyze(owner, current, request) == answer
+    assert events() == before + [*batch_calls, "meal synthesis"]
+    (combined,) = owner.json(path + "/comments")["items"]
+    assert combined["id"] == answer["id"] and combined["body"] == "Synthetic combined analysis"
+    assert combined["used_image"] and combined["model"] == MODELS["mapper"]
+    assert (combined["kcal_low"], combined["kcal_high"]) == (460, 700)
+    mode.write_text("normal")
+
+    owner.json(path, edit_body(payload, edited["revision"], photo_ids=[]), method="PUT", status=422)
+    assert readback()["photo_ids"] == ordered
+    owner.json(path, edit_body(payload, edited["revision"], photo_ids=[], description="Photos removed"), method="PUT")
+    assert readback()["photo_ids"] == []
+    owner.request(photo_path, status=404)
+    owner.request(photo_path, params={"photo_id": ordered[1]}, status=404)
+    print("PASS atomic meal photo updates, ordering, private access, 5-to-3-and-2 synthesis, and batch failure")
+
+
+def large_album(owner, day, events, mode):
+    photos = [upload_photo(owner, index) for index in range(17)]
+    saved = owner.json(ENTRIES, entry("dinner", day, "18:36", photo_ids=photos), status=201)
+    path = f"{ENTRIES}/{saved['id']}"
+    hashes = [sha256(owner.request(path + "/photo", params={"photo_id": p}).content).hexdigest()
+              for p in photos]
+    assert len(set(hashes)) == 17
+    request = command(saved, "en") | {"model_binding": owner.json(SETTINGS)["model"]["binding"], "follow": True}
+    before = events()
+    mode.write_text("batch-album " + " ".join(hashes))
+    answer = analyze(owner, saved, request)
+    assert analyze(owner, saved, request) == answer
+    (combined,) = owner.json(path + "/comments")["items"]
+    assert combined["id"] == answer["id"] and combined["body"] == ",".join(map(str, range(17)))
+    owner.request(f"{COMMENTS}/{answer['id']}", method="DELETE", status=204)
+    analyze(owner, saved, request, status=409)
+    assert not owner.json(path + "/comments")["items"]
+    a, b, c = "0,1,2,3,4,5", "6,7,8,9,10,11", "12,13,14,15,16"
+    assert events() == before + [
+        f"photos {a}", f"photos {b}", f"photos {c}", f"merge {a} {b} {c}", f"merge {a} {b}", f"merge {a},{b} {c}",
+    ]
+    mode.write_text("normal")
+    print("PASS 17 ordered photos in 6/6/5 batches, nested merge on context rejection, durable replay and deletion")
+
+
 def exercise(base, user_ids, keys, events, mode):
     _, *sessions = clients(base + "/api", ("mapper", "reader", "visitor"))
     synthetic_secrets = [key.encode() for key in keys.values()]
@@ -524,6 +829,9 @@ def exercise(base, user_ids, keys, events, mode):
         owner.json(ENTRIES, water, status=409)
         assert owner.summary(tomorrow, tomorrow) == []
         print("PASS revision-guarded edits, calendar-day moves and deletion")
+        second_look(owner, peer, admin, user_ids, keys, tomorrow, events, mode)
+        multiple_photos(owner, peer, admin, user_ids, tomorrow, events, mode)
+        large_album(owner, tomorrow, events, mode)
 
 
 def main(exercise=exercise):

@@ -32,7 +32,7 @@ def exercise(args, lab, site, owner, mode, owner_id):
                  kcal=540, local_time=day + "T12:04")
     prompt = f"请帮我记录 {day} 的打卡，12:04 午餐吃了米饭、香煎豆腐和青菜，约 540 千卡，另喝水 375 毫升。请附上这张照片。"
     mode.write_text(json.dumps(dict(label="browser", prompt=prompt, steps=[step(LOG, lunch)],
-                                    model=MODELS["mapper"], photo=True)))
+                                    model=MODELS["mapper"], photos=[""])))
     payload = dict(site=site, password=os.environ["LAB_LOGIN"], width=args.width, day=day,
                    evidence=str(args.output), prompt=prompt, photo=PHOTO, reply=REPLY,
                    connection=CONNECTION, model=MODELS["mapper"], description=lunch["description"])

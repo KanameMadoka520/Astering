@@ -1,5 +1,6 @@
 use super::*;
 use crate::{assistant::map_error, drive::chat_images};
+use astering_conversations::wellness_attachment_ids;
 use chrono::Timelike;
 use entries::Edit;
 use sha2::{Digest, Sha256};
@@ -14,6 +15,7 @@ struct Change {
     kcal: Option<i32>,
     water_ml: Option<i32>,
     attachment_id: Option<String>,
+    attachment_ids: Option<Vec<String>>,
     local_time: Option<String>,
     clear_photo: Option<bool>,
     clear_kcal: Option<bool>,
@@ -43,24 +45,31 @@ impl Change {
             || edit
                 .water_ml
                 .is_some_and(|value| !(1..=5000).contains(&value))
-            || edit.clear_photo == Some(true) && edit.attachment_id.is_some()
             || edit.clear_kcal == Some(true) && edit.kcal.is_some()
         {
             return Err(Problem::invalid());
         }
+        wellness_attachment_ids(args).map_err(|_| Problem::invalid())?;
         Ok(edit)
     }
 
-    fn image<'a>(&self, actor: &Actor, source: Option<&'a ChatImage>) -> Result<Option<&'a [u8]>> {
-        match (self.attachment_id.as_deref(), source) {
-            (None, None) => Ok(None),
-            (Some(hash), Some(image)) => image
-                .wellness_bytes(&actor.0, hash)
-                .filter(|data| data.len() as i64 == image.size())
-                .map(Some)
-                .ok_or_else(Problem::denied),
-            _ => Err(Problem::denied()),
+    fn attachments(&self) -> &[String] {
+        self.attachment_ids
+            .as_deref()
+            .unwrap_or(self.attachment_id.as_slice())
+    }
+
+    fn check_sources(&self, actor: &Actor, sources: &[ChatImage]) -> Result<()> {
+        let ids = self.attachments();
+        if ids.len() != sources.len()
+            || ids
+                .iter()
+                .zip(sources)
+                .any(|(id, image)| !image.matches(&actor.0, id))
+        {
+            return Err(Problem::denied());
         }
+        Ok(())
     }
 
     fn proposal(&self, current: Option<&Entry>, tz: Tz, now: DateTime<Utc>) -> Result<Proposal> {
@@ -71,17 +80,23 @@ impl Change {
             .ok_or_else(Problem::invalid)?;
         let water = kind == "water";
         let creating = current.is_none();
+        let attachments = self.attachments().len();
         if current.is_some_and(|entry| (entry.kind == "water") != water)
             || (!water && !creating && self.water_ml.is_some())
             || (water
-                && (self.attachment_id.is_some()
+                && (attachments > 0
                     || self.clear_photo == Some(true)
                     || self.clear_kcal == Some(true)))
         {
             return Err(Problem::invalid());
         }
-        let has_photo = self.attachment_id.is_some()
-            || (current.is_some_and(|e| e.has_photo) && self.clear_photo != Some(true));
+        let photo_count = if self.clear_photo == Some(true) {
+            0
+        } else {
+            current
+                .map_or(0, |row| row.photo_count)
+                .max(attachments as i64)
+        };
         let default_time = current.map_or(now, |e| e.logged_at);
         let mut edit = Edit {
             client_id: creating.then(|| Uuid::new_v4().to_string()),
@@ -109,10 +124,11 @@ impl Change {
                 0
             },
             photo: None,
+            photo_ids: None,
             clear_photo: self.clear_photo.unwrap_or(false),
         };
         let local = edit.validate(creating)?;
-        entries::meal_details(&edit, has_photo)?;
+        entries::meal_details(&edit, photo_count > 0)?;
         // An unrelated correction must preserve the original day and instant
         // even after a timezone change or across the repeated hour of autumn.
         let (time, day) = if self.local_time.is_some() {
@@ -124,14 +140,14 @@ impl Change {
             )
         };
         if let Some(old) = current
-            && self.attachment_id.is_none()
+            && attachments == 0
             && edit.kind == old.kind
             && edit.water_ml == old.water_ml
             && edit.description == old.description
             && edit.kcal == old.kcal
             && time == old.logged_at
             && day == old.local_day
-            && has_photo == old.has_photo
+            && photo_count == old.photo_count
         {
             return Err(Problem::invalid());
         }
@@ -149,6 +165,7 @@ impl Change {
                 kcal: None,
                 local_time: edits[0].local_time.clone(),
                 photo: None,
+                photo_ids: None,
                 clear_photo: false,
             };
             drink.validate(true)?;
@@ -158,7 +175,7 @@ impl Change {
             edits,
             time,
             day,
-            has_photo,
+            photo_count,
         })
     }
 }
@@ -167,16 +184,20 @@ struct Proposal {
     edits: Vec<Edit>,
     time: DateTime<Utc>,
     day: NaiveDate,
-    has_photo: bool,
+    photo_count: i64,
 }
 
 impl Proposal {
     fn item(&self, index: usize, id: Option<i64>) -> Value {
         let edit = &self.edits[index];
+        let photo_count = if index == 0 { self.photo_count } else { 0 };
         let mut result = json!({"kind":edit.kind,"description":edit.description,
             "kcal":edit.kcal,"water_ml":edit.water_ml,"local_time":edit.local_time,
-            "local_day":self.day,"has_photo":index==0 && self.has_photo,
+            "local_day":self.day,"has_photo":photo_count>0,
             "revision":edit.revision.unwrap_or(0)+1});
+        if photo_count > 1 {
+            result["photo_count"] = photo_count.into();
+        }
         if let Some(id) = id {
             result["id"] = id.into();
         }
@@ -196,15 +217,21 @@ async fn checked(
     name: &str,
     args: &Value,
     edit: &Change,
-    source: Option<&ChatImage>,
+    sources: &[ChatImage],
 ) -> Result<Checked> {
     let mut tx = begin(app, actor).await?;
     let tz = entries::zone(&mut tx, app, actor).await?;
-    let proof = if let Some(source) = source {
+    let mut by_file: Vec<_> = sources.iter().enumerate().collect();
+    by_file.sort_unstable_by_key(|(_, source)| source.file_id());
+    let mut proofs = vec![(0, 0, ""); sources.len()];
+    for (index, source) in by_file {
         let revision = chat_images::source_revision(app, &mut tx, actor, source).await?;
-        Some((source.file_id(), revision, source.content_id()))
+        proofs[index] = (source.file_id(), revision, source.content_id());
+    }
+    let proof = if edit.attachment_ids.is_some() {
+        json!(proofs)
     } else {
-        None
+        json!(proofs.first())
     };
     let current = if let Some(id) = edit.id {
         let entry = sqlx::query_as::<_, Entry>(const_str::concat!(
@@ -253,6 +280,9 @@ async fn checked(
         if let Some(hash) = &edit.attachment_id {
             after["attachment_id"] = json!(hash);
         }
+        if let Some(ids) = &edit.attachment_ids {
+            after["attachment_ids"] = json!(ids);
+        }
         if let Some(drink) = proposal.edits.get(1) {
             after["water_ml"] = drink.water_ml.into();
         }
@@ -293,11 +323,11 @@ pub(crate) async fn prepare(
     actor: &Actor,
     name: &str,
     args: &Value,
-    source: Option<&ChatImage>,
+    sources: &[ChatImage],
 ) -> ToolResult<Plan> {
     let edit = Change::parse(name, args).map_err(map_error)?;
-    edit.image(actor, source).map_err(map_error)?;
-    let checked = checked(app, actor, name, args, &edit, source)
+    edit.check_sources(actor, sources).map_err(map_error)?;
+    let checked = checked(app, actor, name, args, &edit, sources)
         .await
         .map_err(map_error)?;
     checked
@@ -312,7 +342,7 @@ async fn apply(
     checked: &mut Checked,
     owner: i64,
     edit: &Change,
-    mut photo: Option<Vec<u8>>,
+    mut photos: Vec<Vec<u8>>,
 ) -> Result<Vec<Value>> {
     let db = &mut *checked.tx;
     let Some(proposal) = &checked.proposal else {
@@ -331,7 +361,7 @@ async fn apply(
                 input,
                 proposal.time,
                 proposal.day,
-                photo.take(),
+                std::mem::take(&mut photos),
             )
             .await?;
             id
@@ -344,7 +374,7 @@ async fn apply(
                 input,
                 proposal.time,
                 proposal.day,
-                photo.take(),
+                std::mem::take(&mut photos),
             )
             .await?
         };
@@ -358,7 +388,7 @@ pub(crate) async fn execute(
     actor: &Actor,
     name: &str,
     args: &Value,
-    source: Option<&ChatImage>,
+    images: (&[ChatImage], Vec<Vec<u8>>),
     plan: &Plan,
     op: Uuid,
 ) -> ToolResult<Value> {
@@ -368,27 +398,20 @@ pub(crate) async fn execute(
     if actor.0.is_automation() {
         return Err(ToolError::Denied);
     }
+    let (sources, photos) = images;
     let edit = Change::parse(name, args).map_err(map_error)?;
-    // No row locks while decoding. The authenticated attachment is read
-    // again by the runner, and its Drive revision is checked under lock below.
-    let bytes = edit.image(actor, source).map_err(map_error)?;
-    let photo = if let (Some(data), Some(image)) = (bytes, source) {
-        Some(
-            photos::from_chat(data, image.mime(), image.content_id())
-                .await
-                .map_err(map_error)?,
-        )
-    } else {
-        None
-    };
-    let mut checked = checked(app, actor, name, args, &edit, source)
+    edit.check_sources(actor, sources).map_err(map_error)?;
+    if photos.len() != sources.len() {
+        return Err(ToolError::Denied);
+    }
+    let mut checked = checked(app, actor, name, args, &edit, sources)
         .await
         .map_err(map_error)?;
     if checked.plan != *plan {
         return Err(ToolError::Conflict);
     }
     claim(&mut checked.tx, actor.id(), op).await?;
-    let entries = apply(&mut checked, actor.id(), &edit, photo)
+    let entries = apply(&mut checked, actor.id(), &edit, photos)
         .await
         .map_err(map_error)?;
     actor
@@ -403,9 +426,47 @@ pub(crate) async fn execute(
     )
 }
 
+pub(crate) async fn normalize(actor: &Actor, image: &ChatImage) -> ToolResult<Vec<u8>> {
+    let data = image
+        .wellness_bytes(&actor.0, image.content_id())
+        .filter(|data| data.len() as i64 == image.size())
+        .ok_or(ToolError::Denied)?;
+    photos::from_chat(data, image.mime(), image.content_id())
+        .await
+        .map_err(map_error)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn meal_photo_lists_preserve_request_order_and_the_chat_limit() {
+        use astering_conversations::MAX_CHAT_ATTACHMENTS;
+
+        let photos: Vec<_> = (0..=MAX_CHAT_ATTACHMENTS)
+            .rev()
+            .map(|index| format!("{index:064x}"))
+            .collect();
+        let safe = &photos[..MAX_CHAT_ATTACHMENTS];
+        let parse = |value: Value| Change::parse("log_wellness", &value);
+        let meal = parse(json!({"kind":"dinner","attachment_ids":safe})).unwrap();
+        assert_eq!(meal.attachments(), safe);
+        let planned = meal
+            .proposal(None, chrono_tz::Asia::Shanghai, Utc::now())
+            .unwrap();
+        assert_eq!(planned.item(0, None)["photo_count"], MAX_CHAT_ATTACHMENTS);
+        for value in [
+            json!({"kind":"dinner","attachment_ids":photos}),
+            json!({"kind":"dinner","attachment_ids":[]}),
+            json!({"kind":"dinner","attachment_ids":[safe[0],safe[0]]}),
+            json!({"kind":"dinner","attachment_ids":safe,"attachment_id":safe[0]}),
+            json!({"kind":"dinner","attachment_ids":safe,"clear_photo":false}),
+        ] {
+            assert!(parse(value).is_err());
+        }
+    }
+
     #[test]
     fn meal_and_drink_share_a_minute_but_not_the_photo_or_calories() {
         let prepare = |value: Value| {
@@ -455,7 +516,7 @@ mod tests {
             kcal: Some(120),
             logged_at: "2023-08-02T16:02:00Z".parse().unwrap(),
             local_day: NaiveDate::from_ymd_opt(2023, 8, 3).unwrap(),
-            has_photo: true,
+            photo_count: 1,
         };
         let edit = |args: Value| {
             Change::parse("update_wellness_entry", &args)?.proposal(
@@ -477,7 +538,7 @@ mod tests {
         assert_eq!(changed.day, row.local_day);
         assert_eq!(changed.time, row.logged_at);
         assert_eq!(changed.item(0, Some(2))["kcal"], 120);
-        assert!(changed.has_photo);
+        assert_eq!(changed.photo_count, 1);
         assert!(Change::parse("delete_wellness_entry", &json!({"id":2})).is_err());
     }
 }

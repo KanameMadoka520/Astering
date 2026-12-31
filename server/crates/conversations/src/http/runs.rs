@@ -213,7 +213,7 @@ impl Request {
             || input.message.trim().is_empty()
             || input.message.chars().count() > 12000
             || input.page_context.chars().count() > 2000
-            || input.attachment_ids.len() > 16
+            || input.attachment_ids.len() > crate::MAX_CHAT_ATTACHMENTS
             || (!input.subagent_access.empty()
                 && !input
                     .subagent_access

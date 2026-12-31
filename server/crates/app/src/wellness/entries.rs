@@ -16,6 +16,7 @@ pub(super) struct Edit {
     pub(super) kcal: Option<i32>,
     pub(super) local_time: String,
     pub(super) photo: Option<String>,
+    pub(super) photo_ids: Option<Vec<String>>,
     #[serde(default)]
     pub(super) clear_photo: bool,
 }
@@ -23,6 +24,12 @@ pub(super) struct Edit {
 impl Edit {
     pub(super) fn validate(&mut self, creating: bool) -> Result<NaiveDateTime> {
         let water = self.kind == "water";
+        if let Some(ids) = &mut self.photo_ids {
+            if self.photo.is_some() || self.clear_photo || (water && !ids.is_empty()) {
+                return Err(Problem::invalid());
+            }
+            gallery::validate(ids)?;
+        }
         self.description = text(&self.description, 2000)?.to_owned();
         if !matches!(
             self.kind.as_str(),
@@ -119,12 +126,26 @@ async fn create_with(
     let actor = upload.actor;
     let local = input.validate(true)?;
     let key = client_id(input.client_id.as_deref().unwrap_or_default())?;
-    meal_details(&input, file.is_some() || input.photo.is_some())?;
+    meal_details(
+        &input,
+        file.is_some()
+            || input.photo.is_some()
+            || input.photo_ids.as_ref().is_some_and(|ids| !ids.is_empty()),
+    )?;
     let photo = photos::prepare(input.photo.take(), file).await?;
     let mut tx = begin(&app, &actor).await?;
     receipts::check(&mut tx, actor.id(), &key).await?;
     let time = instant(zone(&mut tx, &app, &actor).await?, local)?;
-    let id = create_in(&mut tx, actor.id(), &key, &input, time, local.date(), photo).await?;
+    let id = create_in(
+        &mut tx,
+        actor.id(),
+        &key,
+        &input,
+        time,
+        local.date(),
+        photo.into_iter().collect(),
+    )
+    .await?;
     // A competing delete can commit while the insert waits on its unique key.
     receipts::check(&mut tx, actor.id(), &key).await?;
     tx.commit().await?;
@@ -138,7 +159,7 @@ pub(super) async fn create_in(
     input: &Edit,
     time: DateTime<Utc>,
     day: NaiveDate,
-    photo: Option<Vec<u8>>,
+    photos: Vec<Vec<u8>>,
 ) -> Result<i64> {
     let inserted = sqlx::query_scalar::<_, i64>(
         "INSERT INTO astering_wellness_entries
@@ -157,18 +178,25 @@ pub(super) async fn create_in(
     .fetch_optional(&mut *db)
     .await?;
     let id = if let Some(id) = inserted {
-        if let Some(content) = photo {
-            photos::store(db, id, content).await?;
+        if let Some(ids) = &input.photo_ids {
+            gallery::arrange(db, owner, id, ids).await?;
+        } else {
+            gallery::replace_front(db, id, photos).await?;
         }
         id
     } else {
         // A replay of the exact request after a lost response is safe.
         sqlx::query_scalar::<_, i64>(
             "SELECT e.id FROM astering_wellness_entries e
-            LEFT JOIN astering_wellness_photos p ON p.entry_id=e.id
             WHERE e.owner_id=$1 AND e.client_id=$2::text::uuid AND e.revision=1 AND e.kind=$3
               AND e.description=$4 AND e.water_ml=$5 AND e.kcal IS NOT DISTINCT FROM $6
-              AND e.logged_at=$7 AND p.content IS NOT DISTINCT FROM $8",
+              AND e.logged_at=$7 AND CASE WHEN $8::text[] IS NOT NULL THEN
+                ARRAY(SELECT photo_id::text FROM astering_wellness_photos WHERE entry_id=e.id ORDER BY position)=$8
+              ELSE
+                (SELECT count(*) FROM astering_wellness_photos WHERE entry_id=e.id)=cardinality($9::bytea[])
+                AND NOT EXISTS (SELECT FROM astering_wellness_photos p
+                    WHERE p.entry_id=e.id AND p.content IS DISTINCT FROM ($9::bytea[])[p.position+1])
+              END FOR SHARE OF e",
         )
         .bind(owner)
         .bind(key)
@@ -177,7 +205,8 @@ pub(super) async fn create_in(
         .bind(input.water_ml)
         .bind(input.kcal)
         .bind(time)
-        .bind(photo)
+        .bind(&input.photo_ids)
+        .bind(photos)
         .fetch_optional(&mut *db)
         .await?
         .ok_or_else(Problem::conflict)?
@@ -231,8 +260,21 @@ async fn update_with(
     if (kind == "water") != (input.kind == "water") {
         return Err(Problem::invalid());
     }
-    meal_details(&input, photo.is_some() || (has_photo && !input.clear_photo))?;
-    update_in(&mut tx, actor.id(), id, &input, time, local.date(), photo).await?;
+    let has_photo = input.photo_ids.as_ref().map_or_else(
+        || photo.is_some() || (has_photo && !input.clear_photo),
+        |ids| !ids.is_empty(),
+    );
+    meal_details(&input, has_photo)?;
+    update_in(
+        &mut tx,
+        actor.id(),
+        id,
+        &input,
+        time,
+        local.date(),
+        photo.into_iter().collect(),
+    )
+    .await?;
     tx.commit().await?;
     Ok(Json(json!({"id":id,"revision":revision+1})))
 }
@@ -244,7 +286,7 @@ pub(super) async fn update_in(
     input: &Edit,
     time: DateTime<Utc>,
     day: NaiveDate,
-    photo: Option<Vec<u8>>,
+    photos: Vec<Vec<u8>>,
 ) -> Result<()> {
     let changed = sqlx::query(
         "UPDATE astering_wellness_entries SET kind=$2,description=$3,water_ml=$4,kcal=$5,
@@ -264,13 +306,15 @@ pub(super) async fn update_in(
     if changed.rows_affected() != 1 {
         return Err(Problem::conflict());
     }
-    if let Some(content) = photo {
-        photos::store(db, id, content).await?;
+    if let Some(ids) = &input.photo_ids {
+        gallery::arrange(db, owner, id, ids).await?;
     } else if input.clear_photo {
         sqlx::query("DELETE FROM astering_wellness_photos WHERE entry_id=$1")
             .bind(id)
             .execute(&mut *db)
             .await?;
+    } else {
+        gallery::replace_front(db, id, photos).await?;
     }
     Ok(())
 }

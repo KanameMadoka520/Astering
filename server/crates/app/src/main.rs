@@ -92,6 +92,7 @@ async fn serve() -> Result<(), &'static str> {
     let notification_mail = app.start_notification_mail().await?;
     let exports = app.start_export_expiry().await?;
     let bark = app.start_bark().await?;
+    let meal_photos = app.start_meal_upload_expiry();
     let router = app.routes();
     tracing::event!(name:"Astering API ready",tracing::Level::INFO,{});
     let signal = app.clone();
@@ -107,6 +108,7 @@ async fn serve() -> Result<(), &'static str> {
         hooks,
         notification_mail,
         exports,
+        Some(meal_photos),
         bark,
         automations,
         retirement,

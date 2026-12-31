@@ -3,6 +3,41 @@ use astering_identity::Principal;
 use serde_json::Value;
 use uuid::Uuid;
 
+pub const MAX_CHAT_ATTACHMENTS: usize = 16;
+
+pub fn wellness_attachment_ids(args: &Value) -> Result<Vec<&str>, ToolError> {
+    let fields = match (args.get("attachment_id"), args.get("attachment_ids")) {
+        (None, None) => return Ok(Vec::new()),
+        (Some(id), None) if args.get("clear_photo") != Some(&Value::Bool(true)) => {
+            std::slice::from_ref(id)
+        }
+        (None, Some(ids)) if args.get("clear_photo").is_none() => {
+            ids.as_array().ok_or(ToolError::Invalid)?
+        }
+        _ => return Err(ToolError::Invalid),
+    };
+    if !(1..=MAX_CHAT_ATTACHMENTS).contains(&fields.len()) {
+        return Err(ToolError::Invalid);
+    }
+    let mut ids = Vec::with_capacity(fields.len());
+    for field in fields {
+        let id = field
+            .as_str()
+            .filter(|id| {
+                id.len() == 64
+                    && id
+                        .bytes()
+                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            })
+            .ok_or(ToolError::Invalid)?;
+        if ids.contains(&id) {
+            return Err(ToolError::Invalid);
+        }
+        ids.push(id);
+    }
+    Ok(ids)
+}
+
 pub(crate) struct ImageOrigin {
     pub kind: &'static str,
     pub host: String,
@@ -139,6 +174,32 @@ pub trait Tools: Send + Sync {
         _actor: &Principal,
         _call: &Call,
         _source: Option<&ChatImage>,
+        _plan: &Plan,
+        _operation_id: Uuid,
+    ) -> Result<Value, ToolError> {
+        Err(ToolError::Denied)
+    }
+    async fn prepare_wellness(
+        &self,
+        _actor: &Principal,
+        _call: &Call,
+        _sources: &[ChatImage],
+    ) -> Result<Plan, ToolError> {
+        Err(ToolError::Denied)
+    }
+    async fn normalize_wellness_image(
+        &self,
+        _actor: &Principal,
+        _source: &ChatImage,
+    ) -> Result<Vec<u8>, ToolError> {
+        Err(ToolError::Denied)
+    }
+    async fn execute_wellness(
+        &self,
+        _actor: &Principal,
+        _call: &Call,
+        _sources: &[ChatImage],
+        _photos: Vec<Vec<u8>>,
         _plan: &Plan,
         _operation_id: Uuid,
     ) -> Result<Value, ToolError> {

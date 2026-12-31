@@ -123,6 +123,10 @@ def wellness(db):
                'local-fixture',repeat('1',64),'{"meals":1}','{"title":"复盘"}' FROM users;
         INSERT INTO astering_wellness_operations(owner_id,operation_id)
         SELECT owner_id,client_id FROM astering_wellness_reviews;
+        INSERT INTO astering_wellness_photos(entry_id,position,content)
+        SELECT id,1,decode('ffd8ff005c0a090d80ffffffd9','hex') FROM astering_wellness_entries;
+        INSERT INTO astering_wellness_uploads(owner_id,content)
+        SELECT min(id),decode('ffd8ff005c0a090d80fffff0d9','hex') FROM users;
     """)
 
 
@@ -130,16 +134,25 @@ def previous_revision(source, root, revision):
     # 7 predates receipt tables, 10 and 11 have identical data inventories
     # but different triggers. Keep all shared entries byte-for-byte identical.
     current = json.loads(source.read('MANIFEST.json'))
-    assert current['revision'] == 16
-    assert revision in (7, 10, 11, 12, 13, 14, 15)
+    assert current['revision'] == 17
+    assert revision in (7, 10, 11, 12, 13, 14, 15, 16)
     # #16 added columns to three base tables. Native PostgreSQL text COPY
     # escapes embedded newlines and tabs so older fixtures can project the
     # original sorted fields without decoding any archived user values.
     changed = {}
+    del current['entries']['records/astering_wellness_uploads.copy']
+    path = 'records/astering_wellness_photos.copy'
+    photos = [row.split(b'\t') for row in source.read(path).splitlines()]
+    assert sorted(row[3] for row in photos) == [b'0', b'1']
+    original = next(row for row in photos if row[3] == b'0')
+    # 3.4 and earlier only stored content and entry_id.
+    changed[path] = b'\t'.join(original[:2]) + b'\n'
+    current['entries'][path] = {'sha256': sha256(changed[path]).hexdigest(), 'bytes': len(changed[path])}
     base = Path(__file__).resolve().parents[2] / "server/migrations/base/columns.txt"
-    for table, extra in {"aster_notes": ["collab_version", "last_editor_id"],
+    extended = {"aster_notes": ["collab_version", "last_editor_id"],
                          "aster_note_segments": ["author_id"],
-                         "compass_revisions": ["actions", "restored_from_revision", "source"]}.items():
+                         "compass_revisions": ["actions", "restored_from_revision", "source"]}
+    for table, extra in (extended.items() if revision < 16 else ()):
         fields = [line.split('|')[1] for line in base.read_text().splitlines() if line.startswith(table+'|')]
         indexes = [i for i, field in enumerate(sorted(fields + extra)) if field not in extra]
         path = f'records/{table}.copy'
@@ -152,9 +165,10 @@ def previous_revision(source, root, revision):
             data.extend(b'\t'.join(values[i] for i in indexes) + b'\n')
         changed[path] = bytes(data)
         current['entries'][path] = {'sha256': sha256(data).hexdigest(), 'bytes': len(data)}
-    for table in ('note_members', 'note_activity'):
-        del current['entries'][f'records/astering_{table}.copy']
-    del current['sequences']['astering_note_activity_id_seq']
+    if revision < 16:
+        for table in ('note_members', 'note_activity'):
+            del current['entries'][f'records/astering_{table}.copy']
+        del current['sequences']['astering_note_activity_id_seq']
     tables = {'cleanup_receipts': 8, 'note_creations': 9, 'compass_creations': 10,
               'task_creations': 12, 'compass_audiences': 13,
               **{f'wellness_{name}': 14 for name in WELLNESS_TABLES},
@@ -185,8 +199,10 @@ def previous_revision(source, root, revision):
         cli(older_db, files, 'dump', '-p', str(root), '-f', 'partial', fail=True)
         assert not (root/'partial.zip').exists()
         cli(older_db, files, 'migrate', 'up')
-        assert out(*psql, older_db, '-c', count) == '16'
-        assert out(*psql, older_db, '-c', 'SELECT count(*) FROM astering_note_members') == '0'
+        assert out(*psql, older_db, '-c', count) == '17'
+        assert out(*psql, older_db, '-c', 'SELECT count(*) FROM astering_note_members') == ('1' if revision >= 16 else '0')
+        if revision >= 14:
+            assert out(*psql, older_db, '-c', "SELECT encode(content,'hex') FROM astering_wellness_photos WHERE position=0 AND photo_id IS NOT NULL") == 'ffd8ff005c0a090d80fffeffd9'
         assert out(*psql, older_db, '-c', 'SELECT count(*) FROM aster_note_segments WHERE author_id=0') == '0'
         assert out(*psql, older_db, '-c', watch) == 't'
         for relation, since in tables.items():
@@ -266,6 +282,7 @@ def exercise():
             previous_revision(source, root, 13)
             previous_revision(source, root, 14)
             previous_revision(source, root, 15)
+            previous_revision(source, root, 16)
             for attack in ['../out','files/../../out','records/tasks.copy','files/.records/archive/sample']:
                 bad=root/'bad.zip'
                 with zipfile.ZipFile(bad,'w',compression=zipfile.ZIP_DEFLATED) as z:
@@ -286,6 +303,12 @@ def exercise():
         print('Native table and sequence data match except install timestamps. Files identical.',flush=True)
         with new(c,fc) as base:
             check(base,[one,two])
+        cli(c,fc,'migrate','rollback-additions',fail=True)
+        assert out(*psql, c, '-c', 'SELECT count(*) FROM astering_wellness_uploads') == '1'
+        out(*psql, c, '-c', 'DELETE FROM astering_wellness_uploads')
+        cli(c,fc,'migrate','rollback-additions',fail=True)
+        assert out(*psql, c, '-c', "SELECT encode(content,'hex') FROM astering_wellness_photos WHERE position=1") == 'ffd8ff005c0a090d80ffffffd9'
+        out(*psql, c, '-c', 'DELETE FROM astering_wellness_photos WHERE position=1')
         cli(c,fc,'migrate','rollback-additions',fail=True)
         assert out(*psql, c, '-c', "SELECT role FROM astering_note_members") == 'editor'
         assert out(*psql, c, '-c', "SELECT source FROM compass_revisions WHERE actions=ARRAY['created']") == 'account'

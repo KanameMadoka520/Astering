@@ -5,10 +5,16 @@ use axum::{
     http::{HeaderMap, Response, StatusCode},
     routing::post,
 };
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::convert::Infallible;
 use std::sync::Arc;
 use tokio::net::TcpListener;
+
+const PICTURES: [&str; 2] = [
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4r6AAAANhAUCsqPQBAAAAAElFTkSuQmCC",
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQUPgPAAGjAUAM0U2zAAAAAElFTkSuQmCC",
+];
 
 #[test]
 fn guarded_destinations() {
@@ -103,14 +109,30 @@ async fn simulate(protocol: &'static str, stream: bool, case: u8) -> Result<(Ans
             let text = body.to_string();
             assert!(!text.contains("fixture") && text.contains("合成数据"));
             assert!(text.contains("附件预览") && text.contains("无图正文"));
-            match protocol {
+            let (path, encode): (_, fn(&str) -> Value) = match protocol {
                 "anthropic" => {
-                    assert!(body["messages"][0]["content"].is_array());
-                    assert_eq!(body["max_tokens"], 128000)
+                    assert_eq!(body["max_tokens"], 128000);
+                    ("/messages/0/content", |data| {
+                        json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":data}})
+                    })
                 }
-                "openai-responses" => assert_eq!(body["store"], false),
-                "gemini" => assert!(body["contents"][0]["parts"].is_array()),
-                _ => assert!(body["messages"].is_array()),
+                "openai-responses" => {
+                    assert_eq!(body["store"], false);
+                    ("/input/0/content", |data| {
+                        json!({"type":"input_image","image_url":format!("data:image/png;base64,{data}")})
+                    })
+                }
+                "gemini" => ("/contents/0/parts", |data| {
+                    json!({"inlineData":{"mimeType":"image/png","data":data}})
+                }),
+                _ => ("/messages/0/content", |data| {
+                    json!({"type":"image_url","image_url":{"url":format!("data:image/png;base64,{data}")}})
+                }),
+            };
+            let parts = body.pointer(path).and_then(Value::as_array).unwrap();
+            assert!(parts[0]["text"].as_str().unwrap().starts_with("合成数据"));
+            for (part, data) in parts[1..=PICTURES.len()].iter().zip(PICTURES) {
+                assert_eq!(*part, encode(data));
             }
             let response = Response::builder();
             if case == 2 {
@@ -123,11 +145,14 @@ async fn simulate(protocol: &'static str, stream: bool, case: u8) -> Result<(Ans
             if case == 3 {
                 return response.status(403).body(Body::from("fixture")).unwrap();
             }
-            if matches!(case, 4..=7) {
+            if matches!(case, 4..=10) {
                 let (status, code) = match case {
                     4 => (400, "context_length_exceeded"),
                     5 => (400, "invalid_request"),
                     6 => (400, "credit_balance_exhausted"),
+                    8 => (422, "too_many_images"),
+                    9 => (403, "too_many_images"),
+                    10 => (413, "payload_limit"),
                     _ => (403, "invalid_api_key"),
                 };
                 return response
@@ -170,8 +195,12 @@ async fn simulate(protocol: &'static str, stream: bool, case: u8) -> Result<(Ans
     let mut plain = Message::new("user", "内容");
     plain.attachment_context = "\n无图正文".into();
     assert!(!serde_json::to_string(&plain).unwrap().contains("无图正文"));
-    user.pictures
-        .push(crate::Picture::encode("image/png", &[42; 16])?);
+    for data in PICTURES {
+        user.pictures.push(crate::Picture::encode(
+            "image/png",
+            &STANDARD.decode(data).unwrap(),
+        )?);
+    }
     let result = send(
         &builder().build().unwrap(),
         &p,
@@ -206,6 +235,9 @@ async fn wire_fixture() {
         (5, Failure::Http(400)),
         (6, Failure::Credential(400)),
         (7, Failure::Credential(403)),
+        (8, Failure::Http(413)),
+        (9, Failure::Http(403)),
+        (10, Failure::Http(413)),
     ] {
         assert_eq!(simulate("openai-chat", true, case).await.err(), Some(error));
     }

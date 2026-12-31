@@ -302,7 +302,11 @@ impl Worker {
                 .map_err(|e| e.to_string())?
         };
         if !self.engine.interactive {
-            defs.retain(|d| !conversation::image_write(&d.name) && !sources::tied_to_chat(&d.name));
+            defs.retain(|d| {
+                !conversation::image_write(&d.name)
+                    && !conversation::wellness_image_write(&d.name)
+                    && !sources::tied_to_chat(&d.name)
+            });
         }
         if let Step::Tool(call) = &step
             && call.function.name == sources::MANIFEST
@@ -536,7 +540,14 @@ impl Worker {
             return Err(ToolError::Denied);
         }
         let mut picture = None;
-        let plan = if conversation::image_write(&call.function.name) {
+        let plan = if conversation::wellness_image_write(&call.function.name) {
+            let (sources, _) = self.wellness_sources(call, false).await?;
+            self.lease
+                .api
+                .tools
+                .prepare_wellness(&self.lease.actor, call, &sources)
+                .await?
+        } else if conversation::image_write(&call.function.name) {
             picture = self.image_source(call).await?;
             self.lease
                 .api
@@ -604,7 +615,9 @@ impl Worker {
         }
         let result = if op.call.function.name == "call_mcp_tool" {
             self.execute_mcp(&op, sessions, deadline).await
-        } else if conversation::image_write(&op.call.function.name) {
+        } else if conversation::image_write(&op.call.function.name)
+            || conversation::wellness_image_write(&op.call.function.name)
+        {
             self.execute_image(&op).await
         } else {
             self.lease

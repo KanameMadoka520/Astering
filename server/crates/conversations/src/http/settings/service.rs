@@ -10,8 +10,7 @@ use astering_identity::Identity;
 pub use audio::SpeechModel;
 use std::{future::Future, sync::Arc, time::Duration};
 pub use wellness::{
-    CalorieRange, MealAnalysis, MealAnalysisInput, MealLanguage, MealPhoto, MealPreset,
-    WellnessModel,
+    CalorieRange, MealAnalysis, MealAnalysisInput, MealLanguage, MealPreset, WellnessModel,
 };
 
 #[derive(Clone)]
@@ -187,6 +186,24 @@ impl TextModel {
         F: Fn() -> Fut,
         Fut: Future<Output = Result<()>>,
     {
+        match self.request_if_fits(prompt, authorize).await {
+            Ok(Some(reply)) => Ok(reply),
+            Ok(None) | Err(Error::Remote) => Err(upstream_error),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Only an explicit rejection before generation is safe to split and
+    /// resubmit. An interrupted or malformed answer may already be billable.
+    async fn request_if_fits<F, Fut>(
+        &self,
+        prompt: &[Message],
+        authorize: F,
+    ) -> Result<Option<Answer>>
+    where
+        F: Fn() -> Fut,
+        Fut: Future<Output = Result<()>>,
+    {
         let mut selection = self.current().await?;
         let credentials: Vec<_> = selection.credential_ids().map(str::to_owned).collect();
         for id in credentials {
@@ -212,13 +229,17 @@ impl TextModel {
             selection = self.current().await?;
             let reply = match result {
                 Err(error) if retry_credential(error, emitted) => continue,
-                result => result.map_err(|_| upstream_error)?,
+                Err(
+                    astering_agent_runtime::Failure::Context
+                    | astering_agent_runtime::Failure::Http(413),
+                ) if !emitted => return Ok(None),
+                result => result.map_err(|_| Error::Remote)?,
             };
             if !reply.message.tool_calls.is_empty() {
                 return Err(Error::InvalidRecord);
             }
-            return Ok(reply);
+            return Ok(Some(reply));
         }
-        Err(upstream_error)
+        Err(Error::Remote)
     }
 }

@@ -116,6 +116,14 @@ pub(super) async fn run(
             .fetch_one(&mut *db).await.map_err(|_| READ)?;
         checks.insert("invalid_note_job_owners".into(), invalid);
     }
+    if applied >= 17 {
+        let invalid = sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM (SELECT p.entry_id FROM astering_wellness_photos p
+             JOIN astering_wellness_entries e ON e.id=p.entry_id GROUP BY p.entry_id
+             HAVING bool_or(e.kind='water') OR min(position)<>0 OR max(position)<>count(*)-1) broken"
+        ).fetch_one(&mut *db).await.map_err(|_| READ)?;
+        checks.insert("invalid_wellness_galleries".into(), invalid);
+    }
     let damaged_versions = crate::versions::audit_versions(db)
         .await
         .map_err(|_| READ)?;

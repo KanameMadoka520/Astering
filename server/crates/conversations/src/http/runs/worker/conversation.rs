@@ -1,7 +1,12 @@
 //! Sent files and results belong to a single authenticated conversation.
 //! Never take a drive ID, owner or conversation ID from model arguments.
 use super::*;
-use crate::detail::wire::{Action, ChatAttachment, Operation};
+use crate::{
+    ChatImage,
+    detail::wire::{Action, ChatAttachment, Operation},
+    storage::Stamp,
+    wellness_attachment_ids,
+};
 use astering_agent_runtime::Definition;
 
 type Outcome<T> = std::result::Result<T, ToolError>;
@@ -30,13 +35,41 @@ pub(super) fn image_write(name: &str) -> bool {
     sources::write(name)
         || matches!(
             name,
-            "insert_chat_image"
-                | "update_task_description_image"
-                | "remove_task_description_image"
-                | "log_wellness"
-                | "update_wellness_entry"
+            "insert_chat_image" | "update_task_description_image" | "remove_task_description_image"
         )
 }
+pub(super) fn wellness_image_write(name: &str) -> bool {
+    matches!(name, "log_wellness" | "update_wellness_entry")
+}
+
+fn chat_image(
+    inner: &crate::Inner,
+    files: &Files<'_>,
+    access: &Access,
+    chat: Conversation,
+    hash: String,
+    retain_bytes: bool,
+) -> Result<ChatImage> {
+    let (item, content) = resources::attachments::sent_file(inner, files, access, chat, &hash)?;
+    if item.drive_file_id <= 0
+        || !matches!(
+            item.mime.as_str(),
+            "image/png" | "image/jpeg" | "image/gif" | "image/webp"
+        )
+    {
+        return Err(Error::InvalidAttachment);
+    }
+    Ok(ChatImage {
+        actor: access.principal.user_id.get(),
+        file: item.drive_file_id,
+        hash,
+        mime: item.mime,
+        size: item.size,
+        backdrop: None,
+        wellness: retain_bytes.then_some(content),
+    })
+}
+
 impl Worker {
     pub(super) async fn image_source(&self, call: &Call) -> Outcome<Option<crate::ChatImage>> {
         if !self.engine.interactive || self.lease.parent.is_some() {
@@ -45,10 +78,6 @@ impl Worker {
         if sources::write(&call.function.name) {
             return self.background_source(call).await;
         }
-        let wellness = matches!(
-            call.function.name.as_str(),
-            "log_wellness" | "update_wellness_entry"
-        );
         let args = call.args()?;
         let Some(key) = args.get("attachment_id") else {
             return Ok(None);
@@ -58,32 +87,72 @@ impl Worker {
             .filter(|s| valid_id(s))
             .ok_or(ToolError::Invalid)?
             .to_owned();
-        let actor = self.lease.owner.0;
         self.lease
             .read_chat(move |inner, files, access, chat| {
-                let (item, content) =
-                    resources::attachments::sent_file(inner, files, access, chat, &hash)?;
-                if item.drive_file_id <= 0
-                    || !matches!(
-                        item.mime.as_str(),
-                        "image/png" | "image/jpeg" | "image/gif" | "image/webp"
-                    )
-                {
-                    return Err(Error::InvalidAttachment);
-                }
-                Ok(Some(crate::ChatImage {
-                    actor,
-                    file: item.drive_file_id,
-                    hash,
-                    mime: item.mime,
-                    size: item.size,
-                    backdrop: None,
-                    wellness: wellness.then_some(content),
-                }))
+                chat_image(inner, files, access, chat, hash, false).map(Some)
             })
             .await
     }
+    pub(super) async fn wellness_sources(
+        &self,
+        call: &Call,
+        normalize: bool,
+    ) -> Outcome<(Vec<ChatImage>, Vec<Vec<u8>>)> {
+        if !self.engine.interactive || self.lease.parent.is_some() {
+            return Err(ToolError::Denied);
+        }
+        let args = call.args()?;
+        let picks = wellness_attachment_ids(&args)?;
+        let mut sources = Vec::with_capacity(picks.len());
+        let mut photos = Vec::new();
+        let mut stamp = None;
+        for id in picks {
+            let hash = id.to_owned();
+            let (current, mut image) = self
+                .lease
+                .read_chat_bound(stamp, move |inner, files, access, chat| {
+                    chat_image(inner, files, access, chat, hash, normalize)
+                })
+                .await?;
+            stamp = Some(current);
+            if normalize {
+                let photo = self
+                    .lease
+                    .api
+                    .tools
+                    .normalize_wellness_image(&self.lease.actor, &image)
+                    .await?;
+                image.wellness = None;
+                photos.push(photo);
+            }
+            sources.push(image);
+        }
+        // Keep only normalized photos and require the original chat snapshot after decoding.
+        if normalize && stamp.is_some() {
+            self.lease
+                .read_chat_bound(stamp, |_, _, _, _| Ok(()))
+                .await?;
+        }
+        Ok((sources, photos))
+    }
+
     pub(super) async fn execute_image(&mut self, op: &Execution) -> Outcome<Value> {
+        if wellness_image_write(&op.call.function.name) {
+            let (sources, photos) = self.wellness_sources(&op.call, true).await?;
+            return self
+                .lease
+                .api
+                .tools
+                .execute_wellness(
+                    &self.lease.actor,
+                    &op.call,
+                    &sources,
+                    photos,
+                    &op.plan,
+                    op.id,
+                )
+                .await;
+        }
         let source = if sources::write(&op.call.function.name) {
             let (id, source) = self.lease.background.take().ok_or(ToolError::Denied)?;
             if id != op.id {
@@ -307,6 +376,14 @@ impl Lease {
         &self,
         job: impl FnOnce(&crate::Inner, &Files<'_>, &Access, Conversation) -> Result<T> + Send + 'static,
     ) -> Outcome<T> {
+        self.read_chat_bound(None, job).await.map(|(_, data)| data)
+    }
+
+    async fn read_chat_bound<T: Send + 'static>(
+        &self,
+        expected: Option<Stamp>,
+        job: impl FnOnce(&crate::Inner, &Files<'_>, &Access, Conversation) -> Result<T> + Send + 'static,
+    ) -> Outcome<(Stamp, T)> {
         if self.parent.is_some() {
             return Err(ToolError::Denied);
         }
@@ -317,6 +394,9 @@ impl Lease {
             .job(&directory.0.readers, move |inner, cancel| {
                 let files = inner.files(owner)?;
                 let (stamp, bytes) = files.load_record(id)?;
+                if expected.is_some_and(|expected| expected != stamp) {
+                    return Err(Error::Changed);
+                }
                 let chat = Conversation::from_record(&Record::parse(&bytes, id, true)?, &bytes)?;
                 cancel.check()?;
                 let result = job(inner, &files, &access, chat)?;
@@ -325,7 +405,7 @@ impl Lease {
                 }
                 cancel.check()?;
                 let _guard = access.guard()?;
-                Ok(result)
+                Ok((stamp, result))
             })
             .await
             .map_err(|e| match e {

@@ -130,6 +130,8 @@ pub(super) async fn page(
            'kcal_low',coalesce(e.kcal,a.kcal_low),'kcal_high',coalesce(e.kcal,a.kcal_high),
            'logged_at',e.logged_at,'local_day',e.local_day,'revision',e.revision,
            'has_photo',EXISTS(SELECT FROM astering_wellness_photos WHERE entry_id=e.id),
+           'photo_ids',ARRAY(SELECT p.photo_id FROM astering_wellness_photos p
+                             WHERE p.entry_id=e.id ORDER BY p.position),
            'can_analyze',e.can_analyze AND e.kind<>'water',
            'comments',COALESCE((
              SELECT jsonb_agg(sample.item ORDER BY sample.id DESC) FROM (

@@ -63,16 +63,18 @@ def step(name, arguments, *, visible=True):
     return {"name": name, "arguments": arguments, "visible": visible}
 
 
-def image_id(content, prompt, source):
-    text, image = content
+def image_ids(content, prompt, photos):
+    text, *images = content
     assert text["type"] == "text" and text["text"].splitlines()[0] == prompt
-    metadata = json.loads(text["text"].splitlines()[-1])
-    assert metadata == image_metadata(source), "attachment metadata"
-    assert image["type"] == "image_url"
-    header, encoded = image["image_url"]["url"].split(",", 1)
-    assert header == f"data:{metadata['mime']};base64"
-    assert b64decode(encoded, validate=True) == source, "model bytes differ from conversation download"
-    return metadata["id"]
+    sources = [Path("photo" + photo).read_bytes() for photo in photos]
+    metadata = [image_metadata(source) for source in sources]
+    assert [json.loads(line) for line in text["text"].splitlines()[1:] if line.startswith("{")] == metadata
+    for image, file, source in zip(images, metadata, sources, strict=True):
+        assert image["type"] == "image_url"
+        header, encoded = image["image_url"]["url"].split(",", 1)
+        assert header == f"data:{file['mime']};base64"
+        assert b64decode(encoded, validate=True) == source, "model bytes differ from conversation download"
+    return [file["id"] for file in metadata]
 
 
 def serve_peer():
@@ -105,11 +107,11 @@ def serve_peer():
             messages = request["messages"]
             user = max(i for i, message in enumerate(messages) if message["role"] == "user")
             content = messages[user]["content"]
-            if scenario["photo"]:
-                attachment = image_id(content, scenario["prompt"], Path("photo").read_bytes())
+            if scenario["photos"]:
+                attachments = image_ids(content, scenario["prompt"], scenario["photos"])
             else:
                 assert content == scenario["prompt"], "user prompt"
-                attachment = None
+                attachments = []
             rounds = [message for message in messages[user + 1:] if message["role"] == "tool"]
             index, phase = divmod(len(rounds), 2)
             if index == len(scenario["steps"]) and phase == 0:
@@ -128,9 +130,11 @@ def serve_peer():
                     assert found["transport"] == "invoke_tool_v1"
                     assert found["tools"][0]["parameters"]["type"] == "object"
                 arguments = dict(planned["arguments"])
-                if name == LOG and attachment:
-                    assert "attachment_id" not in arguments
-                    arguments["attachment_id"] = attachment
+                if name in {LOG, UPDATE} and attachments and not arguments.keys() & {"attachment_id", "attachment_ids"}:
+                    if len(attachments) == 1:
+                        arguments["attachment_id"] = attachments[0]
+                    else:
+                        arguments["attachment_ids"] = attachments
                 if name == UPDATE and scenario["label"] == "correct":
                     listing = json.loads(rounds[1]["content"])
                     [water] = [item for item in listing["items"] if item["kind"] == "water"]
@@ -178,17 +182,19 @@ class Chat:
         assert download.headers["Content-Type"] == expected["mime"]
         assert download.headers["ETag"] == f'"{photo["id"]}"'
         # The private model peer checks the actual data URL on every tool round.
-        self.mode_file.with_name("photo").write_bytes(body)
+        self.mode_file.with_name("photo" + photo["id"]).write_bytes(body)
         return photo["id"]
 
-    def send(self, label, prompt, steps, *, wellness=None, photo=None,
+    def send(self, label, prompt, steps, *, wellness=None, photo=None, photos=None,
              approval="unattended", mode="write", delete=False):
+        assert photo is None or photos is None
+        photos = [photo] if photo is not None else photos or []
         self.mode_file.write_text(json.dumps({
             "label": label,
             "prompt": prompt,
             "steps": steps,
             "model": self.model,
-            "photo": photo is not None,
+            "photos": photos,
         }))
         command = {
             "message": prompt,
@@ -201,8 +207,8 @@ class Chat:
         }
         if wellness is not None:
             command["tool_modules"] = {"wellness": wellness}
-        if photo is not None:
-            command["attachment_ids"] = [photo]
+        if photos:
+            command["attachment_ids"] = photos
         turn = self.journal.json(self.path + "/messages", command, status=201)["turns"][-1]
         assert turn["request_id"] == command["request_id"]
         return self.settled(turn["id"])
@@ -410,10 +416,81 @@ def exercise(base, ids, keys, events, mode_file, upload):
         assert reader.summary(day, day)[0]["water_ml"] == 200
         print("PASS versioned correction, stale revision, deletion permission, and both review decisions", flush=True)
 
+        exercise_gallery(
+            Chat(owner, MODELS["mapper"], mode_file, events), reader_chat, day,
+        )
         exercise_sleep(
             Chat(owner, MODELS["mapper"], mode_file, events),
             Chat(reader, MODELS["reader"], mode_file, events),
         )
+
+
+def exercise_gallery(chat, reader, day):
+    from wellness_http import distinct_photo
+
+    def upload(target_chat, n):
+        return target_chat.upload((PHOTO + ".png", distinct_photo(n), "image/png"))
+
+    def photo_width(data):
+        start = data.index(b"\xff\xc0")
+        return int.from_bytes(data[start + 7:start + 9], "big")
+
+    def meal_photos(meal):
+        path = f"{ENTRIES}/{meal['id']}/photo"
+        chunks = [
+            chat.journal.request(path, params={"photo_id": photo}).content
+            for photo in meal["photo_ids"]
+        ]
+        assert chat.journal.request(path).content == chunks[0]
+        return chunks
+
+    fields = {"kind": "dinner", "local_time": f"{day}T18:12"}
+    sent = [upload(chat, n) for n in range(3)]
+    ordered = [sent[2], sent[0], sent[1]]
+    foreign = upload(reader, 6)
+    reader.send("gallery-other-owner", "Here is my own picture.", [], photo=foreign)
+    before = chat.journal.listed("mine", day)
+
+    turn = chat.send("gallery", "这三张照片是同一餐，请一起打卡。", [
+        step(LOG, fields | {"attachment_ids": ordered}),
+    ], wellness="write", photos=sent, approval="review")
+    approval = pending(turn, LOG)
+    planned = json.loads(approval["after"])
+    assert planned["attachment_ids"] == ordered and planned["photo_count"] == 3
+    assert chat.journal.listed("mine", day) == before
+    [receipt] = verified(chat.review(turn, "approve", other=reader.journal), LOG, operation_id=approval["id"])
+    assert receipt["photo_count"] == 3 and receipt["has_photo"] and receipt["description"] == ""
+    saved = next(row for row in chat.journal.listed("mine", day) if row["id"] == receipt["id"])
+    assert len(saved["photo_ids"]) == 3
+    originals = meal_photos(saved)
+    assert [photo_width(data) for data in originals] == [10, 8, 9]
+    for photo, original in zip(saved["photo_ids"], originals, strict=True):
+        response = reader.journal.request(f"{ENTRIES}/{saved['id']}/photo", params={"photo_id": photo})
+        assert response.content == original
+
+    turn = chat.send("gallery-rejected", "Check unavailable and ambiguous photo choices.", [
+        step(UPDATE, target(receipt) | {"attachment_ids": [sent[0], foreign]}),
+        step(UPDATE, target(receipt) | {"attachment_ids": [sent[0], sent[0]]}),
+        step(UPDATE, target(receipt) | {"attachment_ids": ordered, "attachment_id": sent[0]}),
+        step(UPDATE, target(receipt) | {"attachment_ids": ordered, "clear_photo": True}),
+    ], wellness="write")
+    failed(turn, UPDATE, MISSING, *(["INVALID_TOOL_ARGUMENTS"] * 3))
+    assert saved == next(row for row in chat.journal.listed("mine", day) if row["id"] == receipt["id"])
+
+    replacement = [upload(chat, n) for n in (4, 5)]
+    turn = chat.send("gallery-replace", "用这两张替换餐食记录前两张照片。", [
+        step(UPDATE, target(receipt)),
+    ], photos=replacement, wellness="write")
+    [receipt] = verified(turn, UPDATE)
+    updated = next(row for row in chat.journal.listed("mine", day) if row["id"] == receipt["id"])
+    assert receipt["photo_count"] == len(updated["photo_ids"]) == 3
+    assert updated["photo_ids"][2] == saved["photo_ids"][2]
+    assert updated["photo_ids"][:2] != saved["photo_ids"][:2]
+    assert [photo_width(data) for data in meal_photos(updated)] == [12, 13, 9]
+
+    chat.journal.request(chat.path, method="DELETE", status=204)
+    assert [photo_width(data) for data in meal_photos(updated)] == [12, 13, 9]
+    print("PASS ordered and approved photos for one meal, unauthorized sources and partial replacement", flush=True)
 
 
 def exercise_sleep(owner, reader):

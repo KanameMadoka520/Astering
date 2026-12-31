@@ -6,7 +6,7 @@ mod media;
 
 use super::{Access, Actor, Api, Body, ChatPath, NamedJson, id_of};
 use crate::{
-    Error, Owner, Result, Uuid, camera,
+    Error, MAX_CHAT_ATTACHMENTS, Owner, Result, Uuid, camera,
     detail::{references::References, wire::ChatAttachment},
     record::{Record, go_time},
     storage::{
@@ -463,7 +463,7 @@ impl Change {
         if new.is_none() && removed.is_none() {
             return Err(Error::Missing);
         }
-        if removed.is_none() && drafts.len() >= 16 {
+        if removed.is_none() && drafts.len() >= MAX_CHAT_ATTACHMENTS {
             return Err(Error::InvalidAttachment);
         }
         let saved_item;

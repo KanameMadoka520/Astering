@@ -9776,8 +9776,18 @@ export type NoteUpdates = {
     version: number;
 };
 
+export type WellnessAnalysisStatus = {
+    phase: 'reading' | 'estimating' | 'reviewing' | 'synthesizing';
+    processed: number;
+    total: number;
+};
+
 export type WellnessAnalyze = {
     client_id: string;
+    /**
+     * Return progress for long jobs. Repeat the identical request with the same client_id while HTTP 202 is returned.
+     */
+    follow?: boolean;
     language: 'zh' | 'en';
     /**
      * Pass the binding displayed in wellness settings. Optional only for pre-3.2 clients.
@@ -9834,6 +9844,10 @@ export type WellnessEdit = {
      * Base64 JPEG, PNG, GIF, WebP or HEIC, up to 30 MiB decoded. Prefer multipart photo-entries.
      */
     photo?: string;
+    /**
+     * Photo IDs in display order. Keep existing IDs and append staged IDs. Omit to preserve all, use [] to remove all. Mutually exclusive with legacy photo fields.
+     */
+    photo_ids?: Array<string>;
     revision: number;
     water_ml?: number;
 };
@@ -9853,6 +9867,10 @@ export type WellnessEntry = {
     more_comments: boolean;
     name: string;
     owner_id: number;
+    /**
+     * Photo IDs in display order. Keep existing IDs and append staged IDs. Omit to preserve all, use [] to remove all. Mutually exclusive with legacy photo fields.
+     */
+    photo_ids: Array<string>;
     revision: number;
     username: string;
     water_ml: number;
@@ -9935,6 +9953,10 @@ export type WellnessNew = {
      * Base64 JPEG, PNG, GIF, WebP or HEIC, up to 30 MiB decoded. Prefer multipart photo-entries.
      */
     photo?: string;
+    /**
+     * Photo IDs in display order. Keep existing IDs and append staged IDs. Omit to preserve all, use [] to remove all. Mutually exclusive with legacy photo fields.
+     */
+    photo_ids?: Array<string>;
     water_ml?: number;
 };
 
@@ -10112,6 +10134,10 @@ export type WellnessText = {
     body: string;
     client_id: string;
     revision: number;
+};
+
+export type WellnessUpload = {
+    id: string;
 };
 
 export type CompassContributor = {
@@ -26156,6 +26182,10 @@ export type WellnessAnalyzeResponses = {
      * OK
      */
     201: WellnessId;
+    /**
+     * Analysis in progress, repeat the same request to follow
+     */
+    202: WellnessAnalysisStatus;
 };
 
 export type WellnessAnalyzeResponse = WellnessAnalyzeResponses[keyof WellnessAnalyzeResponses];
@@ -26221,7 +26251,9 @@ export type WellnessPhotoData = {
     path: {
         id: number;
     };
-    query?: never;
+    query?: {
+        photo_id?: string;
+    };
     url: '/wellness/entries/{id}/photo';
 };
 
@@ -26271,7 +26303,7 @@ export type WellnessLookupResponse = WellnessLookupResponses[keyof WellnessLooku
 export type WellnessCreatePhotoData = {
     body: {
         /**
-         * WellnessNew as JSON, excluding photo and clear_photo.
+         * WellnessNew as JSON, excluding photo, photo_ids and clear_photo.
          */
         entry: string;
         /**
@@ -26305,7 +26337,7 @@ export type WellnessCreatePhotoResponse = WellnessCreatePhotoResponses[keyof Wel
 export type WellnessUpdatePhotoData = {
     body: {
         /**
-         * WellnessEdit as JSON, excluding photo and clear_photo.
+         * WellnessEdit as JSON, excluding photo, photo_ids and clear_photo.
          */
         entry: string;
         /**
@@ -26337,6 +26369,63 @@ export type WellnessUpdatePhotoResponses = {
 };
 
 export type WellnessUpdatePhotoResponse = WellnessUpdatePhotoResponses[keyof WellnessUpdatePhotoResponses];
+
+export type WellnessUploadPhotoData = {
+    body: {
+        /**
+         * One photo, up to 30 MiB.
+         */
+        file: Blob | File;
+    };
+    path?: never;
+    query?: never;
+    url: '/wellness/photo-uploads';
+};
+
+export type WellnessUploadPhotoErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type WellnessUploadPhotoError = WellnessUploadPhotoErrors[keyof WellnessUploadPhotoErrors];
+
+export type WellnessUploadPhotoResponses = {
+    /**
+     * Staged photo
+     */
+    201: WellnessUpload;
+};
+
+export type WellnessUploadPhotoResponse = WellnessUploadPhotoResponses[keyof WellnessUploadPhotoResponses];
+
+export type WellnessDiscardPhotoData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/wellness/photo-uploads/{id}';
+};
+
+export type WellnessDiscardPhotoErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type WellnessDiscardPhotoError = WellnessDiscardPhotoErrors[keyof WellnessDiscardPhotoErrors];
+
+export type WellnessDiscardPhotoResponses = {
+    /**
+     * No content
+     */
+    204: void;
+};
+
+export type WellnessDiscardPhotoResponse = WellnessDiscardPhotoResponses[keyof WellnessDiscardPhotoResponses];
 
 export type WellnessReviewsData = {
     body?: never;

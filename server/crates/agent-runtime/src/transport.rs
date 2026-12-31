@@ -617,6 +617,34 @@ async fn decode_response(
                 .as_str()
                 .unwrap_or_default()
                 .to_ascii_lowercase();
+            // Some vision APIs use 400/422 for the same pre-generation
+            // rejection as 413. Do not retry generic validation failures.
+            if matches!(status, 400 | 422)
+                && (matches!(
+                    code,
+                    "too_many_images"
+                        | "image_count_exceeded"
+                        | "image_too_large"
+                        | "request_too_large"
+                        | "payload_too_large"
+                        | "max_images_exceeded"
+                ) || [
+                    "too many images",
+                    "maximum number of images",
+                    "image count exceeds",
+                    "request body too large",
+                    "request payload size exceeds",
+                    "image is too large",
+                    "图片数量超过",
+                    "图片数量超出",
+                    "图片过多",
+                    "请求体过大",
+                ]
+                .iter()
+                .any(|message| text.contains(message)))
+            {
+                return Err(Failure::Http(413));
+            }
             if status != 403
                 && (matches!(
                     code,

@@ -26,11 +26,13 @@ pub use astering_agent_runtime::{
 };
 #[cfg(feature = "http")]
 pub use http::settings::service::{
-    CalorieRange, MealAnalysis, MealAnalysisInput, MealLanguage, MealPhoto, MealPreset,
-    ModelSession, SpeechModel, TextModel, TextReply, WellnessModel,
+    CalorieRange, MealAnalysis, MealAnalysisInput, MealLanguage, MealPreset, ModelSession,
+    SpeechModel, TextModel, TextReply, WellnessModel,
 };
 #[cfg(feature = "http")]
-pub use http::tools::{ChatImage, HistoricalResult, Tools};
+pub use http::tools::{
+    ChatImage, HistoricalResult, MAX_CHAT_ATTACHMENTS, Tools, wellness_attachment_ids,
+};
 #[cfg(feature = "http")]
 pub use storage::media::{DriveStorage, PendingDriveUpload};
 

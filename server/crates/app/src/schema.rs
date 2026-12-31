@@ -74,6 +74,7 @@ const CHANGES: &[Change] = &[
         "astering_note_members",
         "astering_note_activity"
     ),
+    change!("0017_wellness_gallery", "astering_wellness_uploads"),
 ];
 
 pub(super) const LATEST: usize = CHANGES.len();
@@ -112,7 +113,7 @@ async fn execute(db: &mut PgConnection, s: impl sqlx::SqlSafeStr) -> Check<()> {
             if err.code().as_deref() == Some("AW016") {
                 return "Rollback refused: preserve shared writing and attribution data";
             }
-            if matches!(err.code().as_deref(), Some("AW014" | "AW015")) {
+            if matches!(err.code().as_deref(), Some("AW014" | "AW015" | "AW017")) {
                 return "Rollback refused: Wellness user data still exists";
             }
         }
@@ -273,6 +274,19 @@ async fn revision(db: &mut PgConnection) -> Check<usize> {
                 return Err(DRIFT);
             }
         }
+        if c.key == "0017_wellness_gallery" {
+            let columns: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_attribute WHERE NOT attisdropped
+                 AND attrelid=to_regclass('public.astering_wellness_photos')
+                 AND attname IN ('photo_id','position')",
+            )
+            .fetch_one(&mut *db)
+            .await
+            .map_err(|_| READ)?;
+            if columns != if present { 2 } else { 0 } {
+                return Err(DRIFT);
+            }
+        }
         if c.key == "0011_project_access" && present {
             let enabled: bool = sqlx::query_scalar(PROJECT_ACCESS)
                 .fetch_one(&mut *db)
@@ -382,6 +396,7 @@ async fn revert(db: &mut PgConnection, from: usize) -> Check<()> {
                     | "0014_wellness"
                     | "0015_wellness_rest"
                     | "0016_shared_writing"
+                    | "0017_wellness_gallery"
             )
         {
             execute(db, down).await?;

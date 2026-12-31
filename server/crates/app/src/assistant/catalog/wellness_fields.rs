@@ -31,6 +31,11 @@ pub(super) fn field(name: &str, key: &str) -> Value {
             field["description"] = "Exact sent image ID from this chat or list_chat_attachments. Never send a URL, Drive ID or base64.".into();
             field
         }
+        "attachment_ids" => json!({
+            "type":"array","minItems":1,"maxItems":astering_conversations::MAX_CHAT_ATTACHMENTS,
+            "uniqueItems":true,"items":schema("attachment_id"),
+            "description":"Exact sent image IDs for the same meal, in the intended order. Do not mix with attachment_id or clear_photo. For an update, replace the same number of leading photos and preserve any remaining photos. Never send URLs, Drive IDs or base64."
+        }),
         _ => schema(key),
     }
 }
@@ -41,13 +46,14 @@ pub(super) fn entries() -> Vec<Definition> {
     vec![
         entry(
             "log_wellness",
-            "休养生息 饮食打卡 餐食照片 早餐 午餐 晚餐 加餐 喝水 饮水 记一餐 · Log my meal (description or chat image) and/or water. With a meal, water_ml adds a separate drink. Water alone requires kind=water and water_ml. Omit local_time for now. Ask when ambiguous. Never log advice or a question.",
+            "休养生息 饮食打卡 餐食照片 早餐 午餐 晚餐 加餐 喝水 饮水 记一餐 · Log my meal (description or chat images) and/or water. Use attachment_ids for photos of the same meal. With a meal, water_ml adds a separate drink. Water alone requires kind=water and water_ml. Omit local_time for now. Ask when ambiguous. Never log advice or a question.",
             &[
                 "kind",
                 "description",
                 "water_ml",
                 "kcal",
                 "attachment_id",
+                "attachment_ids",
                 "local_time",
             ],
             &["kind"],
@@ -78,6 +84,7 @@ pub(super) fn entries() -> Vec<Definition> {
                 "water_ml",
                 "kcal",
                 "attachment_id",
+                "attachment_ids",
                 "local_time",
                 "clear_kcal",
                 "clear_photo",
@@ -87,7 +94,7 @@ pub(super) fn entries() -> Vec<Definition> {
         ),
         entry(
             "delete_wellness_entry",
-            "休养生息 删除撤销 餐饮饮水记录 · Remove one of my entries, its photo and comments only on explicit request after reading the current revision.",
+            "休养生息 删除撤销 餐饮饮水记录 · Remove one of my entries, its photos and comments only on explicit request after reading the current revision.",
             &rev,
             &rev,
             true,

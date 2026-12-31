@@ -1,5 +1,5 @@
 use super::*;
-use astering_conversations::{Error, MealAnalysisInput, MealLanguage, MealPhoto, MealPreset};
+use astering_conversations::{Error, MealAnalysisInput, MealLanguage, MealPreset};
 use std::{
     collections::HashSet,
     sync::{LazyLock, Mutex},
@@ -136,13 +136,15 @@ pub(super) async fn remove(
     Ok(StatusCode::NO_CONTENT)
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Analyze {
-    model_binding: Option<String>,
-    client_id: String,
-    revision: i64,
-    language: String,
+    pub(super) model_binding: Option<String>,
+    pub(super) client_id: String,
+    pub(super) revision: i64,
+    pub(super) language: String,
+    #[serde(default)]
+    follow: bool,
 }
 
 pub(super) fn analysis_error(e: Error) -> Problem {
@@ -187,7 +189,7 @@ struct Meal {
     kind: String,
     description: String,
     kcal: Option<i32>,
-    content: Option<Vec<u8>>,
+    photo_count: i64,
 }
 
 pub(super) async fn analyze(
@@ -195,6 +197,19 @@ pub(super) async fn analyze(
     actor: Actor,
     Path(id): Path<i64>,
     NamedJson(input): NamedJson<Analyze>,
+) -> Result<Created> {
+    if input.follow {
+        return follow::serve(app, actor, id, input).await;
+    }
+    produce(app, actor, id, input, |_, _, _| {}).await
+}
+
+pub(super) async fn produce(
+    app: Application,
+    actor: Actor,
+    id: i64,
+    input: Analyze,
+    progress: impl Fn(&'static str, usize, usize),
 ) -> Result<Created> {
     let language = match input.language.as_str() {
         "zh" => MealLanguage::Zh,
@@ -226,8 +241,9 @@ pub(super) async fn analyze(
         };
     }
     let meal = sqlx::query_as::<_, Meal>(
-        "SELECT e.kind,e.description,e.kcal,p.content
-        FROM astering_wellness_entries e LEFT JOIN astering_wellness_photos p ON p.entry_id=e.id
+        "SELECT e.kind,e.description,e.kcal,
+           (SELECT count(*) FROM astering_wellness_photos p WHERE p.entry_id=e.id) AS photo_count
+        FROM astering_wellness_entries e
         WHERE e.id=$1 AND e.kind<>'water'",
     )
     .bind(id)
@@ -236,9 +252,30 @@ pub(super) async fn analyze(
     .ok_or_else(Problem::invalid)?;
     let prefs = settings::preferences(&mut tx, actor.id()).await?;
     tx.commit().await?;
-    let photo = match meal.content {
-        Some(bytes) => Some(photos::for_model(bytes).await?),
-        None => None,
+    let load = |position, small| {
+        let (app, actor) = (&app, &actor);
+        async move {
+            let mut tx = begin(app, actor).await.map_err(|_| Error::Changed)?;
+            let (_, current) = access(&mut tx, actor.id(), id, true)
+                .await
+                .map_err(|_| Error::Changed)?;
+            if current != revision {
+                return Err(Error::Changed);
+            }
+            let bytes = sqlx::query_scalar::<_, Vec<u8>>(
+                "SELECT content FROM astering_wellness_photos
+                  WHERE entry_id=$1 AND position=$2",
+            )
+            .bind(id)
+            .bind(position as i32)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|_| Error::Changed)?;
+            tx.commit().await.map_err(|_| Error::Changed)?;
+            photos::for_model(bytes, small)
+                .await
+                .map_err(|_| Error::InvalidRecord)
+        }
     };
     let preset = match prefs.preset.as_str() {
         "balanced" => MealPreset::Balanced,
@@ -271,10 +308,7 @@ pub(super) async fn analyze(
                 meal: &meal.kind,
                 description: &meal.description,
                 kcal: meal.kcal.map(|v| v as u32),
-                photo: photo.as_deref().map(|bytes| MealPhoto {
-                    mime: "image/jpeg",
-                    bytes,
-                }),
+                photo_count: meal.photo_count as usize,
                 language,
                 preset,
                 preference: (prefs.preset == "custom").then_some(prefs.preference.as_str()),
@@ -284,6 +318,8 @@ pub(super) async fn analyze(
                 .as_deref()
                 .map(|value| (value, prefs.revision)),
             authorize,
+            load,
+            progress,
         )
         .await;
     let mut tx = begin(&app, &actor).await?;

@@ -93,7 +93,7 @@ impl Tools for Application {
                 &Actor(actor.clone()),
                 &call.function.name,
                 &args,
-                None,
+                &[],
             )
             .await;
         }
@@ -170,16 +170,6 @@ impl Tools for Application {
         call: &Call,
         source: Option<&astering_conversations::ChatImage>,
     ) -> ToolResult<Plan> {
-        if wellness::agent::writes(&call.function.name) {
-            return wellness::agent::prepare(
-                self,
-                &Actor(actor.clone()),
-                &call.function.name,
-                &catalog::arguments(call)?,
-                source,
-            )
-            .await;
-        }
         if background::write(&call.function.name) {
             return background::prepare(self, actor, call, source).await;
         }
@@ -193,22 +183,52 @@ impl Tools for Application {
         plan: &Plan,
         op: Uuid,
     ) -> ToolResult<Value> {
-        if wellness::agent::writes(&call.function.name) {
-            return wellness::agent::execute(
-                self,
-                &Actor(actor.clone()),
-                &call.function.name,
-                &catalog::arguments(call)?,
-                source,
-                plan,
-                op,
-            )
-            .await;
-        }
         if background::write(&call.function.name) {
             return background::execute(self, actor, call, source, plan, op).await;
         }
         images::execute(self, actor, call, source, plan, op).await
+    }
+    async fn prepare_wellness(
+        &self,
+        actor: &Principal,
+        call: &Call,
+        sources: &[astering_conversations::ChatImage],
+    ) -> ToolResult<Plan> {
+        wellness::agent::prepare(
+            self,
+            &Actor(actor.clone()),
+            &call.function.name,
+            &catalog::arguments(call)?,
+            sources,
+        )
+        .await
+    }
+    async fn normalize_wellness_image(
+        &self,
+        actor: &Principal,
+        source: &astering_conversations::ChatImage,
+    ) -> ToolResult<Vec<u8>> {
+        wellness::agent::normalize(&Actor(actor.clone()), source).await
+    }
+    async fn execute_wellness(
+        &self,
+        actor: &Principal,
+        call: &Call,
+        sources: &[astering_conversations::ChatImage],
+        photos: Vec<Vec<u8>>,
+        plan: &Plan,
+        op: Uuid,
+    ) -> ToolResult<Value> {
+        wellness::agent::execute(
+            self,
+            &Actor(actor.clone()),
+            &call.function.name,
+            &catalog::arguments(call)?,
+            (sources, photos),
+            plan,
+            op,
+        )
+        .await
     }
     async fn execute(
         &self,
@@ -227,7 +247,7 @@ impl Tools for Application {
                 &Actor(actor.clone()),
                 &call.function.name,
                 &args,
-                None,
+                (&[], Vec::new()),
                 plan,
                 op,
             )

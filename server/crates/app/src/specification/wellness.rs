@@ -35,6 +35,9 @@ pub(super) fn describe(doc: &mut Value) {
     let date = json!({"type":"string","format":"date"});
     let stamp = json!({"type":"string","format":"date-time"});
     let uuid = json!({"type":"string","format":"uuid"});
+    let gallery = json!({"type":"array","items":uuid,"uniqueItems":true,
+        "description":"Photo IDs in display order. Keep existing IDs and append staged IDs. Omit to preserve all, use [] to remove all. Mutually exclusive with legacy photo fields."});
+    s["WellnessUpload"] = object(json!({"id":uuid}));
     let kind = json!({"type":"string","enum":["breakfast","lunch","dinner","snack","water"]});
     let reply = json!({"type":"string","enum":["text","arona"]});
     let kcal = nullable(&integer);
@@ -76,7 +79,7 @@ pub(super) fn describe(doc: &mut Value) {
     s["WellnessEntry"] = object(
         json!({"id":id,"owner_id":id,"username":string,"name":string,
         "kind":kind,"description":string,"water_ml":integer,"kcal":kcal,"kcal_low":kcal,"kcal_high":kcal,
-        "logged_at":stamp,"local_day":date,"revision":integer,"has_photo":boolean,"can_analyze":boolean,
+        "logged_at":stamp,"local_day":date,"revision":integer,"has_photo":boolean,"photo_ids":gallery,"can_analyze":boolean,
         "comments":array("Comment"),"more_comments":boolean}),
     );
     s["WellnessFeed"] = page("Entry");
@@ -89,7 +92,7 @@ pub(super) fn describe(doc: &mut Value) {
                 "kind":kind,"local_time":{"type":"string","description":"Account wall time, YYYY-MM-DDTHH:mm."},
                 "description":{"type":"string","maxLength":2000},"water_ml":integer,"kcal":kcal,
                 "photo":{"type":"string","description":"Base64 JPEG, PNG, GIF, WebP or HEIC, up to 30 MiB decoded. Prefer multipart photo-entries."},
-                "clear_photo":boolean}});
+                "photo_ids":gallery,"clear_photo":boolean}});
         schema["properties"][key] = shape.clone();
         s[name] = schema;
     }
@@ -101,6 +104,11 @@ pub(super) fn describe(doc: &mut Value) {
     );
     s["WellnessAnalyze"]["properties"]["model_binding"] = json!({"type":"string","pattern":"^[a-f0-9]{64}$",
         "description":"Pass the binding displayed in wellness settings. Optional only for pre-3.2 clients."});
+    s["WellnessAnalyze"]["properties"]["follow"] = json!({"type":"boolean",
+        "description":"Return progress for long jobs. Repeat the identical request with the same client_id while HTTP 202 is returned."});
+    s["WellnessAnalysisStatus"] = object(json!({
+        "phase":{"type":"string","enum":["reading","estimating","reviewing","synthesizing"]},
+        "processed":integer,"total":integer}));
     s["WellnessId"] = object(json!({"id":id}));
     let quality = nullable(&json!({"type":"integer","minimum":1,"maximum":5}));
     let mean = nullable(&json!({"type":"number"}));
@@ -354,6 +362,15 @@ pub(super) fn describe(doc: &mut Value) {
             "Read an authorized meal photograph",
             "",
             "blob",
+            vec![query("photo_id", &uuid, false)],
+        ),
+        (
+            "photo-uploads/{id}",
+            "delete",
+            "discard-photo",
+            "Discard one of my own uncommitted meal photographs",
+            "",
+            "",
             vec![],
         ),
         (
@@ -403,7 +420,8 @@ pub(super) fn describe(doc: &mut Value) {
         ),
     ] {
         if suffix.contains("{id}") {
-            params.push(json!({"name":"id","in":"path","required":true,"schema":id}));
+            let key = if name == "discard-photo" { &uuid } else { &id };
+            params.push(json!({"name":"id","in":"path","required":true,"schema":key}));
         }
         let mut op = json!({"operationId":format!("wellness-{name}"),"summary":summary,
             "tags":["wellness"],"security":[{"JWTKeyAuth":[]}],"parameters":params,
@@ -432,9 +450,21 @@ pub(super) fn describe(doc: &mut Value) {
                 json!({"description":"OK","content":{"application/json":{"schema":reference(response)}}})
             }
         };
+        if name == "analyze" {
+            op["responses"]["202"] = json!({"description":"Analysis in progress, repeat the same request to follow",
+                "content":{"application/json":{"schema":reference("AnalysisStatus")}}});
+        }
         doc["paths"][format!("/wellness/{suffix}")][method] = op;
     }
     for (path, method, operation, label, input, status) in [
+        (
+            "/wellness/photo-uploads",
+            "post",
+            "wellness-upload-photo",
+            "Stage one meal photo for up to 24 hours. Save the meal with the ordered photo_ids.",
+            "",
+            "201",
+        ),
         (
             "/media/convert-photo",
             "post",
@@ -463,9 +493,10 @@ pub(super) fn describe(doc: &mut Value) {
         let mut fields = json!({"file":{"type":"string","format":"binary","description":"One photo, up to 30 MiB."}});
         let mut params = vec![];
         if !input.is_empty() {
-            fields["entry"] = json!({"type":"string","description":format!("Wellness{input} as JSON, excluding photo and clear_photo.")});
+            fields["entry"] = json!({"type":"string","description":format!("Wellness{input} as JSON, excluding photo, photo_ids and clear_photo.")});
         }
-        if input.is_empty() {
+        let convert = operation == "convert-camera-photo";
+        if convert {
             params.push(query(
                 "max_edge",
                 &json!({"type":"integer","minimum":64,"maximum":4096,
@@ -476,14 +507,16 @@ pub(super) fn describe(doc: &mut Value) {
         if path.contains("{id}") {
             params.push(json!({"name":"id","in":"path","required":true,"schema":id}));
         }
-        let success = if input.is_empty() {
+        let success = if convert {
             json!({"description":"Converted photo","content":{"image/jpeg":{"schema":{"type":"string","format":"binary"}}}})
+        } else if input.is_empty() {
+            json!({"description":"Staged photo","content":{"application/json":{"schema":reference("Upload")}}})
         } else {
             json!({"description":"OK","content":{"application/json":{"schema":reference("Receipt")}}})
         };
         doc["paths"][path][method] = json!({
             "operationId":operation,"summary":label,"security":[{"JWTKeyAuth":[]}],
-            "tags":[if input.is_empty() {"media"} else {"wellness"}],"parameters":params,
+            "tags":[if convert {"media"} else {"wellness"}],"parameters":params,
             "requestBody":{"required":true,"content":{"multipart/form-data":{"schema":object(fields)}}},
             "responses":{(status):success,"default":{"description":"Error","content":{"application/problem+json":{
                 "schema":{"$ref":"#/components/schemas/VikunjaErrorModel"}}}}}

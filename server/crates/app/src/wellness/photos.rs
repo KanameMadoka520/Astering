@@ -79,7 +79,11 @@ async fn parts(mut form: Multipart, meal: bool) -> Result<(Option<entries::Edit>
         } else {
             let Object(input) = serde_json::from_slice::<Object<entries::Edit>>(&bytes)
                 .map_err(|_| Problem::invalid())?;
-            if input.photo.is_some() || input.clear_photo || input.kind == "water" {
+            if input.photo.is_some()
+                || input.photo_ids.is_some()
+                || input.clear_photo
+                || input.kind == "water"
+            {
                 return Err(Problem::invalid());
             }
             edit = Some(input);
@@ -91,6 +95,11 @@ async fn parts(mut form: Multipart, meal: bool) -> Result<(Option<entries::Edit>
 pub(super) async fn meal(form: Multipart) -> Result<(entries::Edit, Vec<u8>)> {
     let (input, file) = parts(form, true).await?;
     Ok((input.ok_or_else(Problem::invalid)?, file))
+}
+
+pub(super) async fn staged(form: Multipart) -> Result<Vec<u8>> {
+    let (_, file) = parts(form, false).await?;
+    prepare(None, Some(file)).await?.ok_or(BAD_PHOTO)
 }
 
 #[derive(Deserialize)]
@@ -149,13 +158,17 @@ fn media(data: &[u8]) -> Result<&'static str> {
 }
 
 fn jpeg(data: &[u8], chat: bool) -> Result<Vec<u8>> {
+    jpeg_at(data, chat, 1600)
+}
+
+fn jpeg_at(data: &[u8], chat: bool, edge: u32) -> Result<Vec<u8>> {
     let mut reader = image::ImageReader::new(Cursor::new(data))
         .with_guessed_format()
         .map_err(|_| BAD_PHOTO)?;
     let mut limits = Limits::default();
-    let edge = if chat { 16384 } else { 4096 };
-    limits.max_image_width = Some(edge);
-    limits.max_image_height = Some(edge);
+    let input_edge = if chat { 16384 } else { 4096 };
+    limits.max_image_width = Some(input_edge);
+    limits.max_image_height = Some(input_edge);
     limits.max_alloc = Some(256 * 1024 * 1024);
     reader.limits(limits);
     let mut decoder = reader.into_decoder().map_err(|_| BAD_PHOTO)?;
@@ -170,8 +183,8 @@ fn jpeg(data: &[u8], chat: bool) -> Result<Vec<u8>> {
     }
     let orientation = decoder.orientation().ok();
     let source = image::DynamicImage::from_decoder(decoder).map_err(|_| BAD_PHOTO)?;
-    let mut picture = if w.max(h) > 1600 {
-        source.thumbnail(1600, 1600)
+    let mut picture = if w.max(h) > edge {
+        source.thumbnail(edge, edge)
     } else {
         source
     };
@@ -267,37 +280,34 @@ pub(super) async fn prepare(
 }
 
 /// A provider may only accept a still. The diary always keeps the animation.
-pub(super) async fn for_model(content: Vec<u8>) -> Result<Vec<u8>> {
-    if media(&content)? == "image/jpeg" && content.len() <= MODEL_LIMIT {
+pub(super) async fn for_model(content: Vec<u8>, small: bool) -> Result<Vec<u8>> {
+    if !small && media(&content)? == "image/jpeg" && content.len() <= MODEL_LIMIT {
         return Ok(content);
     }
-    blocking(move || jpeg(&content, false)).await
+    blocking(move || jpeg_at(&content, false, if small { 768 } else { 1600 })).await
 }
 
-pub(super) async fn store(db: &mut PgConnection, id: i64, content: Vec<u8>) -> Result<()> {
-    sqlx::query(
-        "INSERT INTO astering_wellness_photos(entry_id,content) VALUES ($1,$2)
-                ON CONFLICT(entry_id) DO UPDATE SET content=EXCLUDED.content",
-    )
-    .bind(id)
-    .bind(content)
-    .execute(db)
-    .await?;
-    Ok(())
+#[derive(Deserialize)]
+pub(super) struct Selection {
+    photo_id: Option<String>,
 }
 
 pub(super) async fn read(
     State(app): State<Application>,
     actor: Actor,
     Path(id): Path<i64>,
+    Query(selection): Query<Selection>,
     headers: HeaderMap,
 ) -> Result<Response> {
+    let photo_id = selection.photo_id.as_deref().map(client_id).transpose()?;
     let mut tx = begin(&app, &actor).await?;
     access(&mut tx, actor.id(), id, false).await?;
     let content = sqlx::query_scalar::<_, Vec<u8>>(
-        "SELECT content FROM astering_wellness_photos WHERE entry_id=$1",
+        "SELECT content FROM astering_wellness_photos WHERE entry_id=$1
+           AND (($2::text IS NULL AND position=0) OR photo_id=$2::text::uuid)",
     )
     .bind(id)
+    .bind(photo_id)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(MISSING)?;

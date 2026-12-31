@@ -4,6 +4,9 @@
 pub(crate) mod agent;
 mod comments;
 mod entries;
+mod follow;
+pub(crate) use follow::Runs;
+mod gallery;
 mod photos;
 mod receipts;
 pub(crate) mod reviews;
@@ -41,6 +44,11 @@ pub(crate) fn routes() -> Router<Application> {
         DefaultBodyLimit::max(astering_conversations::camera::MAX_CAMERA_BYTES + 128 * 1024);
     Router::new()
         .route("/media/convert-photo", post(photos::convert).layer(binary))
+        .route(
+            "/wellness/photo-uploads",
+            post(gallery::upload).layer(binary),
+        )
+        .route("/wellness/photo-uploads/{id}", delete(gallery::discard))
         .route(
             "/wellness/photo-entries",
             post(entries::create_photo).layer(binary),

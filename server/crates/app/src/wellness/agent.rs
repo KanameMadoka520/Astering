@@ -6,7 +6,7 @@ use chrono_tz::Tz;
 use uuid::Uuid;
 
 mod write;
-pub(crate) use write::{execute, prepare};
+pub(crate) use write::{execute, normalize, prepare};
 
 type ToolResult<T> = std::result::Result<T, ToolError>;
 
@@ -134,12 +134,12 @@ struct Entry {
     kcal: Option<i32>,
     logged_at: DateTime<Utc>,
     local_day: NaiveDate,
-    has_photo: bool,
+    photo_count: i64,
 }
 
 const FIELDS: &str = "e.id,e.revision,e.kind,e.description,e.water_ml,e.kcal,
     e.logged_at,e.local_day,
-    EXISTS(SELECT FROM astering_wellness_photos WHERE entry_id=e.id) AS has_photo";
+    (SELECT COUNT(*) FROM astering_wellness_photos WHERE entry_id=e.id) AS photo_count";
 
 fn local(time: DateTime<Utc>, tz: Tz) -> String {
     time.with_timezone(&tz).format("%Y-%m-%dT%H:%M").to_string()
@@ -147,10 +147,14 @@ fn local(time: DateTime<Utc>, tz: Tz) -> String {
 
 impl Entry {
     fn item(&self, tz: Tz) -> Value {
-        json!({"id":self.id,"revision":self.revision,"kind":self.kind,
+        let mut item = json!({"id":self.id,"revision":self.revision,"kind":self.kind,
             "description":self.description,"water_ml":self.water_ml,"kcal":self.kcal,
             "local_time":local(self.logged_at,tz),"local_day":self.local_day,
-            "has_photo":self.has_photo})
+            "has_photo":self.photo_count>0});
+        if self.photo_count > 1 {
+            item["photo_count"] = self.photo_count.into();
+        }
+        item
     }
 }
 
