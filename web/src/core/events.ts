@@ -16,6 +16,7 @@ const connectionQueries = [
 	['arona', 'settings'],
 	['notes', 'models'],
 	['notes', 'live-connections'],
+	['wellness', 'settings'],
 ] as const
 const timers = ['timer.created', 'timer.updated', 'timer.deleted']
 const taskNotices = new Set(['task.comment', 'task.mentioned', 'task.assigned', 'task.deleted'])

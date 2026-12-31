@@ -226,13 +226,16 @@ fn connections(v: &Value) -> &[Value] {
         .map(Vec::as_slice)
         .unwrap_or_default()
 }
-fn owner_connection<'a>(v: &'a Value, id: &str) -> Option<&'a Value> {
+fn owner_card<'a>(v: &'a Value, id: &str) -> Option<&'a Value> {
     if id.is_empty() || id.starts_with("shared-") {
         return None;
     }
     let mut found = connections(v).iter().filter(|c| text(c, "id") == id);
     let c = found.next()?;
-    (found.next().is_none() && c["speech"]["disabled"] != true).then_some(c)
+    found.next().is_none().then_some(c)
+}
+fn owner_connection<'a>(v: &'a Value, id: &str) -> Option<&'a Value> {
+    owner_card(v, id).filter(|c| c["speech"]["disabled"] != true)
 }
 fn protocol(c: &Value) -> &str {
     match text(c, "protocol") {
@@ -727,26 +730,6 @@ async fn choose(State(api): State<Api>, actor: Actor, input: Body<Choice>) -> Re
     }
     catalog(api, actor, Edit::Choose(body)).await
 }
-// Grant changes signal recipients via migration 0004. A name-only
-// change preserves the grant and updates just the encrypted settings.
-const RENAME_HINT: &str = "SELECT pg_notify('astering_live_v1','a:' || recipient_id::text)
- FROM ai_connection_shares WHERE owner_id=$1 AND source_id=ANY($2)
- AND (expires_at IS NULL OR expires_at>now())";
-
-fn renamed_sources(old: &Value, next: &Value) -> Vec<String> {
-    let Some(sources) = next["share_sources"].as_object() else {
-        return Vec::new();
-    };
-    sources
-        .iter()
-        .filter_map(|(id, binding)| {
-            let previous = owner_connection(old, id)?;
-            let current = owner_connection(next, id)?;
-            (previous["name"] != current["name"]).then_some(binding.as_str()?.to_owned())
-        })
-        .collect()
-}
-
 fn personal_speech(v: &Value) -> BTreeMap<&str, BTreeMap<&str, &Value>> {
     connections(v)
         .iter()
@@ -782,8 +765,14 @@ async fn catalog(api: Api, Extension((owner, principal)): Actor, input: Edit) ->
             let _lease = save.then(|| inner.settings_lease(owner)).transpose()?;
             cancel.check()?;
             let mut catalog = load(inner, owner, &access, &trusted, None)?;
+            let admin = share::settings_tx(&access, &trusted)?;
+            let can_manage = admin.is_some();
+            let mut tx = match admin {
+                Some(tx) => Some(tx),
+                None if save => Some(access.guard()?),
+                None => None,
+            };
             let mut detached = vec![];
-            let mut renamed = Vec::new();
             let mut speech_changed = false;
             match input {
                 Edit::Read => {}
@@ -793,8 +782,11 @@ async fn catalog(api: Api, Extension((owner, principal)): Actor, input: Edit) ->
                     {
                         return Err(Error::Changed);
                     }
-                    let (next, removed) = body.apply(&catalog)?;
-                    renamed = renamed_sources(&catalog.private, &next);
+                    let tx = tx.as_mut().ok_or(Error::Storage)?;
+                    let (next, removed) = body.apply(&catalog, |binding| {
+                        share::destination_in_use(tx, owner, binding)
+                    })?;
+                    share::notify_edits(tx, owner, &catalog.private, &next)?;
                     speech_changed = text(&catalog.private, "transcription")
                         != text(&next, "transcription")
                         || personal_speech(&catalog.private) != personal_speech(&next);
@@ -829,26 +821,18 @@ async fn catalog(api: Api, Extension((owner, principal)): Actor, input: Edit) ->
             }
             let mut out = catalog.public()?;
             let revision = writer::revision(&catalog.private)?;
-            let mut admin = share::settings_tx(&access, &trusted)?;
-            if let Some(tx) = &mut admin {
-                share::controls(owner, &catalog.private, tx, &mut out, &inner.private_models)?;
+            if can_manage {
+                share::controls(
+                    owner,
+                    &catalog.private,
+                    tx.as_mut().ok_or(Error::Storage)?,
+                    &mut out,
+                    &inner.private_models,
+                )?;
             }
             if save {
-                let mut tx = match admin {
-                    Some(tx) => tx,
-                    None => access.guard()?,
-                };
+                let mut tx = tx.ok_or(Error::Storage)?;
                 notify_preferences(&mut tx, owner, speech_changed)?;
-                if !renamed.is_empty() {
-                    tokio::runtime::Handle::current()
-                        .block_on(
-                            sqlx::query(RENAME_HINT)
-                                .bind(owner.0)
-                                .bind(&renamed)
-                                .execute(&mut *tx),
-                        )
-                        .map_err(|_| Error::Storage)?;
-                }
                 if !detached.is_empty() {
                     // A detached source is already unusable after atomic rename.
                     // DB cleanup is scoped to this owner. An interrupted commit

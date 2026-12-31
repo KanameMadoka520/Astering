@@ -153,9 +153,9 @@ def delivery(server,other,records):
     with Peer(server+"/v2/ws") as first,Peer(other+"/v1/ws") as second,Peer(server+"/v2/ws") as unrelated:
         # No separate subscribe or client-to-server barrier on the first
         # connection. The first write after the receipt must reach it.
-        second.listen(peer,"notification.created","ai.connections.changed")
-        unrelated.listen(token,"notification.created","ai.connections.changed")
-        events=["notification.created","ai.connections.changed"]
+        events=["notification.created","ai.connections.changed","ai.preferences.changed"]
+        second.listen(peer,*events)
+        unrelated.listen(token,*events)
         first.send(action="auth",token=peer,initial_events=events)
         assert first.receive()=={"action":"auth.success","success":True,"subscribed":sorted(events)}
         task=author(project+"/tasks",body={"title":"Only once"},code=201).json()["id"]
@@ -191,20 +191,30 @@ def delivery(server,other,records):
         profile={"connections":[{"id":"chat","name":"Share","model":"lab","api_key":"synthetic-unused",
                     "kind":"chat","base_url":"https://synthetic.example.test/v1"}],"assistant":"chat"}
         version=operator("/ai/settings",body=profile).json()["share_controls"][0]["version"]
+        owner_edit={"event":"ai.preferences.changed","data":{"user_id":uid}}
+        assert unrelated.receive()==owner_edit
         shares="/ai/connection-shares"
         operator(shares,body={"connection_id":"chat","version":version,"days":0,"allow_automations":False,
                                "recipients":[{"id":rid,"username":login["username"]}]},code=201)
         expected={"event":"ai.connections.changed","data":{"user_id":rid}}
         for stream in [first,second]: assert stream.receive()==expected
         granted=reader("/ai/settings").json()["shared_connections"][0]["id"].removeprefix("shared-")
+        update={"event":"ai.preferences.changed","data":{"user_id":rid}}
         profile["connections"][0]["name"]="Renamed"
         operator("/ai/settings",body=profile)
-        for stream in [first,second]: assert stream.receive()==expected
+        for stream in [first,second]: assert stream.receive()==update
+        assert unrelated.receive()==owner_edit
         assert reader("/ai/settings").json()["shared_connections"][0]["name"]=="Renamed"
+        profile["connections"][0]["model"]="updated-model"
+        operator("/ai/settings",body=profile)
+        for stream in [first,second]: assert stream.receive()==update
+        assert unrelated.receive()==owner_edit
+        current=reader("/ai/settings").json()["shared_connections"][0]
+        assert current["model"]=="updated-model" and current["id"]=="shared-"+granted
         operator(shares+"/"+granted,method="DELETE",code=204)
         for stream in [first,second]: assert stream.receive()==expected
         assert unrelated.receive(.2) is None
-        print("ok • AI grant, rename and removal only invalidate recipient caches, without provider, owner, source or credential details")
+        print("ok • AI grant, rename, model update and removal send account-scoped hints without connection details")
 
 
 def revoke(server,records):

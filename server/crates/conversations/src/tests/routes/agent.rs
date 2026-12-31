@@ -258,6 +258,7 @@ async fn go(db: PgPool, _: String) {
 struct TestTools {
     calls: Mutex<Vec<Uuid>>,
     fence: Mutex<Option<Arc<WriteFence>>>,
+    catalog_owner: Option<Owner>,
 }
 
 #[derive(Default)]
@@ -290,7 +291,7 @@ impl Tools for TestTools {
         actor: &Principal,
         _options: &Options,
     ) -> std::result::Result<Vec<Definition>, ToolError> {
-        assert_eq!(actor.user_id.get(), B.0);
+        assert_eq!(actor.user_id.get(), self.catalog_owner.unwrap_or(B).0);
         let mut defs = vec![Definition {
             module: Module::ProjectTasks,
             effect: Effect::Write,

@@ -81,6 +81,8 @@ pub enum Error {
     Trashed,
     #[error("unavailable shared connection")]
     UnavailableChoice,
+    #[error("shared connection destination is in use")]
+    SharedDestinationChanged,
     #[error("invalid conversation metadata")]
     InvalidMetadata,
     #[error("conversation not found")]

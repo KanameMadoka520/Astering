@@ -51,6 +51,7 @@ async function actor(user, width, path, ready) {
 	page.on('pageerror', (err) => issues.push(err.name))
 	let subscriptions = 0
 	let changes = 0
+	let catalogueUpdates = 0
 	page.on('websocket', (socket) => {
 		if (new URL(socket.url()).pathname !== `${api}/ws`) return
 		socket.on('framesent', ({ payload }) => {
@@ -61,8 +62,11 @@ async function actor(user, width, path, ready) {
 		socket.on('framereceived', ({ payload }) => {
 			if (typeof payload !== 'string') return
 			const event = JSON.parse(payload)
-			if (event.action === 'auth.success' && event.subscribed?.includes('ai.connections.changed')) subscriptions++
-			if (event.event === 'ai.connections.changed' && event.data?.user_id === user.uid) changes++
+			if (event.action === 'auth.success' && event.subscribed?.includes('ai.connections.changed'))
+				subscriptions++
+			if (event.data?.user_id !== user.uid) return
+			if (event.event === 'ai.connections.changed') changes++
+			if (event.event === 'ai.preferences.changed') catalogueUpdates++
 		})
 	})
 	await english(page, user.uid)
@@ -76,7 +80,14 @@ async function actor(user, width, path, ready) {
 		await page.locator('button[type=submit]').click()
 	}
 	await expect(page.locator(ready)).toBeVisible()
-	return { context, headers, page, subscriptions: () => subscriptions, changes: () => changes }
+	return {
+		context,
+		headers,
+		page,
+		subscriptions: () => subscriptions,
+		changes: () => changes,
+		catalogueUpdates: () => catalogueUpdates,
+	}
 }
 
 try {
@@ -202,11 +213,31 @@ try {
 	const completed = (await record()).turns
 	assert.equal(completed.length, 3)
 	assert.ok(!completed[1].result.reply?.includes('The obsolete grant should never deliver this text.'))
+
+	await dialog.getByText('Close', { exact: true }).click()
+	await owner.page.locator('[data-arona-connection=arona-fixture] [data-edit]').click()
+	const editor = owner.page.getByRole('dialog', { name: 'Edit connection', exact: true })
+	await editor.locator('input[name=model]').fill('arona-lab-new')
+	const save = response(owner.page, 'POST', (path) => path === settings)
+	const accessChanges = reader.changes()
+	const earlierUpdates = reader.catalogueUpdates()
+	await editor.locator('[data-connection-save]').click()
+	assert.equal((await save).status(), 200)
+	await expect(editor).toHaveCount(0)
+	await expect.poll(reader.catalogueUpdates).toBeGreaterThan(earlierUpdates)
+	await config.click()
+	const retained = picker.locator('option[value^="shared-"]')
+	await expect(retained).toHaveCount(1)
+	await expect(retained).toHaveAttribute('value', next)
+	await expect(retained).toContainText('arona-lab-new')
+	await expect(picker).toHaveValue(next)
+	assert.equal(reader.changes(), accessChanges)
+	await btn(reader.page.locator('.ar-config'), 'Done').click()
 	assert.ok(await reader.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1))
 	assert.equal(await reader.page.evaluate(() => performance.timeOrigin), chatDocument)
 	assert.deepEqual(issues, [])
 	console.log(
-		'PASS real shared chat, active revocation, stale API denial, retained draft, explicit fresh grant',
+		'PASS real shared chat, active revocation, retained draft, explicit fresh grant and live model update on the same grant',
 		engine,
 	)
 } catch (error) {

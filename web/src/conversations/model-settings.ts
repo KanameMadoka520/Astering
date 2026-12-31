@@ -140,7 +140,14 @@ export function host(raw?: string) {
 	}
 }
 
+export const sharedDestinationConflict = (err: unknown) =>
+	err instanceof Failure && err.detail === 'ai_shared_destination_changed'
+
 export function explain(err: unknown, zh: boolean) {
+	if (sharedDestinationConflict(err))
+		return zh
+			? '此连接仍有有效共享。更换服务地址、协议或服务账户前，请新建连接，或先撤销现有授权。'
+			: 'This connection has active grants. To change its endpoint, protocol, or service account, create a new connection or revoke the existing grants first.'
 	if (err instanceof Failure) {
 		if (err.status === 409 || err.status === 404)
 			return zh ? '记录已变化，刷新后再试。' : 'The record has changed. Refresh and retry.'

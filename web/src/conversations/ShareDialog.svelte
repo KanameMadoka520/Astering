@@ -120,7 +120,12 @@
 <dialog class="ar-ui-dialog" {@attach modal} aria-labelledby="share-connection" oncancel={back}>
 	<header>
 		<h2 id="share-connection">{zh ? '共享连接' : 'Share connection'} · {entry.name}</h2>
-		<button class="icon-key" disabled={busy} aria-label={localize('misc.close', zh ? '关闭' : 'Close')} onclick={back}>
+		<button
+			class="icon-key"
+			disabled={busy}
+			aria-label={localize('misc.close', zh ? '关闭' : 'Close')}
+			onclick={back}
+		>
 			<X size={20} />
 		</button>
 	</header>
@@ -161,9 +166,15 @@
 				</label>
 				{#if restricted}
 					<p class="ar-warning">
-						{zh
-							? '站点现已限制此连接。原有授权暂时无法使用，仍可在这里撤销。'
-							: 'This site now limits the connection. Previous grants cannot be used. You may still revoke them here.'}
+						{#if entry.speech?.disabled}
+							{zh
+								? '连接已停用。重新启用后，有效的授权会恢复使用。你也可以在这里撤销授权。'
+								: 'This connection is disabled. Active grants work again when you enable it. You can also revoke them here.'}
+						{:else}
+							{zh
+								? '站点现已限制此连接。原有授权暂时无法使用，仍可在这里撤销。'
+								: 'This site now limits the connection. Previous grants cannot be used. You may still revoke them here.'}
+						{/if}
 					</p>
 				{:else}
 					<label class="ar-switch">

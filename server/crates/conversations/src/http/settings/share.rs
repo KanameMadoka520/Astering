@@ -40,6 +40,12 @@ const GRANT: &str = "INSERT INTO ai_connection_shares(id,owner_id,recipient_id,s
                       CASE WHEN $3::int=0 THEN NULL ELSE (now() AT TIME ZONE 'UTC')+make_interval(days=>$3::int) END,$4
                FROM UNNEST($5::text[],$6::bigint[]) AS grants(gid,recipient) ON CONFLICT DO NOTHING";
 const REVOKE: &str = "DELETE FROM ai_connection_shares WHERE owner_id=$1 AND id=$2";
+const DESTINATION_IN_USE: &str = "SELECT EXISTS(SELECT 1 FROM ai_connection_shares
+ WHERE owner_id=$1 AND source_id=$2 AND (expires_at IS NULL OR expires_at>now() AT TIME ZONE 'UTC'))";
+const EDIT_HINT: &str = "SELECT pg_notify('astering_live_v1',
+ CASE WHEN source_id=ANY($3) THEN 'a:' ELSE 'c:' END || recipient_id::text)
+ FROM ai_connection_shares WHERE owner_id=$1 AND (source_id=ANY($2) OR source_id=ANY($3))
+ AND (expires_at IS NULL OR expires_at>now() AT TIME ZONE 'UTC')";
 
 type Tx = Transaction<'static, Postgres>;
 
@@ -110,6 +116,52 @@ fn operator(access: &Access, trusted: &[i64]) -> Result<Tx> {
     Ok(tx)
 }
 
+pub(super) fn destination_in_use(tx: &mut Tx, owner: Owner, source: &str) -> Result<bool> {
+    Handle::current()
+        .block_on(
+            sqlx::query_scalar(DESTINATION_IN_USE)
+                .bind(owner.0)
+                .bind(source)
+                .fetch_one(&mut **tx),
+        )
+        .map_err(|_| Error::Storage)
+}
+
+pub(super) fn notify_edits(tx: &mut Tx, owner: Owner, before: &Value, after: &Value) -> Result<()> {
+    let Some(sources) = after["share_sources"].as_object() else {
+        return Ok(());
+    };
+    let mut chat = Vec::new();
+    let mut speech = Vec::new();
+    for (id, binding) in sources {
+        if let (Some(old), Some(new), Some(source)) = (
+            owner_card(before, id),
+            owner_card(after, id),
+            binding.as_str(),
+        ) && old != new
+        {
+            if old["kind"] == "transcription" || new["kind"] == "transcription" {
+                speech.push(source);
+            } else {
+                chat.push(source);
+            }
+        }
+    }
+    if !chat.is_empty() || !speech.is_empty() {
+        // A text edit only refreshes the directory. Speech changes also recheck active recording.
+        Handle::current()
+            .block_on(
+                sqlx::query(EDIT_HINT)
+                    .bind(owner.0)
+                    .bind(chat)
+                    .bind(speech)
+                    .execute(&mut **tx),
+            )
+            .map_err(|_| Error::Storage)?;
+    }
+    Ok(())
+}
+
 pub(super) fn controls(
     owner: Owner,
     private: &Value,
@@ -127,10 +179,11 @@ pub(super) fn controls(
     let mut out = vec![];
     for c in connections(private) {
         let id = text(c, "id");
-        if owner_connection(private, id).is_none() {
+        let source = text(&private["share_sources"], id);
+        let enabled = c["speech"]["disabled"] != true;
+        if owner_card(private, id).is_none() || (!enabled && source.is_empty()) {
             continue;
         }
-        let source = text(&private["share_sources"], id);
         let mut item = json!({"connection_id":id,"version":writer::version(c)?,"count":0});
         if let Some((_, count, expiry)) = rows.iter().find(|r| r.0 == source) {
             item["count"] = (*count).into();
@@ -139,9 +192,10 @@ pub(super) fn controls(
             }
         }
         // Keep old grants revocable after the operator narrows a route.
-        if routes
-            .resolve(owner.0, id, true, text(c, "base_url"), protocol(c))
-            .is_err()
+        if !enabled
+            || routes
+                .resolve(owner.0, id, true, text(c, "base_url"), protocol(c))
+                .is_err()
         {
             item["revoke_only"] = true.into();
         }
@@ -169,7 +223,7 @@ fn source(private: &Value, id: &str, version: &str, automation: bool) -> Result<
     if !valid_source(id, version) {
         return Err(Error::InvalidPage);
     }
-    let connection = owner_connection(private, id).ok_or(Error::Changed)?;
+    let connection = owner_card(private, id).ok_or(Error::Changed)?;
     if writer::version(connection)? != version || automation && connection["kind"] != "chat" {
         return Err(Error::Changed);
     }

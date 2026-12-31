@@ -280,6 +280,26 @@ impl Connection {
                 == speech.map(|s| s.app_id.as_str()).unwrap_or_default()
     }
 
+    fn same_share_destination(&self, before: &Value) -> bool {
+        let address = |field| text(before, field).trim().trim_end_matches('/');
+        self.kind == text(before, "kind")
+            && self.base_url == address("base_url")
+            && self.protocol == protocol(before)
+            && self.web_search_base_url == address("web_search_base_url")
+            && self.web_search_protocol == text(before, "web_search_protocol")
+            && match &self.speech {
+                Some(speech) => {
+                    let old = &before["speech"];
+                    speech.workspace_id == text(old, "workspace_id")
+                        && speech.app_id == text(old, "app_id")
+                        && speech.resource_id == text(old, "resource_id")
+                }
+                None => ["workspace_id", "app_id", "resource_id"]
+                    .iter()
+                    .all(|field| text(&before["speech"], field).is_empty()),
+            }
+    }
+
     fn key(&mut self, old: &Value) -> Result<()> {
         let find = |id: &str| connections(old).iter().find(|c| text(c, "id") == id);
         let before = find(&self.id);
@@ -396,7 +416,11 @@ pub(super) fn revision(private: &Value) -> Result<String> {
 }
 
 impl Settings {
-    pub(super) fn apply(mut self, catalog: &Catalog) -> Result<(Value, Vec<String>)> {
+    pub(super) fn apply(
+        mut self,
+        catalog: &Catalog,
+        mut destination_in_use: impl FnMut(&str) -> Result<bool>,
+    ) -> Result<(Value, Vec<String>)> {
         if self.connections.len() > 20 || !matches!(self.persona.as_str(), "" | "arona" | "none") {
             return Err(Error::InvalidPage);
         }
@@ -406,6 +430,13 @@ impl Settings {
             c.validate()?;
             if !ids.insert(c.id.clone()) {
                 return Err(Error::InvalidPage);
+            }
+            if let Some(previous) = owner_card(old, &c.id)
+                && let Some(binding) = old["share_sources"][&c.id].as_str()
+                && !c.same_share_destination(previous)
+                && destination_in_use(binding)?
+            {
+                return Err(Error::SharedDestinationChanged);
             }
             c.key(old)?;
             c.fallback_keys(old)?;
@@ -438,16 +469,11 @@ impl Settings {
         if let Some(sources) = old["share_sources"].as_object() {
             for (id, binding) in sources {
                 let source = binding.as_str().ok_or(Error::InvalidRecord)?;
-                if let (Some(a), Some(b)) = (owner_connection(old, id), owner_connection(&next, id))
-                {
-                    let mut before = a.clone();
-                    before["name"] = b["name"].clone();
-                    if version(&before)? == version(b)? {
-                        next["share_sources"][id] = binding.clone();
-                        continue;
-                    }
+                if ids.contains(id) && owner_card(old, id).is_some() {
+                    next["share_sources"][id] = binding.clone();
+                } else {
+                    detached.push(source.into());
                 }
-                detached.push(source.into());
             }
         }
         Ok((next, detached))
@@ -485,6 +511,9 @@ pub(super) fn present(api: &Api, reply: Result<(Value, String)>) -> Response {
             response
         }
         Err(Error::Changed) => api.failure(StatusCode::CONFLICT, "ai_share_changed"),
+        Err(Error::SharedDestinationChanged) => {
+            api.failure(StatusCode::CONFLICT, "ai_shared_destination_changed")
+        }
         Err(Error::UnavailableChoice) => {
             api.failure(StatusCode::BAD_REQUEST, "shared_connection_unavailable")
         }
@@ -573,7 +602,7 @@ mod tests {
         let apply = |connection: Value| {
             serde_json::from_value::<Settings>(json!({"connections":[connection]}))
                 .unwrap()
-                .apply(&catalog)
+                .apply(&catalog, |_| Ok(false))
         };
         assert_eq!(
             owned(&c)["fallback_keys"],
@@ -602,7 +631,8 @@ mod tests {
         assert!(matches!(apply(c.clone()), Err(Error::InvalidPage)));
         c["fallback_keys"] = json!([]);
         let (cleared, detached) = apply(c).unwrap();
-        assert_eq!(detached, ["test-binding"]);
+        assert!(detached.is_empty());
         assert!(cleared["connections"][0]["fallback_keys"].is_null());
+        assert_eq!(cleared["share_sources"]["test"], "test-binding");
     }
 }

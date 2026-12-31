@@ -775,14 +775,11 @@
 				{/if}
 			</fieldset>
 			{#if control?.count}
-				{#key reviewedRevision}
-					<label class="ar-switch ar-warning">
-						<input type="checkbox" required />
-						{zh
-							? `已共享给 ${control.count} 人。除更名和轮换密钥外，修改配置会撤销现有共享。我已了解。`
-							: `Shared with ${control.count}. I understand edits revoke grants except renaming or rotating keys.`}
-					</label>
-				{/key}
+				<p class="ar-disclosure">
+					{zh
+						? `已共享给 ${control.count} 人。保存模型等设置后，接收人会自动收到更新。更换服务地址或协议须先结束现有共享，或新建连接。`
+						: `Shared with ${control.count}. Recipients get saved model and settings updates automatically. To change the endpoint or protocol, revoke active grants or create a new connection.`}
+				</p>
 			{/if}
 		</div>
 		{#if reviewKey && !saveBlocked}

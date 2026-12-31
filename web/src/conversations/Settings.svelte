@@ -39,6 +39,7 @@
 		save,
 		settings,
 		savedFallbackKeys,
+		sharedDestinationConflict,
 		writable,
 		type ConnectionForm,
 		type Entry,
@@ -181,7 +182,8 @@
 		} catch (e) {
 			if (owner === session && !owner.signal.aborted) {
 				error = explain(e, zh)
-				if (editor && e instanceof Failure && e.status === 409) conflict = 'refresh'
+				if (editor && e instanceof Failure && e.status === 409 && !sharedDestinationConflict(e))
+					conflict = 'refresh'
 			}
 		} finally {
 			if (owner === session) busy = false
@@ -218,7 +220,15 @@
 	})
 	$effect(() => {
 		const next = directory.data
-		if (!observing || !next?.settingsVersion || busy || testing || removing || sharing || session.signal.aborted)
+		if (
+			!observing ||
+			!next?.settingsVersion ||
+			busy ||
+			testing ||
+			removing ||
+			sharing ||
+			session.signal.aborted
+		)
 			return
 		if (editor) {
 			// A background check can revoke a share but must not advance the editor's write revision.
