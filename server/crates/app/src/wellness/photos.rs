@@ -157,23 +157,30 @@ fn media(data: &[u8]) -> Result<&'static str> {
     }
 }
 
-fn jpeg(data: &[u8], chat: bool) -> Result<Vec<u8>> {
-    jpeg_at(data, chat, 1600)
+enum Rendition {
+    Journal,
+    Model { small: bool },
 }
 
-fn jpeg_at(data: &[u8], chat: bool, edge: u32) -> Result<Vec<u8>> {
+fn jpeg(data: &[u8], rendition: Rendition) -> Result<Vec<u8>> {
+    // A dense but valid journal photo can exceed the inference byte budget.
+    // Compress only the model's copy further when that happens.
+    let (input_edge, pixels, edge, budget) = match rendition {
+        Rendition::Journal => (16384, 50_000_000, 1600, MAX_CAMERA_BYTES),
+        Rendition::Model { small } => {
+            (4096, 8_000_000, if small { 768 } else { 1600 }, MODEL_LIMIT)
+        }
+    };
     let mut reader = image::ImageReader::new(Cursor::new(data))
         .with_guessed_format()
         .map_err(|_| BAD_PHOTO)?;
     let mut limits = Limits::default();
-    let input_edge = if chat { 16384 } else { 4096 };
     limits.max_image_width = Some(input_edge);
     limits.max_image_height = Some(input_edge);
     limits.max_alloc = Some(256 * 1024 * 1024);
     reader.limits(limits);
     let mut decoder = reader.into_decoder().map_err(|_| BAD_PHOTO)?;
     let (w, h) = decoder.dimensions();
-    let pixels = if chat { 50_000_000 } else { 8_000_000 };
     if w == 0
         || h == 0
         || u64::from(w) * u64::from(h) > pixels
@@ -191,13 +198,18 @@ fn jpeg_at(data: &[u8], chat: bool, edge: u32) -> Result<Vec<u8>> {
     if let Some(orientation) = orientation {
         picture.apply_orientation(orientation);
     }
-    let rgb = picture.into_rgb8();
-    for quality in [88, 72] {
+    let mut rgb = picture.into_rgb8();
+    for (max_edge, quality) in [(edge, 88), (1152, 82), (768, 72)] {
+        if rgb.width().max(rgb.height()) > max_edge {
+            rgb = image::DynamicImage::ImageRgb8(rgb)
+                .thumbnail(max_edge, max_edge)
+                .into_rgb8();
+        }
         let mut result = Vec::new();
         JpegEncoder::new_with_quality(&mut result, quality)
             .encode_image(&rgb)
             .map_err(|_| BAD_PHOTO)?;
-        if result.len() <= MODEL_LIMIT {
+        if result.len() <= budget {
             return Ok(result);
         }
     }
@@ -229,7 +241,7 @@ pub(super) async fn from_chat(bytes: &[u8], mime: &str, hash: &str) -> Result<Ve
                 .then_some(gif)
                 .ok_or(BAD_PHOTO);
         }
-        jpeg(&data, true)
+        jpeg(&data, Rendition::Journal)
     })
     .await
     .map_err(|_| BAD_PHOTO)?
@@ -257,12 +269,7 @@ pub(super) async fn prepare(
             return Err(LARGE);
         }
         if camera::is_heic(&data) {
-            let converted = camera::jpeg(&data, 1600).map_err(|_| BAD_PHOTO)?;
-            return if converted.len() <= MODEL_LIMIT {
-                Ok(Some(converted))
-            } else {
-                jpeg(&converted, false).map(Some)
-            };
+            return camera::jpeg(&data, 1600).map(Some).map_err(|_| BAD_PHOTO);
         }
         media(&data)?;
         if let Some((w, h)) =
@@ -274,7 +281,7 @@ pub(super) async fn prepare(
             return Ok(Some(data));
         }
         // No EXIF/GPS from still photographs is stored or forwarded.
-        jpeg(&data, true).map(Some)
+        jpeg(&data, Rendition::Journal).map(Some)
     })
     .await
 }
@@ -284,7 +291,7 @@ pub(super) async fn for_model(content: Vec<u8>, small: bool) -> Result<Vec<u8>> 
     if !small && media(&content)? == "image/jpeg" && content.len() <= MODEL_LIMIT {
         return Ok(content);
     }
-    blocking(move || jpeg_at(&content, false, if small { 768 } else { 1600 })).await
+    blocking(move || jpeg(&content, Rendition::Model { small })).await
 }
 
 #[derive(Deserialize)]
@@ -403,6 +410,34 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(media(&data).unwrap(), "image/jpeg");
+    }
+
+    #[tokio::test]
+    async fn journal_accepts_detail_that_requires_a_smaller_inference_copy() {
+        // A reproducible high-detail fixture without a multi-megabyte file.
+        let mut pixels = image::RgbImage::new(1366, 1366);
+        let mut state = 42u32;
+        for byte in pixels.as_mut() {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            *byte = (state >> 24) as u8;
+        }
+        let mut file = Cursor::new(Vec::new());
+        pixels.write_to(&mut file, ImageFormat::Png).unwrap();
+        let stored = prepare(None, Some(file.into_inner()))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(stored.len() > MODEL_LIMIT);
+        let model = for_model(stored.clone(), false).await.unwrap();
+        assert!(model.len() <= MODEL_LIMIT);
+        let edge = |bytes: &[u8]| {
+            image::ImageReader::with_format(Cursor::new(bytes), ImageFormat::Jpeg)
+                .into_dimensions()
+                .unwrap()
+                .0
+        };
+        assert_eq!(edge(&stored), 1366);
+        assert!(edge(&model) < edge(&stored));
     }
 
     #[tokio::test]

@@ -64,7 +64,7 @@
 
 单张图片原件上限为 30 MiB（31,457,280 字节），站点可为网盘等文件配置更低限额。常见手机 8 位和 10 位 HEIC / HEIF 静态照片可以直接选取，实际解码依据文件内容。支持旋转信息。服务器限制静图不超过 5,000 万像素且最长边不超过 16,384 像素。多帧 HEIF 序列和实况视频不在此范围。
 
-浏览器能处理时优先本机转换。需要本站协助预览时，通过登录后的 `/api/v2/media/convert-photo` 传输，转换接口不留存原图。手动餐食保留最长边 1600 像素的去元数据 JPEG。阿罗娜直接上传的 HEIC 或从网盘选入的 HEIC 使用最长边 4096 像素的 JPEG 聊天副本。要留存相机原件，先传到网盘或作为任务附件，下载时可取回原图。
+浏览器能处理时优先本机转换。需要本站协助预览时，通过登录后的 `/api/v2/media/convert-photo` 传输，转换接口不留存原图。手动餐食保留最长边 1600 像素的去元数据 JPEG。超过 2 MiB 的餐食照片会在分析时生成更小的模型副本，打卡里保存的照片保持不变。阿罗娜直接上传的 HEIC 或从网盘选入的 HEIC 使用最长边 4096 像素的 JPEG 聊天副本。要留存相机原件，先传到网盘或作为任务附件，下载时可取回原图。
 
 GIF、APNG 和动画 WebP 在限制内保留原件，不经单帧画布转换。动图可能含有原文件中的元数据，分享前请自行确认。
 
@@ -92,6 +92,6 @@ Your journal is private by default. Share by exact username to grant access to p
 
 The meal editor stages pictures separately, then saves the entire ordered gallery atomically. Unused uploads expire after 24 hours. The editor has no fixed per-meal count. Chat follows its 16-attachment limit per turn. Arona uses visible portions or explains a typical-serving assumption. A missing range can trigger one more look. Large batches are split and reconciled as a single meal. Additional model calls may cost extra. A failed group never becomes a partial comment. Progress requests reuse the same request ID.
 
-Images may be up to 30 MiB each. Supported HEIC and HEIF stills become JPEGs for chats and meals. Use Drive or task attachments for the original camera file. Allow multipart overhead and up to 42 MiB per request for older Base64 uploads at your reverse proxy.
+Images may be up to 30 MiB each. Supported HEIC and HEIF stills become JPEGs for chats and meals. Photos larger than 2 MiB get a smaller copy for analysis without changing the saved journal photo. Use Drive or task attachments for the original camera file. Allow multipart overhead and up to 42 MiB per request for older Base64 uploads at your reverse proxy.
 
 Before upgrading, pause writes, verify a restorable backup, and run `astering migrate up` with the new service. Deploy the matching web client. Migrations `0014_wellness` and `0015_wellness_rest` grant no access and refuse to remove tables containing journal data. Migration `0017_wellness_gallery` keeps the existing bytes as the first image and blocks downgrades that would lose pending or additional images.
