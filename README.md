@@ -64,14 +64,14 @@ Astering 是面向个人和小团队的自托管项目管理与记录系统，�
 | 在新服务器部署 | [Linux amd64 Docker 镜像](https://github.com/KanameMadoka520/Astering/releases/download/v3.5.0/astering-v3.5.0-linux-amd64.docker.tar.gz) · [Compose 新装包](https://github.com/KanameMadoka520/Astering/releases/download/v3.5.0/astering-v3.5.0-compose.tar.gz) · [逐步安装](deploy/standalone/README.md) |
 | 在 Linux 直接运行 | [Rust 可执行文件与完整网页](https://github.com/KanameMadoka520/Astering/releases/download/v3.5.0/astering-v3.5.0-linux-amd64.tar.gz) · [安装与 systemd](docs/rewrite/PRIVATE-INSTALL.md) |
 | 从 2.7.1-aster.81 迁移 | [升级、备份和回退](docs/upgrade-3.md) · [存储转换](docs/rewrite/SOURCE-TRANSFER.md) |
-| 在 Android 上使用 | [下载签名 APK](https://github.com/KanameMadoka520/Astering/releases/download/v3.5.0/astering-v3.1.0-aster.83-android.apk) · [连接站点、录音和通知](docs/android-client.md) |
+| 在 Android 上使用 | [下载签名 APK](https://github.com/KanameMadoka520/Astering/releases/download/v3.5.0/astering-v3.5.0-aster.84-android.apk) · [连接站点、录音和通知](docs/android-client.md) |
 | 阅读和复现这一版 | [源码快照](https://github.com/KanameMadoka520/Astering/releases/download/v3.5.0/astering-v3.5.0-source.tar.gz) · [文件校验值](https://github.com/KanameMadoka520/Astering/releases/download/v3.5.0/SHA256SUMS) · [版本说明](docs/release-3.5.0.md) |
 
 **首次安装**使用 PostgreSQL 和独立文件卷。按[安装指南](deploy/standalone/README.md)校验并载入镜像，初始化空库，创建第一个账户。默认只在本机 `127.0.0.1:13458` 提供服务，注册和外发任务关闭。正式访问请配置自己的 [HTTPS 域名](docs/rewrite/REVERSE-PROXY.zh-CN.md)。
 
 **已有数据**请先在隔离副本演练。保留数据库、文件树、加密配置、原服务密钥和权限映射。旧站升级走 `migrate up`，`migrate init` 只适用于确认为空的新库。恢复写入后回退必须包含新写入。
 
-**Android 8.0+ · ARM64**　客户端版本为 `3.1.0-aster.83`。已安装该版的用户连接升级后的站点即可同步偏好，无需重装。桌面和启动图标已更新为黑底黄星。第一次打开时手动填写服务器 HTTPS 地址。旧版可用头像菜单中的客户端设置检查更新，也可以安装上面的同签名 APK。正在录音时先保存再升级。可选本地识别模型在应用内另行下载。
+**Android 8.0+ · ARM64**　客户端版本为 `3.5.0-aster.84`。支持一次选择多张餐食照片，超过 100 张也能完整接收系统返回的列表。第一次打开时手动填写服务器 HTTPS 地址。旧版可用头像菜单中的客户端设置检查更新，也可以安装上面的同签名 APK。正在录音时先保存再升级。可选本地识别模型在应用内另行下载。
 
 ## 从一段现场记录到一份完成的项目
 

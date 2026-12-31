@@ -16,7 +16,7 @@
 2. 在副本验证 3.5.0 的 `migrate up`。确认 17/17、`migrate audit` 和 `doctor` 通过，核对既有照片归属、数量和内容，再对生产库执行相同步骤。服务与网页一起更新。
 3. 原有照片保留全部字节并排在第一位。不要用 3.4.x 写入新结构。存在已暂存的图片或多图餐食时，0017 会拒绝回退。保留现有数据，使用兼容版本修复。恢复开放后切勿用升级前的备份覆盖新写入。
 
-本次 Android 原生客户端没有变化。附带的签名 APK 为 `3.1.0-aster.83`，已安装此版本的用户无需重装。
+Android `3.5.0-aster.84` 修复了系统一次返回超过 100 个文件时列表被截断的问题。后台逐个核验读取权限，切换账号或站点时取消尚未完成的选择。已有客户端可在「客户端设置 → 检查更新」中覆盖升级。
 
 ## English
 
@@ -26,4 +26,4 @@
 
 **Keep model shares in sync.** Changing a model on the same connection preserves grants and template references. To change the service endpoint or protocol, use a separate connection or revoke the shares first. Expiration, explicit revocation and connection removal still apply.
 
-**Upgrade.** Stop writes, back up PostgreSQL, files, configuration and keys, and rehearse recovery and migration on an isolated copy. Apply migration 0017 with `migrate up`, check 17/17, run `migrate audit` and `doctor`, verify the existing photos and update both the service and the web client. Staged uploads or multi-photo entries block a downgrade. Never overwrite new writes with an earlier backup. Android build 83 is unchanged.
+**Upgrade.** Stop writes, back up PostgreSQL, files, configuration and keys, and rehearse recovery and migration on an isolated copy. Apply migration 0017 with `migrate up`, check 17/17, run `migrate audit` and `doctor`, verify the existing photos and update both the service and the web client. Staged uploads or multi-photo entries block a downgrade. Never overwrite new writes with an earlier backup. Android build 84 keeps the full file selection, checks access in the background and cancels pending selections when you switch accounts or servers.

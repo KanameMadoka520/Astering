@@ -42,7 +42,7 @@ Android 8–10 保留系统 Decor 原有的 `fitsSystemWindows` 与 `adjustResiz
 
 ## 客户端更新
 
-当前 [3.1.0-aster.83 正式安装包](https://github.com/KanameMadoka520/Astering/releases/download/v3.1.0-aster.83/astering-v3.1.0-aster.83-android.apk) 使用黑底黄星图标。已有客户端打开「客户端设置 → 检查更新」，或从 GitHub 下载并覆盖安装。请勿先卸载。应用加载所选服务器的网页，新版打卡和动图预览需该站点已升级到 3.1。
+当前 [3.5.0-aster.84 正式安装包](https://github.com/KanameMadoka520/Astering/releases/download/v3.5.0-aster.84/astering-v3.5.0-aster.84-android.apk) 完整接收系统选取的多张照片。选图期间切换账号或服务器会取消本次选择。已有客户端打开「客户端设置 → 检查更新」，或从 GitHub 下载并覆盖安装。请勿先卸载。应用加载所选服务器的网页，餐食多图需要站点升级到 3.5.0。
 
 从「客户端设置」选择「检查更新」，首次打开及回到前台时还会做有间隔的自动检查（每 12 小时至多一次；手动检查不受这个间隔限制）。检查独立访问 Astering 官方 GitHub Release，不发送所选站点的 Cookie、访问令牌或服务器配置。仅考虑正式、非草稿发布中的确切 Android APK；没有安卓包的服务端发布不会提示升级，已安装版本及更低版本也不会触发。
 

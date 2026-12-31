@@ -62,14 +62,14 @@ Screenshots use synthetic data. Use the packages below or [build the current sou
 | --- | --- |
 | New Docker installation on Linux amd64 | [Docker image](https://github.com/KanameMadoka520/Astering/releases/download/v3.5.0/astering-v3.5.0-linux-amd64.docker.tar.gz) · [Compose kit](https://github.com/KanameMadoka520/Astering/releases/download/v3.5.0/astering-v3.5.0-compose.tar.gz) · [Setup](deploy/standalone/README.md) |
 | Native Linux amd64 | [Binary and web client](https://github.com/KanameMadoka520/Astering/releases/download/v3.5.0/astering-v3.5.0-linux-amd64.tar.gz) · [Operator guide](docs/rewrite/OPERATOR-GUIDE.en.md) |
-| Android 8.0+ on ARM64 | [Signed APK](https://github.com/KanameMadoka520/Astering/releases/download/v3.5.0/astering-v3.1.0-aster.83-android.apk) · [Android sources](android/) |
+| Android 8.0+ on ARM64 | [Signed APK](https://github.com/KanameMadoka520/Astering/releases/download/v3.5.0/astering-v3.5.0-aster.84-android.apk) · [Android sources](android/) |
 | Source and checksums | [Source snapshot](https://github.com/KanameMadoka520/Astering/releases/download/v3.5.0/astering-v3.5.0-source.tar.gz) · [SHA256SUMS](https://github.com/KanameMadoka520/Astering/releases/download/v3.5.0/SHA256SUMS) · [Release notes](docs/release-3.5.0.md) |
 
 **New installation.** Verify the two Docker archives and load the local image. Follow the [Compose instructions](deploy/standalone/README.md) to create a private configuration, provision PostgreSQL and create the first user. The app binds to `127.0.0.1:13458`. Registration and outbound jobs are disabled in this configuration. Set up [HTTPS](docs/rewrite/REVERSE-PROXY.en.md) before remote access.
 
 **Existing installation.** Rehearse on an isolated copy and verify a restorable backup of the database, files, service secret and configuration before switching. The native database is PostgreSQL. Read the [operator guide](docs/rewrite/OPERATOR-GUIDE.en.md) before migrating from `2.7.1-aster.81`. Run `migrate init` only on an empty database. Once users have resumed writing, preserve the latest data through any rollback.
 
-**Android.** The signed `3.1.0-aster.83` APK is unchanged. Connect to your upgraded server to use preference sync. The app icon now matches the black and yellow star on the website. Enter your own HTTPS URL on first launch. Existing users can check for updates in client settings. Save recordings and drafts before installing the upgrade. Offline speech models can be downloaded separately.
+**Android.** The signed `3.5.0-aster.84` APK keeps all photos returned by the system picker, including selections larger than 100. Upgrade your server to 3.5.0 for meal albums. Enter your own HTTPS URL on first launch. Existing users can check for updates in client settings. Save recordings and drafts before installing the upgrade. Offline speech models can be downloaded separately.
 
 ## Working with Astering
 

@@ -4,6 +4,7 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -50,6 +51,8 @@ public final class MainActivity extends Activity {
     private long fileDocument;
     private SitePolicy fileSite;
     private WebView fileWeb;
+    private SessionFence.Ticket fileOwner;
+    private Thread fileReader;
     private AsteringApplication app;
     private final SpeechPlayback speechPlayback = new SpeechPlayback();
     private WebView web;
@@ -410,11 +413,8 @@ public final class MainActivity extends Activity {
         stopSpeech();
         microphoneRequest = -1;
         notificationRequest = -1;
-        fileRequest = -1;
-        fileSite = null;
-        fileWeb = null;
         cancelBrowserAudio(true);
-        if (fileCallback != null) { fileCallback.onReceiveValue(null); fileCallback = null; }
+        finishSelection(null);
     }
 
     private void destroyWeb(boolean clearCache) {
@@ -533,11 +533,12 @@ public final class MainActivity extends Activity {
             @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
                 FileChooserParams parameters) {
                 if (view != web || web != configuredWeb || app.site != selected || !visible || !trusted(view.getUrl())) return false;
-                if (fileCallback != null) fileCallback.onReceiveValue(null);
+                finishSelection(null);
                 fileCallback = callback;
                 fileDocument = document;
                 fileSite = selected;
                 fileWeb = configuredWeb;
+                fileOwner = app.session.ticket();
                 Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                 intent.addCategory(Intent.CATEGORY_OPENABLE);
                 intent.setType("*/*");
@@ -546,9 +547,7 @@ public final class MainActivity extends Activity {
                     fileRequest = nextRequestCode();
                     startActivityForResult(intent, fileRequest);
                 } catch (ActivityNotFoundException | IllegalStateException ignored) {
-                    fileRequest = -1;
-                    fileCallback = null;
-                    callback.onReceiveValue(null);
+                    finishSelection(null);
                 }
                 return true;
             }
@@ -868,25 +867,43 @@ public final class MainActivity extends Activity {
         super.onActivityResult(code, result, data);
         if (code != fileRequest || fileCallback == null) return;
         fileRequest = -1;
-        ValueCallback<Uri[]> pending = fileCallback;
-        fileCallback = null;
-        if (result != RESULT_OK || data == null || web == null || web != fileWeb || webSite != fileSite
-            || document != fileDocument || !trusted(web.getUrl())) {
-            pending.onReceiveValue(null);
+        if (result != RESULT_OK || data == null || !sameFileRecipient()) {
+            finishSelection(null);
             return;
         }
-        if (data.getClipData() != null) {
-            int count = Math.min(100, data.getClipData().getItemCount());
-            Uri[] items = new Uri[count];
-            for (int i = 0; i < count; i++) {
-                items[i] = data.getClipData().getItemAt(i).getUri();
-                if (!readableDocument(items[i])) {
-                    pending.onReceiveValue(null);
-                    return;
-                }
-            }
-            pending.onReceiveValue(items);
-        } else pending.onReceiveValue(readableDocument(data.getData()) ? new Uri[]{data.getData()} : null);
+        ClipData selection = data.getClipData();
+        Uri single = data.getData();
+        // Checking a large selection involves one permission call per item.
+        // Keep those calls off the UI thread and never read any file here.
+        fileReader = new Thread(() -> {
+            Thread worker = Thread.currentThread();
+            Uri[] verified = DocumentSelection.collect(
+                new Uri[selection == null ? 1 : selection.getItemCount()],
+                i -> selection == null ? single : selection.getItemAt(i).getUri(),
+                this::readableDocument);
+            runOnUiThread(() -> {
+                if (worker == fileReader) finishSelection(sameFileRecipient() ? verified : null);
+            });
+        }, "astering-selected-documents");
+        fileReader.start();
+    }
+
+    private boolean sameFileRecipient() {
+        return web != null && web == fileWeb && webSite == fileSite && app.site == fileSite
+            && document == fileDocument && trusted(web.getUrl()) && !isDestroyed() && !isFinishing()
+            && (fileOwner == null ? app.session.ticket() == null : app.session.current(fileOwner));
+    }
+
+    private void finishSelection(Uri[] documents) {
+        ValueCallback<Uri[]> pending = fileCallback;
+        if (fileReader != null) fileReader.interrupt();
+        fileReader = null;
+        fileCallback = null;
+        fileRequest = -1;
+        fileSite = null;
+        fileWeb = null;
+        fileOwner = null;
+        if (pending != null) pending.onReceiveValue(documents);
     }
 
     private void checkLegacy(boolean explicit) {

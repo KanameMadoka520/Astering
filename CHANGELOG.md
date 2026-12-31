@@ -12,6 +12,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Attach, reorder and remove multiple meal photos in Wellness. Log several sent photos from a chat and keep them after the chat is deleted.
 - Estimate visible portions, reassess missing estimates and combine large image sets in balanced batches. Show progress and publish one complete comment.
 - Preserve grants when the owner edits a shared model and refresh recipients' available models. Keep explicit revocation and expiration in effect.
+- Keep all files returned by the Android picker, including selections above 100. Check permissions off the UI thread and cancel when the account or site changes.
 - Apply PostgreSQL migration 0017 before starting the new service. Existing meal photos retain their original bytes and become the first photo.
 
 ## [3.4.1](docs/release-3.4.1.md) - 2026-12-31

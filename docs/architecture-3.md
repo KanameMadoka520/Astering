@@ -104,7 +104,7 @@ Android 在 WebView 内打开用户手动确认的 HTTPS 站点。网页在同�
 
 - 在线笔记听写由原生前台录音服务连接 `/api/v2/notes/live`。本机识别把待同步文字按站点和账号加密暂存，向 `/api/v2/notes/{id}/segments/import` 补传并等待服务端确认。[录音服务](../android/app/src/main/java/space/tcymc/astering/RecordingService.java) · [文字待同步队列](../android/app/src/main/java/space/tcymc/astering/TranscriptOutbox.java)
 - 系统通知通过独立的只读设备授权、后台任务和通知快照工作。到点提醒由系统按已同步的数据处理。[通知同步](../android/app/src/main/java/space/tcymc/astering/NotificationSyncWorker.java) · [服务端设备通知](../server/crates/app/src/client_notifications.rs) · [桥接端点与验证](rewrite/ANDROID.md)
-- 服务端和网页当前版本为 3.5.0。配套 [Android 客户端](../android/README.md) 为 `3.1.0-aster.83`，独立版本码为 83。APK 独立发布于 GitHub Release，客户端更新走正式 Release 的校验和系统安装流程。[Android 版本配置](../android/app/build.gradle) · [客户端更新](../android/app/src/main/java/space/tcymc/astering/AndroidUpdater.java) · [设备测试边界](rewrite/ANDROID-DEVICE.md)
+- 服务端和网页当前版本为 3.5.0。配套 [Android 客户端](../android/README.md) 为 `3.5.0-aster.84`，独立版本码为 84。APK 独立发布于 GitHub Release，客户端更新走正式 Release 的校验和系统安装流程。[Android 版本配置](../android/app/build.gradle) · [客户端更新](../android/app/src/main/java/space/tcymc/astering/AndroidUpdater.java) · [设备测试边界](rewrite/ANDROID-DEVICE.md)
 
 ## 自托管与升级边界
 

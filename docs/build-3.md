@@ -17,7 +17,7 @@ cd Astering
 
 - **Linux** 使用原生 GNU/Linux x86-64 或 AArch64 主机。准备 Git、带 C 编译器和链接器的本机构建工具、GNU Binutils（含 `strip`）、Python 3.13、Rust/Cargo、Node.js 和 pnpm。Docker 单独用于安装镜像的组装或隔离演练。
 - **版本** 参考 3.0.0 构建时使用的 Rust/Cargo 1.101.0、Node.js 24.21.0、pnpm 12.15.0。某个已发运行包的精确工具版本见其 `RECORD.json` 的 `tools`。`server/Cargo.lock` 和 `web/pnpm-lock.yaml` 锁定依赖，当前后端应用和网页的包清单同为 3.5.0。编译 3.x 使用仓库中已提交的 [SDK](../sdk/generated/)，无需 Go、Vue 或旧版源码。只有重建 SDK 或重跑[旧版对照](../compat/v81/)时才需要相应的额外工具。
-- **Android** 使用 JDK 21、Gradle Wrapper 9.4.1、Android SDK Platform 36 和 Build Tools 36.0.0。设置 `JAVA_HOME` 和 `ANDROID_HOME` 指向本机的 JDK 与 SDK。客户端的版本名为 `3.1.0-aster.83`，版本号为 `83`，目标包为 `arm64-v8a`。
+- **Android** 使用 JDK 21、Gradle Wrapper 9.4.1、Android SDK Platform 36 和 Build Tools 36.0.0。设置 `JAVA_HOME` 和 `ANDROID_HOME` 指向本机的 JDK 与 SDK。客户端的版本名为 `3.5.0-aster.84`，版本号为 `84`，目标包为 `arm64-v8a`。
 
 ## 预热 Linux 依赖缓存
 
