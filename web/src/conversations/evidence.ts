@@ -3,7 +3,13 @@ import { projectID } from '../filters/model'
 import type { RunResult } from '@sdk/types.gen'
 import type { Session } from '../core/session'
 import { taskDeletionKey } from './taskDeletion'
-import { wellnessChangeKey, wellnessLog, wellnessWrites, type WellnessRevision } from './wellnessChanges'
+import {
+	wellnessAttachmentIds,
+	wellnessChangeKey,
+	wellnessLog,
+	wellnessWrites,
+	type WellnessRevision,
+} from './wellnessChanges'
 import { parseCalendarDate } from '../calendar/calendar'
 import { noteDeletionKey } from './noteDeletion'
 import { notifyNotebook } from '../notes/sync'
@@ -310,10 +316,16 @@ export function wellnessPlan(op: import('@sdk/types.gen').Operation) {
 	const after = deleting ? undefined : wellnessLog(next, sleep, true)
 	if (deleting ? next.deleted !== true || next.id !== args.id : !after) return
 	if (after && args.kind != null && args.kind !== after.kind) return
-	if (args.attachment_id != null || next.attachment_id != null) {
-		if (!hash(args.attachment_id) || next.attachment_id !== args.attachment_id || next.has_photo !== true)
-			return
-	}
+	const attachments = wellnessAttachmentIds(args)
+	const proposed = wellnessAttachmentIds(next)
+	if (
+		!attachments ||
+		!proposed ||
+		attachments.length !== proposed.length ||
+		attachments.some((hash, index) => proposed[index] !== hash) ||
+		(attachments.length > 0 && (!after || !('photos' in after) || attachments.length > after.photos))
+	)
+		return
 	if (!adding && next.id != null && next.id !== args.id) return
 	return { before, after, sleep, deleting }
 }

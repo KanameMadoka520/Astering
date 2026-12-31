@@ -1,5 +1,6 @@
 import type { WellnessEntry } from '@sdk/types.gen'
 import { parseCalendarDate } from '../calendar/calendar'
+import { limit as chatAttachmentLimit } from './transfers'
 
 export const wellnessWrites = new Set([
 	'log_wellness',
@@ -16,6 +17,7 @@ type Food = {
 	ml: number
 	kcal?: number
 	photo: boolean
+	photos: number
 	attached: boolean
 }
 type Sleep = {
@@ -43,6 +45,27 @@ export function wellnessChangeKey(sleep: boolean, id: number) {
 }
 
 type Fields = Record<string, unknown>
+const attachmentHash = (value: unknown): value is string =>
+	typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
+export function wellnessAttachmentIds(value?: Fields): string[] | undefined {
+	if (!value) return
+	const { attachment_id: single, attachment_ids: group, clear_photo: clear } = value
+	if (group != null) {
+		if (
+			single != null ||
+			clear != null ||
+			!Array.isArray(group) ||
+			!group.length ||
+			group.length > chatAttachmentLimit ||
+			!group.every(attachmentHash) ||
+			new Set(group).size !== group.length
+		)
+			return
+		return group
+	}
+	if (single == null) return []
+	if (clear !== true && attachmentHash(single)) return [single]
+}
 const integer = (value: unknown, min = 1, max = Number.MAX_SAFE_INTEGER): value is number =>
 	typeof value === 'number' && Number.isSafeInteger(value) && value >= min && value <= max
 const local = (time: unknown): time is string =>
@@ -82,17 +105,32 @@ export function wellnessLog(value: Fields, sleep: boolean, preview = false): Wel
 			minutes: minutes ?? undefined,
 		}
 	}
-	const { local_time: time, water_ml: ml, kcal, has_photo: photo } = value
+	const { local_time: time, water_ml: ml, kcal, has_photo: photo, photo_count: count } = value
+	const photos = count ?? (photo ? 1 : 0)
 	if (
 		(kind !== 'breakfast' && kind !== 'lunch' && kind !== 'dinner' && kind !== 'snack' && kind !== 'water') ||
 		(!(preview && time === null) && !mealTime(time, day)) ||
 		typeof photo !== 'boolean' ||
+		!integer(photos, 0) ||
+		photo !== photos > 0 ||
 		!integer(ml, kind === 'water' ? 1 : 0, 5000) ||
 		(kcal != null && !integer(kcal, 1, 99999)) ||
 		(kind === 'water' ? photo || kcal != null : !preview && ml !== 0)
 	)
 		return
-	return { day, kind, description, time, ml, kcal: kcal ?? undefined, photo, attached: !!value.attachment_id }
+	const attached = wellnessAttachmentIds(value)
+	if (!attached) return
+	return {
+		day,
+		kind,
+		description,
+		time,
+		ml,
+		kcal: kcal ?? undefined,
+		photo,
+		photos,
+		attached: attached.length > 0,
+	}
 }
 
 export function wellnessReceipt(tool: string, args: Fields, result: Fields): WellnessChange | undefined {
@@ -132,7 +170,8 @@ export function wellnessReceipt(tool: string, args: Fields, result: Fields): Wel
 		return
 	if ('time' in first) {
 		if (first.kind === 'water' && args.water_ml != null && args.water_ml !== first.ml) return
-		if (args.attachment_id != null && !first.photo) return
+		const attached = wellnessAttachmentIds(args)
+		if (!attached || attached.length > first.photos) return
 		if (args.local_time != null && args.local_time !== first.time) return
 		if ((change === 'created' || args.local_time != null) && !first.time?.startsWith(first.day)) return
 	} else if (

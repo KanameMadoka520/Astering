@@ -162,6 +162,30 @@ describe('Wellness evidence', () => {
 			expect(affectedResources(run)).toBeUndefined()
 		}
 	})
+	it('checks the order in a reviewed gallery and the saved photo count in its receipt', () => {
+		const attachments = ['a'.repeat(64), 'b'.repeat(64), 'c'.repeat(64)]
+		const input = { kind: 'breakfast', attachment_ids: attachments }
+		const saved = { ...meal, photo_count: 3 }
+		const preview = { ...saved, ...input, local_time: null }
+		const proposal = {
+			tool: 'log_wellness',
+			arguments: JSON.stringify(input),
+			after: JSON.stringify(preview),
+		}
+		const plan = wellnessPlan(proposal)
+		expect(plan?.after).toMatchObject({ photos: 3, attached: true })
+		for (const id of attachments) expect(JSON.stringify(plan)).not.toContain(id)
+		for (const attachment_ids of [[...attachments].reverse(), [attachments[0], attachments[0]]]) {
+			expect(
+				wellnessPlan({ ...proposal, after: JSON.stringify({ ...preview, attachment_ids }) }),
+			).toBeUndefined()
+		}
+		const receipt = (photo_count: number, args: object = input) =>
+			receipts(run('log_wellness', args, { ...result, entries: [{ ...saved, photo_count }] }))
+		expect(receipt(3)).toMatchObject([{ logs: [{ photos: 3 }] }])
+		expect(receipt(2)).toEqual([])
+		expect(receipt(3, { ...input, clear_photo: true })).toEqual([])
+	})
 	it('keeps the original journal day for a correction after a time zone change', () => {
 		const input = { id: meal.id, expected_revision: 1 }
 		const moved = { ...meal, revision: 2, local_time: '2026-03-07T22:30' }

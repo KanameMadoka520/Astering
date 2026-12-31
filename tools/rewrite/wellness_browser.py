@@ -66,8 +66,18 @@ def run(args, lab, web, output):
         }
         docs = dict(keys=json.dumps(credentials).encode(), common=MOCK.read_bytes(), token=b"unused")
         peer = PEER.replace("Fixture rice and tofu", "一小碗米饭、香煎豆腐和时蔬").replace(
-            '"Synthetic " + side + " analysis"', '"这餐有主食、豆制品和蔬菜。估算范围受米饭份量和烹调用油影响。"'
+            '"Synthetic " + side + " analysis"',
+            '("照片太模糊，暂时无法分辨食物。" if mode == "second-look-unknown" '
+            'else "Assuming common portions of rice, tofu and greens." if meal["language"] == "en" '
+            'else "这餐有主食、豆制品和蔬菜。估算范围受米饭份量和烹调用油影响。")'
         ).replace('"Synthetic " + side + " suggestion"', '"下次可以记下豆腐的块数和大致份量，让估算更贴近实际。"')
+        peer = peer.replace(
+            'assert meal["language"] == language',
+            'assert meal["language"] == ("en" if mode in {"second-look-estimate", "manual-browser"} else language)',
+        ).replace(
+            'expected_kcal = 540 if description == "Fixture rice and greens" else None',
+            'expected_kcal = 610 if mode == "manual-browser" else 540 if description == "Fixture rice and greens" else None',
+        ).replace("deadline = time.monotonic() + 8", "deadline = time.monotonic() + 14")
         if args.section == "review":
             peer = peer[:peer.index('        assert "calorie_range"')] + """
         payload = json.loads(user["content"])
@@ -85,7 +95,7 @@ def run(args, lab, web, output):
             "actions": ["午饭时记一张餐盘照片。", "睡醒后补上前一晚的休息时间。"],
         }
 """ + peer[peer.index("        output = json.dumps(result)"):]
-        with private_peer(root, DOMAIN, peer, docs) as (host, events, _):
+        with private_peer(root, DOMAIN, peer, docs) as (host, events, mode):
             with candidate(db, files, WEB_ROOT=str(web), **same_origin(),
                            MODEL_PRIVATE_UPSTREAMS=json.dumps(pins(root, host, ids))) as site:
                 with ExitStack() as stack:
@@ -103,6 +113,7 @@ def run(args, lab, web, output):
                 payload = dict(site=site, password=os.environ["LAB_LOGIN"], width=args.width, today=today,
                                preference=OWNER_PREFERENCE, evidence=str(output))
                 if args.section == "journal":
+                    payload["model_mode"] = str(mode)
                     source = (ROOT / "tools/rewrite/wellness_browser.mjs").read_text()
                     command = ["node", "--input-type=module", "-e", source]
                 else:
@@ -110,7 +121,13 @@ def run(args, lab, web, output):
                 subprocess.run(command, cwd=ROOT / "web",
                                env=browser_env(lab, "chromium"), input=json.dumps(payload),
                                text=True, check=True, timeout=180)
-                expected = {"journal": ["analysis owner", "analysis reader"], "review": ["review owner"]}
+                expected = {
+                    "journal": [
+                        "analysis owner", "analysis reader", "analysis owner", "second look owner",
+                        "analysis owner", "second look owner", "analysis owner",
+                    ],
+                    "review": ["review owner"],
+                }
                 assert events() == ["ready", *expected.get(args.section, [])]
 
 

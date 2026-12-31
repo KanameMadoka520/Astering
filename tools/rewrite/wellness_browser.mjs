@@ -1,15 +1,17 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { chromium, expect } from '@playwright/test'
 
-const { site, password, today, width, preference, evidence } = JSON.parse(readFileSync(0, 'utf8'))
+const { site, password, today, width, preference, evidence, model_mode } = JSON.parse(readFileSync(0, 'utf8'))
 assert.match(site, /^http:\/\/127\.0\.0\.1:\d+$/)
 assert.ok(password && Number.isInteger(width) && width >= 320)
 const browser = await chromium.launch({
 	args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'],
 })
 const issues = []
+let photoUploads = 0
+let failNextPhotoUpload = false
 let stage = 'start'
 let current
 const button = (root, name) => root.getByRole('button', { name, exact: true })
@@ -32,6 +34,17 @@ async function login(account) {
 			issues.push('external request')
 			return route.abort()
 		}
+		if (url.pathname === '/api/v2/wellness/photo-uploads' && route.request().method() === 'POST') {
+			photoUploads++
+			if (failNextPhotoUpload) {
+				failNextPhotoUpload = false
+				return route.fulfill({
+					status: 503,
+					json: { message: 'Synthetic upload failure' },
+					headers: { 'x-lab-expected-failure': 'photo-upload' },
+				})
+			}
+		}
 		return route.continue()
 	})
 	const page = await context.newPage()
@@ -40,7 +53,12 @@ async function login(account) {
 	page.on('pageerror', (err) => issues.push(err.message.slice(0, 200)))
 	page.on('response', (resp) => {
 		const path = new URL(resp.url()).pathname
-		if (path.startsWith('/api/v2/wellness') && resp.status() >= 400) issues.push([path, resp.status()])
+		if (
+			path.startsWith('/api/v2/wellness') &&
+			resp.status() >= 400 &&
+			!resp.headers()['x-lab-expected-failure']
+		)
+			issues.push([path, resp.status()])
 	})
 	await page.goto('/wellness')
 	await page.locator('input[autocomplete=username]').fill(account)
@@ -63,7 +81,10 @@ async function shot(page, name) {
 			.filter((el) => el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 3)
 			.map((el) => [el.className, el.clientWidth, el.scrollWidth])
 	})
-	await page.screenshot({ path: join(evidence, name + '.png'), animations: 'disabled' })
+	await page.screenshot({
+		path: join(evidence, name + '.png'),
+		animations: 'disabled',
+	})
 	assert.deepEqual(metrics, [], name + ' must fit viewport ' + JSON.stringify(metrics))
 }
 async function share(page, account) {
@@ -130,7 +151,7 @@ try {
 	await check(lunch.locator('.wj-enlarge.loaded')).toBeVisible()
 	await button(lunch, '阿罗娜分析').click()
 	await check(lunch.locator('.wj-comment')).toContainText('lab-wellness-owner')
-	await check(lunch.locator('.wj-comment')).toContainText('已读图')
+	await check(lunch.locator('.wj-comment')).toContainText('照片已发送')
 	await check(owner.locator('.meals .wj-reading b')).toHaveText('790–940')
 	await owner.reload()
 	await lunch.scrollIntoViewIfNeeded()
@@ -221,8 +242,148 @@ try {
 	await button(lunch, '删除打卡').click()
 	await button(owner, '确认删除').click()
 	await check(lunch).toHaveCount(0)
-	assert.deepEqual(issues, [])
 	console.log('PASS edit, stale analysis exclusion and deletion', width)
+
+	stage = 'photo-only meal and unresolved estimate'
+	writeFileSync(model_mode, 'hold')
+	await button(owner, '记录午餐').click()
+	await check(form.locator('textarea')).toHaveValue('')
+	await form.locator('input[type=file]').setInputFiles({
+		name: 'photo-only.png',
+		mimeType: 'image/png',
+		buffer: plate,
+	})
+	await check(form.locator('.wj-draft-preview')).toBeVisible()
+	await button(owner, '保存打卡').click()
+	const ask = button(lunch, '阿罗娜分析')
+	await check(ask).toHaveAccessibleDescription(/同一模型可能再看一次，并产生额外费用/)
+	const analysisRequests = []
+	const recordAnalysis = (request) => {
+		if (request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/analyze'))
+			analysisRequests.push(request.postDataJSON())
+	}
+	owner.on('request', recordAnalysis)
+	const following = owner.waitForResponse(
+		(r) => new URL(r.url()).pathname.endsWith('/analyze') && r.status() === 202,
+	)
+	await ask.focus()
+	await ask.press('Enter')
+	const status = await (await following).json()
+	assert.equal(status.phase, 'estimating')
+	assert.equal(status.total, 1)
+	const processing = lunch.getByRole('status').filter({ hasText: '正在估算热量' })
+	await check(processing).toContainText(`${status.processed} / 1 张照片`)
+	writeFileSync(model_mode, 'second-look-unknown')
+	const comments = lunch.locator('.wj-comment')
+	await check(comments).toHaveCount(1)
+	owner.off('request', recordAnalysis)
+	assert.ok(analysisRequests.length >= 2)
+	assert.equal(analysisRequests[0].follow, true)
+	for (const request of analysisRequests) assert.deepEqual(request, analysisRequests[0])
+	await check(comments.locator('.wj-estimate')).toHaveText('未估算热量')
+	await check(comments).toContainText('照片太模糊，暂时无法分辨食物。')
+	await check(button(lunch, '重新分析')).toBeFocused()
+	const calories = owner.locator('.meals .wj-reading b')
+	await check(calories).toHaveText('380')
+	await owner.reload()
+	await check(comments.locator('.wj-estimate')).toHaveText('未估算热量')
+	await check(button(lunch, '重新分析')).toBeVisible()
+
+	stage = 're-analyze photo-only meal in English'
+	await button(owner, '账户与显示').click()
+	const account = owner.getByRole('dialog', {
+		name: /账户与显示|Account and display/,
+	})
+	const [languageSaved] = await Promise.all([
+		owner.waitForResponse(
+			(r) =>
+				r.request().method() === 'PATCH' &&
+				new URL(r.url()).pathname === '/api/v2/user/settings/general' &&
+				r.request().postDataJSON().language === 'en',
+		),
+		button(account, 'English').click(),
+	])
+	assert.ok([200, 204, 304].includes(languageSaved.status()))
+	await button(account, 'Close').click()
+	const again = button(lunch, 'Analyze again')
+	await check(again).toHaveAccessibleDescription(
+		/same model may review the photo once more, with a possible extra charge/,
+	)
+	await check(comments.locator('.wj-estimate')).toHaveText('No calorie estimate')
+	writeFileSync(model_mode, 'second-look-estimate')
+	await again.click()
+	await check(comments).toHaveCount(2)
+	await check(comments.first()).toContainText('Photo sent')
+	await check(comments.first().locator('.wj-estimate')).toHaveText('Estimated 410–560 kcal')
+	await check(comments.first()).toContainText('Assuming common portions')
+	await check(calories).toHaveText('790–940')
+	await owner.reload()
+	await check(comments.first().locator('.wj-estimate')).toHaveText('Estimated 410–560 kcal')
+	await check(comments.last().locator('.wj-estimate')).toHaveText('No calorie estimate')
+	await check(owner.locator('.meals')).toContainText('Calories for 2 of 2 meals')
+
+	stage = 'manual calories override a current estimate'
+	await button(lunch, 'Edit entry').click()
+	await form.locator('input[type=number]').fill('610')
+	await button(owner, 'Save entry').click()
+	await check(button(lunch, 'Analyze again')).toBeVisible()
+	writeFileSync(model_mode, 'manual-browser')
+	await button(lunch, 'Analyze again').click()
+	await check(comments).toHaveCount(3)
+	await check(comments.first().locator('.wj-estimate')).toHaveText('Estimated 410–560 kcal')
+	await check(lunch.locator('.wj-kcal')).toHaveText('610 kcal')
+	await check(calories).toHaveText('990')
+
+	stage = 'select several photos and retry only a failed upload'
+	await button(lunch, 'Edit entry').click()
+	const before = photoUploads
+	await form.locator('input[type=file]').setInputFiles([
+		{ name: 'plate-left.png', mimeType: 'image/png', buffer: plate },
+		{ name: 'plate-right.png', mimeType: 'image/png', buffer: plate },
+	])
+	await check(form.locator('.wj-draft-preview')).toHaveCount(2)
+	await check(form.locator('.wj-photo-draft')).toHaveCount(3)
+	await button(form, 'Move photo 3 earlier').click()
+	await check(form.locator('.wj-photo-name')).toHaveText(['plate-right.png', 'plate-left.png'])
+	await button(form, 'Move photo 2 later').click()
+	await check(form.locator('.wj-photo-name')).toHaveText(['plate-left.png', 'plate-right.png'])
+	await shot(owner, 'photo-editor')
+	failNextPhotoUpload = true
+	await button(owner, 'Save entry').click()
+	await check(form).toContainText(
+		'Some photos could not upload. Save again to retry or remove the failed photos.',
+	)
+	assert.equal(photoUploads, before + 2)
+	await button(owner, 'Save entry').click()
+	await check(lunch.locator('.wj-gallery')).toContainText('3 photos')
+	await check(lunch.locator('.wj-photo')).toHaveCount(3)
+	assert.equal(photoUploads, before + 3)
+	await check(again).toHaveAccessibleDescription(/analyzed in batches and combined into one comment/)
+	await owner.reload()
+	await check(lunch.locator('.wj-photo')).toHaveCount(3)
+	await check(calories).toHaveText('990')
+	await lunch.locator('.wj-photo').nth(1).scrollIntoViewIfNeeded()
+	await button(lunch, 'Enlarge meal photo 2').click()
+	await check(owner.getByRole('dialog', { name: 'Meal photo 2' }).locator('.wj-full-photo')).toBeVisible()
+	const secondUrl = await owner.locator('.wj-full-photo').getAttribute('src')
+	await button(owner.getByRole('dialog'), 'Next').click()
+	await check(owner.getByRole('dialog', { name: 'Meal photo 3' }).locator('.wj-full-photo')).toBeVisible()
+	await check(button(owner.getByRole('dialog'), 'Next')).toBeDisabled()
+	await shot(owner, 'photo-viewer')
+	await owner.keyboard.press('ArrowLeft')
+	await check(owner.locator('.wj-full-photo')).toHaveAttribute('src', secondUrl)
+	await owner.locator('.wj-full-photo').evaluate((node) => {
+		const at = (x) => new Touch({ identifier: 1, target: node, clientX: x, clientY: 100 })
+		node.dispatchEvent(new TouchEvent('touchstart', { touches: [at(60)], bubbles: true }))
+		node.dispatchEvent(new TouchEvent('touchend', { changedTouches: [at(240)], bubbles: true }))
+	})
+	await check(button(owner.getByRole('dialog', { name: 'Meal photo 1' }), 'Previous')).toBeDisabled()
+	await button(owner.getByRole('dialog'), 'Next').click()
+	await check(owner.locator('.wj-full-photo')).toHaveAttribute('src', secondUrl)
+	await button(owner.getByRole('dialog', { name: 'Meal photo 2' }), 'Close').click()
+	await shot(owner, 'photo-gallery')
+	assert.deepEqual(issues, [])
+	console.log('PASS photo-only reanalysis, language, manual override and ordered multi-photo retry', width)
 } catch (err) {
 	console.error(stage, err.message.slice(0, 1400), JSON.stringify(issues))
 	if (current) await current.screenshot({ path: join(evidence, 'failure.png') }).catch(() => {})

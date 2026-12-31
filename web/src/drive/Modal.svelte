@@ -51,6 +51,7 @@
 				<h2>{title}</h2>
 			</div>
 			<button
+				type="button"
 				class="icon-key"
 				disabled={locked}
 				aria-label={localize('misc.close', lang === 'zh-CN' ? '关闭' : 'Close')}

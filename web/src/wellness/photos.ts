@@ -1,6 +1,12 @@
 import { keepAnimatedOriginal } from '../core/animatedImage'
 import { cameraPreview, resizedJpeg } from '../core/photoPreview'
 import type { Session } from '../core/session'
+import type { WellnessEntry } from '@sdk/types.gen'
+
+export function savedPhotoIds(entry?: WellnessEntry): readonly (string | null)[] {
+	if (entry?.photo_ids?.length) return entry.photo_ids
+	return entry?.has_photo ? [null] : []
+}
 
 export async function preparePicture(session: Session, file: File, lifetime: AbortSignal) {
 	const signal = AbortSignal.any([lifetime, session.signal])

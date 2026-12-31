@@ -123,7 +123,8 @@ export function isUploadRequest(req: Request) {
 		req.headers.get('content-type')?.startsWith('multipart/form-data; boundary=') === true &&
 		(taskUpload(req) ||
 			conversationUpload(req) ||
-			(req.method === 'POST' && req.url === baseUrl + '/drive/files') ||
+			(req.method === 'POST' &&
+				(req.url === baseUrl + '/drive/files' || req.url === baseUrl + '/wellness/photo-uploads')) ||
 			imageUpload(req))
 	)
 }

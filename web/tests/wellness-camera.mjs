@@ -12,7 +12,8 @@ assert.match(today, /^\d{4}-\d{2}-\d{2}$/)
 const expect = baseExpect.configure({ timeout: 10000 })
 const button = (root, name) => root.getByRole('button', { name, exact: true })
 const convertPath = '/api/v2/media/convert-photo'
-const savePath = '/api/v2/wellness/photo-entries'
+const savePath = '/api/v2/wellness/entries'
+const uploadPath = '/api/v2/wellness/photo-uploads'
 // The Python harness can run the test via node -e from web/ or as an ordinary module.
 const root = new URL(
 	import.meta.url.endsWith('/tests/wellness-camera.mjs') ? '../../' : '../',
@@ -69,9 +70,11 @@ async function run(size) {
 		serviceWorkers: 'block',
 	})
 	let stage = 'login'
-	let entryId
+	let entryId,
+		revision = 0
 	const errors = [],
 		writes = [],
+		uploads = [],
 		conversions = []
 	await context.route('**/*', (route) => {
 		const request = route.request()
@@ -86,6 +89,10 @@ async function run(size) {
 				return route.abort()
 			}
 			if (url.pathname.startsWith('/api/v2/wellness/')) {
+				if (request.method() === 'POST' && url.pathname === uploadPath) {
+					uploads.push(request.headers()['content-type'])
+					return route.continue()
+				}
 				const allowed =
 					(request.method() === 'POST' && url.pathname === savePath && !entryId) ||
 					(entryId && request.method() === 'PUT' && url.pathname === savePath + '/' + entryId) ||
@@ -117,11 +124,12 @@ async function run(size) {
 	const field = editor.locator('textarea')
 	const input = editor.locator('input[type=file]')
 	const row = page.locator('.wj-entry[data-kind=lunch]').filter({ hasText: note })
-	const preview = editor.locator('img[alt="待保存的餐食照片"]')
-	async function storedPhoto(container, rotated) {
+	const preview = editor.locator('.wj-draft-preview')
+	async function storedPhoto(container, rotated, index = 0) {
 		// Photos start loading only after their placeholder approaches the viewport.
-		await container.locator('.wj-photo').scrollIntoViewIfNeeded()
-		await picture(container.locator('.wj-enlarge.loaded img'), rotated)
+		const slot = container.locator('.wj-photo').nth(index)
+		await slot.scrollIntoViewIfNeeded()
+		await picture(slot.locator('.wj-enlarge.loaded img'), rotated)
 	}
 	async function shot(label) {
 		await page.evaluate(() => document.fonts.ready)
@@ -141,7 +149,7 @@ async function run(size) {
 			animations: 'disabled',
 		})
 	}
-	async function save() {
+	async function save(photoCount = 1) {
 		const path = entryId ? savePath + '/' + entryId : savePath
 		const [response] = await Promise.all([
 			page.waitForResponse(
@@ -149,14 +157,19 @@ async function run(size) {
 			),
 			button(page, '保存打卡').click(),
 		])
-		assert.match(response.request().headers()['content-type'], /^multipart\/form-data; boundary=/)
+		assert.match(response.request().headers()['content-type'], /^application\/json/)
+		const photos = response.request().postDataJSON().photo_ids
+		assert.equal(photos.length, photoCount)
+		for (const id of photos) assert.match(id, /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/)
 		assert.equal(response.status(), entryId ? 200 : 201)
 		const data = await response.json()
 		assert.ok(Number.isSafeInteger(data.id) && data.id > 0)
 		if (entryId) assert.equal(data.id, entryId)
-		assert.equal(data.revision, entryId ? 2 : 1)
+		assert.equal(data.revision, ++revision)
 		entryId = data.id
 		await expect(editor).toHaveCount(0)
+		await expect(row.locator('.wj-photo')).toHaveCount(photoCount)
+		return photos
 	}
 	try {
 		await page.goto('/wellness')
@@ -180,8 +193,9 @@ async function run(size) {
 		await picture(preview, false)
 		await shot('preview')
 		assert.deepEqual(writes, [])
-		stage = 'multipart create and reopen'
-		await save()
+		assert.deepEqual(uploads, [])
+		stage = 'stage a photo, create and reopen'
+		const [first] = await save()
 		await storedPhoto(row, false)
 		await page.reload()
 		await expect(page.locator('.wj-date input')).toHaveValue(day)
@@ -200,27 +214,39 @@ async function run(size) {
 		await expect(field).toHaveValue(note)
 		await storedPhoto(editor, false)
 		assert.deepEqual(writes, ['POST'])
+		assert.equal(uploads.length, 1)
+		await button(editor, '移除照片 2').click()
 
-		stage = 'replace with a rotated HEIF and check the new revision'
+		stage = 'append a rotated HEIF and check photo order'
 		await input.setInputFiles({ name: 'rotated.heif', mimeType: 'image/jpeg', buffer: portrait })
 		await picture(preview, true)
-		await shot('replace')
-		await save()
+		await shot('append')
+		const [retained, second] = await save(2)
+		assert.equal(retained, first)
+		assert.notEqual(second, first)
+		await storedPhoto(row, false)
+		await storedPhoto(row, true, 1)
+		stage = 'remove just the first photo and reopen'
+		await button(row, '编辑打卡').click()
+		await button(editor, '移除照片 1').click()
+		assert.deepEqual(await save(), [second])
 		await storedPhoto(row, true)
 		await page.reload()
 		await storedPhoto(row, true)
 		await shot('saved')
 		assert.deepEqual(conversions, [200, 422, 200])
+		assert.equal(uploads.length, 2)
+		for (const type of uploads) assert.match(type, /^multipart\/form-data; boundary=/)
 		stage = 'remove only the test entry'
 		await button(row, '删除打卡').click()
 		await button(page, '确认删除').click()
 		await expect(row).toHaveCount(0)
-		assert.deepEqual(writes, ['POST', 'PUT', 'DELETE'])
+		assert.deepEqual(writes, ['POST', 'PUT', 'PUT', 'DELETE'])
 		assert.deepEqual(errors, [])
 		console.log(
 			'PASS',
 			size,
-			'HEIC preview, multipart save, failed replacement preserves draft, rotated HEIF reload and cleanup',
+			'HEIC preview, staged upload, failed addition preserves draft, ordered HEIF append, removal and reload',
 		)
 	} catch (error) {
 		console.error(

@@ -5,7 +5,7 @@
 ## 记录和回看
 
 - 在「日常」轻点 150、250 或 500 mL 记一次饮水，点「自定」可填其他容量。快捷操作可撤销。设置里的每日饮水目标留空时不评判达标情况。
-- 选择早餐、午餐、晚餐或加餐，填写食物和大致份量，或附一张照片。可以自行填写千卡数。切换日期可补记过去的餐食。记录按打卡时的本地日期归档。
+- 选择早餐、午餐、晚餐或加餐，填写食物和大致份量，或选择一张或多张照片。可继续追加、预览、调整顺序并逐张移除。放大已保存的照片后，可以左右滑动、按方向键或点「上一张」「下一张」。可以自行填写千卡数。切换日期可补记过去的餐食。记录按打卡时的本地日期归档。
 - 在「趋势」查看近 7 天、近 30 天、月历和过去 365 天。选择某天，再点「查看当天」回到明细。日均饮水量仅按有饮水记录的天数计算，达标天数按当前个人目标计算。未记录的日子留空。
 - 热量优先取手填值，否则使用记录本人为这一版餐食取得的最近一条有效估算。同一餐的多次分析不会叠加，好友点评不会改变你的总量。修改原记录后保留历史点评，旧估算不再计入。覆盖率表示有热量信息的餐数占已记录餐数的比例。
 
@@ -15,6 +15,7 @@
 
 | 想做的事 | 可以这么说 |
 | --- | --- |
+| 多图记餐 | 「这几张是同一份午餐，第二张是第一张的近照，饮料只喝了半杯。请合成一条记录。」确认时检查照片和顺序。 |
 | 照片记餐 | 「把这张照片记作今天午饭，米饭半碗，另外喝了 350 毫升水。」检查照片、日期和两条记录后再确认。 |
 | 更正 | 「刚才那杯水其实是 250 毫升。只改那杯。」 |
 | 补睡眠 | 「昨晚 23 点 15 到今天 7 点 30 是夜间睡眠，质量 4 分。」 |
@@ -38,6 +39,10 @@
 
 保存记录后点击「阿罗娜分析」。发起人使用自己的默认连接和偏好，使用共享连接时仍需有效的模型授权。请求只包含本次餐食和分析相关信息，不带入聊天历史、其他打卡和工具权限。支持读图的模型可收到处理后的照片，动图只送首帧。仅文字模型需要可用的文字信息。记录未明确给出份量时，估算可能存在较大偏差。分析结果供记录参考。
 
+如果能认出食物，阿罗娜会从碗碟、数量、包装和描述估计常见份量，说明主要假设并给出大致范围。首次读图没有给出区间时，会再尝试一次。确实无法识别的餐食仍标为未估算，可以补充说明再分析。要区分同一道菜的不同角度和不同人吃的份量，可直接在描述里注明。
+
+多张照片尽量一起分析。大批量会按组处理，模型明确拒绝过大的请求时继续平分，最后对照各组内容合并同一道菜的不同视角。每次分析只保存一条完整评论。读图、复核和汇总都可能单独计费。某组失败、内容变化或权限失效时不会发布不完整的结果。页面显示分析阶段和已处理张数，切页后服务器仍可继续完成已发起的分析。
+
 点评显示发起人、实际模型、日期、是否读图、热量区间和建议。请求失败时不会发布一条虚假结果。发起人可直接删除自己的评论，也可在「设置 → 我的评论」中删除。即使已失去原记录的访问权，仍可删除自己发起的评论。
 
 ## 可见范围
@@ -55,6 +60,8 @@
 
 ## 照片和动图
 
+手动记录不设每餐固定张数上限。保存时每张单独上传，失败时保留同一草稿中已经上传的照片。未提交的照片仅可由上传者使用，24 小时后失效并由后台清理。聊天使用已有的每轮 16 张附件额度。工具更新用新图依次替换前面的照片，其余旧图仍保留，手动编辑可逐张删除。
+
 单张图片原件上限为 30 MiB（31,457,280 字节），站点可为网盘等文件配置更低限额。常见手机 8 位和 10 位 HEIC / HEIF 静态照片可以直接选取，实际解码依据文件内容。支持旋转信息。服务器限制静图不超过 5,000 万像素且最长边不超过 16,384 像素。多帧 HEIF 序列和实况视频不在此范围。
 
 浏览器能处理时优先本机转换。需要本站协助预览时，通过登录后的 `/api/v2/media/convert-photo` 传输，转换接口不留存原图。手动餐食保留最长边 1600 像素的去元数据 JPEG。阿罗娜直接上传的 HEIC 或从网盘选入的 HEIC 使用最长边 4096 像素的 JPEG 聊天副本。要留存相机原件，先传到网盘或作为任务附件，下载时可取回原图。
@@ -65,13 +72,15 @@ GIF、APNG 和动画 WebP 在限制内保留原件，不经单帧画布转换。
 
 ## 部署与验证
 
-服务端和网页一起更新。先停写并验证可恢复的备份，再用新版本执行 `astering migrate up`。迁移 `0014_wellness` 和 `0015_wellness_rest` 分别建立餐饮及睡眠复盘表，不预置账号关系。若有反向代理，需给 30 MiB 的文件预留 multipart 头部空间。兼容旧版 Base64 数据可将请求体上限设为 42 MiB。已有打卡、偏好、分享关系或评论时禁止回退删除这些表。[迁移说明](../server/migrations/README.md) · [浏览器缓存](browser-cache.md)
+服务端和网页一起更新。先停写并验证可恢复的备份，再用新版本执行 `astering migrate up`。迁移 `0014_wellness` 和 `0015_wellness_rest` 分别建立餐饮及睡眠复盘表，不预置账号关系。`0017_wellness_gallery` 为已有照片分配稳定标识并保留原字节，建立独立的暂存区。若有反向代理，需给 30 MiB 的文件预留 multipart 头部空间。兼容旧版 Base64 数据可将请求体上限设为 42 MiB。已有打卡、偏好、分享关系或评论时禁止回退删除这些表。[迁移说明](../server/migrations/README.md) · [浏览器缓存](browser-cache.md)
 
-接口位于 `/api/v2/wellness`。可在隔离环境运行 `tools/rewrite/wellness_http.py`、`wellness_camera_http.py`、`wellness_agent_http.py --heic`、`wellness_review_http.py`、`wellness_browser.py` 与 `animated_images_browser.py`。浏览器测试需要构建后的站点路径和新的实验输出目录，使用本地模拟模型和临时账号。
+接口位于 `/api/v2/wellness`。每次向 `POST /photo-uploads` 发送一个 `file`，将返回的 ID 和保留的旧图 ID 按顺序写入 `photo_ids`。更新时省略这个字段可保留所有照片，显式传空数组可清空照片。`DELETE /photo-uploads/{id}` 可取消本人暂存。`GET /entries/{id}/photo?photo_id=…` 按原授权取图，省略 `photo_id` 返回第一张。分析可附带 `follow: true` 和模型绑定，收到 HTTP 202 后用完全相同的正文和 `client_id` 继续等待，直到 201 或明确错误。没有开启跟踪的旧客户端保留原行为。
+
+可在隔离环境运行 `tools/rewrite/wellness_http.py`、`wellness_camera_http.py`、`wellness_agent_http.py --heic`、`wellness_review_http.py`、`wellness_browser.py` 与 `animated_images_browser.py`。浏览器测试需要构建后的站点路径和新的实验输出目录，使用本地模拟模型和临时账号。
 
 ## English
 
-Open **Wellness** in the sidebar. Log a drink, add a meal with text or a photo, and review the last seven days, 30 days, a calendar month or 365 days. The daily water target is optional. Only recorded days count toward average water intake. Manual calories override estimates. Each meal contributes at most one estimate, from its owner's current revision.
+Open **Wellness** in the sidebar. Log a drink, add a meal with text or photos, and review the last seven days, 30 days, a calendar month or 365 days. Add and reorder photos before saving. Swipe, use the arrow keys or select **Previous** or **Next** to browse the enlarged photos. The daily water target is optional. Only recorded days count toward average water intake. Manual calories override estimates. Each meal contributes at most one estimate, from its owner's current revision.
 
 Use **Settings** to choose your focus or custom instructions. **Ask Arona** uses the caller's default connection and preferences. An image-capable model can receive the photo or the first frame of an animation. Estimates are approximate. Comments show the initiator, model and time. The initiator can remove a comment, including via **My comments** after access ends.
 
@@ -81,6 +90,8 @@ Your journal is private by default. Share by exact username to grant access to p
 
 **Sleep** groups nighttime rest and naps by wake date. **Reviews** compares a day, week, month, quarter, year or custom range of up to 3,660 days to the preceding period of the same length. Only days logged for that metric enter its average. Sleep and reviews remain private. Generation uses your model, both sets of totals, up to 32 short meal samples, preferences and focus. Sleep statistics require an explicit choice. Photos, comments and sleep notes are excluded. Deleting a review keeps the journal.
 
-Images may be up to 30 MiB. Supported HEIC and HEIF stills become JPEGs for chats and meals. Use Drive or task attachments for the original camera file. Allow multipart overhead and up to 42 MiB per request for older Base64 uploads at your reverse proxy.
+The meal editor stages pictures separately, then saves the entire ordered gallery atomically. Unused uploads expire after 24 hours. The editor has no fixed per-meal count. Chat follows its 16-attachment limit per turn. Arona uses visible portions or explains a typical-serving assumption. A missing range can trigger one more look. Large batches are split and reconciled as a single meal. Additional model calls may cost extra. A failed group never becomes a partial comment. Progress requests reuse the same request ID.
 
-Before upgrading, pause writes, verify a restorable backup, and run `astering migrate up` with the new service. Deploy the matching web client. Migrations `0014_wellness` and `0015_wellness_rest` grant no access and refuse to remove tables containing journal data.
+Images may be up to 30 MiB each. Supported HEIC and HEIF stills become JPEGs for chats and meals. Use Drive or task attachments for the original camera file. Allow multipart overhead and up to 42 MiB per request for older Base64 uploads at your reverse proxy.
+
+Before upgrading, pause writes, verify a restorable backup, and run `astering migrate up` with the new service. Deploy the matching web client. Migrations `0014_wellness` and `0015_wellness_rest` grant no access and refuse to remove tables containing journal data. Migration `0017_wellness_gallery` keeps the existing bytes as the first image and blocks downgrades that would lose pending or additional images.

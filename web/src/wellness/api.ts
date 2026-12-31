@@ -1,6 +1,13 @@
 import * as sdk from '@sdk/sdk.gen'
-import type { WellnessEntriesData, WellnessFeed } from '@sdk/types.gen'
+import type {
+	WellnessAnalysisStatus,
+	WellnessAnalyze,
+	WellnessEntriesData,
+	WellnessFeed,
+} from '@sdk/types.gen'
 import type { Session } from '../core/session'
+import { Failure } from '../core/session'
+import { creationKey } from '../core/creation'
 import type { SleepEdit, SleepNew } from './types'
 import { rasterPreview } from '../core/animatedImage'
 
@@ -65,11 +72,12 @@ export function feed(session: Session, query: WellnessEntriesData['query']) {
 	}
 }
 
-export async function picture(session: Session, id: number, signal: AbortSignal) {
+export async function picture(session: Session, id: number, photoId: string | null, signal: AbortSignal) {
 	const { data, response } = await sdk.wellnessPhoto({
 		client: session.client,
 		signal,
 		path: { id },
+		query: photoId ? { photo_id: photoId } : undefined,
 		parseAs: 'blob',
 		cache: 'no-cache',
 	})
@@ -77,6 +85,77 @@ export async function picture(session: Session, id: number, signal: AbortSignal)
 	if (!rasterPreview(data)) throw new Error('Invalid image')
 	const tag = response.headers.get('ETag')
 	return { data, tag: tag && /^"[^"]+"$/.test(tag) ? tag : null }
+}
+
+export async function uploadPhoto(
+	session: Session,
+	file: Blob,
+	signal: AbortSignal,
+	progress: (sent: number, total: number | undefined) => void,
+) {
+	current(session, signal)
+	const { data } = await sdk.wellnessUploadPhoto({
+		client: session.client,
+		body: { file },
+		signal,
+		fetch: session.upload(progress),
+	})
+	return data.id
+}
+
+export async function discardPhoto(session: Session, id: string) {
+	await sdk.wellnessDiscardPhoto({ client: session.client, path: { id }, signal: session.signal })
+}
+
+const analysisRequests = new WeakMap<Session, Map<number, { body: WellnessAnalyze; lastSeen: number }>>()
+
+export async function analyzeMeal(
+	session: Session,
+	id: number,
+	input: Pick<WellnessAnalyze, 'language' | 'model_binding' | 'revision'>,
+	signal: AbortSignal,
+	progress: (status: WellnessAnalysisStatus) => void,
+) {
+	current(session, signal)
+	let requests = analysisRequests.get(session)
+	if (!requests) analysisRequests.set(session, (requests = new Map()))
+	const now = Date.now()
+	for (const [entry, request] of requests) if (now - request.lastSeen > 15 * 60_000) requests.delete(entry)
+	let pending = requests.get(id)
+	if (pending?.body.revision !== input.revision) {
+		pending = { body: { ...input, client_id: creationKey(), follow: true }, lastSeen: now }
+		requests.set(id, pending)
+	}
+	const forget = () => {
+		if (requests.get(id) === pending) requests.delete(id)
+	}
+	try {
+		for (;;) {
+			current(session, signal)
+			const { data } = await sdk.wellnessAnalyze({
+				client: session.client,
+				path: { id },
+				body: pending.body,
+				signal,
+			})
+			current(session, signal)
+			if ('id' in data) {
+				forget()
+				return
+			}
+			pending.lastSeen = Date.now()
+			progress(data)
+		}
+	} catch (e) {
+		if (
+			!signal.aborted &&
+			e instanceof Failure &&
+			e.status !== 429 &&
+			(e.status < 500 || e.detail?.startsWith('wellness_'))
+		)
+			forget()
+		throw e
+	}
 }
 
 export function changed(session: Session) {

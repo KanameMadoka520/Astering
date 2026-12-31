@@ -1,13 +1,8 @@
 <script lang="ts">
 	import { createInfiniteQuery } from '@tanstack/svelte-query'
-	import {
-		wellnessAnalyze,
-		wellnessComment,
-		wellnessComments,
-		wellnessDelete,
-		wellnessRemoveComment,
-	} from '@sdk/sdk.gen'
-	import type { WellnessComments, WellnessEntry } from '@sdk/types.gen'
+	import { wellnessComment, wellnessComments, wellnessDelete, wellnessRemoveComment } from '@sdk/sdk.gen'
+	import type { WellnessAnalysisStatus, WellnessComments, WellnessEntry } from '@sdk/types.gen'
+	import { onDestroy } from 'svelte'
 	import {
 		ChevronDown,
 		ChevronUp,
@@ -31,7 +26,9 @@
 	import portrait from '../conversations/portrait'
 	import type { Journal } from './types'
 	import { calories, explain, label, stamp, timeIn } from './model'
-	import Photo from './Photo.svelte'
+	import Album from './Album.svelte'
+	import { savedPhotoIds } from './photos'
+	import { analyzeMeal } from './api'
 	let {
 		journal,
 		entry,
@@ -45,6 +42,8 @@
 	let settings = $derived(journal.settings)
 	let own = $derived(entry.owner_id === session.user.id)
 	let water = $derived(entry.kind === 'water')
+	const photoIds = $derived(savedPhotoIds(entry))
+	const modelHint = $props.id()
 	let analyzing = $state(false),
 		sending = $state(false),
 		removing = $state(false)
@@ -53,8 +52,16 @@
 		body = $state(''),
 		replying = $state(false),
 		expanded = $state(false)
-	let retryAnalysis: { key: string; revision: number } | undefined
 	let retryText: { key: string; revision: number; text: string } | undefined
+	const analysisLife = new AbortController()
+	onDestroy(() => analysisLife.abort())
+	let progress = $state<WellnessAnalysisStatus>()
+	const phases = {
+		reading: ['正在准备照片…', 'Preparing photos…'],
+		estimating: ['正在估算热量…', 'Estimating calories…'],
+		reviewing: ['正在复核照片…', 'Reviewing photos…'],
+		synthesizing: ['正在汇总分析…', 'Combining analyses…'],
+	}
 	const history = createInfiniteQuery(() => ({
 		queryKey: ['wellness', 'comments', entry.id],
 		gcTime: 0,
@@ -79,8 +86,11 @@
 			? history.data.pages.flatMap((p) => p.items)
 			: entry.comments,
 	)
+	const analyzed = $derived(
+		comments.some((item) => item.kind === 'arona' && item.initiator_id === session.user.id),
+	)
 	let needPhotoModel = $derived(
-		entry.has_photo && !settings.model?.supports_image && !entry.description && !entry.kcal,
+		photoIds.length > 0 && !settings.model?.supports_image && !entry.description && !entry.kcal,
 	)
 	let privateError = $state('')
 	function issue(e: unknown) {
@@ -89,29 +99,32 @@
 	}
 	async function analyze() {
 		if (analyzing || !entry.can_analyze || !settings.model || needPhotoModel) return
+		const owner = session
+		const signal = AbortSignal.any([analysisLife.signal, owner.signal])
+		if (signal.aborted) return
 		error = ''
+		progress = undefined
 		analyzing = true
-		if (!retryAnalysis || retryAnalysis.revision !== entry.revision)
-			retryAnalysis = { key: creationKey(), revision: entry.revision }
 		try {
-			await wellnessAnalyze({
-				client: session.client,
-				path: { id: entry.id },
-				body: {
-					client_id: retryAnalysis.key,
+			await analyzeMeal(
+				owner,
+				entry.id,
+				{
 					model_binding: settings.model.binding,
 					revision: entry.revision,
 					language: zh ? 'zh' : 'en',
 				},
-			})
-			retryAnalysis = undefined
+				signal,
+				(status) => (progress = status),
+			)
+			if (signal.aborted || owner !== session) return
 			journal.refresh()
 			journal.notice(zh ? '阿罗娜已发布分析' : 'Arona posted an analysis')
 		} catch (e) {
-			if (e instanceof Failure) retryAnalysis = undefined
-			error = issue(e)
+			if (!signal.aborted && owner === session) error = issue(e)
 		} finally {
 			analyzing = false
+			progress = undefined
 		}
 	}
 	async function comment(event: SubmitEvent) {
@@ -214,20 +227,26 @@
 				</div>
 			{/if}
 		</div>
-		{#if entry.description || entry.has_photo}
+		{#if entry.description || photoIds.length}
 			<div class="wj-content">
-				{#if entry.has_photo}<Photo {session} {entry} {zh} />{/if}
+				{#if photoIds.length}
+					<Album {session} {entry} {zh} {photoIds} />
+				{/if}
 				{#if entry.description}<p>{entry.description}</p>{/if}
 			</div>
 		{/if}
 		<div class="wj-record-buttons">
 			{#if entry.can_analyze}
 				{#if settings.model && !needPhotoModel}
-					<button class="wj-arona" disabled={analyzing} onclick={analyze}>
+					<button class="wj-arona" aria-disabled={analyzing} aria-describedby={modelHint} onclick={analyze}>
 						{#if analyzing}<RefreshCw size={17} class="wj-spin" />{zh ? '阿罗娜正在分析…' : 'Analyzing…'}
-						{:else}<img src={portrait} width="22" height="22" alt="" />{zh
-								? '阿罗娜分析'
-								: 'Ask Arona'}<Sparkles size={14} />{/if}
+						{:else}<img src={portrait} width="22" height="22" alt="" />{analyzed
+								? zh
+									? '重新分析'
+									: 'Analyze again'
+								: zh
+									? '阿罗娜分析'
+									: 'Ask Arona'}<Sparkles size={14} />{/if}
 					</button>
 				{:else}
 					<button class="wj-link" onclick={() => journal.nav.go('/user/settings/ai')}>
@@ -249,7 +268,7 @@
 				</small>{/if}
 		</div>
 		{#if entry.can_analyze && settings.model}
-			<small class="wj-model-hint">
+			<small class="wj-model-hint" id={modelHint}>
 				{#if needPhotoModel}
 					{zh
 						? '当前模型不能读图。可补充文字或切换模型。'
@@ -257,11 +276,11 @@
 				{:else}
 					{zh ? '用我的' : 'Use my'}
 					{settings.model.model} · {label(settings.preferences.preset, zh)}
-					{#if entry.has_photo}
+					{#if photoIds.length}
 						· {settings.model.supports_image
 							? zh
 								? '会发送照片（动图取首帧）'
-								: 'Photo shared, first frame only'
+								: 'Sends photos and the first frame of animations'
 							: zh
 								? '仅发送文字'
 								: 'Text only'}{/if}
@@ -272,10 +291,33 @@
 						: zh
 							? '你和发布者可见'
 							: 'You and the author only'}
+					{#if settings.model.supports_image && photoIds.length}
+						<span class="wj-analysis-note">
+							{#if photoIds.length > 1}
+								{zh
+									? '照片较多时会分组分析并汇总。可能多次调用模型并产生额外费用，结果会合在一条评论里。'
+									: 'Larger photo sets may be analyzed in batches and combined into one comment. Extra model calls may cost more.'}
+							{:else}
+								{zh
+									? '首次未估出热量时，同一模型可能再看一次，并产生额外费用。'
+									: 'If there is no estimate on the first pass, the same model may review the photo once more, with a possible extra charge.'}
+							{/if}
+						</span>
+					{/if}
 				{/if}
 			</small>
 		{/if}
 		{#if error}<p class="wj-feedback error" role="alert">{error}</p>{/if}
+		{#if progress}
+			<small class="wj-model-hint" role="status">
+				{phases[progress.phase][zh ? 0 : 1]}
+				{#if progress.total > 0}
+					{zh
+						? `${progress.processed} / ${progress.total} 张照片`
+						: `${progress.processed} / ${progress.total} photos`}
+				{/if}
+			</small>
+		{/if}
 		{#if replying}
 			<form class="wj-reply" onsubmit={comment}>
 				<textarea
@@ -315,7 +357,7 @@
 						<div class="wj-row wj-byline">
 							<time datetime={item.created_at}>{stamp(item.created_at, settings.timezone, zh)}</time>
 							{#if ai}<span>
-									{item.used_image ? (zh ? '已读图' : 'Photo used') : zh ? '文字分析' : 'Text only'}
+									{item.used_image ? (zh ? '照片已发送' : 'Photo sent') : zh ? '文字分析' : 'Text only'}
 								</span>{/if}
 							{#if entry.revision !== item.entry_revision}<span>
 									{zh ? '编辑前的记录' : 'Before edit'}
@@ -340,8 +382,8 @@
 						{item.kcal_low !== null
 							? (zh ? '估算热量 ' : 'Estimated ') + calories(item.kcal_low, item.kcal_high) + ' kcal'
 							: zh
-								? '信息不足，未估算热量'
-								: 'Not enough information to estimate calories'}
+								? '未估算热量'
+								: 'No calorie estimate'}
 					</strong>
 				{/if}
 				<p>{item.body}</p>
@@ -397,7 +439,7 @@
 			{confirm === 0
 				? zh
 					? '这条记录的照片和所有评论会一并删除，无法撤销。'
-					: 'Its photo and all comments will be removed permanently.'
+					: 'All photos and comments on this entry will be removed permanently.'
 				: zh
 					? '删除后无法恢复。若这是你的热量分析，当日统计将重新计算。'
 					: 'This cannot be undone. Totals will be recalculated if needed.'}

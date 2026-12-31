@@ -28,7 +28,15 @@
 		{#if log.ml}
 			· {log.kind !== 'water' ? (zh ? '另记饮水' : 'Also log water') : ''} {log.ml} mL{/if}
 		{#if log.photo}
-			· {log.attached ? (zh ? '附上对话照片' : 'Attach chat photo') : zh ? '含照片' : 'With photo'}
+			· {log.attached
+				? zh
+					? '附上对话照片'
+					: 'Attach chat photos'
+				: zh
+					? '含照片'
+					: 'With photos'}{#if log.photos > 1}
+				· {zh ? `${log.photos} 张照片` : `${log.photos} photos`}
+			{/if}
 		{:else if log.kind !== 'water'}
 			· {zh ? '无照片' : 'No photo'}{/if}
 	{/if}

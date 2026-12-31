@@ -154,11 +154,11 @@
 .wj :is(button, a) svg {
 	flex: none;
 }
-.wj :is(button, input, textarea, select):disabled {
+.wj :is(button, input, textarea, select):is(:disabled, [aria-disabled='true']) {
 	cursor: default;
 	opacity: 0.58;
 }
-.wj :is(button, a):active:not(:disabled) {
+.wj :is(button, a):active:not(:disabled, [aria-disabled='true']) {
 	transform: translateY(1px);
 }
 .wj :is(button, input, select, textarea, a):focus-visible,
@@ -744,6 +744,30 @@
 	width: 88px;
 	aspect-ratio: 1;
 }
+.wj-gallery {
+	flex: none;
+	min-width: 0;
+	max-width: 100%;
+}
+.wj-gallery.many {
+	display: grid;
+	gap: 5px;
+	flex: 1 1 100%;
+}
+.wj-content:has(.wj-gallery.many) {
+	flex-direction: column;
+	align-items: stretch;
+}
+.wj-photo-strip {
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+	max-width: 100%;
+	min-width: 0;
+	overflow-x: auto;
+	padding: 4px;
+	margin: -4px;
+}
 .wj .wj-enlarge {
 	width: 100%;
 	height: 100%;
@@ -814,6 +838,10 @@
 }
 .wj .wj-model-hint {
 	margin-top: -4px;
+}
+.wj-analysis-note {
+	display: block;
+	margin-top: 3px;
 }
 .wj-record-buttons .wj-link {
 	color: var(--muted);
@@ -1091,17 +1119,54 @@
 	min-height: 39px;
 }
 .wj .wj-editor-photo {
-	gap: 12px;
-	flex-wrap: wrap;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 10px;
 }
-.wj .wj-editor-photo > img {
+.wj-photo-draft {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	justify-items: center;
+	gap: 4px;
+	flex: 0 0 clamp(98px, (100% - 20px) / 3, 132px);
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.wj-photo-controls {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	flex-wrap: wrap;
+	max-width: 100%;
+	gap: 2px;
+	font-size: 0.82rem;
+	font-variant-numeric: tabular-nums;
+	color: var(--muted);
+}
+.wj .wj-photo-controls .wj-icon {
+	width: 38px;
+}
+.wj .wj-photo-controls .wj-link {
+	flex-basis: 100%;
+	justify-content: center;
+}
+.wj-photo-draft progress {
+	width: 100%;
+	accent-color: var(--well-blue);
+}
+.wj-photo-name {
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.wj-draft-preview {
 	width: 88px;
 	height: 88px;
 	object-fit: cover;
 	border-radius: 7px;
 }
 .wj-file-help {
-	flex: 1 1 152px;
 	gap: 6px;
 }
 .wj .wj-connection,
@@ -1250,7 +1315,7 @@
 			.wj-tabs a:not(.active),
 			.wj-pick,
 			.wj-arona
-		):not(:disabled):hover {
+		):not(:disabled, [aria-disabled='true']):hover {
 		color: var(--ink);
 		border-color: var(--muted);
 		background: color-mix(in srgb, var(--well-blue) 6%, var(--surface));
@@ -1571,10 +1636,16 @@
 		gap: 11px;
 		flex-direction: column;
 	}
+	.wj .wj-content .wj-gallery {
+		width: 100%;
+	}
 	.wj .wj-content .wj-photo {
 		width: 100%;
 		height: auto;
 		max-height: 45dvh;
+	}
+	.wj .wj-content .wj-gallery.many .wj-photo {
+		width: clamp(110px, 42cqi, 155px);
 	}
 	.wj .wj-content p {
 		font-size: 0.94rem;
@@ -1623,6 +1694,11 @@
 		padding: 0.4rem;
 		max-width: 100%;
 		min-width: 0;
+	}
+}
+@container wellness (23rem < width <= 32rem) {
+	.wj:not(.wj-cn) .wj-choice {
+		grid-template-columns: minmax(0, 1.35fr) repeat(3, minmax(0, 1fr));
 	}
 }
 @container wellness (max-width:23rem) {
@@ -1727,6 +1803,9 @@
 	}
 }
 @container wellness (max-width: 22rem) {
+	.wj #wj-editor .wj-pair {
+		grid-template-columns: minmax(0, 1fr);
+	}
 	.wj .wj-date .wj-pick > svg {
 		display: none;
 	}

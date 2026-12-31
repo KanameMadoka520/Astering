@@ -1,7 +1,8 @@
 <script lang="ts">
 	import type { Conversation, Operation } from '@sdk/types.gen'
 	import type { Session } from '../core/session'
-	import { fields, hash, type Level } from './receipts'
+	import { fields, type Level } from './receipts'
+	import { wellnessAttachmentIds } from './wellnessChanges'
 	import { sourceImages } from './delegation'
 	import Attachment from './Attachment.svelte'
 	import type { BoardProposal } from './boardProposal'
@@ -47,11 +48,11 @@
 	} = $props()
 	let wellness = $derived(wellnessPlan(operation))
 	let rawOpen = $state(false)
-	let photo = $derived.by(() => {
-		if (!wellness?.after || !('attached' in wellness.after) || !wellness.after.attached) return
-		const id = fields(operation.arguments)?.attachment_id
-		if (!hash(id)) return
-		return sourceImages({ turns: chat.turns }).get(id)?.file
+	let photos = $derived.by(() => {
+		if (!wellness?.after || !('attached' in wellness.after) || !wellness.after.attached) return []
+		const ids = wellnessAttachmentIds(fields(operation.arguments)) ?? []
+		const sources = sourceImages({ turns: chat.turns })
+		return ids.map((id) => ({ id, file: sources.get(id)?.file }))
 	})
 	function pretty(value?: string) {
 		if (!value) return '—'
@@ -59,6 +60,8 @@
 			return JSON.stringify(
 				JSON.parse(value),
 				(key, field) => {
+					if (wellness && key === 'attachment_ids' && Array.isArray(field))
+						return field.map(() => (zh ? '对话照片' : 'Chat photo'))
 					if (typeof field !== 'string') return field
 					if (wellness && key === 'attachment_id') return zh ? '对话照片' : 'Chat photo'
 					if (key === 'preview_jpeg') return '[JPEG]'
@@ -107,15 +110,18 @@
 			{#if wellness.after}
 				<strong>{wellness.before ? (zh ? '修改后' : 'After') : zh ? '将记录' : 'To log'}</strong>
 				<WellnessSummary log={wellness.after} {zh} />
-				{#if photo && chat.id}
-					{#key photo.id}
-						<Attachment {session} {zh} id={chat.id} file={photo} />
-					{/key}
-				{:else if 'attached' in wellness.after && wellness.after.attached}
+				{#if photos.some((photo) => photo.file)}
+					<div class="ar-files">
+						{#each photos as photo (photo.id)}
+							{#if photo.file && chat.id}<Attachment {session} {zh} id={chat.id} file={photo.file} />{/if}
+						{/each}
+					</div>
+				{/if}
+				{#if photos.some((photo) => !photo.file)}
 					<small>
 						{zh
-							? '照片不在当前对话片段中，请先核对原图。'
-							: 'This photo is outside the visible history. Check the original before approving.'}
+							? '有照片不在当前对话片段中，请先核对原图。'
+							: 'Some photos are outside the visible history. Check the originals before approving.'}
 					</small>
 				{/if}
 			{/if}
@@ -127,7 +133,7 @@
 							: 'Deletion cannot be undone.'
 						: zh
 							? '这条打卡及其照片、评论会一并删除，无法撤销。'
-							: 'This log, its photo and comments will be permanently deleted.'}
+							: 'This log, its photos and comments will be permanently deleted.'}
 				</p>
 			{:else}
 				<small>

@@ -131,6 +131,12 @@ describe('Completed SDK request boundary', () => {
 		const root = origin + '/api/v2/'
 		expect(valid(root + 'drive/files')).toBe(true)
 		expect(valid(root + 'tasks/12/attachments')).toBe(true)
+		expect(valid(root + 'wellness/photo-uploads')).toBe(true)
+		expect(valid(root + 'wellness/photo-uploads?other=1')).toBe(false)
+		expect(valid(root + 'wellness/photo-uploads/', 'POST')).toBe(false)
+		expect(valid(root + 'wellness/photo-uploads', 'PUT')).toBe(false)
+		expect(valid(root + 'wellness/photo-uploads', 'POST', 'plain')).toBe(false)
+		expect(valid('https://lab.invalid.other/api/v2/wellness/photo-uploads')).toBe(false)
 		expect(valid(root + 'projects/22/backgrounds/upload', 'PUT')).toBe(true)
 		const conditional = (tag: string, path = 'projects/22/backgrounds/upload') =>
 			platform.isUploadRequest(
