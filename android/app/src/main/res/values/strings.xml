@@ -153,4 +153,9 @@
     <string name="notifications_task_count">Scheduled task reminders: %1$d</string>
     <string name="notifications_test_title">Astering local notification test</string>
     <string name="notifications_test_body">This was generated on your phone. It confirms Android can display a notification, not that a server message or future alarm was delivered.</string>
+    <string name="save_document_title">Save file to this device?</string>
+    <string name="save_document_confirm">%1$s · %2$s</string>
+    <string name="save_document_location">Choose location</string>
+    <string name="save_document_done">File saved</string>
+    <string name="save_document_partial">Could not remove the incomplete file. Check the location you selected.</string>
 </resources>

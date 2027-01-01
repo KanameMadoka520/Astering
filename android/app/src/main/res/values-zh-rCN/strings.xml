@@ -153,4 +153,9 @@
     <string name="notifications_task_count">有 %1$d 条任务到了提醒时间</string>
     <string name="notifications_test_title">Astering 本机通知测试</string>
     <string name="notifications_test_body">这条通知由手机本地生成，只验证 Android 能显示通知，不代表服务器消息或之后的闹铃已经送达。</string>
+    <string name="save_document_title">将文件保存到此设备？</string>
+    <string name="save_document_confirm">%1$s · %2$s</string>
+    <string name="save_document_location">选择保存位置</string>
+    <string name="save_document_done">文件已保存</string>
+    <string name="save_document_partial">未能移除未完成的文件，请检查所选位置。</string>
 </resources>

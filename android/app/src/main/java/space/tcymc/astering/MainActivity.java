@@ -59,6 +59,7 @@ public final class MainActivity extends Activity {
     private SitePolicy webSite;
     private LinearLayout root;
     private AndroidUpdater updater;
+    private DocumentSave documentSave;
     private boolean switchingServer;
     private AlertDialog clientSettingsDialog;
     private OfflineModelsDialog modelsDialog;
@@ -87,6 +88,7 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         app = (AsteringApplication) getApplication();
+        documentSave = new DocumentSave(this);
         app.attach(this);
         boolean shortcut = CLIENT_SETTINGS_ACTION.equals(getIntent().getAction());
         pendingClientSettings = shortcut || savedInstanceState != null && savedInstanceState.getBoolean("open_client_settings");
@@ -415,6 +417,7 @@ public final class MainActivity extends Activity {
         notificationRequest = -1;
         cancelBrowserAudio(true);
         finishSelection(null);
+        cancelDocumentSave();
     }
 
     private void destroyWeb(boolean clearCache) {
@@ -467,6 +470,10 @@ public final class MainActivity extends Activity {
                 if (trusted(url)) return false;
                 openExternal(url);
                 return true;
+            }
+
+            @Override public void doUpdateVisitedHistory(WebView view, String url, boolean reload) {
+                if (view == web && view == configuredWeb && app.site == selected) documentSave.navigationChanged();
             }
 
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
@@ -589,7 +596,34 @@ public final class MainActivity extends Activity {
                 case "clientInfo":
                     reply(proxy, page, id, AsteringApplication.object("version_name", BuildConfig.VERSION_NAME,
                         "version_code", BuildConfig.VERSION_CODE, "capabilities", AsteringApplication.object("clientSettings", true,
-                            "deviceNotifications", true, "speechPlayback", true)), null);
+                            "deviceNotifications", true, "speechPlayback", true, "saveDocument", true)), null);
+                    break;
+                case "saveDocumentStart": {
+                    WebView target = web;
+                    SitePolicy site = webSite;
+                    String url = target == null ? null : target.getUrl();
+                    SessionFence.Ticket owner = app.session.ticket();
+                    if (!hasWindowFocus() || owner == null || fileCallback != null) {
+                        reply(proxy, page, id, null, "foreground_required");
+                        break;
+                    }
+                    documentSave.start(command,
+                        () -> web != null && web == target && page == document && webSite == site
+                            && url != null && url.equals(web.getUrl()) && trusted(url) && !rendererGone
+                            && !isDestroyed() && !isFinishing() && app.session.current(owner),
+                        () -> visible && resumed && clientSettingsDialog == null && serverDialog == null,
+                        MainActivity::nextRequestCode,
+                        (result, error) -> reply(proxy, page, requestID, result, error));
+                    break;
+                }
+                case "saveDocumentChunk":
+                    documentSave.write(command, (result, error) -> reply(proxy, page, requestID, result, error));
+                    break;
+                case "saveDocumentFinish":
+                    documentSave.finish(command, (result, error) -> reply(proxy, page, requestID, result, error));
+                    break;
+                case "saveDocumentCancel":
+                    documentSave.cancel(command, (result, error) -> reply(proxy, page, requestID, result, error));
                     break;
                 case "speak":
                 case "stopSpeech": {
@@ -688,6 +722,10 @@ public final class MainActivity extends Activity {
     }
 
     void stopSpeech() { speechPlayback.close(); }
+
+    void cancelDocumentSave() {
+        if (documentSave != null) documentSave.revoke();
+    }
 
     private boolean canSpeak(SessionFence.Ticket owner, long page) {
         return app.session.verified(owner) && page == document && web != null && !rendererGone && trusted(web.getUrl())
@@ -865,6 +903,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
+        if (documentSave.result(code, result, data)) return;
         if (code != fileRequest || fileCallback == null) return;
         fileRequest = -1;
         if (result != RESULT_OK || data == null || !sameFileRecipient()) {
@@ -1108,12 +1147,14 @@ public final class MainActivity extends Activity {
     @Override protected void onPause() {
         stopSpeech();
         resumed = false;
+        documentSave.stopped();
         dismissClientSettings();
         super.onPause();
     }
 
     @Override protected void onStop() {
         visible = false;
+        documentSave.stopped();
         cancelPending("cancelled");
         RecordingLease approved = app.approvedRecording;
         if (approved != null) {
@@ -1150,6 +1191,7 @@ public final class MainActivity extends Activity {
         dismissClientSettings();
         cancelPending("cancelled");
         cancelPageRequests();
+        documentSave.close();
         deviceNotificationPermission = null;
         if (serverDialog != null) serverDialog.dismiss();
         if (confirmDialog != null) confirmDialog.dismiss();

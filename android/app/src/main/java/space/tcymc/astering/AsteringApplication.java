@@ -83,7 +83,10 @@ public final class AsteringApplication extends Application {
 
     void stopRecordingForSessionChange() {
         MainActivity current = activity.get();
-        if (current != null) current.stopSpeech();
+        if (current != null) {
+            current.stopSpeech();
+            current.cancelDocumentSave();
+        }
         RecordingService service = recorder;
         if (service != null) service.revoke();
         approvedRecording = null;
