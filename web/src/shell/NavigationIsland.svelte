@@ -1,74 +1,26 @@
 <script lang="ts">
-	import { onDestroy } from 'svelte'
 	import { localize } from '../i18n/messages.svelte'
 	import { ArrowLeft, ArrowRight, CornerUpLeft } from '@lucide/svelte'
-	import type { Navigation } from '../core/navigation.svelte'
-	import { parentLocation, type Direction, type VoiceTrail } from '../speech/trail'
+	import type { Island } from './island.svelte'
 
-	let {
-		nav,
-		zh,
-		trail,
-		account,
-		enabled,
-		beforeMove,
-		arrived,
-	}: {
-		nav: Navigation
-		zh: boolean
-		trail: VoiceTrail
-		account: AbortSignal
-		enabled: boolean
-		beforeMove: () => void
-		arrived: () => void
-	} = $props()
-	let previousIndex: number | undefined
-	let choices = $state({ back: false, forward: false, parent: false })
+	let { island, compact = false }: { island: Island; compact?: boolean } = $props()
+	const choices = $derived(island.choices)
+	const { zh, nav, enabled } = $derived(island.source)
 	const section = $derived(
-		['tab', 'scope', 'view', 'type', 'project'].map((key) => nav.url.searchParams.get(key)).join('|'),
+		['tab', 'scope', 'view', 'type', 'project', 'task'].map((key) => nav.url.searchParams.get(key)).join('|'),
 	)
-
-	onDestroy(() => trail.clear())
-
-	$effect(() => {
-		const url = nav.url
-		if (!enabled || account.aborted) {
-			trail.clear()
-			previousIndex = undefined
-			choices = { back: false, forward: false, parent: false }
-			return
-		}
-		const index = nav.historyIndex
-		trail.visit(url, account, index === previousIndex)
-		previousIndex = index
-		const available = (direction: Direction) => Boolean(trail.destination(url, account, direction))
-		choices = {
-			back: available('back'),
-			forward: available('forward'),
-			parent: Boolean(parentLocation(url, location.origin)),
-		}
-	})
-	function go(direction: Direction) {
-		if (!enabled || account.aborted) return
-		beforeMove()
-		const result = trail.move(
-			nav.url,
-			account,
-			direction,
-			(path) => {
-				const from = nav.url
-				nav.go(path)
-				return nav.url !== from
-			},
-			true,
-		)
-		if (result === 'moved') arrived()
-	}
+	const back = $derived(
+		choices.back
+			? localize('navigation.history.back', zh ? '返回' : 'Back')
+			: localize('navigation.history.up', zh ? '上一级' : 'Up one level'),
+	)
+	const forward = $derived(localize('navigation.history.forward', zh ? '前进' : 'Forward'))
 </script>
 
 {#if enabled && (choices.back || choices.forward || choices.parent)}
 	<nav
 		data-navigation-island
+		class={{ compact }}
 		aria-label={localize('navigation.history.title', zh ? '站内导航' : 'Site navigation')}
 	>
 		<div class="capsule">
@@ -76,26 +28,18 @@
 				<span class="edge" aria-hidden="true"></span>
 			{/key}
 			{#if choices.back || choices.parent}
-				<button type="button" onclick={() => go('back')}>
+				<button type="button" aria-label={back} title={back} onclick={() => island.go('back')}>
 					{#if choices.back}
-						<ArrowLeft size={17} aria-hidden="true" />{localize(
-							'navigation.history.back',
-							zh ? '返回' : 'Back',
-						)}
+						<ArrowLeft size={17} aria-hidden="true" />
 					{:else}
-						<CornerUpLeft size={17} aria-hidden="true" />{localize(
-							'navigation.history.up',
-							zh ? '上一级' : 'Up one level',
-						)}
+						<CornerUpLeft size={17} aria-hidden="true" />
 					{/if}
+					<span>{back}</span>
 				</button>
 			{/if}
 			{#if choices.forward}
-				<button type="button" onclick={() => go('forward')}>
-					{localize('navigation.history.forward', zh ? '前进' : 'Forward')}<ArrowRight
-						size={17}
-						aria-hidden="true"
-					/>
+				<button type="button" aria-label={forward} title={forward} onclick={() => island.go('forward')}>
+					<span>{forward}</span><ArrowRight size={17} aria-hidden="true" />
 				</button>
 			{/if}
 		</div>
@@ -109,6 +53,22 @@
 		align-self: center;
 		margin: 4px 12px;
 		max-width: calc(100% - 24px);
+	}
+	nav.compact {
+		margin: 0 4px;
+		max-width: none;
+	}
+	.compact .capsule {
+		flex-wrap: nowrap;
+	}
+	@media (max-width: 480px) {
+		.compact button {
+			min-width: 42px;
+			padding-inline: 8px;
+		}
+		.compact button span {
+			display: none;
+		}
 	}
 	.capsule {
 		position: relative;

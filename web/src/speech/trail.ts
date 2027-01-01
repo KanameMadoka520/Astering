@@ -41,7 +41,15 @@ const navigationFields = new Set([
 ])
 
 function taskFile(url: URL) {
-	return /^\/tasks\/[1-9]\d*$/u.test(url.pathname) && /^#file-[1-9]\d*$/u.test(url.hash)
+	if (!/^#file-[1-9]\d*$/u.test(url.hash)) return false
+	if (/^\/tasks\/[1-9]\d*$/u.test(url.pathname)) return true
+	// A resolved /tasks/:id link is replaced with the project's task drawer.
+	const tasks = url.searchParams.getAll('task')
+	return (
+		/^\/projects\/[1-9]\d*(?:\/[1-9]\d*)?$/u.test(url.pathname) &&
+		tasks.length === 1 &&
+		/^[1-9]\d*$/u.test(tasks[0] ?? '')
+	)
 }
 
 export function returnPath(url: URL, origin: string) {
@@ -73,7 +81,7 @@ export function parentLocation(url: URL, origin: string) {
 	const parent = new URL(url)
 	if (parent.searchParams.has('task')) {
 		parent.searchParams.delete('task')
-		if (parent.hash.startsWith('#comment-')) parent.hash = ''
+		if (/^#(?:comment|file)-/u.test(parent.hash)) parent.hash = ''
 	} else if (taskFile(parent)) {
 		parent.hash = ''
 	} else if (parent.pathname === '/drive' && parent.searchParams.has('file')) {

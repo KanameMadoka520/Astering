@@ -180,6 +180,7 @@ export async function driveOwnership({
 		[200, 201],
 	)
 	const taskPath = '/tasks/' + task.id
+	const reference = legacy ? taskPath : taskPath + '#file-' + file.file_id
 	const membership = '/projects/' + project.id + '/users'
 	await projectOwner.request(membership, { username: 'mapper', permission: 1 }, 'POST', [200, 201])
 	const attached = await owner.call(original + '/attach', { revision: file.revision, task_id: task.id })
@@ -217,12 +218,17 @@ export async function driveOwnership({
 		release()
 	}
 	const link = dialog.getByRole('link', { name: new RegExp(taskTitle) })
-	await expect(link).toHaveAttribute('href', taskPath)
+	await expect(link).toHaveAttribute('href', reference)
 	await expect(button(dialog, move)).toBeDisabled()
-	await expect(dialog.getByRole('checkbox').last()).not.toBeChecked()
 	await shot(page, '360-live-reference-protects-trash')
-	await dialog.getByRole('checkbox').last().check()
-	await expect(button(dialog, move)).toBeEnabled()
+	if (legacy) {
+		await expect(dialog.getByRole('checkbox').last()).not.toBeChecked()
+		await dialog.getByRole('checkbox').last().check()
+		await expect(button(dialog, move)).toBeEnabled()
+	} else {
+		await expect(dialog.getByRole('checkbox')).toHaveCount(0)
+		await expect(dialog.getByText(/全部解除后才能移入回收站/)).toBeVisible()
+	}
 	await page.unroute(path, gate)
 
 	console.log('checking reference redaction after the task owner withdraws access')
@@ -240,9 +246,10 @@ export async function driveOwnership({
 	}
 	await expect(dialog.getByText(legacy ? /受限引用/ : /当前无查看权限/)).toBeVisible()
 	await expect(dialog.getByText(taskTitle, { exact: false })).toHaveCount(0)
-	await expect(dialog.locator('a[href="' + taskPath + '"]')).toHaveCount(0)
+	await expect(dialog.locator('a[href="' + taskPath + '"], a[href^="' + taskPath + '#"]')).toHaveCount(0)
 	await expect(button(dialog, move)).toBeDisabled()
-	await expect(dialog.getByRole('checkbox').last()).not.toBeChecked()
+	if (legacy) await expect(dialog.getByRole('checkbox').last()).not.toBeChecked()
+	else await expect(dialog.getByRole('checkbox')).toHaveCount(0)
 	await shot(page, '360-revoked-reference-redacted')
 
 	console.log('checking a fresh task link after the owner restores access')
@@ -252,7 +259,7 @@ export async function driveOwnership({
 		await close(dialog, true).tap()
 		await inspect(page, true).tap()
 	} else await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
-	await expect(link).toHaveAttribute('href', taskPath)
+	await expect(link).toHaveAttribute('href', reference)
 	let catalogReads = 0
 	if (retryCatalog) {
 		await page.route('**/api/v2/projects?*', (route) => {

@@ -89,6 +89,7 @@
 	import Control from '../speech/Control.svelte'
 	import { VoiceTrail } from '../speech/trail'
 	import NavigationIsland from './NavigationIsland.svelte'
+	import { provideIsland } from './island.svelte'
 	import Companion from '../conversations/Companion.svelte'
 	let {
 		opening = $bindable(),
@@ -476,6 +477,15 @@
 	})
 
 	let routeGate = $state<ReturnType<typeof PageOpening>>()
+	const island = provideIsland({
+		get nav() { return nav },
+		get zh() { return zh },
+		get account() { return session.signal },
+		get enabled() { return !masked && !session.guest },
+		trail,
+		beforeMove: () => routeGate?.cancel(),
+		arrived: focusPage,
+	})
 	$effect(() => {
 		const owner = session
 		if (!owner.guest && hasChatDrafts(owner)) return nav.guardReload(() => !hasChatDrafts(owner))
@@ -1103,15 +1113,7 @@
 		<RailSize {session} {zh} visible={expanded && !mobile.current && !masked} bind:width={railWidth} />
 	{/if}
 	<main id="main-content" tabindex="-1" class={{ illustrated: !!silhouette }} bind:this={main}>
-		<NavigationIsland
-			{nav}
-			{zh}
-			{trail}
-			account={session.signal}
-			enabled={!masked && !session.guest}
-			beforeMove={() => routeGate?.cancel()}
-			arrived={focusPage}
-		/>
+		{#if !island.inDrawer}<NavigationIsland {island} />{/if}
 		{#if silhouette}
 			{#key silhouette}<PageSilhouette scene={silhouette} />{/key}
 		{/if}

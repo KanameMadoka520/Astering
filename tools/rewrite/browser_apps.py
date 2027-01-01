@@ -148,13 +148,13 @@ def main():
                              and args.version == "candidate" and args.isolated):
         parser.error("--profile requires isolated candidate Chromium page-timing")
     if args.isolated and (
-        args.engine != "chromium"
+        (args.engine != "chromium" and not (args.engine == "webkit" and args.flow == "spoken"))
         or args.flow not in (
             "navigation", "page-timing", "start-reload", "dayBoard", "draft-reload", "shell", "workspace-recent", "spoken", "spoken-draft", "spoken-notes", "spoken-preferences",
             "spoken-recordings", "spoken-opening", "spoken-examples", "spoken-shortcuts", "spoken-aliases",
         )
     ):
-        parser.error("--isolated is limited to Chromium functional tests using one loopback origin")
+        parser.error("--isolated requires a Chromium functional test or the WebKit spoken flow on one loopback origin")
     verify_lab()
     lab = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True)
     assert re.fullmatch(r"dual-[a-z0-9][a-z0-9-]{0,40}", args.evidence)
@@ -164,7 +164,12 @@ def main():
     engines = ("legacy", "candidate") if args.version == "both" else (args.version,)
     passes = []
     for version in engines:
-        with app_copy(version, web, args.flow == "spoken-opening") as (origin, db):
+        # Voice now navigates real project files and notes. Upgrade only
+        # the disposable candidate fixture, leave the .81 reference alone.
+        with app_copy(
+            version, web, args.flow == "spoken-opening",
+            project_access=version == "candidate" and args.flow.startswith("spoken"),
+        ) as (origin, db):
             if args.flow in (
                 "shell",
                 "shell-resize",

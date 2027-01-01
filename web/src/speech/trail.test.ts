@@ -18,6 +18,9 @@ describe('voice return destination', () => {
 		'/user/login?redirect=/notes',
 		'/user/settings/password-update',
 		'/projects/3/settings/delete',
+		'/projects/3/8#file-9',
+		'/projects/3/8?task=7&task=8#file-9',
+		'/projects/3/8?task=0#file-9',
 		'/notes/2?next=https%3A%2F%2Fother.test',
 		'/calendar?view=' + 'a'.repeat(2200),
 		'/register',
@@ -36,6 +39,7 @@ describe('voice return destination', () => {
 		'/notes?scope=incoming',
 		'/drive?view=team&project=3&type=video&file=45&search=%E5%AE%8B%E4%BD%93',
 		'/tasks/42#file-45',
+		'/projects/3/8?task=42#file-45',
 		'/ai?source=drive',
 	])('uses an internal link to the same destination %s', (path) => {
 		expect(returnPath(link(path), origin)).toBe(path)
@@ -68,8 +72,9 @@ describe('voice return destination', () => {
 	it('preserves filtered Drive and Notes URLs with an explicitly chosen parent', () => {
 		const filtered = '/drive?view=team&type=image&project=7&search=outline'
 		expect(parentLocation(link(filtered + '&file=3'), origin)).toBe(filtered)
-	expect(parentLocation(link('/tasks/42#file-45'), origin)).toBe('/tasks/42')
-	expect(returnPath(link('/drive#file-45'), origin)).toBeUndefined()
+		expect(parentLocation(link('/tasks/42#file-45'), origin)).toBe('/tasks/42')
+		expect(returnPath(link('/drive#file-45'), origin)).toBeUndefined()
+		expect(parentLocation(link('/projects/3/8?task=42#file-45'), origin)).toBe('/projects/3/8')
 		expect(parentLocation(link('/notes/9?scope=incoming&page=2&segment=13&section=transcript'), origin)).toBe(
 			'/notes?scope=incoming&page=2',
 		)

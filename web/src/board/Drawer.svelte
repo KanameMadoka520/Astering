@@ -1,6 +1,10 @@
 <script lang="ts">
 	import { onMount, type Snippet } from 'svelte'
 	import { ArrowDownToLine, X } from '@lucide/svelte'
+	import NavigationIsland from '../shell/NavigationIsland.svelte'
+	import { useIsland } from '../shell/island.svelte'
+
+	const island = useIsland()
 
 	let {
 		title,
@@ -87,6 +91,9 @@
 	<div class="inside">
 		<header>
 			<h2>{title}</h2>
+			{#if detail && shown && island}
+				<div {@attach island.mount}><NavigationIsland {island} compact /></div>
+			{/if}
 			{#if endJump && jumpVisible}
 				<button class="ba-control jump-end" aria-label={endJump.label} title={endJump.label} onclick={reachEnd}>
 					<ArrowDownToLine size={17} />

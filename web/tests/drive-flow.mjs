@@ -739,7 +739,10 @@ async function attachedTask(owner) {
 }
 
 async function taskcache(owner) {
-	const { project, taskPath, sharedFile, bodyText, title } = await attachedTask(owner)
+	const { project, taskPath, sharedFile, bodyText, title, patch } = await attachedTask(owner)
+	// Test HTTP revalidation after the final viewer closes. A visible board
+	// cover would keep this same preview live across the detail transition.
+	if (!legacy) await patch([{ op: 'replace', path: '/cover_image_attachment_id', value: 0 }])
 	const member = await actor('reader')
 	const { page } = member
 	const grant = '/projects/' + project.id + '/users'
