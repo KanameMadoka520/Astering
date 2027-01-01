@@ -19,7 +19,10 @@ if (process.env.ASTERING_SDK_KEEP_V81 === '1') {
 	const nativeSchemas = native.components.schemas
 	specification.paths['/drive/files'].get.parameters = native.paths['/drive/files'].get.parameters
 	specification.paths['/drive/files'].post.parameters = native.paths['/drive/files'].post.parameters
-	for (const shape of ['DriveFile', 'DriveChange', 'DriveUsage', 'ProjectFile', 'ProjectFilePage', 'ProjectFileReuse']) {
+	for (const shape of [
+		'DriveFile', 'DriveChange', 'DriveUsage', 'DriveListBodyBody', 'DriveLegacyChatPage',
+		'ProjectFile', 'ProjectFilePage', 'ProjectFileReuse',
+	]) {
 		schemas[shape] = nativeSchemas[shape]
 	}
 	const preview = native.paths['/ai/prompt'].get.parameters.find((p) => p.name === 'wellness')

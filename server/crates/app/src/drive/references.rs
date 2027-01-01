@@ -4,6 +4,26 @@ use std::collections::BTreeMap;
 
 const UNREADABLE: Problem = Problem::Request(StatusCode::CONFLICT, 0, "drive_chat_unreadable");
 
+pub(super) async fn legacy_chat(
+    State(app): State<Application>,
+    actor: Actor,
+) -> Result<Json<Value>> {
+    let owner = Owner::new(actor.id()).map_err(|_| Problem::denied())?;
+    let page = app
+        .0
+        .conversations
+        .legacy_chat_files(owner)
+        .await
+        .map_err(|_| UNREADABLE)?;
+    app.0
+        .auth
+        .begin_authorized(&actor.0)
+        .await?
+        .commit()
+        .await?;
+    Ok(app.envelope("DriveLegacyChatPage", json!(page)))
+}
+
 // Always use the same set for filtering, reversible trash and final purge.
 // It includes hidden, historical, pending and soft-deleted objects. Do not
 // join to the viewer's grants here. Every source is indexed by file ID.
@@ -15,6 +35,7 @@ pub(super) const HOLDERS: &str = "SELECT file_id FROM task_attachments
     UNION ALL SELECT file_id FROM compass_media
     UNION ALL SELECT background_file_id FROM compass_spaces WHERE background_file_id>0
     UNION ALL SELECT file_id FROM project_version_file_refs
+    UNION ALL SELECT file_id FROM astering_wellness_photos
     UNION ALL SELECT upload_file_id FROM migration_status WHERE upload_file_id>0
     UNION ALL SELECT file_id FROM drive_chat_refs";
 
@@ -77,6 +98,11 @@ fn restricted(kind: &str) -> Value {
     json!({"kind":kind,"title":"","url":"","restricted":true})
 }
 
+// Only an active use can link to the journal. Keep personal notes and food
+// descriptions out of Drive, even when building a link for the owner.
+pub(super) const MEAL_LINK: &str = "to_char(we.local_day,'YYYY-MM-DD')||' · #'||we.id,
+    '/wellness?day='||to_char(we.local_day,'YYYY-MM-DD')||'&entry='||we.id";
+
 // A page of old originals and the detailed inspector must apply the same
 // visibility rules. The list returns only coarse, current use, never titles.
 const LINKS: &str = const_str::concat!("WITH rights AS (SELECT project_id FROM (",astering_project_core::GRANTS,") AS access(project_id,level)
@@ -94,6 +120,9 @@ const LINKS: &str = const_str::concat!("WITH rights AS (SELECT project_id FROM (
           UNION ALL SELECT p.background_file_id,'project_cover',p.title,'/projects/'||p.id,r.project_id IS NOT NULL
               FROM projects p LEFT JOIN rights r ON r.project_id=p.id WHERE p.background_file_id=ANY($2)
           UNION ALL SELECT avatar_file_id,'avatar',username,'/user/settings/avatar',id=$1 FROM users WHERE avatar_file_id=ANY($2)
+          UNION ALL SELECT wp.file_id,'wellness',",MEAL_LINK,", we.owner_id=$1
+              FROM astering_wellness_photos wp JOIN astering_wellness_entries we ON we.id=wp.entry_id
+              WHERE wp.file_id=ANY($2)
           UNION ALL SELECT m.file_id,CASE WHEN NOT m.current THEN 'compass_history' WHEN e.state='trashed'
                  THEN 'compass_trash' ELSE 'compass_entry' END,e.title,
                  '/compass/entries/'||e.id||CASE WHEN m.current THEN '' ELSE '/history' END,s.visible
@@ -125,6 +154,7 @@ pub(super) async fn current_areas(
                 WHEN kind IN ('attachment','task_cover') THEN 'task'
                 WHEN kind IN ('project_cover','project_history') THEN 'project'
                 WHEN kind='avatar' THEN 'avatar'
+                WHEN kind='wellness' THEN 'wellness'
                 ELSE 'compass' END AS area
             FROM links WHERE visible
             UNION ALL
@@ -176,11 +206,13 @@ async fn locations_for(app: &Application, actor: &AccountActor, id: i64) -> Resu
         LINKS,
         " SELECT jsonb_build_object('kind',kind,'restricted',NOT COALESCE(visible,false),
              'title',CASE WHEN visible THEN COALESCE(title,'') ELSE '' END,
-             'url',CASE WHEN visible THEN COALESCE(url,'') ELSE '' END) FROM links"
+             'url',CASE WHEN visible THEN COALESCE(url,'') ELSE '' END) FROM links
+          WHERE kind<>'wellness' OR $3"
     );
     let mut rows: Vec<Value> = sqlx::query_scalar(QUERY)
         .bind(actor.id())
         .bind([id])
+        .bind(matches!(actor, AccountActor::Human(_)))
         .fetch_all(&mut *tx)
         .await?;
     let pins: Vec<Option<String>> = sqlx::query_scalar(

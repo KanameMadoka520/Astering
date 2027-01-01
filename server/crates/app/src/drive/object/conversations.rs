@@ -42,22 +42,7 @@ fn transfer<T>(operation: impl Future<Output = Result<T>>) -> astering_conversat
 
 impl DriveStorage for ChatStorage {
     fn read(&self, id: i64, size: i64) -> astering_conversations::Result<Vec<u8>> {
-        transfer(async {
-            let _slot = self.0.transfers.acquire().await.map_err(|_| BUSY)?;
-            let mut reply = self.0.get_original(id, size).await?;
-            let limit = usize::try_from(size).map_err(|_| BUSY)?;
-            let mut data = Vec::with_capacity(limit);
-            while let Some(chunk) = reply.chunk().await.map_err(|_| BUSY)? {
-                if chunk.len() > limit - data.len() {
-                    return Err(BUSY);
-                }
-                data.extend_from_slice(&chunk);
-            }
-            if data.len() != limit {
-                return Err(BUSY);
-            }
-            Ok(data)
-        })
+        transfer(self.0.read_bounded(id, size))
     }
 
     fn stage(

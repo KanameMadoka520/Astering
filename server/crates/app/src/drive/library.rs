@@ -9,6 +9,14 @@ pub(super) fn file_type(value: &str) -> Result<String> {
     }
 }
 
+pub(super) fn origin(value: &str) -> Result<String> {
+    match value {
+        "" | "unknown" | "drive" | "temporary" | "task" | "project" | "avatar" | "chat"
+        | "compass" | "import" | "copy" | "wellness" => Ok(value.into()),
+        _ => Err(Problem::invalid()),
+    }
+}
+
 #[derive(sqlx::FromRow)]
 struct Listed {
     #[sqlx(flatten)]
@@ -25,6 +33,9 @@ impl Listed {
         row["file_type"] = json!(self.file_type);
         row["in_use"] = json!(self.in_use);
         if let (Some(title), Some(url)) = (self.origin_title, self.origin_url) {
+            if self.entry.origin_kind == "wellness" {
+                row["current_areas"] = json!(["wellness"]);
+            }
             row["origin_title"] = json!(title);
             row["origin_url"] = json!(url);
         }
@@ -55,7 +66,14 @@ pub(super) async fn page(
              UNION ALL
              SELECT s.id,p.title,'/projects/'||p.id FROM selected s
              JOIN projects p ON s.origin_kind='project' AND p.id=s.origin_target
-             JOIN rights r ON p.id=r.project_id)
+             JOIN rights r ON p.id=r.project_id
+             UNION ALL
+             SELECT s.id,",
+        references::MEAL_LINK,
+        "
+             FROM selected s JOIN astering_wellness_photos wp
+               ON $3 AND s.origin_kind='wellness' AND wp.file_id=s.id
+             JOIN astering_wellness_entries we ON we.id=wp.entry_id AND we.owner_id=$1)
          SELECT s.*,astering_drive_kind(s.mime,s.name) AS file_type,
                 EXISTS(SELECT FROM (",
         references::HOLDERS,

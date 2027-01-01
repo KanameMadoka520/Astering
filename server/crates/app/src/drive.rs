@@ -16,6 +16,7 @@ pub(crate) mod history;
 mod images;
 pub(crate) mod import;
 mod library;
+pub(crate) mod meals;
 pub(crate) mod mounts;
 mod object;
 pub(crate) use object::maintenance;
@@ -248,6 +249,7 @@ impl Store {
                 get(list).post(upload::personal).layer(single),
             )
             .route("/drive/files/{file}", patch(change))
+            .route("/drive/legacy-chat", get(references::legacy_chat))
             .route("/drive/files/{file}/usages", get(references::usages))
             .route("/avatar/{username}", get(avatar::get_avatar))
             .route(
@@ -392,8 +394,10 @@ struct Filters {
     pinned: bool,
     images: bool,
     file_type: String,
+    origin: String,
     temporary: bool,
     orphan: bool,
+    include_legacy: bool,
 }
 
 impl Filters {
@@ -425,8 +429,10 @@ impl Filters {
                 "trash" => f.trash = toggle(&v)?,
                 "images" => f.images = toggle(&v)?,
                 "file_type" => f.file_type = library::file_type(&v)?,
+                "origin" => f.origin = library::origin(&v)?,
                 "temporary" => f.temporary = toggle(&v)?,
                 "orphan" => f.orphan = toggle(&v)?,
+                "include_legacy" => f.include_legacy = toggle(&v)?,
                 "search" => f.search = v.into_owned(),
                 "category" => f.category = v.into_owned(),
                 _ => {}
@@ -500,8 +506,9 @@ async fn list(
                          ELSE d.trashed_at IS NULL OR d.trashed_at<TIMESTAMP '1971-01-01' END
                 AND ($4='' OR lower(f.name) LIKE ('%' || $4 || '%'))
                 AND ($5='' OR d.category=$5) AND (NOT $6 OR d.pinned)
-                AND (NOT $7 OR f.mime LIKE 'image/%')
+                AND (NOT $7 OR astering_drive_kind(f.mime,f.name)='image')
                 AND ($9='' OR astering_drive_kind(f.mime,f.name)=$9)
+                AND ($13='' OR d.origin_kind=$13)
                 AND (NOT $10 OR d.temporary)
                 AND (NOT $11 OR (NOT d.purging AND NOT EXISTS(SELECT FROM (",
                     references::HOLDERS, ") h WHERE h.file_id=d.file_id)
@@ -537,6 +544,7 @@ async fn list(
     .bind(filter.temporary)
     .bind(filter.orphan)
     .bind(recovered)
+    .bind(filter.origin)
     .fetch_one(&mut *tx)
     .await?;
     let items = library::page(&mut tx, &actor, keys).await?;
@@ -554,13 +562,19 @@ async fn list(
             index = HeaderValue::from_str(&version).ok();
         }
     }
-    let mut result = app
-        .envelope(
-            "DriveListBodyBody",
-            json!({"files":items,
-        "total":total,"bytes":bytes,"categories":names}),
-        )
-        .into_response();
+    let mut body = json!({"files":items,"total":total,"bytes":bytes,"categories":names});
+    // Keep an unreadable private archive from blocking normal Drive access.
+    // Service keys and project shares do not learn whether an archive exists.
+    if filter.include_legacy
+        && let AccountActor::Human(human) = &actor
+    {
+        let owner =
+            astering_conversations::Owner::new(human.id()).map_err(|_| Problem::denied())?;
+        if let Ok(count) = app.0.conversations.legacy_chat_count(owner).await {
+            body["legacy_chat_count"] = json!(count);
+        }
+    }
+    let mut result = app.envelope("DriveListBodyBody", body).into_response();
     if let Some(version) = index {
         result.headers_mut().insert(CATEGORY_INDEX, version);
     }

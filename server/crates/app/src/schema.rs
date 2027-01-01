@@ -3,7 +3,7 @@
 mod activity;
 mod audit;
 mod compat;
-use crate::Config;
+use crate::{Config, drive::meals};
 use compat::Dialect;
 use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection};
@@ -76,6 +76,7 @@ const CHANGES: &[Change] = &[
     ),
     change!("0017_wellness_gallery", "astering_wellness_uploads"),
     change!("0018_drive_library", "astering_drive_kind(text,text)"),
+    change!("0019_wellness_drive", "astering_check_wellness_file()"),
 ];
 
 pub(super) const LATEST: usize = CHANGES.len();
@@ -116,7 +117,10 @@ async fn execute(db: &mut PgConnection, s: impl sqlx::SqlSafeStr) -> Check<()> {
             if err.code().as_deref() == Some("AW016") {
                 return "Rollback refused: preserve shared writing and attribution data";
             }
-            if matches!(err.code().as_deref(), Some("AW014" | "AW015" | "AW017")) {
+            if matches!(
+                err.code().as_deref(),
+                Some("AW014" | "AW015" | "AW017" | "AW019")
+            ) {
                 return "Rollback refused: Wellness user data still exists";
             }
         }
@@ -177,6 +181,9 @@ pub(super) async fn serving(db: &sqlx::PgPool) -> bool {
            AND has_column_privilege('public.drive_files', 'origin_kind', 'SELECT')
            AND has_column_privilege('public.drive_files', 'temporary', 'UPDATE')
            AND has_function_privilege('public.astering_drive_kind(text,text)', 'EXECUTE')
+           AND has_column_privilege('public.astering_wellness_photos','file_id','SELECT')
+           AND has_column_privilege('public.astering_wellness_photos','content_sha256','INSERT')
+           AND to_regprocedure('public.astering_check_wellness_file()') IS NOT NULL
            AND has_table_privilege('public.aster_notes', 'SELECT')
            AND has_table_privilege('public.astering_note_creations', 'SELECT')
            AND has_table_privilege('public.astering_note_creations', 'INSERT')
@@ -294,6 +301,23 @@ async fn revision(db: &mut PgConnection) -> Check<usize> {
                 return Err(DRIFT);
             }
         }
+        if c.key == "0019_wellness_drive" {
+            let (columns, constraints, trigger):(i64, i64, bool) = sqlx::query_as(
+                "SELECT (SELECT count(*) FROM pg_attribute WHERE NOT attisdropped AND attnotnull
+                 AND attrelid=to_regclass('public.astering_wellness_photos')
+                 AND attname IN ('file_id','content_sha256')),
+                 (SELECT count(*) FROM pg_constraint WHERE convalidated
+                 AND conrelid=to_regclass('public.astering_wellness_photos')
+                 AND conname IN ('aster_meal_original','aster_meal_file','aster_meal_digest')),
+                 EXISTS(SELECT FROM pg_trigger WHERE tgrelid=to_regclass('public.astering_wellness_photos')
+                 AND tgfoid=to_regprocedure('public.astering_check_wellness_file()')
+                 AND tgname='aster_meal_owner' AND tgenabled IN ('O','A'))"
+            ).fetch_one(&mut *db).await.map_err(|_|READ)?;
+            if (columns, constraints, trigger) != if present { (2, 3, true) } else { (0, 0, false) }
+            {
+                return Err(DRIFT);
+            }
+        }
         if c.key == "0017_wellness_gallery" {
             let columns: i64 = sqlx::query_scalar(
                 "SELECT count(*) FROM pg_attribute WHERE NOT attisdropped
@@ -345,20 +369,23 @@ async fn revision(db: &mut PgConnection) -> Check<usize> {
     Ok(rows.len())
 }
 
-pub(super) async fn apply(db: &mut PgConnection, from: usize) -> Check<()> {
-    apply_range(db, from, LATEST).await
-}
-
 /// Restore the exact schema of a verified archive. Later upgrades remain
 /// explicit, just as they are for a PostgreSQL snapshot.
 pub(super) async fn restore_revision(db: &mut PgConnection, revision: usize) -> Check<()> {
     if revision == 0 || revision > LATEST {
         return Err(DRIFT);
     }
-    apply_range(db, 0, revision).await
+    // The target is empty. The archive supplies the originals and their
+    // references at precisely the stored revision after the DDL is complete.
+    apply_range(db, 0, revision, None).await
 }
 
-async fn apply_range(db: &mut PgConnection, from: usize, to: usize) -> Check<()> {
+async fn apply_range(
+    db: &mut PgConnection,
+    from: usize,
+    to: usize,
+    mut storage: Option<(&Config, &mut meals::Batch)>,
+) -> Check<()> {
     let changes = CHANGES.get(from..to).ok_or(DRIFT)?;
     if from == 0 {
         execute(db,"CREATE TABLE public.astering_schema_versions(version text PRIMARY KEY,digest text NOT NULL,installed_at timestamptz NOT NULL DEFAULT clock_timestamp())").await?;
@@ -376,7 +403,20 @@ async fn apply_range(db: &mut PgConnection, from: usize, to: usize) -> Check<()>
     for c in changes {
         // Only compiled migrations and the fixed PostgreSQL dialect rewrites
         // in compat.rs reach this multi-statement path.
-        execute(db, sqlx::AssertSqlSafe(dialect.up(c).as_ref())).await?;
+        let up = dialect.up(c);
+        if c.key == "0019_wellness_drive"
+            && let Some((cfg, batch)) = storage.take()
+        {
+            let (prepare, seal) = up
+                .split_once("-- ASTERING_MOVE_MEAL_ORIGINALS")
+                .ok_or(DRIFT)?;
+            execute(db, sqlx::AssertSqlSafe(prepare)).await?;
+            meals::migrate(cfg,db,batch).await.map_err(|_|
+                "Could not publish and verify meal originals. Check file storage, grants and gallery integrity. Migration rolled back.")?;
+            execute(db, sqlx::AssertSqlSafe(seal)).await?;
+        } else {
+            execute(db, sqlx::AssertSqlSafe(up.as_ref())).await?;
+        }
         sqlx::query("INSERT INTO public.astering_schema_versions(version,digest) VALUES ($1,$2)")
             .bind(c.key)
             .bind(dialect.digest(c))
@@ -539,13 +579,24 @@ impl Config {
         if action == "list" {
             return list_migrations(&mut tx, was).await;
         }
+        let mut originals = meals::Batch::default();
         match action {
-            "init" | "up" => apply(&mut tx, was).await?,
+            "init" | "up" => {
+                apply_range(&mut tx, was, LATEST, Some((self, &mut originals))).await?
+            }
             "rollback-additions" => revert(&mut tx, was).await?,
             _ => {}
         }
         let now = revision(&mut tx).await?;
         verify(&mut tx).await?;
+        if matches!(action, "init" | "up") && was < 19 {
+            // Until this point a failed statement removes the new files too.
+            // A lost connection after COMMIT begins is not safe to roll back.
+            crate::drive::check_files(&mut tx)
+                .await
+                .map_err(|_| WRITE)?;
+            originals.keep();
+        }
         tx.commit()
             .await
             .map_err(|_| "Commit outcome uncertain. Check migrate status before retrying")?;

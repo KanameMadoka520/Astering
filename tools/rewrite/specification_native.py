@@ -22,6 +22,7 @@ METHODS = {"get", "post", "put", "patch", "delete"}
 
 
 NATIVE_OPERATIONS = {
+    ("get", "/drive/legacy-chat"): "drive-legacy-chat",
     ("get", "/drive/project-files"): "drive-project-files",
     ("post", "/drive/project-files/attach"): "drive-reuse-project-file",
     ("post", "/system/mail-settings/test"): "system-test-mail",

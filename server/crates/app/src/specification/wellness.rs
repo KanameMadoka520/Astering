@@ -82,6 +82,9 @@ pub(super) fn describe(doc: &mut Value) {
         "logged_at":stamp,"local_day":date,"revision":integer,"has_photo":boolean,"photo_ids":gallery,"can_analyze":boolean,
         "comments":array("Comment"),"more_comments":boolean}),
     );
+    s["WellnessEntry"]["properties"]["photo_file_ids"] = json!({
+        "type":"array","items":id,"description":"Owner only. Personal Drive originals in the same order as photo_ids. Never used as upload handles."
+    });
     s["WellnessFeed"] = page("Entry");
     for (name, key, shape) in [
         ("WellnessNew", "client_id", &uuid),
@@ -318,6 +321,12 @@ pub(super) fn describe(doc: &mut Value) {
                     true,
                 ),
                 query("day", &date, false),
+                query(
+                    "entry_id",
+                    &json!({"type":"integer","minimum":1,"format":"int64",
+                    "description":"Locate one of my own entries on this day. Requires scope=mine and no cursor."}),
+                    false,
+                ),
                 query(
                     "category",
                     &json!({"type":"string","enum":["food","water"]}),

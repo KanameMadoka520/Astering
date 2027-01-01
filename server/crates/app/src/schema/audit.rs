@@ -124,6 +124,18 @@ pub(super) async fn run(
         ).fetch_one(&mut *db).await.map_err(|_| READ)?;
         checks.insert("invalid_wellness_galleries".into(), invalid);
     }
+    if applied >= 19 {
+        let invalid = sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM astering_wellness_photos p
+             JOIN astering_wellness_entries e ON e.id=p.entry_id
+             LEFT JOIN drive_files d ON d.file_id=p.file_id
+             LEFT JOIN files f ON f.id=p.file_id
+             WHERE d.owner_id IS DISTINCT FROM e.owner_id OR f.created_by_id IS DISTINCT FROM e.owner_id
+                OR d.purging OR d.trashed_at>TIMESTAMP '1971-01-01' OR d.origin_kind<>'wellness'
+                OR f.size NOT BETWEEN 1 AND 31457280"
+        ).fetch_one(&mut *db).await.map_err(|_| READ)?;
+        checks.insert("invalid_wellness_originals".into(), invalid);
+    }
     let damaged_versions = crate::versions::audit_versions(db)
         .await
         .map_err(|_| READ)?;

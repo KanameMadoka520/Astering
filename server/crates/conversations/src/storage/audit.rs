@@ -1,7 +1,8 @@
 //! Offline, read-only inspection. No directory repair, caches, writer locks,
 //! socket connections, provider calls, plaintext or per-account output.
 use super::{
-    DIR_FLAGS, Dir, Errno, Error, Files, Key, Mode, OwnedFd, Owner, Path, Result, Uuid, fs, push,
+    DIR_FLAGS, Dir, Errno, Error, Files, Key, Mode, OwnedFd, Owner, Path, Result, Uuid,
+    fingerprint, fs, push,
 };
 use crate::{
     Record,
@@ -21,6 +22,12 @@ pub struct ArchiveAudit {
     pub conversations: usize,
     pub turns: usize,
     pub legacy_images: usize,
+    /// Authenticated legacy blobs whose bytes match a reference in a loaded conversation.
+    pub referenced_legacy_images: usize,
+    /// The subset also present in user-visible turns or drafts with a matching size.
+    pub visible_legacy_images: usize,
+    /// Authenticated legacy blobs with no legacy reference in a fully scanned account.
+    pub unreferenced_legacy_images: usize,
     pub unfinished: usize,
     pub unknown_owner: usize,
     pub unreadable: usize,
@@ -39,7 +46,13 @@ impl ArchiveAudit {
             self.unreadable += 1
         }
     }
-    fn chat(&mut self, files: &Files<'_>, name: &str, refs: &mut References) -> Result<()> {
+    fn chat(
+        &mut self,
+        files: &Files<'_>,
+        name: &str,
+        incomplete: &mut BTreeSet<String>,
+        visible: &mut BTreeSet<(String, i64)>,
+    ) -> Result<BTreeSet<String>> {
         let id = Uuid::parse_str(name).map_err(|_| Error::InvalidRecord)?;
         if id.to_string() != name {
             return Err(Error::InvalidRecord);
@@ -47,15 +60,29 @@ impl ArchiveAudit {
         let (_, raw) = files.load_record(id)?;
         let record = Record::parse(&raw, id, true)?;
         let summary = record.summary()?;
-        Conversation::from_record(&record, &raw)?;
-        refs.scan(&raw)?;
+        let chat = Conversation::from_record(&record, &raw)?;
+        let mut refs = References::default();
+        if let Err(error) = refs.scan(&raw) {
+            // Preserve the existing missing-image tally without treating
+            // references from a failed scan as confirmed.
+            incomplete.extend(refs.legacy);
+            return Err(error);
+        }
+        visible.extend(
+            chat.attachments()
+                .filter(|a| a.drive_file_id <= 0)
+                .map(|a| (a.id.clone(), a.size)),
+        );
         self.conversations += 1;
         self.turns += summary.turn_count;
         self.unfinished += usize::from(summary.running);
-        Ok(())
+        Ok(refs.legacy)
     }
     fn account(&mut self, files: &Files<'_>) -> Result<()> {
-        let mut refs = References::default();
+        let mut legacy = BTreeSet::new();
+        let mut incomplete = BTreeSet::new();
+        let mut visible = BTreeSet::new();
+        let mut complete_chat_scan = true;
         for entry in Dir::read_from(&files.dir)? {
             let item = entry?;
             let name = item.file_name().to_str().map_err(|_| Error::UnsafePath)?;
@@ -80,27 +107,53 @@ impl ArchiveAudit {
                 }
                 _ => {
                     if let Some(stem) = name.strip_suffix(".enc") {
-                        let result = self.chat(files, stem, &mut refs);
-                        self.count(result);
+                        match self.chat(files, stem, &mut incomplete, &mut visible) {
+                            Ok(refs) => legacy.extend(refs),
+                            Err(_) => {
+                                complete_chat_scan = false;
+                                self.unreadable += 1;
+                            }
+                        }
                     }
                 }
             }
         }
+        self.legacy_attachments(files, legacy, incomplete, complete_chat_scan, visible)
+    }
+
+    fn legacy_attachments(
+        &mut self,
+        files: &Files<'_>,
+        mut legacy: BTreeSet<String>,
+        mut incomplete: BTreeSet<String>,
+        complete_chat_scan: bool,
+        visible: BTreeSet<(String, i64)>,
+    ) -> Result<()> {
         if let Some(dir) = subdir(&files.dir, "attachments")? {
             for entry in Dir::read_from(dir)? {
                 let item = entry?;
                 let name = item.file_name().to_str().map_err(|_| Error::UnsafePath)?;
                 if let Some(hash) = name.strip_suffix(".enc") {
-                    refs.legacy.remove(hash);
-                    if files.legacy(hash).is_ok() {
-                        self.legacy_images += 1
-                    } else {
-                        self.unreadable += 1
+                    let referenced = legacy.remove(hash);
+                    incomplete.remove(hash);
+                    match files.legacy(hash) {
+                        Ok(bytes) => {
+                            self.legacy_images += 1;
+                            if referenced && fingerprint(&bytes) == hash {
+                                self.referenced_legacy_images += 1;
+                                self.visible_legacy_images += usize::from(
+                                    visible.contains(&(hash.to_owned(), bytes.len() as i64)),
+                                );
+                            } else if !referenced && complete_chat_scan {
+                                self.unreferenced_legacy_images += 1;
+                            }
+                        }
+                        Err(_) => self.unreadable += 1,
                     }
                 }
             }
         }
-        self.missing_images += refs.legacy.len();
+        self.missing_images += legacy.union(&incomplete).count();
         Ok(())
     }
     fn settings(

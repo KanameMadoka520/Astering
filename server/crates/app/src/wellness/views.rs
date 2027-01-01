@@ -66,6 +66,7 @@ pub(super) struct Feed {
     category: Option<Category>,
     owner_id: Option<i64>,
     day: Option<NaiveDate>,
+    entry_id: Option<i64>,
     before_time: Option<DateTime<Utc>>,
     before_id: Option<i64>,
 }
@@ -84,7 +85,11 @@ pub(super) async fn page(
     actor: Actor,
     Query(q): Query<Feed>,
 ) -> Result<Json<Value>> {
-    if q.before_time.is_some() != q.before_id.is_some() || q.before_id.is_some_and(|id| id <= 0) {
+    if q.before_time.is_some() != q.before_id.is_some()
+        || q.before_id.is_some_and(|id| id <= 0)
+        || q.entry_id
+            .is_some_and(|id| id <= 0 || q.scope != "mine" || q.before_id.is_some())
+    {
         return Err(Problem::invalid());
     }
     let mut tx = begin(&app, &actor).await?;
@@ -122,6 +127,7 @@ pub(super) async fn page(
               JOIN users u ON u.id=e.owner_id
             WHERE ", ACTIVE," AND ($3::date IS NULL OR e.local_day=$3)
               AND ($7::boolean IS NULL OR (e.kind='water')=$7)
+              AND ($8::bigint IS NULL OR e.id=$8)
               AND ($4::timestamptz IS NULL OR (e.logged_at,e.id)<($4,$5::bigint))
             ORDER BY e.logged_at DESC,e.id DESC LIMIT $6
          )
@@ -140,11 +146,15 @@ pub(super) async fn page(
                 WHERE c.entry_id=e.id AND ",comments::VISIBLE,"
                 ORDER BY c.id DESC LIMIT 4
              ) sample
-           ),'[]'::jsonb))
+           ),'[]'::jsonb)) || CASE WHEN e.owner_id=$1 THEN jsonb_build_object(
+             'photo_file_ids',ARRAY(SELECT p.file_id FROM astering_wellness_photos p
+                                    WHERE p.entry_id=e.id ORDER BY p.position))
+             ELSE '{}'::jsonb END
          FROM page e ",ESTIMATE," ORDER BY e.logged_at DESC,e.id DESC"
     )).bind(actor.id()).bind(owner).bind(q.day).bind(q.before_time).bind(q.before_id)
        .bind((LIMIT+1) as i64)
        .bind(q.category.map(|value| matches!(value, Category::Water)))
+       .bind(q.entry_id)
        .fetch_all(&mut *tx).await?;
     tx.commit().await?;
     let more = items.len() > LIMIT;

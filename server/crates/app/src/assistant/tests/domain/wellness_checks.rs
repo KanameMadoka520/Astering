@@ -82,13 +82,12 @@ pub(super) async fn run(app: Application) {
         204,
     )
     .await;
-    let bytes = sqlx::query_scalar::<_, Vec<u8>>(
-        "SELECT content FROM astering_wellness_photos WHERE entry_id=$1",
-    )
-    .bind(id)
-    .fetch_one(&app.0.pool)
-    .await
-    .unwrap();
+    let mut conn = app.0.pool.acquire().await.unwrap();
+    let original = crate::drive::meals::Original::lookup(&mut conn, 72, id, None, 0)
+        .await
+        .unwrap();
+    drop(conn);
+    let bytes = original.read(&app.0.drive).await.unwrap();
     assert_eq!(
         image::guess_format(&bytes).unwrap(),
         image::ImageFormat::Jpeg

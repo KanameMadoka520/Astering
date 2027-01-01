@@ -1,6 +1,7 @@
 mod drive;
 mod evidence;
 mod export;
+mod legacy;
 pub(in crate::http) use evidence::{Budget as EvidenceBudget, Evidence};
 pub(in crate::http) use media::{clean as clean_name, is_image, safe_mime};
 mod media;
@@ -138,6 +139,16 @@ struct Visible {
     draft_attachments: Option<Vec<ChatAttachment>>,
     turns: Option<Vec<Message>>,
 }
+impl Visible {
+    fn attachments(&self) -> impl Iterator<Item = &ChatAttachment> {
+        self.draft_attachments.iter().flatten().chain(
+            self.turns
+                .iter()
+                .flatten()
+                .flat_map(|t| t.attachments.iter().flatten()),
+        )
+    }
+}
 
 struct Blobs<'a> {
     inner: &'a crate::Inner,
@@ -218,15 +229,8 @@ async fn download(
                 access: &access,
                 authorized: None,
             };
-            let all = visible.draft_attachments.iter().flatten().chain(
-                visible
-                    .turns
-                    .iter()
-                    .flatten()
-                    .flat_map(|t| t.attachments.iter().flatten()),
-            );
             cancel.check()?;
-            let (item, bytes) = auth.choose(all, &hash)?;
+            let (item, bytes) = auth.choose(visible.attachments(), &hash)?;
             // A transfer can outlive a session or a restored drive membership.
             if inner.drive.is_some() && item.drive_file_id > 0 {
                 let key = item.drive_file_id;

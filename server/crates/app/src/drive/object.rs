@@ -229,6 +229,25 @@ impl Bucket {
         Ok(reply)
     }
 
+    // Chat and the journal have each checked the applicable size limit.
+    // Keep the transfer permit through the last byte, with no scratch copy.
+    pub(super) async fn read_bounded(&self, id: i64, size: i64) -> Result<Vec<u8>> {
+        let _slot = self.transfers.acquire().await.map_err(|_| BUSY)?;
+        let mut reply = self.get_original(id, size).await?;
+        let limit = usize::try_from(size).map_err(|_| BUSY)?;
+        let mut data = Vec::with_capacity(limit);
+        while let Some(chunk) = reply.chunk().await.map_err(|_| BUSY)? {
+            if chunk.len() > limit - data.len() {
+                return Err(BUSY);
+            }
+            data.extend_from_slice(&chunk);
+        }
+        if data.len() != limit {
+            return Err(BUSY);
+        }
+        Ok(data)
+    }
+
     pub(super) async fn open(&self, item: &File) -> Result<blob::Opened> {
         let _slot = self.transfers.acquire().await.map_err(|_| BUSY)?;
         let mut reply = self.get_original(item.id, item.size).await?;

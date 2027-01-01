@@ -1,6 +1,7 @@
 //! Upload independently so that a large meal never has to fit in one HTTP
 //! body. Only the transaction committing the entry can make photos visible.
 use super::*;
+pub(super) use crate::drive::meals::Batch;
 use axum::extract::Multipart;
 use std::collections::HashSet;
 use tokio::time::{Duration, MissedTickBehavior};
@@ -90,14 +91,78 @@ impl Application {
     }
 }
 
+/// Prepare originals without holding a journal or account lock over file I/O.
+/// Only immutable, unexpired staging handles owned by this account are read.
+/// A gallery reorder never needs to open any of the existing files.
+pub(super) async fn prepare(
+    app: &Application,
+    actor: &Actor,
+    ids: Option<&[String]>,
+    photos: Vec<Vec<u8>>,
+) -> Result<Batch> {
+    let mut batch = Batch::default();
+    let store = &app.0.drive;
+    if let Some(ids) = ids {
+        if ids.is_empty() {
+            return Ok(batch);
+        }
+        let mut tx = begin(app, actor).await?;
+        let staged = sqlx::query_as::<_, (String, i32)>(
+            "SELECT u.id::text, (s.n-1)::integer FROM astering_wellness_uploads u
+             JOIN unnest($2::text[]::uuid[]) WITH ORDINALITY AS s(k,n) ON s.k=u.id
+             WHERE u.owner_id=$1 AND u.created_at>now()-interval '24 hours' ORDER BY s.n",
+        )
+        .bind(actor.id())
+        .bind(ids)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        for (uuid, position) in staged {
+            // Read only one photo at a time. If another save took the handle,
+            // the commit path still recognizes an exact replay of that save.
+            let row = sqlx::query_as::<_, (i64, Vec<u8>)>(
+                "SELECT nextval(pg_get_serial_sequence('files','id')),content
+                 FROM astering_wellness_uploads WHERE id=$1::text::uuid AND owner_id=$2
+                   AND created_at>now()-interval '24 hours'",
+            )
+            .bind(&uuid)
+            .bind(actor.id())
+            .fetch_optional(&app.0.pool)
+            .await?;
+            if let Some((file_id, bytes)) = row {
+                batch.push(store, file_id, uuid, position, bytes).await?;
+            }
+        }
+    } else {
+        for (index, bytes) in photos.into_iter().enumerate() {
+            let file_id =
+                sqlx::query_scalar("SELECT nextval(pg_get_serial_sequence('files','id'))")
+                    .fetch_one(&app.0.pool)
+                    .await?;
+            batch
+                .push(
+                    store,
+                    file_id,
+                    uuid::Uuid::new_v4().to_string(),
+                    index as i32,
+                    bytes,
+                )
+                .await?;
+        }
+    }
+    Ok(batch)
+}
+
 /// The caller holds the entry write lock. Existing IDs must belong to this
-/// entry, new IDs to an unexpired upload owned by this user. No bytea crosses
-/// the application boundary during a reorder or a move from staging.
+/// entry, new IDs to an unexpired upload owned by this user. Consume them
+/// under the same transaction as the journal reference and Drive metadata.
 pub(super) async fn arrange(
     db: &mut PgConnection,
     owner: i64,
     id: i64,
+    day: NaiveDate,
     ids: &[String],
+    batch: &mut Batch,
 ) -> Result<()> {
     sqlx::query(
         "DELETE FROM astering_wellness_photos WHERE entry_id=$1
@@ -116,24 +181,25 @@ pub(super) async fn arrange(
     .bind(ids)
     .execute(&mut *db)
     .await?;
-    sqlx::query(
-        "WITH candidates AS (
-           SELECT id FROM astering_wellness_uploads WHERE owner_id=$1
-           AND id=ANY($3::text[]::uuid[]) AND created_at>now()-interval '24 hours'
-           ORDER BY id FOR UPDATE
-         ), moved AS (
-           DELETE FROM astering_wellness_uploads u USING candidates c
-           WHERE u.id=c.id AND u.owner_id=$1 RETURNING u.id,u.content
-         )
-         INSERT INTO astering_wellness_photos(entry_id,photo_id,position,content)
-         SELECT $2,m.id,s.n-1,m.content FROM moved m
-         JOIN unnest($3::text[]::uuid[]) WITH ORDINALITY s(k,n) ON s.k=m.id",
-    )
-    .bind(owner)
-    .bind(id)
-    .bind(ids)
-    .execute(&mut *db)
-    .await?;
+    if batch.len() != 0 {
+        let deleted = sqlx::query(
+            "WITH candidates AS (
+               SELECT id FROM astering_wellness_uploads WHERE owner_id=$1
+               AND id=ANY($2::text[]::uuid[]) AND created_at>now()-interval '24 hours'
+               ORDER BY id FOR UPDATE
+             )
+             DELETE FROM astering_wellness_uploads u USING candidates c
+             WHERE u.id=c.id AND u.owner_id=$1",
+        )
+        .bind(owner)
+        .bind(batch.ids())
+        .execute(&mut *db)
+        .await?;
+        if deleted.rows_affected() != batch.len() as u64 {
+            return Err(UNAVAILABLE);
+        }
+        batch.attach(db, owner, id, day).await?;
+    }
     let exact = sqlx::query_scalar::<_, bool>(
         "SELECT ARRAY(SELECT photo_id FROM astering_wellness_photos WHERE entry_id=$1
                       ORDER BY position)=$2::text[]::uuid[]",
@@ -153,10 +219,12 @@ pub(super) async fn arrange(
 /// the leading photographs must not erase the rest of an existing gallery.
 pub(super) async fn replace_front(
     db: &mut PgConnection,
+    owner: i64,
     id: i64,
-    photos: Vec<Vec<u8>>,
+    day: NaiveDate,
+    photos: &mut Batch,
 ) -> Result<()> {
-    if photos.is_empty() {
+    if photos.len() == 0 {
         return Ok(());
     }
     sqlx::query("DELETE FROM astering_wellness_photos WHERE entry_id=$1 AND position<$2")
@@ -164,15 +232,5 @@ pub(super) async fn replace_front(
         .bind(photos.len() as i32)
         .execute(&mut *db)
         .await?;
-    for (index, bytes) in photos.into_iter().enumerate() {
-        sqlx::query(
-            "INSERT INTO astering_wellness_photos(entry_id,position,content) VALUES ($1,$2,$3)",
-        )
-        .bind(id)
-        .bind(index as i32)
-        .bind(bytes)
-        .execute(&mut *db)
-        .await?;
-    }
-    Ok(())
+    photos.attach(db, owner, id, day).await
 }

@@ -125,6 +125,9 @@ impl Pending {
         target.extend(self.uploaded.take());
         self.commit();
     }
+    pub(super) fn directory(&self) -> Result<OwnedFd> {
+        self.dir.try_clone().map_err(|_| STORAGE)
+    }
     pub(super) fn commit(&mut self) {
         if let Some(guard) = &mut self.uploaded {
             guard.keep();

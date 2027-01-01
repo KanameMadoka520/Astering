@@ -308,19 +308,21 @@ pub(super) async fn read(
 ) -> Result<Response> {
     let photo_id = selection.photo_id.as_deref().map(client_id).transpose()?;
     let mut tx = begin(&app, &actor).await?;
-    access(&mut tx, actor.id(), id, false).await?;
-    let content = sqlx::query_scalar::<_, Vec<u8>>(
-        "SELECT content FROM astering_wellness_photos WHERE entry_id=$1
-           AND (($2::text IS NULL AND position=0) OR photo_id=$2::text::uuid)",
-    )
-    .bind(id)
-    .bind(photo_id)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or(MISSING)?;
+    let (owner, revision) = access(&mut tx, actor.id(), id, false).await?;
+    let photo =
+        crate::drive::meals::Original::lookup(&mut tx, owner, id, photo_id.as_deref(), 0).await?;
     tx.commit().await?;
+    let content = photo.read(&app.0.drive).await?;
     let viewer = actor.id();
-    blocking(move || photo_response(&headers, viewer, id, content)).await
+    let response = blocking(move || photo_response(&headers, viewer, id, content)).await?;
+    // Storage may have been slow. Revalidate before returning either bytes or
+    // a conditional response without keeping any SQL lock over an S3 read.
+    let mut tx = begin(&app, &actor).await?;
+    if access(&mut tx, viewer, id, false).await? != (owner, revision) {
+        return Err(MISSING);
+    }
+    tx.commit().await?;
+    Ok(response)
 }
 
 fn photo_response(headers: &HeaderMap, viewer: i64, id: i64, content: Vec<u8>) -> Result<Response> {

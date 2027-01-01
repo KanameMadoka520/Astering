@@ -256,22 +256,21 @@ pub(super) async fn produce(
         let (app, actor) = (&app, &actor);
         async move {
             let mut tx = begin(app, actor).await.map_err(|_| Error::Changed)?;
-            let (_, current) = access(&mut tx, actor.id(), id, true)
+            let (owner, current) = access(&mut tx, actor.id(), id, true)
                 .await
                 .map_err(|_| Error::Changed)?;
             if current != revision {
                 return Err(Error::Changed);
             }
-            let bytes = sqlx::query_scalar::<_, Vec<u8>>(
-                "SELECT content FROM astering_wellness_photos
-                  WHERE entry_id=$1 AND position=$2",
-            )
-            .bind(id)
-            .bind(position as i32)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(|_| Error::Changed)?;
+            let photo =
+                crate::drive::meals::Original::lookup(&mut tx, owner, id, None, position as i32)
+                    .await
+                    .map_err(|_| Error::Changed)?;
             tx.commit().await.map_err(|_| Error::Changed)?;
+            let bytes = photo
+                .read(&app.0.drive)
+                .await
+                .map_err(|_| Error::InvalidRecord)?;
             photos::for_model(bytes, small)
                 .await
                 .map_err(|_| Error::InvalidRecord)

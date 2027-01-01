@@ -33,6 +33,7 @@ pub(super) enum Origin {
     Avatar,
     Compass,
     Chat,
+    Wellness,
     Import,
     Copy,
 }
@@ -47,6 +48,7 @@ impl Origin {
             Self::Avatar => ("avatar", None),
             Self::Compass => ("compass", None),
             Self::Chat => ("chat", None),
+            Self::Wellness => ("wellness", None),
             Self::Import => ("import", None),
             Self::Copy => ("copy", None),
         }

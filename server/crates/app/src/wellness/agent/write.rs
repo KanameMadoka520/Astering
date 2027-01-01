@@ -342,7 +342,7 @@ async fn apply(
     checked: &mut Checked,
     owner: i64,
     edit: &Change,
-    mut photos: Vec<Vec<u8>>,
+    photos: &mut gallery::Batch,
 ) -> Result<Vec<Value>> {
     let db = &mut *checked.tx;
     let Some(proposal) = &checked.proposal else {
@@ -353,30 +353,15 @@ async fn apply(
     };
     let mut items = Vec::new();
     for (index, input) in proposal.edits.iter().enumerate() {
+        // A combined meal-and-water action only gives photos to the meal.
+        let mut empty = gallery::Batch::default();
+        let gallery = if index == 0 { &mut *photos } else { &mut empty };
         let id = if let Some(id) = edit.id {
-            entries::update_in(
-                db,
-                owner,
-                id,
-                input,
-                proposal.time,
-                proposal.day,
-                std::mem::take(&mut photos),
-            )
-            .await?;
+            entries::update_in(db, owner, id, input, proposal.time, proposal.day, gallery).await?;
             id
         } else {
             let key = input.client_id.as_deref().ok_or_else(Problem::invalid)?;
-            entries::create_in(
-                db,
-                owner,
-                key,
-                input,
-                proposal.time,
-                proposal.day,
-                std::mem::take(&mut photos),
-            )
-            .await?
+            entries::create_in(db, owner, key, input, proposal.time, proposal.day, gallery).await?
         };
         items.push(proposal.item(index, Some(id)));
     }
@@ -404,6 +389,9 @@ pub(crate) async fn execute(
     if photos.len() != sources.len() {
         return Err(ToolError::Denied);
     }
+    let mut batch = gallery::prepare(app, actor, None, photos)
+        .await
+        .map_err(map_error)?;
     let mut checked = checked(app, actor, name, args, &edit, sources)
         .await
         .map_err(map_error)?;
@@ -411,7 +399,7 @@ pub(crate) async fn execute(
         return Err(ToolError::Conflict);
     }
     claim(&mut checked.tx, actor.id(), op).await?;
-    let entries = apply(&mut checked, actor.id(), &edit, photos)
+    let entries = apply(&mut checked, actor.id(), &edit, &mut batch)
         .await
         .map_err(map_error)?;
     actor
@@ -419,7 +407,10 @@ pub(crate) async fn execute(
         .revalidate(&mut checked.tx)
         .await
         .map_err(|_| ToolError::Denied)?;
-    checked.tx.commit().await.map_err(|_| ToolError::Unknown)?;
+    batch
+        .commit(checked.tx)
+        .await
+        .map_err(|_| ToolError::Unknown)?;
     Ok(
         json!({"success":true,"verified":true,"operation_id":op,"entry_id":entries[0]["id"],
             "entries":entries,"deleted":name=="delete_wellness_entry"}),

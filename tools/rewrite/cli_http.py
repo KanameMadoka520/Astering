@@ -121,10 +121,18 @@ def run(db,folder):
     assert "0016_shared_writing\tapplied" in listed
     assert "0017_wellness_gallery\tapplied" in listed
     assert "0018_drive_library\tapplied" in listed
+    assert "0019_wellness_drive\tapplied" in listed
+    assert "base=.81 revisions=19/19 action=status" in cli("migrate", "status")
+    assert query("""SELECT string_agg(attname::text, ',' ORDER BY attname) FROM pg_attribute
+        WHERE attrelid='astering_wellness_photos'::regclass AND attnum>0 AND NOT attisdropped""") == (
+            "content_sha256,entry_id,file_id,photo_id,position"
+        )
     assert "healthy" in cli("healthcheck")
     assert b"API server is healthy" in legacy("healthcheck")
     assert b"All checks passed" in legacy("doctor")
     baseline=manifest(db,folder)
+    assert "base=.81 revisions=19/19 action=up" in cli("migrate", "up")
+    assert manifest(db,folder)==baseline
     assert "All checks passed" in cli("doctor")
     invalid={"DATABASE_URL":"postgres://lab@127.0.0.1:0/noserver"}
     start=monotonic()
@@ -224,5 +232,5 @@ def run(db,folder):
 if __name__=="__main__":
     os.umask(0o077)
     verify_lab()
-    with database("a") as db, TemporaryDirectory() as work:
+    with database("a") as db, TemporaryDirectory(dir=Path(os.environ["ASTERING_LAB_DIR"]) / "drive361") as work:
         run(db,Path(work))

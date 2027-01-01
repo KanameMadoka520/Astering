@@ -43,14 +43,17 @@ pub(super) fn inspect(zip: &mut Archive) -> Outcome<Option<Manifest>> {
         .read_to_string(&mut version)?;
     names.remove("VERSION");
     if names.remove("MANIFEST.json") {
-        if version != env!("CARGO_PKG_VERSION") {
-            return Err(INVALID);
-        }
         if zip.by_name("MANIFEST.json")?.size() > 64 * 1024 * 1024 - 1 {
             return Err(INVALID);
         }
         let manifest: Manifest =
             serde_json::from_reader(zip.by_name("MANIFEST.json")?.take(64 * 1024 * 1024))?;
+        // The last pre-Drive meal archive contains inline photos. Restore
+        // that exact layout first, then let migrate up publish the originals.
+        if version != env!("CARGO_PKG_VERSION") && !(version == "3.6.0" && manifest.revision == 18)
+        {
+            return Err(INVALID);
+        }
         if manifest.format != FORMAT || names != manifest.entries.keys().cloned().collect() {
             return Err(INVALID);
         }

@@ -3060,9 +3060,9 @@ export type DriveFile = {
     readonly $schema?: string;
     category?: string;
     /**
-     * Visible present-day uses of a legacy original with unknown origin. Never infer the original upload destination from this field.
+     * Visible present-day use hints for older originals and saved meal photos. Never infer the original upload destination from this field.
      */
-    current_areas?: Array<'task' | 'project' | 'chat' | 'compass' | 'avatar'>;
+    current_areas?: Array<'task' | 'project' | 'chat' | 'compass' | 'avatar' | 'wellness'>;
     file?: File;
     file_id?: number;
     file_type?: 'image' | 'video' | 'audio' | 'document' | 'archive' | 'other';
@@ -3070,7 +3070,7 @@ export type DriveFile = {
      * An indexed holder is present. False is not authorization to delete.
      */
     in_use?: boolean;
-    origin_kind?: 'unknown' | 'drive' | 'temporary' | 'task' | 'project' | 'avatar' | 'chat' | 'compass' | 'import' | 'copy';
+    origin_kind?: 'unknown' | 'drive' | 'temporary' | 'task' | 'project' | 'avatar' | 'chat' | 'compass' | 'import' | 'copy' | 'wellness';
     origin_title?: string;
     origin_url?: string;
     pinned?: boolean;
@@ -3088,6 +3088,10 @@ export type DriveListBodyBody = {
     bytes?: number;
     categories?: Array<string> | null;
     files?: Array<DriveFile> | null;
+    /**
+     * Personal session only. Encrypted legacy attachments on disk, outside the regular Drive totals. Available on request.
+     */
+    legacy_chat_count?: number;
     total?: number;
 };
 
@@ -3095,7 +3099,7 @@ export type DriveUsage = {
     /**
      * attachment, task_cover, project_cover, avatar, chat (sent AI conversation messages) chat_draft (only unsent AI conversation attachments), or a Compass entry, trash, revision or space background reference.
      */
-    kind?: 'attachment' | 'task_cover' | 'project_cover' | 'avatar' | 'chat' | 'chat_draft' | 'compass_entry' | 'compass_trash' | 'compass_history' | 'compass_background' | 'project_history' | 'protected';
+    kind?: 'attachment' | 'task_cover' | 'project_cover' | 'avatar' | 'chat' | 'chat_draft' | 'compass_entry' | 'compass_trash' | 'compass_history' | 'compass_background' | 'project_history' | 'protected' | 'wellness';
     /**
      * Something the viewer cannot access uses this file.
      */
@@ -9678,6 +9682,18 @@ export type Webhook = {
     readonly user_id?: number;
 };
 
+export type DriveLegacyChatPage = {
+    readonly $schema?: string;
+    files: Array<{
+        conversation_id: string;
+        id: string;
+        mime: string;
+        name: string;
+        size: number;
+    }>;
+    unavailable: number;
+};
+
 export type ProjectFile = {
     attached: string;
     attachment_id: number;
@@ -9922,6 +9938,10 @@ export type WellnessEntry = {
     more_comments: boolean;
     name: string;
     owner_id: number;
+    /**
+     * Owner only. Personal Drive originals in the same order as photo_ids. Never used as upload handles.
+     */
+    photo_file_ids?: Array<number>;
     /**
      * Photo IDs in display order. Keep existing IDs and append staged IDs. Omit to preserve all, use [] to remove all. Mutually exclusive with legacy photo fields.
      */
@@ -11518,16 +11538,16 @@ export type DriveChangeWritable = {
 export type DriveFileWritable = {
     category?: string;
     /**
-     * Visible present-day uses of a legacy original with unknown origin. Never infer the original upload destination from this field.
+     * Visible present-day use hints for older originals and saved meal photos. Never infer the original upload destination from this field.
      */
-    current_areas?: Array<'task' | 'project' | 'chat' | 'compass' | 'avatar'>;
+    current_areas?: Array<'task' | 'project' | 'chat' | 'compass' | 'avatar' | 'wellness'>;
     file_id?: number;
     file_type?: 'image' | 'video' | 'audio' | 'document' | 'archive' | 'other';
     /**
      * An indexed holder is present. False is not authorization to delete.
      */
     in_use?: boolean;
-    origin_kind?: 'unknown' | 'drive' | 'temporary' | 'task' | 'project' | 'avatar' | 'chat' | 'compass' | 'import' | 'copy';
+    origin_kind?: 'unknown' | 'drive' | 'temporary' | 'task' | 'project' | 'avatar' | 'chat' | 'compass' | 'import' | 'copy' | 'wellness';
     origin_title?: string;
     origin_url?: string;
     pinned?: boolean;
@@ -11541,6 +11561,10 @@ export type DriveListBodyBodyWritable = {
     bytes?: number;
     categories?: Array<string> | null;
     files?: Array<DriveFileWritable> | null;
+    /**
+     * Personal session only. Encrypted legacy attachments on disk, outside the regular Drive totals. Available on request.
+     */
+    legacy_chat_count?: number;
     total?: number;
 };
 
@@ -14426,6 +14450,17 @@ export type WebhookWritable = {
     target_url?: string;
 };
 
+export type DriveLegacyChatPageWritable = {
+    files: Array<{
+        conversation_id: string;
+        id: string;
+        mime: string;
+        name: string;
+        size: number;
+    }>;
+    unavailable: number;
+};
+
 export type ProjectFileWritable = {
     attached: string;
     attachment_id: number;
@@ -17050,7 +17085,15 @@ export type DriveListData = {
         trash?: boolean;
         pinned?: boolean;
         images?: boolean;
+        /**
+         * Include a private count of early chat attachments. Never scans conversation contents.
+         */
+        include_legacy?: boolean;
         file_type?: 'image' | 'video' | 'audio' | 'document' | 'archive' | 'other';
+        /**
+         * Initial upload area. Independent of current references and of the temporary flag.
+         */
+        origin?: 'unknown' | 'drive' | 'temporary' | 'task' | 'project' | 'avatar' | 'chat' | 'compass' | 'import' | 'copy' | 'wellness';
         temporary?: boolean;
         /**
          * Include only unreferenced originals. Requires a personal session to verify encrypted history.
@@ -25817,6 +25860,31 @@ export type CompassSpacesAudienceOptionsResponses = {
 
 export type CompassSpacesAudienceOptionsResponse = CompassSpacesAudienceOptionsResponses[keyof CompassSpacesAudienceOptionsResponses];
 
+export type DriveLegacyChatData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/drive/legacy-chat';
+};
+
+export type DriveLegacyChatErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type DriveLegacyChatError = DriveLegacyChatErrors[keyof DriveLegacyChatErrors];
+
+export type DriveLegacyChatResponses = {
+    /**
+     * Visible legacy attachments. Use their original authenticated chat routes for downloads.
+     */
+    200: DriveLegacyChatPage;
+};
+
+export type DriveLegacyChatResponse = DriveLegacyChatResponses[keyof DriveLegacyChatResponses];
+
 export type DriveProjectFilesData = {
     body?: never;
     path?: never;
@@ -26219,6 +26287,10 @@ export type WellnessEntriesData = {
     query: {
         scope: 'mine' | 'circle' | 'shared';
         day?: string;
+        /**
+         * Locate one of my own entries on this day. Requires scope=mine and no cursor.
+         */
+        entry_id?: number;
         category?: 'food' | 'water';
         owner_id?: number;
         before_time?: string;

@@ -130,6 +130,7 @@ pub(super) async fn read(db: &mut PgConnection, applied: usize) -> Check<Value> 
                 (SELECT count(*) FROM astering_wellness_photos WHERE position<>0) AS additional_wellness_photos"],
             "0018_drive_library" => &["SELECT count(*) FILTER (WHERE origin_kind <> 'unknown') AS drive_origins,
                 count(*) FILTER (WHERE temporary) AS drive_temporary FROM drive_files"],
+            "0019_wellness_drive" => &["SELECT count(*) AS meal_originals FROM drive_files WHERE origin_kind='wellness'"],
             _ => return Err(UNAVAILABLE),
         };
         for sql in checks {

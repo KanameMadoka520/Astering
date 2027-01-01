@@ -349,12 +349,45 @@ impl<'a> Files<'a> {
     }
 
     #[cfg(feature = "http")]
-    fn attachment_dir(&self, hash: &str) -> Result<OwnedFd> {
-        if hash.len() != 64
-            || !hash
+    fn legacy_id(hash: &str) -> bool {
+        hash.len() == 64
+            && hash
                 .bytes()
                 .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-        {
+    }
+
+    /// Only discover file names when explicitly requested by the owner.
+    /// A name by itself never grants permission to display or download a file.
+    #[cfg(feature = "http")]
+    pub fn visit_legacy(&self, mut visit: impl FnMut(&str)) -> Result<usize> {
+        let root = match fs::openat(&self.dir, "attachments", DIR_FLAGS, Mode::empty()) {
+            Ok(dir) => dir,
+            Err(Errno::NOENT) => return Ok(0),
+            Err(e) => return Err(e.into()),
+        };
+        let mut count = 0;
+        for (index, item) in Dir::read_from(root)?.enumerate() {
+            if index >= 100_000 {
+                return Err(Error::Limit);
+            }
+            let item = item?;
+            if let Some(id) = item
+                .file_name()
+                .to_str()
+                .ok()
+                .and_then(|name| name.strip_suffix(".enc"))
+                .filter(|hash| Self::legacy_id(hash))
+            {
+                visit(id);
+                count += 1;
+            }
+        }
+        Ok(count)
+    }
+
+    #[cfg(feature = "http")]
+    fn attachment_dir(&self, hash: &str) -> Result<OwnedFd> {
+        if !Self::legacy_id(hash) {
             return Err(Error::InvalidRecord);
         }
         Ok(fs::openat(

@@ -133,6 +133,13 @@ async fn create_with(
             || input.photo_ids.as_ref().is_some_and(|ids| !ids.is_empty()),
     )?;
     let photo = photos::prepare(input.photo.take(), file).await?;
+    let mut batch = gallery::prepare(
+        &app,
+        &actor,
+        input.photo_ids.as_deref(),
+        photo.into_iter().collect(),
+    )
+    .await?;
     let mut tx = begin(&app, &actor).await?;
     receipts::check(&mut tx, actor.id(), &key).await?;
     let time = instant(zone(&mut tx, &app, &actor).await?, local)?;
@@ -143,12 +150,12 @@ async fn create_with(
         &input,
         time,
         local.date(),
-        photo.into_iter().collect(),
+        &mut batch,
     )
     .await?;
     // A competing delete can commit while the insert waits on its unique key.
     receipts::check(&mut tx, actor.id(), &key).await?;
-    tx.commit().await?;
+    batch.commit(tx).await?;
     Ok((StatusCode::CREATED, Json(json!({"id":id,"revision":1}))))
 }
 
@@ -159,7 +166,7 @@ pub(super) async fn create_in(
     input: &Edit,
     time: DateTime<Utc>,
     day: NaiveDate,
-    photos: Vec<Vec<u8>>,
+    photos: &mut gallery::Batch,
 ) -> Result<i64> {
     let inserted = sqlx::query_scalar::<_, i64>(
         "INSERT INTO astering_wellness_entries
@@ -179,9 +186,9 @@ pub(super) async fn create_in(
     .await?;
     let id = if let Some(id) = inserted {
         if let Some(ids) = &input.photo_ids {
-            gallery::arrange(db, owner, id, ids).await?;
+            gallery::arrange(db, owner, id, day, ids, photos).await?;
         } else {
-            gallery::replace_front(db, id, photos).await?;
+            gallery::replace_front(db, owner, id, day, photos).await?;
         }
         id
     } else {
@@ -195,7 +202,7 @@ pub(super) async fn create_in(
               ELSE
                 (SELECT count(*) FROM astering_wellness_photos WHERE entry_id=e.id)=cardinality($9::bytea[])
                 AND NOT EXISTS (SELECT FROM astering_wellness_photos p
-                    WHERE p.entry_id=e.id AND p.content IS DISTINCT FROM ($9::bytea[])[p.position+1])
+                    WHERE p.entry_id=e.id AND p.content_sha256 IS DISTINCT FROM ($9::bytea[])[p.position+1])
               END FOR SHARE OF e",
         )
         .bind(owner)
@@ -206,7 +213,7 @@ pub(super) async fn create_in(
         .bind(input.kcal)
         .bind(time)
         .bind(&input.photo_ids)
-        .bind(photos)
+        .bind(photos.digests())
         .fetch_optional(&mut *db)
         .await?
         .ok_or_else(Problem::conflict)?
@@ -243,6 +250,13 @@ async fn update_with(
     let actor = upload.actor;
     let local = input.validate(false)?;
     let photo = photos::prepare(input.photo.take(), file).await?;
+    let mut batch = gallery::prepare(
+        &app,
+        &actor,
+        input.photo_ids.as_deref(),
+        photo.into_iter().collect(),
+    )
+    .await?;
     let mut tx = begin(&app, &actor).await?;
     let time = instant(zone(&mut tx, &app, &actor).await?, local)?;
     let (kind, revision, has_photo) = sqlx::query_as::<_, (String, i64, bool)>(
@@ -261,7 +275,7 @@ async fn update_with(
         return Err(Problem::invalid());
     }
     let has_photo = input.photo_ids.as_ref().map_or_else(
-        || photo.is_some() || (has_photo && !input.clear_photo),
+        || batch.len() > 0 || (has_photo && !input.clear_photo),
         |ids| !ids.is_empty(),
     );
     meal_details(&input, has_photo)?;
@@ -272,10 +286,10 @@ async fn update_with(
         &input,
         time,
         local.date(),
-        photo.into_iter().collect(),
+        &mut batch,
     )
     .await?;
-    tx.commit().await?;
+    batch.commit(tx).await?;
     Ok(Json(json!({"id":id,"revision":revision+1})))
 }
 
@@ -286,7 +300,7 @@ pub(super) async fn update_in(
     input: &Edit,
     time: DateTime<Utc>,
     day: NaiveDate,
-    photos: Vec<Vec<u8>>,
+    photos: &mut gallery::Batch,
 ) -> Result<()> {
     let changed = sqlx::query(
         "UPDATE astering_wellness_entries SET kind=$2,description=$3,water_ml=$4,kcal=$5,
@@ -307,14 +321,14 @@ pub(super) async fn update_in(
         return Err(Problem::conflict());
     }
     if let Some(ids) = &input.photo_ids {
-        gallery::arrange(db, owner, id, ids).await?;
+        gallery::arrange(db, owner, id, day, ids, photos).await?;
     } else if input.clear_photo {
         sqlx::query("DELETE FROM astering_wellness_photos WHERE entry_id=$1")
             .bind(id)
             .execute(&mut *db)
             .await?;
     } else {
-        gallery::replace_front(db, id, photos).await?;
+        gallery::replace_front(db, owner, id, day, photos).await?;
     }
     Ok(())
 }
