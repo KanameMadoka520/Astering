@@ -24,7 +24,8 @@
 ## 让阿罗娜转交资料
 
 - 从网盘选取一至十六个文件交给阿罗娜，或直接把本地文件拖入聊天。确认后进入草稿，发送前仍可检查、移除或补充说明。
-- 例如「将这两个压缩包附加到‘春季交付’项目的‘打包验收’任务，指派给周老师。」可用工具按会话的读写范围、成员资格和审核设置运行。歧义时先核对项目、任务和人选。附件回执和指派回执各自表示一次操作的结果。
+- 例如「将这两个压缩包附加到‘春季交付’项目的‘打包验收’任务，指派给周老师。」可用工具按会话的读写范围、成员资格和审核设置运行。阿罗娜可以按姓名或用户名查找这项任务可指派的成员，包括通过团队或上级项目加入的成员。重名时可以直接给出 `@用户名`。指派不会改变项目权限。只读成员可以领取指派、查看和下载资料，若需要勾选完成，请另行授予编辑权限。
+- 附加文件和指派负责人各有一份回执。启用操作审核时，可以分别核对文件清单与负责人。仅第一项成功时，文件已经可供任务成员下载，再单独指派即可。
 - 压缩包、PDF、Office 文档等普通文件只向模型提供名称、类型、大小和会话内的标识。阿罗娜能转交这些文件，不会解压或推断里面的内容。图片沿用视觉模型能力。UTF-8 文本和 JSON 可按文件主动选择本轮预览，最多 64,000 字节。文件名也可能含敏感信息，发送前请核对。
 - 删除会话只解除聊天引用。已附加到任务的文件继续按任务权限提供。操作与审批细节见[对话工具](external-mcp-and-chat-images.md)。
 
@@ -44,7 +45,7 @@
 
 **Project files** groups task attachments by project and original. Readers download through the task. Writers can attach an existing file to another task in that same project without copying the bytes. A separate local upload can create a new original. Access to an attachment never grants access to the owner's Drive or chat.
 
-Select files in Drive and choose **Send to Arona**, or drop them into a chat. Review the draft, then ask Arona to attach the files and assign the task. Ordinary files share metadata only. An explicit selection can include up to 64,000 bytes of UTF-8 text or JSON for that turn. Images use existing vision support. Deleting the conversation leaves task attachments in place.
+Select files in Drive and choose **Send to Arona**, or drop them into a chat. Review the draft, then ask Arona to attach the files and assign the task. Arona can look up eligible assignees by username or name, including members with access through teams and parent projects. Assignments preserve current permissions. Check the attachment and assignment results separately. Ordinary files share metadata only. An explicit selection can include up to 64,000 bytes of UTF-8 text or JSON for that turn. Images use existing vision support. Deleting the conversation leaves task attachments in place.
 
 ## 设计参考
 

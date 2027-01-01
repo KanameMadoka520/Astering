@@ -210,13 +210,11 @@ impl Options {
         if !self.allows(d) || plan.units == 0 || plan.project_ids.iter().any(|id| *id <= 0) {
             return Err(ToolError::Denied);
         }
-        if d.effect == Effect::Read {
-            return Ok(false);
-        }
-        if plan.version.is_empty() {
+        if d.effect != Effect::Read && plan.version.is_empty() {
             return Err(ToolError::Invalid);
         }
         if d.module == Module::ProjectTasks
+            && (d.effect != Effect::Read || d.name == "find_task_assignees")
             && !self.write_project_ids.is_empty()
             && (plan.project_ids.is_empty()
                 || plan
@@ -225,6 +223,9 @@ impl Options {
                     .any(|id| !self.write_project_ids.contains(id)))
         {
             return Err(ToolError::Denied);
+        }
+        if d.effect == Effect::Read {
+            return Ok(false);
         }
         if matches!(
             d.name.as_str(),

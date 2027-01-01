@@ -32,7 +32,18 @@ pub(super) async fn visible(
             continue;
         }
         if tool.effect == Effect::Read {
-            if row.request_content {
+            if row.request_content
+                && (tool.name != "find_task_assignees"
+                    || options
+                        .review(
+                            tool,
+                            &Plan {
+                                project_ids: row.project_ids.to_vec(),
+                                ..Default::default()
+                            },
+                        )
+                        .is_ok())
+            {
                 allowed[i] = same_read(app, actor, row).await;
             }
             continue;
@@ -103,7 +114,7 @@ async fn same_read(app: &Application, actor: &Principal, row: &HistoricalResult<
     let Ok(args) = catalog::arguments(&call) else {
         return false;
     };
-    read_authorized(app, actor, row.tool, args)
+    read_authorized(app, actor, row.tool, args, row.project_ids)
         .await
         .is_ok_and(|now| now == data)
 }

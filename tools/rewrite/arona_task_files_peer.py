@@ -10,6 +10,8 @@ common = runpy.run_path("common")
 tool_call = common["tool_call"]
 FILES = "attach_chat_files_to_task"
 LIST = "list_chat_attachments"
+MEMBERS = "find_task_assignees"
+ASSIGN = "assign_task"
 PROMPT = re.compile(r"(Attach|Recheck) the fixture files for task (\d+)\.")
 NAMES = {"coast-archive.zip", "coast-report.pdf", "coast-notes.txt"}
 
@@ -21,6 +23,7 @@ class TaskFiles(common["Peer"]):
             return False
         scenario, target = match[1], int(match[2])
         last = messages[-1]
+        member = re.search(r"Assign to @(entry-[0-9a-f]+)\.", prompt)
         assert "TEXT_FIXTURE_MUST_STAY_PRIVATE" not in prompt
         assert all(name in prompt for name in NAMES)
 
@@ -56,10 +59,26 @@ class TaskFiles(common["Peer"]):
             assert all(file["inserted"] == (scenario == "Attach") for file in result["attachments"])
             if scenario == "Attach":
                 print("approved task links reused the conversation originals", flush=True)
-                self.reply(request, "The task files are available to its readers.")
+                find("find-member", MEMBERS)
             else:
                 print("reattaching the same originals reused the task links", flush=True)
                 self.reply(request, "The task already has these files.")
+        elif call == "find-member" and MEMBERS in tools:
+            assert member
+            invoke("member", MEMBERS, {"id": target, "query": member[1]})
+        elif call == "member":
+            assert member and result["task_id"] == target
+            assert len(result["items"]) == 1 and not result["has_more"]
+            user = result["items"][0]
+            assert user["username"] == member[1] and not user["assigned"]
+            find("find-assign", ASSIGN)
+        elif call == "find-assign" and ASSIGN in tools:
+            found = next(json.loads(message["content"]) for message in reversed(messages)
+                         if message.get("tool_call_id") == scenario + "-member")
+            invoke("assign", ASSIGN, {"id": target, "user_id": found["items"][0]["id"]})
+        elif call == "assign" and result.get("task_id") == target and result.get("verified"):
+            print("assigned the task to its team-only reader", flush=True)
+            self.reply(request, "The files are available and the task is assigned.")
         else:
             print("unexpected task file tool checkpoint", call, result.get("error_code", ""), flush=True)
             self.send_error(400)

@@ -98,8 +98,8 @@ try {
 					approval: 'review',
 					search_mode: 'off',
 					enable_subagents: false,
-					max_rounds: 12,
-					max_operations: 8,
+					max_rounds: 16,
+					max_operations: 16,
 					timeout_seconds: 45,
 					write_project_ids: [project.id],
 					tool_modules: { notes: 'off', compass: 'off', project_tasks: 'write' },
@@ -200,13 +200,26 @@ try {
 		assert.equal((await read(taskPath)).attachments?.length ?? 0, count)
 		await page.screenshot({ path: join(evidence, 'task-files-review-' + count + '.png') })
 		await button(review, 'Approve').click()
+		if (!count) {
+			await expect(preview).toHaveCount(0)
+			await button(page, 'Review changes').click()
+			await expect(review).toContainText('Assign task')
+			const member = review.locator('[data-assignment-review]')
+			await expect(member).toContainText('@' + users[1].username)
+			await expect(member).toContainText(task.title)
+			const staged = await read(taskPath)
+			assert.equal(staged.attachments?.length, 3)
+			assert.equal(staged.assignees?.length ?? 0, 0)
+			await button(review, 'Approve').click()
+		}
 		await expect(page.getByText(answer, { exact: true })).toBeVisible()
 		await expect(page.locator('[data-receipt="files"]')).toHaveCount(count === 0 ? 1 : 2)
+		assert.deepEqual((await read(taskPath)).assignees.map((user) => user.id), [users[1].uid])
 	}
 
 	await approve(
-		`Attach the fixture files for task ${task.id}.`,
-		'The task files are available to its readers.',
+		`Attach the fixture files for task ${task.id}. Assign to @${users[1].username}.`,
+		'The files are available and the task is assigned.',
 		0,
 	)
 	const attached = (await read(taskPath)).attachments

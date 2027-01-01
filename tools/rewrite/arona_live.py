@@ -102,7 +102,8 @@ CHECKPOINTS = {
     ],
     "task-files": [
         "ready", "the text-only model received file metadata without contents",
-        "approved task links reused the conversation originals", "reattaching the same originals reused the task links",
+        "approved task links reused the conversation originals", "assigned the task to its team-only reader",
+        "reattaching the same originals reused the task links",
     ],
     "task-images": [
         "ready", *["approved insert returned a verified task attachment", "review declined before removing the image",

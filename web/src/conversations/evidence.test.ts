@@ -1,7 +1,23 @@
 import type { Operation } from '@sdk/types.gen'
 import { filesPlan } from './receipts'
 import { it, expect } from 'vitest'
-import { evidence, imageProposal, affectedResources, deletionPlan, taskPlan, grantPlan } from './evidence'
+import { evidence, imageProposal, affectedResources, deletionPlan, taskPlan, grantPlan, assignmentPlan } from './evidence'
+
+it('previews the member and task from a matched native assignment only', () => {
+	const op: Operation = {
+		tool: 'assign_task',
+		project_ids: [4],
+		before: '{"task":{"id":17,"title":"Review","project_id":4},"username":"viewer"}',
+		arguments: '{"id":17,"user_id":32}',
+		after: '{"id":17,"user_id":32}',
+	}
+	expect(assignmentPlan(op)).toEqual({ task: 17, title: 'Review', username: 'viewer', user: 32, remove: false })
+	expect(assignmentPlan({ ...op, tool: 'unassign_task' })?.remove).toBe(true)
+	expect(assignmentPlan({ ...op, external: { server_id: 'mirror' } })).toBeUndefined()
+	expect(assignmentPlan({ ...op, project_ids: [1] })).toBeUndefined()
+	expect(assignmentPlan({ ...op, after: '{"id":17,"user_id":33}' })).toBeUndefined()
+	expect(assignmentPlan({ ...op, before: '{' })).toBeUndefined()
+})
 
 it('refreshes only the ordered view and the audit history after a verified reorder', () => {
 	const operation = {

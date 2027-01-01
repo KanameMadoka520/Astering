@@ -5,7 +5,7 @@
 ## 交付一份资料
 
 1. 打开网盘，在「暂存」上传准备交接的资料，或直接把几份文件拖进阿罗娜。
-2. 确认聊天里的文件，让阿罗娜附加到指定任务并安排负责人。普通附件默认只向模型提供元信息。可逐项选择本轮是否预览文本。
+2. 确认聊天里的文件，让阿罗娜附加到指定任务并安排负责人。普通附件默认只向模型提供元信息。可逐项选择本轮是否预览文本。阿罗娜可以按姓名或 `@用户名` 查找通过团队、父项目加入的可指派成员。开启审核后，可以分别核对文件与负责人。
 3. 在看板打开「项目文件」。可查看任务的成员可以从这里下载，有写权限的成员还可以在本项目的其他任务复用同一原件。
 4. 网盘详情将最初上传位置和现有用途分开显示。任一引用仍存在时，原件都受保护。需要清理时先查「未引用」，再按文件类型缩小范围。暂存区没有到期删除。
 
@@ -26,6 +26,6 @@
 
 Find a project's task attachments in **Project files**. Readers can download them and writers can reuse the same original in another task within the project. Drive separates the first upload location from active references. Filter by type, mark files as **Temporary** or browse **Unused**. References protect the original from trash and permanent deletion.
 
-Drop files in Arona or select them from Drive. Ask her to attach the files and assign a task. Ordinary files share metadata only by default. A text preview requires an explicit selection. Navigate with the new back and forward controls or speak the name of a file, project, shared notebook or Wellness tab. Android build 85 saves through the system picker.
+Drop files in Arona or select them from Drive. Ask her to attach the files and assign a task. Assignees can be found by name or `@username`, including team and inherited access. Ordinary files share metadata only by default. A text preview requires an explicit selection. Navigate with the new back and forward controls or speak the name of a file, project, shared notebook or Wellness tab. Android build 85 saves through the system picker.
 
 **Upgrade from 3.5.x.** Rehearse on an isolated copy. Stop writes and verify a fresh backup of PostgreSQL, originals, configuration and keys. Check 17/17 and apply migration 0018 with `migrate up`. Verify 18/18, run `migrate audit` and `doctor`, and switch the server and web client together. Legacy origins stay unknown. New origin records or temporary flags block a downgrade. Never overwrite new writes with an earlier backup.

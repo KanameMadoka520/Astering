@@ -92,6 +92,19 @@ impl Tools for Application {
             return Err(ToolError::Denied);
         }
         let args = catalog::arguments(call)?;
+        if call.function.name == "find_task_assignees" {
+            let (_, project) = tasks::assignees::candidate_scope(
+                self,
+                &Actor(actor.clone()),
+                TaskId(number(&args, "id")?),
+            )
+            .await
+            .map_err(map_error)?;
+            return Ok(Plan {
+                project_ids: vec![project.0],
+                ..Default::default()
+            });
+        }
         if wellness::agent::writes(&call.function.name) {
             return wellness::agent::prepare(
                 self,
@@ -366,7 +379,7 @@ impl Tools for Application {
         if write::mutating(call) {
             return write::execute(self, &Actor(actor.clone()), call, args, plan, op).await;
         }
-        read_authorized(self, actor, &call.function.name, args).await
+        read_authorized(self, actor, &call.function.name, args, &plan.project_ids).await
     }
     async fn history_access(
         &self,
@@ -382,6 +395,7 @@ async fn read_authorized(
     actor: &Principal,
     name: &str,
     args: Value,
+    project_ids: &[i64],
 ) -> ToolResult<Value> {
     active(app, actor).await?;
     let answer = if projects::agent::reads(name) {
@@ -433,6 +447,19 @@ async fn read_authorized(
         background::inspect(app, actor, &args).await?
     } else if name == "get_task_description_layout" {
         images::inspect(app, actor, &args).await?
+    } else if name == "find_task_assignees" {
+        let [project] = project_ids else {
+            return Err(ToolError::Denied);
+        };
+        tasks::assignees::candidates(
+            app,
+            &Actor(actor.clone()),
+            TaskId(number(&args, "id")?),
+            ProjectId(*project),
+            args["query"].as_str().ok_or(ToolError::Invalid)?,
+        )
+        .await
+        .map_err(map_error)?
     } else if checkpoints::reads(name) {
         checkpoints::inspect(app, actor, name, &args)
             .await

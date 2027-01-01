@@ -1,6 +1,7 @@
 //! Exercise the real chat persistence, application operations and ACLs with
 //! a deterministic dependency injected in place of every model/network call.
 use super::*;
+mod assignee_checks;
 mod board_checks;
 mod browser;
 mod collaboration_checks;
@@ -309,6 +310,11 @@ async fn real_routine_actions() {
 #[ignore = "ASTERING_TEST_PG must point at isolated conversations"]
 async fn real_collaboration_actions() {
     isolated(collaboration_checks::run).await;
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "ASTERING_TEST_PG must point at isolated conversations"]
+async fn real_task_assignee_lookup() {
+    isolated(assignee_checks::run).await;
 }
 mod sharing_checks;
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

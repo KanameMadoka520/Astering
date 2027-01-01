@@ -102,6 +102,75 @@ fn already_assigned() -> Problem {
     )
 }
 
+// Both assignment and candidate discovery use the same inherited grants.
+const PROJECT_MEMBERS: &str = "WITH inherited AS (
+    SELECT ancestor_id AS project_id FROM project_ancestors WHERE project_id=$1
+), members AS (
+    SELECT owner_id AS user_id FROM projects p JOIN inherited i ON i.project_id=p.id
+    UNION SELECT user_id FROM users_projects JOIN inherited USING(project_id)
+        WHERE permission BETWEEN 0 AND 2
+    UNION SELECT tm.user_id FROM team_projects tp JOIN inherited USING(project_id)
+        JOIN team_members tm USING(team_id) WHERE tp.permission BETWEEN 0 AND 2
+) ";
+
+pub(crate) async fn candidate_scope(
+    app: &Application,
+    actor: &dyn Subject,
+    task: TaskId,
+) -> Result<(crate::access::Tx, ProjectId)> {
+    let (mut tx, scope) = app.snapshot(actor).await?;
+    let project = project_id(&mut tx, task).await?;
+    if scope.permission(project)? < 1 {
+        return Err(Problem::denied());
+    }
+    Ok((tx, project))
+}
+
+pub(crate) async fn candidates(
+    app: &Application,
+    actor: &dyn Subject,
+    task: TaskId,
+    expected: ProjectId,
+    query: &str,
+) -> Result<Value> {
+    let query = query.trim();
+    let (query, exact) = query
+        .strip_prefix('@')
+        .map_or((query, false), |name| (name, true));
+    if query.trim().is_empty() || query.chars().count() > 120 || query.contains('\0') {
+        return Err(Problem::invalid());
+    }
+    let (mut tx, project) = candidate_scope(app, actor, task).await?;
+    if project != expected {
+        return Err(Problem::denied());
+    }
+    const LIMIT: usize = 20;
+    let mut items = sqlx::query_as::<_, (i64, String, String, bool)>(const_str::concat!(
+        PROJECT_MEMBERS,
+        "SELECT u.id,coalesce(u.name,''),u.username,
+            EXISTS(SELECT 1 FROM task_assignees a WHERE a.task_id=$2 AND a.user_id=u.id)
+         FROM members m JOIN users u ON u.id=m.user_id
+         WHERE u.id>0 AND coalesce(u.status,0) IN (0,1)
+           AND CASE WHEN $4 THEN lower(u.username)=lower($3)
+                    ELSE position(lower($3) in lower(u.username))>0
+                         OR position(lower($3) in lower(u.name))>0 END
+         ORDER BY (lower(u.username)=lower($3)) DESC,lower(u.username),u.id LIMIT $5"
+    ))
+    .bind(project)
+    .bind(task)
+    .bind(query)
+    .bind(exact)
+    .bind((LIMIT + 1) as i64)
+    .fetch_all(&mut *tx)
+    .await?;
+    let has_more = items.len() > LIMIT;
+    items.truncate(LIMIT);
+    let items = items.into_iter().map(|(id, name, username, assigned)| {
+        json!({"id":id,"name":name,"username":username,"assigned":assigned})
+    }).collect::<Vec<_>>();
+    Ok(json!({"task_id":task.0,"project_id":project.0,"items":items,"has_more":has_more}))
+}
+
 pub(crate) async fn validate(db: &mut PgConnection, p: ProjectId, people: &[i64]) -> Result<()> {
     if people.is_empty() {
         return Ok(());
@@ -122,17 +191,14 @@ pub(crate) async fn validate(db: &mut PgConnection, p: ProjectId, people: &[i64]
     }
     // Access is checked for the target project and all its ancestors in one
     // round trip. A reader may receive work but cannot change the assignment.
-    let can_read:bool=sqlx::query_scalar("WITH inherited AS (
-    SELECT ancestor_id AS project_id FROM project_ancestors WHERE project_id=$1
- ), members AS (
-    SELECT owner_id uid FROM projects p JOIN inherited i ON i.project_id=p.id
-    WHERE owner_id=ANY($2)
-    UNION SELECT user_id FROM users_projects JOIN inherited USING(project_id)
-        WHERE user_id=ANY($2) AND permission BETWEEN 0 AND 2
-    UNION SELECT tm.user_id FROM team_projects tp JOIN inherited USING(project_id)
-        JOIN team_members tm USING(team_id) WHERE tm.user_id=ANY($2) AND tp.permission BETWEEN 0 AND 2
- ) SELECT count(*)=cardinality($2::bigint[]) FROM members")
- .bind(p).bind(people).fetch_one(db).await?;
+    let can_read: bool = sqlx::query_scalar(const_str::concat!(
+        PROJECT_MEMBERS,
+        "SELECT count(*)=cardinality($2::bigint[]) FROM members WHERE user_id=ANY($2)"
+    ))
+    .bind(p)
+    .bind(people)
+    .fetch_one(db)
+    .await?;
     if !can_read {
         return Err(Problem::Request(
             StatusCode::FORBIDDEN,

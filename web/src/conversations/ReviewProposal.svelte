@@ -8,7 +8,7 @@
 	import Attachment from './Attachment.svelte'
 	import type { BoardProposal } from './boardProposal'
 	import type { renameReview } from './renameReview'
-	import { wellnessPlan, type deletionPlan } from './evidence'
+	import { assignmentPlan, wellnessPlan, type deletionPlan } from './evidence'
 	import WellnessSummary from './WellnessSummary.svelte'
 	import ImageReview from './ImageReview.svelte'
 	import ChangeReview from './ChangeReview.svelte'
@@ -48,6 +48,7 @@
 		edited: string
 	} = $props()
 	let wellness = $derived(wellnessPlan(operation))
+	const assignment = $derived(assignmentPlan(operation))
 	let nativeFiles = $derived(!operation.external && operation.tool === attachFilesTool)
 	let filePreview = $derived(filesPlan(operation))
 	let rawOpen = $state(false)
@@ -151,6 +152,23 @@
 			{/if}
 		{/if}
 	</section>
+{:else if assignment}
+	{#if edited !== operation.arguments}
+		<p role="status">{zh ? '请更新预览，再核对负责人。' : 'Update the preview to verify the assignee.'}</p>
+	{:else}
+		<section data-assignment-review>
+			<strong>#{assignment.task} · <bdi>{assignment.title}</bdi></strong>
+			<p>
+				{assignment.remove ? (zh ? '移除负责人' : 'Remove assignee') : zh ? '指派给' : 'Assign to'}
+				<bdi>@{assignment.username}</bdi> · #{assignment.user}
+			</p>
+			<small>
+				{zh
+					? '对方可能会收到通知。变更负责人会保留原有的项目和附件权限。'
+					: 'The member may be notified. Project and attachment permissions stay the same.'}
+			</small>
+		</section>
+	{/if}
 {:else if rename && edited === operation.arguments}
 	<RenameReview plan={rename} {zh} />
 {:else}
@@ -192,7 +210,7 @@
 		)}
 	</p>
 {/if}
-{#if board || rename || grant || deletion || wellness || nativeFiles}
+{#if board || rename || grant || deletion || wellness || nativeFiles || assignment}
 	<details bind:open={rawOpen}>
 		<summary>{zh ? '查看原始内容或编辑参数' : 'Review raw changes or edit arguments'}</summary>
 		<p><code>{operation.tool}</code></p>

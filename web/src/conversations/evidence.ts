@@ -402,6 +402,34 @@ export function imageProposal(op: import('@sdk/types.gen').Operation) {
 
 // Approval summaries use the verified server plan only. Incomplete historical
 // data falls back to the full argument inspector. Never render task HTML.
+export function assignmentPlan(op: import('@sdk/types.gen').Operation) {
+	if (op.external || (op.tool !== 'assign_task' && op.tool !== 'unassign_task')) return
+	const before = snapshot(op.before)
+	const task = before?.task as Record<string, unknown> | undefined
+	const args = snapshot(op.arguments)
+	const after = snapshot(op.after)
+	if (
+		!positive(task?.id) ||
+		!positive(task.project_id) ||
+		typeof task.title !== 'string' ||
+		!op.project_ids?.includes(task.project_id) ||
+		typeof before?.username !== 'string' ||
+		!before.username ||
+		args?.id !== task.id ||
+		!positive(args.user_id) ||
+		after?.id !== task.id ||
+		after.user_id !== args.user_id
+	)
+		return
+	return {
+		task: task.id,
+		title: task.title,
+		username: before.username,
+		user: args.user_id,
+		remove: op.tool === 'unassign_task',
+	}
+}
+
 export function grantPlan(op: import('@sdk/types.gen').Operation) {
 	if (op.external || !op.tool || !sharingWrites.has(op.tool) || !op.project_ids?.length) return
 	try {

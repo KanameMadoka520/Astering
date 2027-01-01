@@ -244,6 +244,12 @@ fn entry(
     if name == "list_project_share_candidates" {
         fields.insert("query".into(), schema("username"));
     }
+    if name == "find_task_assignees" {
+        fields.insert(
+            "query".into(),
+            json!({"type":"string","minLength":1,"maxLength":120}),
+        );
+    }
     if matches!(name, "list_project_timeline" | "list_project_history") {
         fields.insert("query".into(), json!({"type":"string","maxLength":250}));
         fields.insert(
@@ -341,7 +347,7 @@ pub(super) static TOOLS: LazyLock<Vec<Definition>> = LazyLock::new(|| {
     let mut tools = vec![
         entry(
             "attach_chat_files_to_task",
-            "将会话文件附加到任务 任务附件 分配文档 压缩包 · Share selected sent conversation files with readers of the specified task. Use exact attachment IDs from the message or list_chat_attachments and an existing task ID. Create or assign the task separately when requested. Reuses the originals. Set request_review=true when the user asks to confirm the proposed sharing.",
+            "将会话文件附加到任务 任务附件 分配文档 压缩包 · Share selected sent conversation files with readers of the specified task. Use exact attachment IDs from the message or list_chat_attachments and an existing task ID. If the user also names a person, discover find_task_assignees before assigning separately. Reuses the originals. Set request_review=true when the user asks to confirm the proposed sharing.",
             &["id", "attachment_ids", "request_review"],
             &["id", "attachment_ids"],
             true,
@@ -714,8 +720,15 @@ pub(super) static TOOLS: LazyLock<Vec<Definition>> = LazyLock::new(|| {
             true,
         ),
         entry(
+            "find_task_assignees",
+            "查找任务可指派成员 姓名 用户名 团队 负责人 转交 assign_task attach_chat_files_to_task · Find current eligible recipients for a writable task by name or username, including inherited team grants and owners. Prefix an explicit username with @ for an exact match. Use the returned user ID with assign_task. Ask the user to clarify ambiguous names before assigning. For an empty result or has_more=true, ask for a more specific name or username.",
+            &["id", "query"],
+            &["id", "query"],
+            false,
+        ),
+        entry(
             "assign_task",
-            "设置负责人 · Assign to an existing project member. May send a notification. Does not grant access.",
+            "设置负责人 · Resolve a named person through find_task_assignees before assigning. Use the unique eligible user ID for this task and ask the user to clarify ambiguity. May send a notification. Does not grant access.",
             &["id", "user_id"],
             &["id", "user_id"],
             true,
