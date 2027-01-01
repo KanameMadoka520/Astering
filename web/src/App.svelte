@@ -152,7 +152,7 @@
 		remoteChange = 0
 		session = next
 		opening = undefined
-		if (!entry && nav.current.name === 'drive' && !next.guest && next.user.id && !document.hidden) {
+		if (!entry && nav.current.name === 'drive' && nav.url.searchParams.get('view') !== 'team' && !next.guest && next.user.id && !document.hidden) {
 			// Start only this directory, in parallel with loading the grid UI.
 			// Thumbnails and original files still require the mounted page.
 			const target = nav.url.href

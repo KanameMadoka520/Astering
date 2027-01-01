@@ -58,4 +58,13 @@ describe('Opening task details with page parameters', () => {
 		expect(history.pushState).not.toHaveBeenCalled()
 		expect(history.replaceState).not.toHaveBeenCalled()
 	})
+	it('exposes the same navigation position after canonicalizing a new location', () => {
+		const { nav } = browser('/calendar')
+		const first = nav.historyIndex
+		nav.go('/projects/7')
+		const second = nav.historyIndex
+		nav.go('/projects/7/35', true)
+		expect(second).toBe(first + 1)
+		expect(nav.historyIndex).toBe(second)
+	})
 })

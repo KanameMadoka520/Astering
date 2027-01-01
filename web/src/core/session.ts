@@ -143,6 +143,12 @@ async function sendUpload(req: Request, signal: AbortSignal, token: string, prog
 		xhr.responseType = 'blob'
 		xhr.setRequestHeader('Content-Type', req.headers.get('content-type')!)
 		xhr.setRequestHeader('Authorization', 'Bearer ' + token)
+		if (req.url === baseUrl + '/drive/files') {
+			const target = req.headers.get('X-Astering-Drive-Destination')
+			if (target === 'temporary' || target === 'compass') {
+				xhr.setRequestHeader('X-Astering-Drive-Destination', target)
+			}
+		}
 		if (imageUpload(req)) {
 			const mode = req.headers.get('X-Vikunja-Image-Mode')
 			const tag = req.headers.get('If-Match')

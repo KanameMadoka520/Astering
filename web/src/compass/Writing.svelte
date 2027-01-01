@@ -437,6 +437,7 @@
 				{lang}
 				{files}
 				imagesOnly
+				destination="compass"
 				bmpPixelLimit={COMPASS_IMAGE_LIMITS.pixels}
 				onclose={closeUpload}
 			/>{/snippet}

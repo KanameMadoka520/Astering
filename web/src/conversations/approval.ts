@@ -37,6 +37,7 @@ const labels = new Map<string, readonly [string, string]>([
 	['set_project_background', ['更改项目背景', 'Set project background']],
 	['clear_project_background', ['移除项目背景', 'Remove project background']],
 	['save_chat_image_to_drive', ['保存对话图片到网盘', 'Save chat image to Drive']],
+	['attach_chat_files_to_task', ['将对话文件附加到任务', 'Attach chat files to task']],
 	['insert_chat_image', ['在任务中插入对话图片', 'Insert chat image in task']],
 	['update_task_description_image', ['修改任务描述中的图片', 'Edit image in task description']],
 	['remove_task_description_image', ['从任务描述移除图片', 'Remove image from task description']],
@@ -68,5 +69,7 @@ export function approvalTitle(operation: Pick<Operation, 'tool' | 'external'> | 
 }
 
 export function toolCaption(tool: string | undefined, zh: boolean) {
-	return tool?.includes('wellness') ? (approvalTitle({ tool }, zh) ?? tool) : tool || '—'
+	return tool?.includes('wellness') || tool === 'attach_chat_files_to_task'
+		? (approvalTitle({ tool }, zh) ?? tool)
+		: tool || '—'
 }

@@ -7,6 +7,7 @@
 		Crosshair,
 		Eye,
 		EyeOff,
+		FolderOpen,
 		GitBranch,
 		Kanban,
 		ListFilter,
@@ -17,6 +18,7 @@
 		X,
 	} from '@lucide/svelte'
 	import { direction } from '../i18n/locales'
+	import { instance } from '../core/instance'
 	import { messages } from '../i18n/messages.svelte'
 	import type { Display } from './preferences'
 	import type { BoardProps } from './types'
@@ -36,6 +38,7 @@
 	import './board.css'
 
 	let props: BoardProps = $props()
+	const features = instance()
 	const board = new BoardModel(() => props)
 	$effect(() =>
 		props.guard?.((silent) => {
@@ -466,6 +469,16 @@
 					onclick={() => void board.run('favorite', () => props.onfavorite!(!props.project.is_favorite))}
 				>
 					<Star size={16} fill={props.project.is_favorite ? 'currentColor' : 'none'} />
+				</button>
+			{/if}
+			{#if !mask && features?.data?.task_attachments_enabled !== false && props.onprojectfiles && props.project.id && props.project.id > 0}
+				<button
+					class="ba-control ba-icon"
+					aria-label={props.lang === 'zh-CN' ? '项目文件' : 'Project files'}
+					title={props.lang === 'zh-CN' ? '项目文件' : 'Project files'}
+					onclick={() => props.onprojectfiles?.(props.project.id!)}
+				>
+					<FolderOpen size={17} />
 				</button>
 			{/if}
 		</div>

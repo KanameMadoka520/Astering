@@ -26,6 +26,12 @@ describe('built-in navigation examples', () => {
 				{ page: 'drivePinned' },
 				{ page: 'projectSharing' },
 			],
+			[
+				{ page: 'wellnessSleep' },
+				{ page: 'notesIncoming' },
+				{ page: 'driveTemporary', fileType: 'audio' },
+				{},
+			],
 		]
 		expect(exampleCount).toBe(targets.length)
 		for (const surface of [undefined, 'calendar', 'table', 'board', 'notes'] as Surface[]) {
@@ -35,6 +41,7 @@ describe('built-in navigation examples', () => {
 				for (const [slot, row] of group.entries()) {
 					const parsed = parseCommand(row[lang], day, surface)
 					let action: object | undefined
+					if (i === 4 && slot === 3) action = { kind: 'forward' }
 					if (i === 0) {
 						if (surface === 'calendar' && slot === 0)
 							action = { kind: 'calendarStep', direction: 1, unit: 'week' }

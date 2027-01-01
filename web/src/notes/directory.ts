@@ -1,13 +1,20 @@
 import type { Session } from '../core/session'
 import type { NoteCommand } from '../speech/language/noteCommand'
-import { directorySize, target } from './link'
+import { directorySize, target, type NoteScope } from './link'
 
 interface Results {
 	items: readonly { id?: number; title?: string; matched_segment_id?: number }[]
 	pages: number
 }
 export type BrowseNotes = (page: number) => Promise<Results>
-type Selection = { page: number; active: number; visible: Results; load: BrowseNotes; current: () => boolean }
+type Selection = {
+	page: number
+	active: number
+	visible: Results
+	load: BrowseNotes
+	current: () => boolean
+	section?: NoteScope
+}
 type Reader = () => Selection | undefined
 
 // An open library is authoritative. Never fall back to another account's
@@ -52,7 +59,8 @@ export async function locateNote(
 	if (command.kind === 'notePage' || (command.kind === 'noteStep' && command.unit === 'page')) {
 		const next = command.kind === 'notePage' ? command.page : page + command.direction
 		const data = await load(next)
-		if (current() && data?.items.length) return { path: target(0, next), page: 'notes' as const }
+		if (current() && data?.items.length)
+			return { path: target(0, next, undefined, undefined, scope?.section), page: 'notes' as const }
 		return
 	}
 	const data = await load(page)
@@ -74,5 +82,9 @@ export async function locateNote(
 	const results = next === page ? data : await load(next)
 	const item = results?.items[((position % size) + size) % size]
 	if (!current() || !item?.id || !Number.isSafeInteger(item.id) || item.id < 1) return
-	return { path: target(item.id, next, item.matched_segment_id), page: 'note' as const, label: item.title }
+	return {
+		path: target(item.id, next, item.matched_segment_id, undefined, scope?.section),
+		page: 'note' as const,
+		label: item.title,
+	}
 }

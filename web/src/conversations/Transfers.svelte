@@ -81,7 +81,7 @@
 			const file = convert && !(await isCameraPhoto(row.file)) ? await asWebp(row.file) : row.file
 			signal.throwIfAborted()
 			if (file !== row.file) row.converted = file.name
-			row.total = file.size
+			row.total = 0
 			row.phase = 'sending'
 			const start = performance.now()
 			await editDraft(session, key, file, {
@@ -183,9 +183,12 @@
 </ol>
 {#if error}<p role="alert">{error}</p>{/if}
 <p>
-	{zh
-		? '文件保存在个人网盘，移除聊天附件不删除网盘原件。发送后，图片和可读文本可供模型查看。'
-		: 'Files stay in your drive when detached. The model may see images and readable text after you send.'}
+	{localize(
+		'aronaFiles.uploadNotice',
+		zh
+			? '文件保存在个人网盘。发送后，模型可查看受支持的图片。其他文件默认只提供名称、类型、大小和附件标识。'
+			: 'Files stay in your personal Drive. After you send, the model can see supported images. Other files provide only their name, type, size and attachment ID by default.',
+	)}
 </p>
 {#if pending.some(({ file }) => cameraHint(file.type, file.name) || !file.type || file.type === 'application/octet-stream')}
 	<p>

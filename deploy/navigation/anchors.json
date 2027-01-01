@@ -206,6 +206,61 @@
     "公开我的日程的设置",
     "个人公开页面"
   ],
+  "notesShared": [
+    "协作中的笔记",
+    "查看共享笔记",
+    "shared notes"
+  ],
+  "notesIncoming": [
+    "与我共享的笔记",
+    "查看共享给我的笔记",
+    "notes shared with me"
+  ],
+  "wellness": [
+    "打开休养生息日常",
+    "查看休养生息记录",
+    "open wellness journal"
+  ],
+  "wellnessSleep": [
+    "休养生息的睡眠记录",
+    "我的睡眠日志",
+    "wellness sleep log"
+  ],
+  "wellnessTrends": [
+    "看一下休养生息变化趋势",
+    "健康记录的统计趋势",
+    "wellness trends"
+  ],
+  "wellnessReviews": [
+    "休养生息复盘",
+    "我的休养复盘",
+    "wellness reviews"
+  ],
+  "wellnessCircle": [
+    "我的休养生息朋友圈",
+    "休养生息的好友动态",
+    "wellness circle"
+  ],
+  "wellnessSettings": [
+    "打开休养生息设置",
+    "休养生息的选项",
+    "wellness settings"
+  ],
+  "driveTeam": [
+    "打开团队网盘",
+    "看网盘里的团队文件",
+    "show team drive files"
+  ],
+  "driveTemporary": [
+    "网盘暂存文件",
+    "查看临时文件",
+    "show temporary drive files"
+  ],
+  "driveOrphan": [
+    "网盘中还没有引用的文件",
+    "查看未引用文件",
+    "show unreferenced drive files"
+  ],
   "unknown": [
     "删除我的东西",
     "帮我改一下内容",

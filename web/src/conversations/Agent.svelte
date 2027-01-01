@@ -25,6 +25,7 @@
 	import { flushSync, onDestroy, onMount, tick, untrack, type Snippet } from 'svelte'
 	import Welcome from './Welcome.svelte'
 	import { outgoing, type Start } from './welcome'
+	import { canReadText, isImage } from './format'
 	import type { Navigation } from '../core/navigation.svelte'
 	import type { AssistantOptions, AssistantProfile, Conversation, ReviewInputWritable } from '@sdk/types.gen'
 	import { Failure, type Session } from '../core/session'
@@ -160,6 +161,34 @@
 	)
 	let grants = $derived(!withoutTools ? draft.grant?.scope : undefined)
 	let fileIds = $derived(sentIds(chat, grants))
+	let readable = $derived(
+		(chat.draft_attachments ?? []).filter((file) => !!file.id && !file.missing && canReadText(file)),
+	)
+	let textRecipient = $derived(
+		model && JSON.stringify([model.id, stamps['x-astering-settings-version'] ?? '']),
+	)
+	let textGrant = $state.raw<{ recipient: string; files: string[] }>()
+	let previewIds = $derived(
+		textGrant && textGrant.recipient === textRecipient
+			? readable.map((file) => file.id!).filter((id) => textGrant?.files.includes(id))
+			: [],
+	)
+	$effect(() => {
+		const recipient = textRecipient
+		if (!textGrant) return
+		if (textGrant.recipient !== recipient) textGrant = undefined
+		else {
+			const files = textGrant.files.filter((id) => readable.some((file) => file.id === id))
+			if (files.length !== textGrant.files.length) textGrant = { ...textGrant, files }
+		}
+	})
+	function previewText(id: string, enabled: boolean) {
+		const recipient = textRecipient
+		if (!recipient || lock || running) return
+		const files = previewIds.filter((file) => file !== id)
+		if (enabled) files.push(id)
+		textGrant = { recipient, files }
+	}
 	let canCompact = $derived(
 		!watching &&
 			!!last &&
@@ -242,9 +271,7 @@
 	)
 	let paused = $derived(last?.status === 'paused')
 	let full = $derived(!running && totalTurns >= 200)
-	let incompatible = $derived(
-		!running && model && !model.images && chat.draft_attachments?.some((a) => a.mime?.startsWith('image/')),
-	)
+	let incompatible = $derived(!running && model && !model.images && chat.draft_attachments?.some(isImage))
 	let unsupportedProfile = $derived(
 		!running && unsupported({ ...options, search_mode: policy }, !!model?.search),
 	)
@@ -578,6 +605,7 @@
 		draft.attempt = undefined
 		draft.editedAfterSend = false
 		draft.keepEarlier = false
+		textGrant = undefined
 		draft.failure = ''
 		draft.nextSearch = undefined
 		draft.nextGroup = undefined
@@ -693,7 +721,12 @@
 	function submit() {
 		if (!allow) return
 		tidy.reset()
-		const message = outgoing(draft.text, running ? 0 : fileIds.length, zh)
+		const reads = previewIds.filter((id) => fileIds.includes(id))
+		const onlyMetadata =
+			!reads.length &&
+			chat.draft_attachments?.length === fileIds.length &&
+			!chat.draft_attachments?.some(isImage)
+		const message = outgoing(draft.text, running ? 0 : fileIds.length, zh, onlyMetadata)
 		if (running) {
 			if (draft.queue.enqueue(id, running, message, deliver(session, id))) {
 				draft.text = ''
@@ -710,6 +743,7 @@
 			message,
 			connection_id: model!.id,
 			attachment_ids: fileIds,
+			...(reads.length ? { read_text_attachment_ids: reads } : {}),
 			...(group && grants ? { subagent_access: grants } : {}),
 		}
 		const headers = stamps
@@ -833,6 +867,43 @@
 {/if}
 <div class="ar-draft">
 	{@render attachments()}
+	{#if chat.draft_attachments?.some((file) => !isImage(file))}
+		<p class="ar-meta" data-arona-file-metadata>
+			{localize(
+				'aronaFiles.metadata',
+				zh
+					? '普通文件默认只向模型提供名称、类型、大小和用于操作的附件标识。'
+					: 'By default, ordinary files share only their name, type, size and an attachment ID for actions.',
+			)}
+		</p>
+	{/if}
+	{#if readable.length}
+		<fieldset class="ar-file-text" disabled={lock || !!running || !model}>
+			<legend>
+				{localize('aronaFiles.preview', zh ? '允许模型读取纯文本片段' : 'Let the model read a text excerpt')}
+			</legend>
+			<p class="ar-meta" id={recoveryHint + '-attachment-preview'}>
+				{localize(
+					'aronaFiles.previewNotice',
+					zh
+						? '勾选后，发送消息时会将所选附件的文本片段（每个最多 64 KB）提供给当前模型。'
+						: 'When you send, the current model receives a text excerpt of up to 64 KB from each selected attachment.',
+				)}
+			</p>
+			{#each readable as file (file.id)}
+				<label>
+					<input
+						type="checkbox"
+						checked={previewIds.includes(file.id!)}
+						aria-describedby={recoveryHint + '-attachment-preview'}
+						onchange={(event) => previewText(file.id!, event.currentTarget.checked)}
+					/>
+					<bdi>{file.name}</bdi>
+				</label>
+			{/each}
+		</fieldset>
+	{/if}
+
 	{#if draft.restored && draft.restored === draft.text}
 		<p class="ar-row ar-waiting" role="status" data-restored-text>
 			{zh
@@ -1597,6 +1668,22 @@
 {/if}
 
 <style>
+	.ar-file-text {
+		min-width: 0;
+		margin: 0;
+		padding: 6px 10px;
+		border: 1px solid var(--line);
+		overflow-wrap: anywhere;
+	}
+	.ar-file-text label {
+		display: flex;
+		gap: 8px;
+		align-items: center;
+		min-height: 36px;
+	}
+	.ar-file-text input {
+		flex: none;
+	}
 	.ar-held-draft summary {
 		cursor: pointer;
 		padding: 0.55rem 0.75rem;

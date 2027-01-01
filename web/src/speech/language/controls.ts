@@ -20,6 +20,7 @@ export function surfaceCommand(
 		intent.reference !== undefined ||
 		intent.period ||
 		intent.view ||
+		intent.file_type ||
 		intent.in_project ||
 		intent.current_project ||
 		intent.note_filter ||

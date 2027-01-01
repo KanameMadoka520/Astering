@@ -322,6 +322,7 @@
       "blocked": "Give one destination at a time. Avoid edits, secrets and links.",
       "invalidDate": "Check the date and time. Choose a valid time that occurs once in your calendar time zone.",
       "noPrevious": "There’s no previous page in this session.",
+      "noNext": "There’s no next page in this session.",
       "pick": "Say a destination first or choose a number in the list.",
       "column": "I couldn’t find this column on the board. Try its name or position.",
       "edge": "There are no more columns in that direction.",
@@ -346,6 +347,24 @@
       "clarify": "Say “yes” to confirm or “no” to dismiss."
     },
     "pages": {
+      "notesShared": "Shared notes",
+      "notesIncoming": "Notes shared with me",
+      "wellness": "Wellness",
+      "wellnessSleep": "Sleep",
+      "wellnessTrends": "Wellness trends",
+      "wellnessReviews": "Wellness reviews",
+      "wellnessCircle": "Wellness circle",
+      "wellnessSettings": "Wellness settings",
+      "driveTeam": "Team files",
+      "driveTemporary": "Temporary files",
+      "driveOrphan": "Unreferenced files",
+      "driveProject": "Project files",
+      "driveFile": "Drive file",
+      "timeTracking": "Time tracking",
+      "notifications": "Notifications",
+      "feeds": "Feeds",
+      "caldav": "CalDAV",
+      "totp": "Two-factor authentication settings",
       "home": "Workspace",
       "open": "All open tasks",
       "today": "Today’s tasks",
@@ -445,6 +464,7 @@
     "pauseSession": "Pause and expand",
     "paused": "Paused · Tap to resume",
     "returned": "Back to the previous page",
+    "forwarded": "Moved forward to the next page.",
     "scrolled": {
       "up": "Scrolled up",
       "down": "Scrolled down",
@@ -2028,6 +2048,12 @@
     }
   },
   "navigation": {
+    "history": {
+      "title": "Site navigation",
+      "back": "Back",
+      "forward": "Forward",
+      "up": "Up one level"
+    },
     "overview": "Overview",
     "projectsLoadError": "Your projects couldn't be loaded.",
     "filterProjects": "Find a project or subproject",
@@ -4013,6 +4039,22 @@
     "jumpLatest": "Jump to latest message",
     "imageBatchNote": "Applies to all {count} images in this selection.",
     "stage_compacting": "Compacting context automatically"
+  },
+  "aronaFiles": {
+    "metadata": "By default, ordinary files share only their name, type, size and an attachment ID for actions.",
+    "preview": "Let the model read a text excerpt",
+    "previewNotice": "When you send, the current model receives a text excerpt of up to 64 KB from each selected attachment.",
+    "uploadNotice": "Files stay in your personal Drive. After you send, the model can see supported images. Other files provide only their name, type, size and attachment ID by default.",
+    "handoff": "Add the selected Drive files to this draft. The files stay in Drive, and you choose when to send.",
+    "remaining": "Files to add",
+    "add": "Add to draft",
+    "taskReaders": "Anyone who can view this task can download its attachments. The originals stay in the owner’s Drive.",
+    "alreadyAttached": "Already on task",
+    "openTask": "Open task attachments",
+    "attached": "Attached",
+    "saving": "Saving…",
+    "saveFailed": "Could not save attachment",
+    "invalidPreview": "Could not verify the files to be shared."
   },
   "drive": {
     "owner": "File owner",

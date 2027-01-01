@@ -31,6 +31,12 @@ const groups = [
 		['star', '网盘里置顶的文件', 'Pinned files in my Drive'],
 		['table', '查看项目共享设置', 'Project sharing settings'],
 	],
+	[
+		['calendar', '打开休养生息睡眠', 'Open wellness sleep'],
+		['book-open', '打开共享给我的笔记', 'Open notes shared with me'],
+		['folder', '网盘里的临时音频', 'Drive temporary audio'],
+		['arrow-right', '前进', 'Go forward'],
+	],
 ] as const
 
 export const exampleCount = groups.length + 1

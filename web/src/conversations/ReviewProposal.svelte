@@ -1,7 +1,8 @@
 <script lang="ts">
 	import type { Conversation, Operation } from '@sdk/types.gen'
 	import type { Session } from '../core/session'
-	import { fields, type Level } from './receipts'
+	import { attachFilesTool, fields, filesPlan, type Level } from './receipts'
+	import { localize } from '../i18n/messages.svelte'
 	import { wellnessAttachmentIds } from './wellnessChanges'
 	import { sourceImages } from './delegation'
 	import Attachment from './Attachment.svelte'
@@ -47,6 +48,8 @@
 		edited: string
 	} = $props()
 	let wellness = $derived(wellnessPlan(operation))
+	let nativeFiles = $derived(!operation.external && operation.tool === attachFilesTool)
+	let filePreview = $derived(filesPlan(operation))
 	let rawOpen = $state(false)
 	let photos = $derived.by(() => {
 		if (!wellness?.after || !('attached' in wellness.after) || !wellness.after.attached) return []
@@ -181,7 +184,15 @@
 		{zh ? '工具参数' : 'Arguments'}<textarea rows="4" bind:value={edited} readonly={lock}></textarea>
 	</label>
 {/snippet}
-{#if board || rename || grant || deletion || wellness}
+{#if nativeFiles && !filePreview}
+	<p class="ar-warning" role="alert">
+		{localize(
+			'aronaFiles.invalidPreview',
+			zh ? '无法核对待共享的文件。' : 'Could not verify the files to be shared.',
+		)}
+	</p>
+{/if}
+{#if board || rename || grant || deletion || wellness || nativeFiles}
 	<details bind:open={rawOpen}>
 		<summary>{zh ? '查看原始内容或编辑参数' : 'Review raw changes or edit arguments'}</summary>
 		<p><code>{operation.tool}</code></p>
@@ -200,7 +211,11 @@
 			{zh ? '更新预览' : 'Update preview'}
 		</button>
 	{:else}
-		<button class="action solid" disabled={lock} onclick={() => decide('approve')}>
+		<button
+			class="action solid"
+			disabled={lock || (nativeFiles && !filePreview && !recheck)}
+			onclick={() => decide('approve')}
+		>
 			{recheck ? (zh ? '重新生成预览' : 'Refresh preview') : zh ? '批准执行' : 'Approve'}
 		</button>
 	{/if}

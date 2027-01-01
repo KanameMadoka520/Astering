@@ -33,6 +33,7 @@
 	import { readingEntry, rememberedReading, rememberReading, type ReadingPosition } from './reading-position'
 	import { supportsHistoryWindow } from './history-window'
 	import { size, stamp } from './format'
+	import { takeDriveFiles } from './driveHandoff'
 	import Transfers from './Transfers.svelte'
 	import { listen, limit } from './transfers'
 	import History from './History.svelte'
@@ -78,6 +79,8 @@
 		target = $state.raw<ConversationSummary>({}),
 		title = $state('')
 	let choosing = $state(false)
+	let handoff = $state.raw<number[]>([])
+	let handoffCreated = ''
 	let picker = $state.raw<(typeof import('../drive/DrivePicker.svelte'))['default']>()
 	let input = $state<HTMLInputElement>(),
 		files = $state.raw<File[]>([])
@@ -100,7 +103,7 @@
 		nav.go(url.href, true)
 	}
 	let noteDraft = $state.raw<{ id?: string; text: string }>()
-	type Command = 'create' | 'manage' | 'details' | 'rename' | 'erase' | 'export' | 'upload'
+	type Command = 'create' | 'manage' | 'details' | 'rename' | 'erase' | 'export' | 'upload' | 'drive'
 	$effect.pre(() => {
 		if (id) anticipateFormatting()
 	})
@@ -144,6 +147,12 @@
 		if (reader.mode === 'full') reader.attached(current.data)
 	})
 	let active = $derived(!!chat?.compacting || chat?.turns?.at(-1)?.status === 'running')
+	let attachmentsLocked = $derived(
+		!!chat?.compacting ||
+			['running', 'paused', 'awaiting_input', 'awaiting_approval'].includes(
+				chat?.turns?.at(-1)?.status ?? '',
+			),
+	)
 	let targetActive = $derived(target.id === chat?.id ? active : target.running === true)
 	// A direct link in the compact reader needs only the requested conversation.
 	// Only the landing page renders recent titles with the directory closed.
@@ -248,6 +257,8 @@
 		covered = false
 		choosing = false
 		files = []
+		handoff = []
+		handoffCreated = ''
 	}
 	function hideHistory() {
 		historyDialog?.close()
@@ -464,41 +475,96 @@
 	}
 	async function chooseFile() {
 		const key = id
-		if (working || choosing) return
+		if (working || choosing || opening || (id && !chat)) return
+		if (attachmentsLocked) {
+			failure = zh ? '请先结束当前操作，再添加附件。' : 'Finish the current operation before attaching files.'
+			return
+		}
+		const owner = session
+		const from = routeKey
 		choosing = true
 		try {
 			const { default: Picker } = await openView(
 				'drive/DrivePicker',
 				() => import('../drive/DrivePicker.svelte'),
 			)
-			if (choosing && key === id && !session.signal.aborted) picker = Picker
+			if (choosing && key === id && routeKey === from && owner === session && !owner.signal.aborted)
+				picker = Picker
 		} catch (e) {
-			if (key === id) {
+			if (key === id && routeKey === from && owner === session && !owner.signal.aborted) {
 				failure = explain(e)
 				choosing = false
 			}
 		}
 	}
+	function newReferences(ids: number[]) {
+		const draft = chat?.draft_attachments ?? []
+		const attached = new Set(draft.map((file) => file.drive_file_id))
+		const fresh = [...new Set(ids)].filter((id) => !attached.has(id))
+		if (fresh.length + draft.length > limit || fresh.some((id) => !Number.isSafeInteger(id) || id < 1))
+			throw new Failure(422)
+		return fresh
+	}
+	async function pinReferences(
+		owner: Session,
+		key: string,
+		ids: number[],
+		signal: AbortSignal,
+		attached?: (id: number) => void,
+	) {
+		for (const file of ids) {
+			signal.throwIfAborted()
+			await api.editDraft(owner, key, file, { signal })
+			attached?.(file)
+		}
+	}
 	async function addFromDrive(files: DriveFile[]) {
-		const active = chat
-		if (id && active?.id !== id) return
-		const seen = new Set((active?.draft_attachments ?? []).map((a) => a.drive_file_id))
-		const fresh = files.filter((f) => !seen.has(f.file_id))
+		if ((id && !chat) || attachmentsLocked) throw new Failure(409)
+		const fresh = newReferences(files.map((file) => file.file_id ?? 0))
 		if (!fresh.length) return
-		if (fresh.length + (active?.draft_attachments?.length ?? 0) > 16) throw new Failure(422)
+		const owner = session
+		const controller = new AbortController()
+		request = controller
 		const initiating = serial
-		const valid = () => choosing && initiating === serial && !session.signal.aborted
-		await reviseFiles(async (key) => {
-			for (const file of fresh) {
-				if (!valid()) return
-				if (!file.file_id) throw new Failure(422)
-				await api.editDraft(session, key, file.file_id)
+		const valid = () => choosing && initiating === serial && owner === session && !owner.signal.aborted
+		try {
+			await reviseFiles((key) => pinReferences(owner, key, fresh, controller.signal), valid)
+		} finally {
+			if (request === controller) request = undefined
+		}
+	}
+	function addHandoff() {
+		if (!handoff.length || (id && !chat) || attachmentsLocked) return
+		const owner = session
+		void run(async (signal, report) => {
+			const fresh = newReferences(handoff)
+			if (!fresh.length) return
+			const key = id || handoffCreated || (await api.create(owner, ''))
+			signal.throwIfAborted()
+			if (!id) handoffCreated = key
+			let done = 0
+			const status = () => report((zh ? '正在加入文件 ' : 'Attaching files ') + done + ' / ' + fresh.length)
+			status()
+			try {
+				await pinReferences(owner, key, fresh, signal, (file) => {
+					handoff = handoff.filter((id) => id !== file)
+					done++
+					status()
+				})
+			} finally {
+				await Promise.allSettled([api.refreshDraft(owner, key), invalidateDrive(owner), refreshFiles(key)])
 			}
-		}, valid)
+			signal.throwIfAborted()
+			if (!id) {
+				promote(owner, key)
+				return key
+			}
+		})
 	}
 	function removeFile(file: ChatAttachment) {
-		void updateDraft((key) => api.editDraft(session, key, file.id!))
+		void updateDraft((key, signal) => api.editDraft(session, key, file.id!, { signal }))
 	}
+
 	function attach() {
 		const selected = Array.from(input?.files ?? [])
 		if (input) input.value = ''
@@ -517,10 +583,7 @@
 			(id && !chat)
 		)
 			return
-		if (
-			chat?.compacting ||
-			['running', 'paused', 'awaiting_input', 'awaiting_approval'].includes(chat?.turns?.at(-1)?.status ?? '')
-		) {
+		if (attachmentsLocked) {
 			failure = zh ? '请先结束当前操作，再添加附件。' : 'Finish the current operation before attaching files.'
 			return
 		}
@@ -555,6 +618,8 @@
 	}
 	function dismiss() {
 		if (command === 'upload' && transfers) transfers.dismiss()
+		else if (command === 'drive' && working) return
+		else if (command === 'drive' && handoffCreated) finishUpload(handoffCreated)
 		else close()
 	}
 	function fileTarget(node: HTMLElement) {
@@ -609,15 +674,32 @@
 		return () => clearTimeout(wait)
 	})
 	$effect(() => {
-		void id
+		void routeKey
+		void session
 		untrack(() => {
 			hideHistory()
 			close()
 		})
+		return () => request?.abort()
 	})
 	$effect(() => {
 		if (dock) return
 		const source = nav.url.searchParams.get('source')
+		if (source === 'drive') {
+			const owner = session
+			const route = routeKey
+			untrack(() => {
+				void tick().then(() => {
+					if (!modal?.isConnected || owner !== session || owner.signal.aborted || route !== routeKey) return
+					const ids = takeDriveFiles(owner)
+					if (ids) {
+						show('drive')
+						handoff = ids
+					}
+				})
+			})
+			return
+		}
 		if ((source !== 'notes' && source !== 'voice') || id) return
 		untrack(() => {
 			const text = takeDraft(session)
@@ -968,7 +1050,7 @@
 						? zh
 							? '删除对话？'
 							: 'Delete conversation?'
-						: command === 'upload'
+						: command === 'upload' || command === 'drive'
 							? zh
 								? '添加到草稿'
 								: 'Add to draft'
@@ -1081,6 +1163,30 @@
 			</button>
 			<button class="action" disabled={working} onclick={() => output('print')}>
 				<Printer size={17} />{zh ? '打印或保存为 PDF' : 'Print or save as PDF'}
+			</button>
+		{:else if command === 'drive'}
+			<p>
+				{localize(
+					'aronaFiles.handoff',
+					zh
+						? '将所选网盘文件加入当前草稿。文件仍保存在网盘，消息由你发送。'
+						: 'Add the selected Drive files to this draft. The files stay in Drive, and you choose when to send.',
+				)}
+			</p>
+			<p role="status">
+				{localize('aronaFiles.remaining', zh ? '待加入文件' : 'Files to add')} · {handoff.length}
+			</p>
+			{#if attachmentsLocked}
+				<p role="status">
+					{zh ? '请先结束当前操作，再添加附件。' : 'Finish the current operation before attaching files.'}
+				</p>
+			{/if}
+			<button
+				class="action solid"
+				onclick={addHandoff}
+				disabled={working || attachmentsLocked || (!!id && !chat)}
+			>
+				{localize('aronaFiles.add', zh ? '加入草稿' : 'Add to draft')}
 			</button>
 		{:else if command === 'upload' && files.length}
 			<Transfers

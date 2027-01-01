@@ -4,6 +4,7 @@ import type { Action, Operation, RunResult } from '@sdk/types.gen'
 import type { Navigation } from '../core/navigation.svelte'
 import { readRule, writeRule } from '../views/rule'
 
+export const attachFilesTool = 'attach_chat_files_to_task'
 export const imageTools = new Set([
 	'insert_chat_image',
 	'update_task_description_image',
@@ -24,6 +25,7 @@ const compassTools = new Set([
 	'restore_compass_revision',
 ])
 const tools = new Set([
+	attachFilesTool,
 	...imageTools,
 	...grantTools,
 	...backgroundTools,
@@ -60,6 +62,7 @@ type DriveFile = { name: string; id: number; reused: boolean }
 export type Receipt =
 	| WellnessChange
 	| Image
+	| { kind: 'files'; task: number; project: number; rows: { id: number; name: string; inserted: boolean }[] }
 	| { kind: 'order'; project: number; view: number; count: number; bucket: number }
 	| { kind: 'grant'; project: number; user: string; direct: Level; effective: Level }
 	| { kind: 'clear'; project: number }
@@ -189,6 +192,101 @@ function compassReceipt(tool: string, args: Fields, result: Fields): Receipt | u
 	return { ...target, change: restore ? 'restored' : 'updated' }
 }
 
+function chatFileIds(value: unknown): string[] | undefined {
+	if (!Array.isArray(value) || !value.length || value.length > 16 || !value.every(hash)) return
+	if (new Set(value).size !== value.length) return
+	return value
+}
+
+export function filesPlan(op: Operation) {
+	if (op.external || op.tool !== attachFilesTool) return
+	const args = fields(op.arguments)
+	const before = fields(op.before)
+	const after = fields(op.after)
+	const task = args?.id
+	const project = after?.project_id
+	const ids = chatFileIds(args?.attachment_ids)
+	if (
+		!ids ||
+		!positive(task) ||
+		before?.id !== task ||
+		after?.id !== task ||
+		typeof before.title !== 'string' ||
+		!positive(project) ||
+		before.project_id !== project ||
+		op.project_ids?.length !== 1 ||
+		op.project_ids[0] !== project ||
+		after.sharing !== 'task_readers' ||
+		!Array.isArray(after.attachment_ids) ||
+		!Array.isArray(before.attachments) ||
+		!Array.isArray(after.attachments) ||
+		[after.attachment_ids, before.attachments, after.attachments].some((list) => list.length !== ids.length)
+	)
+		return
+	const rows: { id: string; name: string; mime: string; size: number; existing: boolean }[] = []
+	for (const [index, id] of ids.entries()) {
+		const current = before.attachments[index]
+		const next = after.attachments[index]
+		if (
+			after.attachment_ids[index] !== id ||
+			current?.attachment_id !== id ||
+			next?.attachment_id !== id ||
+			typeof next.name !== 'string' ||
+			!next.name.trim() ||
+			typeof next.mime !== 'string' ||
+			!next.mime ||
+			!positive(next.size) ||
+			current.name !== next.name ||
+			current.mime !== next.mime ||
+			current.size !== next.size ||
+			(current.task_attachment_id !== null && !positive(current.task_attachment_id))
+		)
+			return
+		rows.push({
+			id,
+			name: next.name,
+			mime: next.mime,
+			size: next.size,
+			existing: current.task_attachment_id !== null,
+		})
+	}
+	return { task, project, title: before.title, rows }
+}
+
+function fileReceipt(op: Operation, args: Fields, result: Fields, project: number): Receipt | undefined {
+	const task = args.id
+	const ids = chatFileIds(args.attachment_ids)
+	if (
+		!ids ||
+		!positive(task) ||
+		result.task_id !== task ||
+		!op.id ||
+		result.operation_id !== op.id ||
+		result.verified !== true ||
+		op.project_ids?.length !== 1 ||
+		!Array.isArray(result.attachments) ||
+		result.attachments.length !== ids.length
+	)
+		return
+	const rows: { id: number; name: string; inserted: boolean }[] = []
+	const seen = new Set<number>()
+	for (const [index, id] of ids.entries()) {
+		const row = result.attachments[index]
+		if (
+			row?.attachment_id !== id ||
+			!positive(row.id) ||
+			seen.has(row.id) ||
+			typeof row.name !== 'string' ||
+			!row.name.trim() ||
+			typeof row.inserted !== 'boolean'
+		)
+			return
+		seen.add(row.id)
+		rows.push({ id: row.id, name: row.name, inserted: row.inserted })
+	}
+	return { kind: 'files', task, project, rows }
+}
+
 function verifiedAction(action: Action, op: Operation) {
 	const tool = action.tool
 	if (
@@ -221,7 +319,12 @@ function verifiedAction(action: Action, op: Operation) {
 	return { tool, op, args, result }
 }
 
-function committed({ tool, op, args, result }: NonNullable<ReturnType<typeof verifiedAction>>): Receipt | undefined {
+function committed({
+	tool,
+	op,
+	args,
+	result,
+}: NonNullable<ReturnType<typeof verifiedAction>>): Receipt | undefined {
 	if (!tools.has(tool)) return
 	if (noteTools.has(tool) || compassTools.has(tool) || wellnessWrites.has(tool)) {
 		if (op.project_ids?.length || result.verified !== true || result.operation_id !== op.id) return
@@ -244,6 +347,7 @@ function committed({ tool, op, args, result }: NonNullable<ReturnType<typeof ver
 	}
 	if (!positive(project) || !op.project_ids?.includes(project)) return
 	if (imageTools.has(tool)) return image(tool, args, result, project)
+	if (tool === attachFilesTool) return fileReceipt(op, args, result, project)
 	if (args.project_id !== project || result.verified !== true) return
 	if (tool === 'reorder_view_tasks') return order(args, result, project)
 	if (grantTools.has(tool)) {

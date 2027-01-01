@@ -22,6 +22,7 @@
 		tidy,
 		disabled = false,
 		shortcut = false,
+		trail = new VoiceTrail(),
 	}: {
 		session: Session
 		lang: 'zh-CN' | 'en'
@@ -30,6 +31,7 @@
 		tidy?: import('./tidy.svelte').Tidier
 		disabled?: boolean
 		shortcut?: boolean
+		trail?: VoiceTrail
 	} = $props()
 	let panel = $state.raw<PanelModule | Promise<PanelModule>>()
 	let check = $state.raw<Promise<NavigationCapabilities | undefined>>()
@@ -43,10 +45,6 @@
 		settingsRequest++
 		if (!panel) load()
 	}
-	const trail = new VoiceTrail()
-	$effect(() => {
-		if (!ondictate && nav) trail.visit(nav.url, session.signal)
-	})
 	function load() {
 		// During the code download request only account capability flags.
 		// Resolve failures here, including when the panel never mounts.

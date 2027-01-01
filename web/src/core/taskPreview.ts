@@ -12,12 +12,13 @@ export async function taskPreview(
 	task: number,
 	attachment: TaskAttachment,
 	lifetime: AbortSignal,
+	width: 'sm' | 'xl' = 'xl',
 ) {
 	const { id, file } = attachment
 	if (!task || !id) throw new TypeError('Missing task attachment')
 	session.signal.throwIfAborted()
 	lifetime.throwIfAborted()
-	const queryKey = ['task-image', task, id, file?.id, file?.created, file?.size, session.site.epoch]
+	const queryKey = ['task-image', task, id, file?.id, file?.created, file?.size, session.site.epoch, width]
 	const queries = session.cache.getQueryCache()
 	const mounted = queries.find({ queryKey, exact: true })
 	const options = {
@@ -29,7 +30,7 @@ export async function taskPreview(
 			const { data } = await taskAttachmentsPreview({
 				client: session.client,
 				path: { task, attachment: id },
-				query: { size: 'xl' },
+				query: { size: width },
 				parseAs: 'blob',
 				cache: 'no-cache',
 				signal,

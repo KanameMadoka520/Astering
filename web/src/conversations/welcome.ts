@@ -35,13 +35,17 @@ export const starts = [
 ] satisfies { id: string; label: string[]; prompt: string[] }[]
 export type Start = (typeof starts)[number]
 
-export function outgoing(text: string, attachments: number, zh: boolean) {
+export function outgoing(text: string, attachments: number, zh: boolean, onlyMetadata = false) {
 	return (
 		text.trim() ||
 		(attachments
-			? zh
-				? '请查看这条消息附带的文件，并帮助我理解其中的内容。'
-				: 'Please look at the attached files and help me understand their contents.'
+			? onlyMetadata
+				? zh
+					? '请核对这些文件的名称、类型和大小，等我给出操作指令。'
+					: 'Please check the attached files’ names, types and sizes, then wait for my instructions.'
+				: zh
+					? '请查看这条消息附带的文件，并帮助我理解其中的内容。'
+					: 'Please look at the attached files and help me understand their contents.'
 			: '')
 	)
 }

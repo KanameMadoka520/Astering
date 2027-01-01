@@ -1,3 +1,5 @@
+import type { Operation } from '@sdk/types.gen'
+import { filesPlan } from './receipts'
 import { it, expect } from 'vitest'
 import { evidence, imageProposal, affectedResources, deletionPlan, taskPlan, grantPlan } from './evidence'
 
@@ -12,7 +14,13 @@ it('refreshes only the ordered view and the audit history after a verified reord
 	const affects = affectedResources({ operations: [operation] })!
 	for (const queryKey of [['views', 3, 2, { page: 2 }], ['board', 3, 2], ['history']])
 		expect(affects({ queryKey })).toBe(true)
-	for (const queryKey of [['views', 3, 4], ['board', 4, 2], ['board', -5], ['columns', 3, 2], ['task', 7]])
+	for (const queryKey of [
+		['views', 3, 4],
+		['board', 4, 2],
+		['board', -5],
+		['columns', 3, 2],
+		['task', 7],
+	])
 		expect(affects({ queryKey })).toBe(false)
 	expect(affectedResources({ operations: [{ ...operation, verified: false }] })).toBeUndefined()
 	const historical = affectedResources({ operations: [{ ...operation, arguments: undefined }] })!
@@ -111,7 +119,9 @@ it('prefers a bounded GIF preview and falls back to the local JPEG for invalid a
 	])
 		expect(imageProposal(proposal(gif))?.preview).toBe('data:image/jpeg;base64,' + jpeg)
 	expect(imageProposal(proposal('R0lGODlhAA==', 'external'))?.preview).toBe('')
-	expect(imageProposal(proposal('R0lGODlhAA==', 'a'.repeat(64), 'clear_project_background'))?.preview).toBe('')
+	expect(imageProposal(proposal('R0lGODlhAA==', 'a'.repeat(64), 'clear_project_background'))?.preview).toBe(
+		'',
+	)
 })
 
 it('previews the confirmed destination and refreshes only the affected board', () => {
@@ -316,4 +326,72 @@ it('refreshes routines and virtual boards, and limits covers and notices to thei
 		expect(cover({ queryKey: [key, 3] })).toBe(true)
 		expect(cover({ queryKey: [key, 8] })).toBe(false)
 	}
+})
+
+it('renders sharing from a matching file preview and refreshes the affected task, board and Drive after commit', () => {
+	const attachment = 'a'.repeat(64)
+	const tool = 'attach_chat_files_to_task'
+	const item = { attachment_id: attachment, name: 'plans.zip', size: 402, mime: 'application/zip' }
+	const args = { id: 33, attachment_ids: [attachment] }
+	const scope = { id: 33, project_id: 3 }
+	const before = { ...scope, title: 'Plans', attachments: [{ ...item, task_attachment_id: null }] }
+	const after = { ...scope, ...args, attachments: [item], sharing: 'task_readers' }
+	const operation: Operation = {
+		id: 'file-receipt',
+		tool,
+		status: 'prepared',
+		project_ids: [3],
+		arguments: JSON.stringify(args),
+		before: JSON.stringify(before),
+		after: JSON.stringify(after),
+	}
+	expect(filesPlan(operation)?.rows).toEqual([
+		{ id: attachment, name: 'plans.zip', size: 402, mime: 'application/zip', existing: false },
+	])
+	expect(filesPlan({ ...operation, project_ids: [4] })).toBeUndefined()
+	expect(
+		filesPlan({ ...operation, after: JSON.stringify({ ...after, sharing: 'workspace' }) }),
+	).toBeUndefined()
+	expect(affectedResources({ operations: [operation] })).toBeUndefined()
+	const outcome = {
+		task_id: 33,
+		project_id: 3,
+		operation_id: operation.id,
+		verified: true,
+		attachments: [{ id: 52, attachment_id: attachment, name: item.name, inserted: true }],
+	}
+	const committed: Operation = { ...operation, status: 'succeeded', verified: true }
+	const action = { tool, success: true, arguments: operation.arguments, result_ref: operation.id }
+	const changed = affectedResources({
+		operations: [committed],
+		actions: [{ ...action, result: JSON.stringify(outcome) }],
+	})
+	for (const queryKey of [
+		['task', 33],
+		['attachments', 33],
+		['board', 3],
+		['views', 3],
+		['drive', 'list'],
+	])
+		expect(changed?.({ queryKey })).toBe(true)
+	for (const queryKey of [
+		['task', 22],
+		['attachments', 34],
+		['board', 4],
+	])
+		expect(changed?.({ queryKey })).toBe(false)
+	expect(
+		affectedResources({
+			operations: [committed],
+			actions: [
+				{
+					...action,
+					result: JSON.stringify({
+						...outcome,
+						attachments: [{ ...outcome.attachments[0], inserted: false }],
+					}),
+				},
+			],
+		}),
+	).toBeUndefined()
 })

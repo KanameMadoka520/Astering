@@ -30,6 +30,7 @@
 	import { zoneFor, localDate } from '../history/dates'
 	import { add, changed, forgetUnavailableNote, library, noteQuery } from './api'
 	import { attachDirectory } from './directory'
+	import { noteScope, noteScopes, type NoteScope } from './link'
 	import { watchNotebook } from './sync'
 	import { dateTime, target, pageParam, isId, searchBody, type Lookup, type Context } from './model'
 	import Workspace from './Workspace.svelte'
@@ -68,8 +69,7 @@
 		if (!id) focused = false
 	})
 	let lookup = $state<Lookup>()
-	let scope = $state<'all' | 'mine' | 'shared' | 'incoming'>('all')
-	const scopes = ['all', 'mine', 'shared', 'incoming'] as const
+	let scope = $derived(noteScope(nav.url.searchParams.get('scope')))
 	let options = $derived({
 		all: localize('notes.writing.all', zh ? '全部' : 'All'),
 		mine: localize('notes.writing.mine', zh ? '我创建的' : 'Mine'),
@@ -78,9 +78,9 @@
 	})
 	let form = $state<Lookup>({ first: '', last: '', time_field: 'recorded', phrase: '', part: '' })
 	let needle = $derived(q.trim())
-	let extended = $derived(lookup && searchBody(lookup, needle, pinned))
+	let extended = $derived(scope === 'all' && lookup ? searchBody(lookup, needle, pinned) : undefined)
 	let long = $derived(needle.length > 480 || [...needle].length > 240)
-	let invalid = $derived(long || (!!lookup && !extended))
+	let invalid = $derived(long || (scope === 'all' && !!lookup && !extended))
 	const directories = createQuery(() => ({
 		...library(session, page, needle, pinned, extended, scope),
 		enabled: !invalid,
@@ -137,6 +137,7 @@
 				visible,
 				page: origin,
 				active,
+				section,
 				load: (n) => session.cache.fetchQuery(library(session, n, text, pins, filter, section)),
 				current: () =>
 					ready() &&
@@ -192,7 +193,19 @@
 	function flip(n: number) {
 		page = n
 		if (listing) listing.scrollTop = 0
-		if (!id) nav.go(target(0, page), true)
+		if (!id) nav.go(target(0, page, undefined, undefined, scope), true)
+	}
+	function switchScope(next: NoteScope) {
+		const url = new URL(nav.url)
+		if (next === 'all') url.searchParams.delete('scope')
+		else url.searchParams.set('scope', next)
+		url.searchParams.delete('page')
+		if (nav.url.href !== url.href) {
+			nav.go(url.href)
+			if (nav.url.href !== url.href) return false
+		}
+		page = 1
+		return true
 	}
 	function refine() {
 		const today = localDate(zone, Date.now())
@@ -203,9 +216,8 @@
 	}
 	let query = $derived(searchBody(form, field, pinned))
 	function apply() {
-		if (!query) return
+		if (!query || !switchScope('all')) return
 		q = field
-		scope = 'all'
 		lookup = { ...form }
 		page = 1
 		searching = false
@@ -273,7 +285,6 @@
 	function checkLibrary() {
 		closeCreation()
 		field = q = ''
-		scope = 'all'
 		pinned = false
 		lookup = undefined
 		page = 1
@@ -346,14 +357,13 @@
 			</button>
 		</div>
 		<nav class="scopes" aria-label={localize('notes.writing.scope', zh ? '笔记范围' : 'Note scope')}>
-			{#each scopes as value}
+			{#each noteScopes as value}
 				<button
 					type="button"
-					aria-pressed={scope === value && !lookup}
+					aria-pressed={scope === value && !(scope === 'all' && lookup)}
 					onclick={() => {
+						if (!switchScope(value)) return
 						lookup = undefined
-						scope = value
-						page = 1
 						if (listing) listing.scrollTop = 0
 					}}
 				>
@@ -361,7 +371,7 @@
 				</button>
 			{/each}
 		</nav>
-		{#if lookup}<button
+		{#if scope === 'all' && lookup}<button
 				class="action criterion"
 				onclick={() => {
 					lookup = undefined
@@ -413,7 +423,7 @@
 				</div>
 			{:else}
 				{#each rows as row (row.id)}
-					{const href = $derived(target(row.id!, page, row.matched_segment_id))}
+					{const href = $derived(target(row.id!, page, row.matched_segment_id, undefined, scope))}
 					<a
 						{href}
 						data-note={row.id}
@@ -505,7 +515,7 @@
 							? '未能读取笔记。'
 							: 'Could not load note.'}
 				</p>
-				<button class="action frame" onclick={() => nav.go(target(0, page))}>
+				<button class="action frame" onclick={() => nav.go(target(0, page, undefined, undefined, scope))}>
 					{zh ? '返回目录' : 'Back to notes'}
 				</button>
 				{#if !denied && isId(id)}<button class="action solid" onclick={() => record.refetch()}>

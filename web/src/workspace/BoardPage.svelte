@@ -327,6 +327,7 @@
 			clean={nav.clean}
 			canReload={nav.canReload}
 			onproject={session.guest ? undefined : (id: number) => nav.go('/projects/' + id)}
+			onprojectfiles={session.guest ? undefined : (id: number) => nav.go('/drive?view=team&project=' + id)}
 			onlinked={(id: number) => (session.guest ? nav.select(id, true) : nav.go('/tasks/' + id))}
 			onmanageviews={session.guest || project.id! < 0
 				? undefined

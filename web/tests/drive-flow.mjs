@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chromium, firefox, webkit, expect as baseExpect } from '@playwright/test'
 import { driveOwnership, driveSurfaces } from './drive-flow-ownership.mjs'
+import { driveLibrary } from './drive-flow-library.mjs'
 import { driveReferenceChain } from './drive-flow-reference-chain.mjs'
 import { uploadBatch } from './drive-flow-upload-batch.mjs'
 
@@ -150,7 +151,7 @@ async function shot(page, name) {
 	const overflow = await page.evaluate(() => {
 		const containers = [
 			document.documentElement,
-			...document.querySelectorAll('.drive-ui.browser, .storage-ui'),
+			...document.querySelectorAll('.drive-ui.browser, .drive-ui.library, .drive-ui.library .sheet, .storage-ui'),
 		]
 		return Math.max(...containers.map((item) => item.scrollWidth - item.clientWidth))
 	})
@@ -824,7 +825,7 @@ async function storage(owner) {
 	const disposable = fixture('disposable-survey-copy.txt', Buffer.from('Temporary survey notes'))
 	const removable = await owner.upload(disposable)
 	const current = (await owner.list(picture.name)).files[0]
-	const retained = await owner.mutate(current, 'trash', { confirm: true })
+	const retained = legacy ? await owner.mutate(current, 'trash', { confirm: true }) : current
 	const check = (name) =>
 		page.getByRole('checkbox', {
 			name: legacy ? 'Select ' + name : name,
@@ -857,7 +858,18 @@ async function storage(owner) {
 	await check(disposable.name).press('Space')
 	await expect(check(disposable.name)).not.toBeChecked()
 	await check(disposable.name).press('Space')
+	const expectProtectedReview = async () => {
+		await expect(modal(page).getByText(/Still in use/)).toBeVisible()
+		await expect(
+			modal(page)
+				.getByRole(legacy ? 'link' : 'button', { name: new RegExp(protectedItem.title) })
+				.first(),
+		).toBeVisible()
+		await shot(page, 'storage-protected-review-' + width)
+	}
+	if (!legacy) await check(picture.name).check()
 	await review()
+	if (!legacy) await expectProtectedReview()
 	await command(page, legacy ? 'Confirm cleanup' : 'Confirm cleanup · 1').click()
 	await expect(
 		modal(page).getByText(legacy ? /Processed 1 of 1 requests/ : /^Completed$/, { exact: !legacy }),
@@ -869,15 +881,9 @@ async function storage(owner) {
 	await page.getByLabel(legacy ? 'What to clean up' : 'Action', { exact: true }).selectOption('purge')
 	if (legacy) await page.getByLabel('Location', { exact: true }).selectOption('trash')
 	await check(disposable.name).check()
-	await check(picture.name).check()
+	if (legacy) await check(picture.name).check()
 	await review()
-	await expect(modal(page).getByText(/Still in use/)).toBeVisible()
-	await expect(
-		modal(page)
-			.getByRole(legacy ? 'link' : 'button', { name: new RegExp(protectedItem.title) })
-			.first(),
-	).toBeVisible()
-	await shot(page, 'storage-protected-review-' + width)
+	if (legacy) await expectProtectedReview()
 	await command(page, legacy ? 'Continue to confirmation' : 'Review deletion · 1').click()
 	const erase = command(page, legacy ? 'Delete permanently' : 'Delete permanently · 1')
 	const confirmation = modal(page).getByRole('checkbox')
@@ -908,8 +914,14 @@ async function storage(owner) {
 		.last()
 		.click()
 	await expect(check(disposable.name)).toHaveCount(0)
+	if (legacy) await expectTrash(retained)
+	else {
+		await expect(check(picture.name)).toHaveCount(0)
+		await page.getByLabel('File scope', { exact: true }).selectOption('active')
+		assert.equal((await owner.list(picture.name)).files[0]?.file_id, retained.file_id)
+		assert.equal((await owner.list(picture.name, true)).total, 0)
+	}
 	await expect(check(picture.name)).toBeVisible()
-	await expectTrash(retained)
 	await owner.request('/drive/files/' + removable.file_id + '/download', undefined, 'GET', 404)
 	assert.deepEqual(await (await owner.request(protectedItem.sharedFile)).body(), picture.buffer)
 	assert.deepEqual(await (await owner.request(protectedItem.original + '/download')).body(), picture.buffer)
@@ -920,7 +932,9 @@ async function storage(owner) {
 	console.log(
 		version,
 		width,
-		'storage retains referenced trash, prevents accidental purge, and reclaims only verified bytes',
+		legacy
+			? 'storage retains referenced trash, prevents accidental purge, and reclaims only verified bytes'
+			: 'storage protects referenced originals from trash and reclaims only verified bytes',
 	)
 	if (!legacy && width === 320) await storageAcknowledgement(owner)
 }
@@ -1107,10 +1121,13 @@ async function lifecycle(owner) {
 	await page.evaluate(() => {
 		window.driveFlowDocument = true
 	})
-	await inspector
-		.getByRole('link', { name: new RegExp(title) })
-		.first()
-		.click()
+	const taskReference = inspector.getByRole('link', { name: new RegExp(title) }).first()
+	if (legacy) await taskReference.click()
+	else {
+		await expect(button(inspector, 'Move to trash')).toBeDisabled()
+		await expect(taskReference).toHaveAttribute('href', taskPath + '#file-' + record.file.file_id)
+		await taskReference.tap()
+	}
 	await expect(page).toHaveURL(new RegExp('(?:' + taskPath + '|[?&]task=' + record.task.id + ')(?:[?#&]|$)'))
 	assert.equal(await page.evaluate(() => window.driveFlowDocument), true)
 	await expect(description(page)).toBeVisible()
@@ -1835,6 +1852,7 @@ async function bulknetwork(owner) {
 }
 
 const scenarios = {
+	library: (owner) => driveLibrary({ owner, actor, button, row, shot, visit, expect, fixture, picture, drive, attachedTask, modal, engine }),
 	cache,
 	taskcache,
 	browser: browse,

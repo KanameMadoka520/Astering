@@ -13,6 +13,7 @@
 	import type { RunResult } from '@sdk/types.gen'
 	import { panelFor } from './companion'
 	import type { Session } from '../core/session'
+	import { localize } from '../i18n/messages.svelte'
 	import WellnessSummary from './WellnessSummary.svelte'
 	import { evidence } from './evidence'
 	let { session, nav, run, zh }: { session: Session; nav: Navigation; run: RunResult; zh: boolean } = $props()
@@ -88,6 +89,20 @@
 			{:else}
 				{zh ? '已更新图片说明，附件保持不变。' : 'Image details updated. Attachments are unchanged.'}
 			{/if}
+		{:else if item.kind === 'files'}
+			<a href={'/tasks/' + item.task} onclick={open}>
+				<FileText size={16} />{localize('aronaFiles.openTask', zh ? '查看任务附件' : 'Open task attachments')}
+				· #{item.task}<ArrowUpRight size={14} />
+			</a>
+			<ul>
+				{#each item.rows as row (row.id)}
+					<li>
+						<bdi>{row.name}</bdi> · {row.inserted
+							? localize('aronaFiles.attached', zh ? '已附加' : 'Attached')
+							: localize('aronaFiles.alreadyAttached', zh ? '已在任务中' : 'Already on task')}
+					</li>
+				{/each}
+			</ul>
 		{:else if item.kind === 'order'}
 			<strong>{zh ? '已保存任务顺序' : 'Task order saved'} · {item.count}</strong>
 			<span>

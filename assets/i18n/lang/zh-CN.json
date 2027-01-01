@@ -322,6 +322,7 @@
 			"blocked": "这里只能查看页面。请一次说一个目的地，不要输入密钥或网址。",
 			"invalidDate": "请检查日期和时间。切换夏令时时，请避开不存在或重复的时刻。",
 			"noPrevious": "本次登录还没有可以返回的站内页面。",
+			"noNext": "本次登录没有可以前进的站内页面。",
 			"pick": "请先说出目的地，或选择列表中已有的序号。",
 			"column": "当前看板找不到这一列。试试说列名或“第三列”。",
 			"edge": "这个方向没有更多列了。",
@@ -346,6 +347,24 @@
 			"clarify": "还没确认。可以说“就是这个”或“不是这个”。"
 		},
 		"pages": {
+			"notesShared": "协作中的笔记",
+			"notesIncoming": "共享给我的笔记",
+			"wellness": "休养生息",
+			"wellnessSleep": "睡眠",
+			"wellnessTrends": "休养生息趋势",
+			"wellnessReviews": "休养生息复盘",
+			"wellnessCircle": "休养生息朋友圈",
+			"wellnessSettings": "休养生息设置",
+			"driveTeam": "团队文件",
+			"driveTemporary": "暂存文件",
+			"driveOrphan": "未引用文件",
+			"driveProject": "项目文件",
+			"driveFile": "网盘文件",
+			"timeTracking": "工时追踪",
+			"notifications": "站内通知",
+			"feeds": "订阅源",
+			"caldav": "CalDAV",
+			"totp": "两步验证设置",
 			"home": "工作台",
 			"open": "全部待办",
 			"today": "今日任务",
@@ -445,6 +464,7 @@
 		"pauseSession": "暂停并展开设置",
 		"paused": "已暂停，点麦克风继续",
 		"returned": "已返回上一页",
+		"forwarded": "已前进到下一页。",
 		"scrolled": {
 			"up": "已上翻",
 			"down": "已下翻",
@@ -2005,6 +2025,12 @@
     }
   },
   "navigation": {
+		"history": {
+			"title": "站内导航",
+			"back": "返回",
+			"forward": "前进",
+			"up": "上一级"
+		},
 		"overview": "概览",
 		"projectsLoadError": "无法加载你的项目。",
 		"filterProjects": "查找项目或子项目",
@@ -4013,6 +4039,22 @@
 		"jumpLatest": "回到最新消息",
 		"imageBatchNote": "将应用于本次选择的全部 {count} 张图片。",
 		"stage_compacting": "正在自动压缩上下文"
+	},
+	"aronaFiles": {
+		"metadata": "普通文件默认只向模型提供名称、类型、大小和用于操作的附件标识。",
+		"preview": "允许模型读取纯文本片段",
+		"previewNotice": "勾选后，发送消息时会将所选附件的文本片段（每个最多 64 KB）提供给当前模型。",
+		"uploadNotice": "文件保存在个人网盘。发送后，模型可查看受支持的图片。其他文件默认只提供名称、类型、大小和附件标识。",
+		"handoff": "将所选网盘文件加入当前草稿。文件仍保存在网盘，消息由你发送。",
+		"remaining": "待加入文件",
+		"add": "加入草稿",
+		"taskReaders": "能查看这项任务的人都可以下载附件。文件仍归原网盘账户所有。",
+		"alreadyAttached": "已在任务中",
+		"openTask": "查看任务附件",
+		"attached": "已附加",
+		"saving": "正在保存…",
+		"saveFailed": "未能保存附件",
+		"invalidPreview": "无法核对待共享的文件。"
 	},
 	"drive": {
 		"owner": "文件所有者",

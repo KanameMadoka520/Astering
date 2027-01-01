@@ -50,7 +50,12 @@ export async function spoken({ page, api, base, width, zh, legacy, expect, insid
 	async function say(words) {
 		await open()
 		await field.fill(words)
-		await field.press('Enter')
+		if (legacy) {
+			await field.press('Enter')
+			return
+		}
+		const run = panel.getByRole('button', { name: zh ? '执行指令' : 'Run command', exact: true })
+		await (zh ? run.tap() : run.click())
 	}
 	async function arrive(path) {
 		await expect(page).toHaveURL((url) => url.pathname === path)
@@ -127,7 +132,7 @@ export async function spoken({ page, api, base, width, zh, legacy, expect, insid
 			zh ? /当前|已经|已在|就在/ : /already here/i,
 		)
 		await expect(back).toHaveCount(0)
-		await say('回到上一页')
+		await say(legacy ? '回到上一页' : '前进')
 		await arrive('/notes')
 		await open()
 		await panel.locator(legacy ? '[data-navigation-mode="continuous"]' : '.v-mode button:last-child').click()
@@ -137,6 +142,7 @@ export async function spoken({ page, api, base, width, zh, legacy, expect, insid
 		else await field.tap()
 		await expect(panel).toBeVisible()
 		assert.ok(!(await panel.evaluate((p) => p.matches(':modal'))))
+		await expect(field).toBeEditable()
 		await page.keyboard.type('Open notes')
 		await expect(field).toHaveValue('Open notes')
 		await field.press('Enter')
@@ -146,7 +152,92 @@ export async function spoken({ page, api, base, width, zh, legacy, expect, insid
 		await expect(panel).toBeHidden()
 		if (!legacy) await expect(page.locator('#main-content')).toHaveCSS('padding-top', '0px')
 		assert.equal(documents, origin)
-		console.log('PASS return, no-op, spoken back, two continuous keyboard commands', width)
+		console.log('PASS return, no-op, spoken forward, and consecutive typed commands', width)
+	}
+	async function navigationIsland() {
+		const initial = '/drive?view=team&project=' + alpha.id + '&type=image'
+		const initialScope = (url) =>
+			url.pathname === '/drive' &&
+			url.searchParams.get('view') === 'team' &&
+			url.searchParams.get('project') === String(alpha.id) &&
+			url.searchParams.get('type') === 'image' &&
+			!url.searchParams.has('file')
+		await page.goto(base + initial)
+		await expect(trigger).toBeVisible()
+		const documentCount = documents
+		const island = page.locator('[data-navigation-island]')
+		const back = island.getByRole('button', { name: zh ? '返回' : 'Back', exact: true })
+		const forward = island.getByRole('button', { name: zh ? '前进' : 'Forward', exact: true })
+		const up = island.getByRole('button', { name: zh ? '上一级' : 'Up one level', exact: true })
+		await expect(up).toBeVisible()
+		await expect(forward).toHaveCount(0)
+		const projectPicker = page.getByRole('combobox', {
+			name: zh ? '选择项目' : 'Choose project',
+			exact: true,
+		})
+		await expect(projectPicker).toHaveValue(String(alpha.id))
+
+		await say('打开休养生息睡眠')
+		await expect(page).toHaveURL(
+			(url) => url.pathname === '/wellness' && url.searchParams.get('tab') === 'sleep',
+		)
+		await page.keyboard.press('Escape')
+		await expect(panel).toBeHidden()
+		await expect(back).toBeVisible()
+		await inside(back, width, 'Navigation back')
+		await expect(
+			page.getByRole('link', { name: zh ? '睡眠' : 'Sleep', exact: true }),
+		).toHaveAttribute('aria-current', 'page')
+		await shot('navigation-island')
+
+		await page.emulateMedia({ reducedMotion: 'reduce' })
+		await expect(island.locator('.edge')).toHaveCSS('animation-name', 'none')
+		await back.focus()
+		await page.keyboard.press('Enter')
+		await expect(page).toHaveURL(initialScope)
+		await expect(projectPicker).toHaveValue(String(alpha.id))
+		await expect(forward).toBeVisible()
+		await (zh ? forward.tap() : forward.click())
+		await expect(page).toHaveURL(
+			(url) => url.pathname === '/wellness' && url.searchParams.get('tab') === 'sleep',
+		)
+		await page.emulateMedia({ reducedMotion: 'no-preference' })
+
+		await say('Open notes shared with me')
+		await expect(page).toHaveURL(
+			(url) => url.pathname === '/notes' && url.searchParams.get('scope') === 'incoming',
+		)
+		await expect(
+			page.getByRole('button', { name: zh ? '共享给我' : 'With me', exact: true }),
+		).toHaveAttribute('aria-pressed', 'true')
+		await say(zh ? '打开星海项目的文件' : 'Open project 星海 files')
+		await expect(page).toHaveURL(
+			(url) =>
+				url.pathname === '/drive' &&
+				url.searchParams.get('view') === 'team' &&
+				url.searchParams.get('project') === String(alpha.id),
+		)
+		await expect(projectPicker).toHaveValue(String(alpha.id))
+		await say('网盘里的临时音频')
+		await expect(page).toHaveURL(
+			(url) =>
+				url.pathname === '/drive' &&
+				url.searchParams.get('view') === 'temporary' &&
+				url.searchParams.get('type') === 'audio',
+		)
+		assert.equal(documents, documentCount)
+		await page.keyboard.press('Escape')
+
+		await page.goto(base + initial + '&file=9007199254740991')
+		const linkDocument = documents
+		await expect(up).toBeVisible()
+		await (zh ? up.tap() : up.click())
+		await expect(page).toHaveURL(initialScope)
+		assert.equal(documents, linkDocument)
+		console.log(
+			'PASS top navigation, scoped return and forward, reduced motion and current destinations',
+			width,
+		)
 	}
 	async function calendar() {
 		const url = '/calendar?project=' + alpha.id + '&date=2026-01-31&view=day&at=11:30&important=1&zoom=145'
@@ -260,6 +351,14 @@ export async function spoken({ page, api, base, width, zh, legacy, expect, insid
 	await say('打开日历不是王盘')
 	await expect(panel).toContainText(zh ? (legacy ? '改了主意' : '没听清你最后的选择') : /correction/i)
 	await arrive('/')
+	if (!legacy) {
+		await field.fill('打开王盘')
+		await field.dispatchEvent('compositionstart')
+		await field.press('Enter')
+		await expect(field).toHaveValue('打开王盘')
+		await arrive('/')
+		await field.dispatchEvent('compositionend')
+	}
 	await say('打开王盘')
 	await expect(choices).toHaveCount(1)
 	await arrive('/')
@@ -286,7 +385,9 @@ export async function spoken({ page, api, base, width, zh, legacy, expect, insid
 	await open()
 	await panel.locator(legacy ? '[data-navigation-mode="continuous"]' : '.v-mode button:last-child').click()
 	await say('打开网盘回收站')
-	await expect(page).toHaveURL((url) => url.pathname === '/drive' && url.searchParams.get('show') === 'trash')
+	await expect(page).toHaveURL(
+		(url) => url.pathname === '/drive' && url.searchParams.get(legacy ? 'show' : 'view') === 'trash',
+	)
 	const modeButton = (text) => page.locator('.modes').getByRole('button', { name: text, exact: true })
 	if (legacy) await expect(page.locator('.drive-trash-toggle')).toHaveClass(/is-active/)
 	else await expect(modeButton(zh ? '回收站' : 'Trash')).toHaveAttribute('aria-pressed', 'true')
@@ -313,6 +414,7 @@ export async function spoken({ page, api, base, width, zh, legacy, expect, insid
 	assert.equal(documents, startDrive)
 	console.log('PASS continuous Drive commands, visible views and manual exit in the same page', width)
 	await returnTrip()
+	if (!legacy) await navigationIsland()
 	await scope()
 	assert.equal(await page.evaluate(() => window.micCount), 0)
 	assert.deepEqual(external, [])

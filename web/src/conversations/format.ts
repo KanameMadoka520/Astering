@@ -3,6 +3,10 @@ import { keepAnimatedOriginal } from '../core/animatedImage'
 import { tokenCount } from './report'
 
 export const isImage = (file: ChatAttachment) => /^image\/(png|gif|webp|jpeg)$/i.test(file.mime ?? '')
+export function canReadText(file: ChatAttachment) {
+	const mime = file.mime?.split(';')[0].trim().toLowerCase() ?? ''
+	return mime.startsWith('text/') || mime === 'application/json'
+}
 export const number = (n: number) => String(n).padStart(2, '0')
 export const size = (n?: number) => {
 	if (n === undefined) return '—'

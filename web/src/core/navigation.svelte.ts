@@ -167,6 +167,10 @@ export class Navigation {
 	}
 
 	url = $state.raw(canonical(new URL(location.href)))
+	// A page can replace its URL with a canonical one before the first render.
+	get historyIndex() {
+		return this.index
+	}
 	// A manual page switch can precede its URL change by a slow module download.
 	preparingPage = $state(false)
 	current = $derived(route(this.url))
@@ -209,7 +213,7 @@ export class Navigation {
 			return
 		}
 		const url = new URL(location.href)
-		if (id !== this.current.task && /^#comment-[1-9]\d*$/.test(url.hash)) url.hash = ''
+		if (id !== this.current.task && /^#(?:comment|file)-[1-9]\d*$/.test(url.hash)) url.hash = ''
 		if (id) {
 			if (query) for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value)
 			url.searchParams.set('task', String(id))

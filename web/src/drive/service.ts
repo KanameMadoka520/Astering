@@ -68,7 +68,8 @@ export async function save(session: Session, item: Entry, body: DriveChangeWrita
 		(body.action === 'edit' &&
 			(result.file.name !== body.name?.trim() ||
 				result.category !== body.category?.trim() ||
-				result.pinned !== body.pinned)) ||
+				result.pinned !== body.pinned ||
+				(body.temporary !== undefined && result.temporary !== body.temporary))) ||
 		(body.action === 'trash' && !trashed(result)) ||
 		(body.action === 'restore' && trashed(result)) ||
 		(body.action === 'purge' && !result.purging)
@@ -94,7 +95,26 @@ export async function original(session: Session, item: Entry, signal: AbortSigna
 export async function download(session: Session, item: Entry, signal: AbortSignal) {
 	const data = await original(session, item, signal)
 	guard(session, signal)
-	downloadBlob(session, data, item.file.name)
+	await saveDownload(session, data, item.file.name, signal)
+}
+export async function saveDownload(
+	session: Session,
+	data: Blob,
+	name: string,
+	signal: AbortSignal,
+	progress?: (saved: number, total: number) => void,
+) {
+	const active = AbortSignal.any([signal, session.signal])
+	guard(session, active)
+	if ('AsteringNative' in window) {
+		const { saveNativeBlob } = await import('./nativeSave')
+		guard(session, active)
+		const result = await saveNativeBlob(data, name, active, progress)
+		if (result !== 'unavailable') return result
+	}
+	guard(session, active)
+	downloadBlob(session, data, name)
+	return 'browser'
 }
 export function downloadBlob(session: Session, data: Blob, name: string) {
 	session.check()

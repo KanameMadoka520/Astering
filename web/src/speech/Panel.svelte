@@ -137,8 +137,11 @@
 		if (!nav || !arrival || signal.aborted || working || nav.url.href !== arrival.to) return
 		const { from, to } = arrival
 		if (from !== trail.previous(nav.url, session.signal)) return
-		nav.go(from)
-		if (nav.url.href === to) return
+		const moved = trail.move(nav.url, session.signal, 'back', (path) => {
+			nav?.go(path)
+			return nav?.url.href !== to
+		})
+		if (moved !== 'moved') return
 		arrival = undefined
 		heard = ''
 		output = messages.returned[locale]
@@ -663,16 +666,16 @@
 			// A repeated keyboard command needs the field, not the setup form.
 			// Keep the same input mounted to avoid losing the phone keyboard.
 			typingAgain =
-				typing && mode === 'continuous' && ['opened', 'returned', 'moved', 'already'].includes(outcome.kind)
+				typing &&
+				mode === 'continuous' &&
+				['opened', 'returned', 'forwarded', 'moved', 'already'].includes(outcome.kind)
 			if ((outcome.kind === 'opened' || outcome.kind === 'returned') && from && nav.url.href !== previous)
 				arrival = { from, to: nav.url.href }
 			switch (outcome.kind) {
 				case 'opened': {
-					output =
-						(zh ? '已打开 ' : 'Opened ') +
-						pages[outcome.page][locale] +
-						(outcome.label ? ' · ' + outcome.label : '')
-					speak((zh ? '已打开' : 'Opened ') + pages[outcome.page][locale])
+					const page = localize('voiceNav.pages.' + outcome.page, pages[outcome.page][locale])
+					output = (zh ? '已打开 ' : 'Opened ') + page + (outcome.label ? ' · ' + outcome.label : '')
+					speak((zh ? '已打开' : 'Opened') + ' ' + page)
 					small = !(typing && mode === 'continuous')
 					break
 				}
@@ -713,6 +716,21 @@
 						return false
 					}
 					output = messages.blocked[locale]
+					break
+				case 'noHistory':
+					output =
+						outcome.direction === 'back'
+							? localize(
+									'voiceNav.errors.noPrevious',
+									zh ? '本次登录还没有可以返回的站内页面。' : 'There’s no previous page in this session.',
+								)
+							: localize(
+									'voiceNav.errors.noNext',
+									zh ? '本次登录没有可以前进的站内页面。' : 'There’s no next page in this session.',
+								)
+					break
+				case 'forwarded':
+					output = localize('voiceNav.forwarded', messages.forwarded[locale])
 					break
 				case 'settings':
 					show = true
@@ -836,7 +854,9 @@
 			working = false
 		}
 	}
-	function reviewKey(event: KeyboardEvent) {
+	function commandKey(event: KeyboardEvent) {
+		if (!reviewing) focusChoice(event)
+		if (event.defaultPrevented) return
 		if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229 || composing) return
 		event.preventDefault()
 		if (!event.repeat) type()
@@ -1350,7 +1370,7 @@
 				{:else if hint.status === 'failed'}
 					{zh ? '暂时无法预判 · 等待说完' : 'Preview unavailable · still listening'}
 				{:else if hint.page}
-					{zh ? '可能前往' : 'Likely destination'} · {pages[hint.page][locale]}
+					{zh ? '可能前往' : 'Likely destination'} · {localize('voiceNav.pages.' + hint.page, pages[hint.page][locale])}
 				{:else}
 					{zh ? '已预判 · 等待说完' : 'Preview ready · waiting for your final words'}
 				{/if}
@@ -1394,8 +1414,8 @@
 						<li>
 							<button disabled={working} onkeydown={focusChoice} onclick={() => choose(c)}>
 								<b>{i + 1}</b><span>
-									{c.label || pages[c.page][locale]}<small>
-										{[c.label ? pages[c.page][locale] : '', c.detail].filter(Boolean).join(' · ')}
+									{c.label || localize('voiceNav.pages.' + c.page, pages[c.page][locale])}<small>
+										{[c.label ? localize('voiceNav.pages.' + c.page, pages[c.page][locale]) : '', c.detail].filter(Boolean).join(' · ')}
 									</small>
 								</span>
 							</button>
@@ -1432,6 +1452,8 @@
 					class="v-line"
 					onsubmit={(e) => {
 						e.preventDefault()
+						if (mode === 'continuous' && !document.hidden)
+							commandBox?.focus({ preventScroll: true })
 						type()
 					}}
 				>
@@ -1449,7 +1471,7 @@
 							readonly={working || refreshing}
 							oncompositionstart={() => (composing = true)}
 							oncompositionend={() => (composing = false)}
-							onkeydown={reviewKey}
+							onkeydown={commandKey}
 							bind:value={text}></textarea>
 					{:else}
 						<input
@@ -1461,7 +1483,9 @@
 							autocomplete="off"
 							disabled={loading}
 							readonly={working || refreshing}
-							onkeydown={focusChoice}
+							oncompositionstart={() => (composing = true)}
+							oncompositionend={() => (composing = false)}
+							onkeydown={commandKey}
 							oninput={() => {
 								if (draft) draft = heard = output = problem = ''
 							}}
@@ -1731,7 +1755,10 @@
 								</button>
 							{:else if !refreshing && !deferred}
 								<small role="status">
-									{localize('preferenceSync.missingProfile', zh ? '账号所选模板已变更或不可用。' : 'Your saved profile changed or is unavailable.')}
+									{localize(
+										'preferenceSync.missingProfile',
+										zh ? '账号所选模板已变更或不可用。' : 'Your saved profile changed or is unavailable.',
+									)}
 								</small>
 							{/if}
 						{/if}

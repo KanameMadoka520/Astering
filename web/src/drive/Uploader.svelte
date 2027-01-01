@@ -40,7 +40,7 @@
 </script>
 
 <script lang="ts">
-	import { onDestroy } from 'svelte'
+	import { onDestroy, untrack } from 'svelte'
 	import { localize } from '../i18n/messages.svelte'
 	import {
 		cameraCandidate,
@@ -78,6 +78,7 @@
 		session,
 		files,
 		imagesOnly = false,
+		destination = 'drive',
 		bmpPixelLimit,
 		taskId,
 		nav,
@@ -88,6 +89,7 @@
 		session: Session
 		files: File[]
 		imagesOnly?: boolean
+		destination?: 'drive' | 'temporary' | 'compass'
 		bmpPixelLimit?: number
 		taskId?: number
 		nav?: Navigation
@@ -105,6 +107,7 @@
 	}
 	type DriveMatches = { files: Array<{ id: number; trash: boolean }>; partial: boolean }
 	let zh = $derived(lang === 'zh-CN')
+	let temporary = $state(untrack(() => destination === 'temporary'))
 	let title = $derived(
 		taskId !== undefined
 			? zh
@@ -367,7 +370,11 @@
 							onattached?.(result.attachment)
 						}
 					} else {
-						const { data } = await driveUpload({ ...options, body: { file: output } })
+						const { data } = await driveUpload({
+							...options,
+							headers: { 'X-Astering-Drive-Destination': temporary ? 'temporary' : destination === 'compass' ? 'compass' : 'drive' },
+							body: { file: output },
+						})
 						guard(session, signal)
 						if (target !== origin) return
 						const item = entry(data)
@@ -423,6 +430,15 @@
 	{close}
 	kicker={'UPLOAD / ' + files.length + ' · ' + size(files.reduce((a, f) => a + f.size, 0))}
 >
+	{#if taskId === undefined && destination !== 'compass' && stage === 'confirm'}
+		<div class="notice">
+			<label class="check">
+				<input type="checkbox" bind:checked={temporary} />
+				{zh ? '加入暂存区' : 'Keep in Temporary'}
+			</label>
+			{zh ? '只对你可见，方便稍后使用。不会自动删除。' : 'Private, easy to find later and never deleted automatically.'}
+		</div>
+	{/if}
 	{#if stage === 'confirm' && (imagesOnly || files.some(photoHint))}
 		<p class="hint">
 			{photoLimitText(zh)}

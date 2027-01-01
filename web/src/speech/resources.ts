@@ -8,6 +8,7 @@ import { noteFilters } from './language/noteLookup'
 import { currentProject } from './language/scope'
 import { directorySize } from '../notes/link'
 import { calendarDateAt } from '../calendar/calendar'
+import { list as driveList } from '../drive/service'
 
 function items<T extends { id?: number; title?: string }>(list?: T[] | null) {
 	return (list ?? []).flatMap((item) =>
@@ -20,9 +21,11 @@ function items<T extends { id?: number; title?: string }>(list?: T[] | null) {
 export function resources(session: Session, nav: Navigation, signal: AbortSignal) {
 	const base = { client: session.client, signal }
 	let snapshot: Promise<Project[]> | undefined
-	const projects = async () => {
-		snapshot ??= session.cache.fetchQuery(projectIndex(session))
-		const data = await snapshot
+	const projects = async (fresh?: boolean) => {
+		const query = projectIndex(session)
+		const data = await (fresh
+			? session.cache.fetchQuery({ ...query, staleTime: 0 })
+			: (snapshot ??= session.cache.fetchQuery(query)))
 		signal.throwIfAborted()
 		return items(data).map((p) => ({
 			...p,
@@ -95,6 +98,26 @@ export function resources(session: Session, nav: Navigation, signal: AbortSignal
 			return all
 		},
 		documents,
+		async canReadProjectFiles(id) {
+			if (session.guest) return false
+			const { data } = await api.projectsRead({ ...base, path: { id } })
+			session.check()
+			return data.id === id
+		},
+		async files(name, id) {
+			if (session.guest) return { items: [], more: false }
+			const { files, total } = await driveList(
+				session,
+				id ? { file_id: id } : { search: name, page: 1 },
+				signal,
+			)
+			return {
+				items: files
+					.filter((file) => !id || file.file_id === id)
+					.map((file) => ({ id: file.file_id, title: file.file.name })),
+				more: !id && (total ?? 0) > files.length,
+			}
+		},
 		recentDocuments: async (page, project, additionalSignal) =>
 			(
 				await documents(

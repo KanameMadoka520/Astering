@@ -471,3 +471,57 @@ describe('speech recognition repairs never skip review', () => {
 		})
 	})
 })
+
+describe('Drive scopes and authenticated lookup', () => {
+	it('carries collection and type into a single destination', async () => {
+		const [target] = suggestedTargets(
+			{ intent: { page: 'driveTemporary', file_type: 'audio' } },
+			'Show the audio files I kept temporarily',
+			today,
+		)
+		expect((await resolveTarget(target, library())).choices).toEqual([
+			{ page: 'driveTemporary', route: { name: 'drive', query: { view: 'temporary', type: 'audio' } } },
+		])
+		expect(suggestedTargets({ intent: { page: 'wellness', file_type: 'image' } }, 'Wellness', today)).toEqual(
+			[],
+		)
+		expect(suggestedTargets({ intent: { page: 'driveProject' } }, 'Project files', today)).toEqual([])
+		expect(
+			suggestedTargets({ intent: { page: 'driveFile', subject: 'Physics' } }, 'that file', today, [
+				'Physics',
+			]),
+		).toEqual([])
+	})
+
+	it('requires the current account to still have access to the named project', async () => {
+		const data = library([project(3, 'Physics')])
+		data.canReadProjectFiles = vi.fn(async () => false)
+		const target = { page: 'driveProject', subject: 'Physics', fileType: 'document' } as const
+		expect(await resolveTarget(target, data)).toEqual({ choices: [], prompt: 'noAccess' })
+		expect(data.canReadProjectFiles).toHaveBeenCalledWith(3)
+		data.canReadProjectFiles = vi.fn(async () => true)
+		expect((await resolveTarget(target, data)).choices).toEqual([
+			{
+				page: 'driveProject',
+				route: { name: 'drive', query: { view: 'team', project: '3', type: 'document' } },
+			},
+		])
+		expect((await resolveTarget({ page: 'driveProject', current: true }, data)).choices).toEqual([])
+	})
+
+	it('never broadens a failed file ID and confirms duplicate filename results', async () => {
+		const data = library()
+		data.files = vi.fn(async () => ({
+			items: [
+				{ id: 2, title: 'Plan.pdf' },
+				{ id: 3, title: 'Plan.pdf' },
+			],
+			more: false,
+		}))
+		expect((await resolveTarget({ page: 'driveFile', subject: '#7' }, data)).choices).toEqual([])
+		expect(data.files).toHaveBeenCalledExactlyOnceWith('#7', 7)
+		expect((await resolveTarget({ page: 'driveFile', subject: 'Plan.pdf' }, data)).prompt).toBe('choose')
+		expect((await resolveTarget({ page: 'driveFile', subject: '#0' }, data)).choices).toEqual([])
+		expect(data.files).toHaveBeenCalledTimes(2)
+	})
+})

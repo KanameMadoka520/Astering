@@ -96,10 +96,12 @@ try {
 	let sends = 0
 	let streams = 0
 	let sentSearch
+	let sentTextAttachments
 	page.on('request', (request) => {
 		if (request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/messages')) {
 			sends++
 			sentSearch = request.postDataJSON().search_mode
+			sentTextAttachments = request.postDataJSON().read_text_attachment_ids
 		}
 	})
 	page.on('response', (response) => {
@@ -173,6 +175,9 @@ try {
 		await search.selectOption(searchMode)
 		await closeConfiguration()
 	}
+	const previewText = page.getByRole('checkbox', { name: 'proof-0.txt', exact: true })
+	await expect(previewText).not.toBeChecked()
+	await previewText.check()
 	await composer.fill(prompt)
 	await page.getByRole('button', { name: 'Send', exact: true }).click()
 	await expect(page.getByText(reply, { exact: true })).toBeVisible({ timeout: 30000 })
@@ -190,6 +195,7 @@ try {
 	)
 	assert.deepEqual(issues, [])
 	assert.equal(sends, 1)
+	assert.deepEqual(sentTextAttachments, [packageFiles.find((file) => file.name === 'proof-0.txt').id])
 	assert.ok(streams > 0)
 	if (fullExport) {
 		assert.equal(sentSearch, searchMode)
@@ -215,14 +221,9 @@ try {
 	await card.click()
 	const inspector = library.getByRole('dialog', { name: 'Details and references', exact: true })
 	await expect(inspector.locator(`a[href*="/ai?chat=${id}"]`)).toBeVisible()
-	await inspector.getByRole('button', { name: 'Move to trash', exact: true }).click()
-	await inspector.getByLabel('I checked these references and still want to move the file to trash.').check()
-	await inspector.getByRole('button', { name: 'Confirm move to trash', exact: true }).click()
-	await expect(inspector).toBeHidden()
-	await library.getByRole('button', { name: 'Trash', exact: true }).click()
-	await card.click()
-	await expect(inspector.getByRole('button', { name: 'Delete permanently', exact: true })).toBeDisabled()
-	await expect(inspector.locator(`a[href*="/ai?chat=${id}"]`)).toBeVisible()
+	await expect(inspector.getByRole('button', { name: 'Move to trash', exact: true })).toBeDisabled()
+	await expect(inspector.getByText('In use · original protected')).toBeVisible()
+	await shots(library, 'package-drive-protected-reference')
 	const linked = packageFiles.find((item) => item.drive_file_id === remote.file_id)
 	assert.ok(linked?.id)
 	const stillReadable = await get(`${conversation}/attachments/${linked.id}`)
@@ -241,10 +242,8 @@ try {
 			headers,
 			data: { file_id: remote.file_id },
 		})
-	assert.equal((await reuse(context, fresh, headers)).status(), 409)
 	assert.ok([403, 404].includes((await reuse(other, foreign, others)).status()))
 	assert.equal((await json(await get(`${chats}/${fresh.id}`))).draft_attachments?.length ?? 0, 0)
-	await shots(library, 'package-drive-trash-references')
 	await openMenu()
 	await menu.getByRole('button', { name: 'Export', exact: true }).click()
 	const zip = page.waitForEvent('download')
@@ -294,6 +293,14 @@ try {
 	assert.equal((await get(`${conversation}/attachments/${packageFiles[0].id}`)).status(), 404)
 	await library.reload({ waitUntil: 'domcontentloaded' })
 	await card.click()
+	await expect(inspector.locator(`a[href*="/ai?chat=${id}"]`)).toHaveCount(0)
+	await inspector.getByRole('button', { name: 'Move to trash', exact: true }).click()
+	await inspector.getByRole('button', { name: 'Confirm move to trash', exact: true }).click()
+	await expect(inspector).toBeHidden()
+	await library.getByRole('button', { name: 'Trash', exact: true }).click()
+	await card.click()
+	assert.equal((await reuse(context, fresh, headers)).status(), 409)
+	assert.equal((await json(await get(`${chats}/${fresh.id}`))).draft_attachments?.length ?? 0, 0)
 	await expect(inspector.getByRole('button', { name: 'Delete permanently', exact: true })).toBeEnabled()
 	await expect(inspector.locator(`a[href*="/ai?chat=${id}"]`)).toHaveCount(0)
 	await inspector.getByRole('button', { name: 'Restore', exact: true }).click()
@@ -303,7 +310,7 @@ try {
 	assert.ok((await original.body()).equals(image))
 	await library.close()
 	console.log(
-		'PASS one retried multimodal package, retained Trash reference, denied reuse, restoration, original-byte export and print document',
+		'PASS one retried multimodal package, protected live reference, denied reuse, restoration, original-byte export and print document',
 		engine,
 		width,
 		fullExport ? `${searchMode} search and direct PDF` : '',

@@ -13,6 +13,7 @@ export type NativeClientInfo = {
 		clientSettings: true
 		deviceNotifications?: true
 		speechPlayback?: true
+		saveDocument?: true
 	}
 }
 
@@ -93,6 +94,10 @@ const actions = [
 	'clearSession',
 	'clientInfo',
 	'openClientSettings',
+	'saveDocumentStart',
+	'saveDocumentChunk',
+	'saveDocumentFinish',
+	'saveDocumentCancel',
 	'refresh',
 	'speak',
 	'stopSpeech',
@@ -222,7 +227,8 @@ export function requestNativeAndroid<T>(
 	}
 	if (
 		pending.size >= 32 ||
-		(pending.size >= 28 && !['refresh', 'stopRecording', 'stopSpeech', 'clearSession'].includes(action))
+		(pending.size >= 28 &&
+			!['refresh', 'stopRecording', 'stopSpeech', 'clearSession', 'saveDocumentCancel'].includes(action))
 	)
 		return Promise.reject(new Error('native_busy'))
 	return new Promise<T>((resolve, reject) => {
@@ -289,6 +295,7 @@ export function getNativeAndroidClientInfo() {
 					clientSettings: true as const,
 					...(value.capabilities.deviceNotifications === true ? { deviceNotifications: true as const } : {}),
 					...(value.capabilities.speechPlayback === true ? { speechPlayback: true as const } : {}),
+					...(value.capabilities.saveDocument === true ? { saveDocument: true as const } : {}),
 				},
 			}
 		})

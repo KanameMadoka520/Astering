@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { noteScope } from './link'
 	import { localize } from '../i18n/messages.svelte'
 	import { Failure } from '../core/session'
 	import { openView } from '../core/viewLoader'
@@ -507,7 +508,7 @@
 			if (life.signal.aborted || session.signal.aborted) return
 			confirming = false
 			bypass = true
-			nav.go(target(0, page), true)
+			nav.go(target(0, page, undefined, undefined, noteScope(nav.url.searchParams.get('scope'))), true)
 		} catch (e) {
 			if (life.signal.aborted || session.signal.aborted) return
 			closeDelete()
@@ -623,7 +624,11 @@
 				{#if deleted && keptDraft}<button class="action frame" onclick={() => download('md')}>
 						{zh ? '导出 Markdown' : 'Export Markdown'}
 					</button>{/if}
-				<button class="action frame" onclick={() => nav.go(target(0, page))}>
+				<button
+					class="action frame"
+					onclick={() =>
+						nav.go(target(0, page, undefined, undefined, noteScope(nav.url.searchParams.get('scope'))))}
+				>
 					{zh ? '返回目录' : 'Back to notes'}
 				</button>
 			</div>
@@ -647,7 +652,8 @@
 			<button
 				class="icon-key back"
 				aria-label={zh ? '返回目录' : 'Back to notes'}
-				onclick={() => nav.go(target(0, page))}
+				onclick={() =>
+					nav.go(target(0, page, undefined, undefined, noteScope(nav.url.searchParams.get('scope'))))}
 			>
 				<ArrowLeft size={18} />
 			</button>

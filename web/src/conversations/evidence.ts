@@ -124,8 +124,12 @@ export function affectedResources(run: RunResult) {
 	const compassEntryIds = new Set(
 		compassEntries.filter((entry) => entry.scope === 'entry').map((entry) => entry.id),
 	)
-	const projects = new Set(images.map((i) => i.project)),
-		tasks = new Set(images.map((i) => i.task)),
+	const taskFiles = entries
+		.filter((entry) => entry.kind === 'files')
+		.filter((entry) => entry.rows.some((row) => row.inserted))
+	const taskChanges = [...images, ...taskFiles]
+	const projects = new Set(taskChanges.map((item) => item.project)),
+		tasks = new Set(taskChanges.map((item) => item.task)),
 		covers = new Set<number>(),
 		notices = new Set<number>(),
 		orderedViews = new Set<string>()
@@ -201,7 +205,7 @@ export function affectedResources(run: RunResult) {
 		}
 	}
 	if (
-		!images.length &&
+		!taskChanges.length &&
 		!linked &&
 		!projects.size &&
 		!metadata &&
@@ -232,8 +236,8 @@ export function affectedResources(run: RunResult) {
 						(id === 'comments' && positive(entity) && mealIds.has(entity)))))) ||
 		((covers.size > 0 || metadata) && key === 'projects') ||
 		((key === 'backdrop' || key === 'background-editor') && covers.has(Number(id))) ||
-		((linked || images.length > 0) && key === 'drive') ||
-		(key === 'storage' && (linked || images.length > 0 || notes || compass || projects.size > 0)) ||
+		((linked || taskChanges.length > 0) && key === 'drive') ||
+		(key === 'storage' && (linked || taskChanges.length > 0 || notes || compass || projects.size > 0)) ||
 		((metadata || projects.size > 0 || orderedViews.size > 0) && key === 'history') ||
 		(key === 'announcement' && notices.has(Number(id))) ||
 		(shared && key === 'assignable' && projects.has(Number(id))) ||

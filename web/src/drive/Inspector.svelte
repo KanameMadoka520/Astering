@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte'
-	import { ArrowUpRight, Download, LockKeyhole, RotateCcw, Trash2, Pin, Expand } from '@lucide/svelte'
+	import { ArrowUpRight, Download, LockKeyhole, RotateCcw, Trash2, Pin, Expand, Inbox, ShieldCheck } from '@lucide/svelte'
 	import type { DriveUsage, DriveChangeWritable } from '@sdk/types.gen'
 	import type { Lang } from '../board/types'
 	import type { Navigation } from '../core/navigation.svelte'
@@ -16,12 +16,15 @@
 		suggestions,
 		usageLabels,
 		locationFor,
+		originLink,
+		originLabel,
 		explain,
 		failure,
 		type Entry,
 		type Reason,
 	} from './model'
 	import Modal from './Modal.svelte'
+	import Handoff from './Handoff.svelte'
 	import Thumb from './Thumb.svelte'
 	import Original from './Original.svelte'
 	import { cameraHint } from '../core/cameraPhoto'
@@ -47,6 +50,7 @@
 	let owner = $derived(session.user.name || session.user.username || '#' + session.user.id)
 	let zone = $derived(zoneFor(session.user.settings?.timezone))
 	let trash = $derived(trashed(item))
+	let source = $derived(originLink(item))
 	let expandName = $state(false)
 	let shortened = $derived.by(() => {
 		const chars = Array.from(item.file.name)
@@ -57,9 +61,11 @@
 	let title = $derived(zh ? '详情与使用位置' : 'Details and references')
 	let name = $state(''),
 		pinned = $state(false),
+		temporary = $state(false),
 		category = $state('')
 	let dirty = $derived(
-		name.trim() !== item.file.name || category.trim() !== item.category || pinned !== item.pinned,
+		name.trim() !== item.file.name || category.trim() !== item.category ||
+			pinned !== item.pinned || temporary !== !!item.temporary,
 	)
 	const lifetime = new AbortController()
 	let referenceRequest: AbortController | undefined
@@ -69,8 +75,7 @@
 	let mode = $state<'detail' | 'trash' | 'purge'>('detail')
 	let busy = $state(false),
 		downloading = $state(false)
-	let confirmed = $state(false),
-		confirmation = $state('')
+	let confirmation = $state('')
 	let invalid = $state(false)
 	let signal = $derived(AbortSignal.any([lifetime.signal, session.signal]))
 	onMount(() => {
@@ -81,6 +86,7 @@
 		name = item.file.name
 		category = item.category
 		pinned = item.pinned
+		temporary = !!item.temporary
 		void check()
 		document.addEventListener('visibilitychange', revalidate)
 		window.addEventListener('online', revalidate)
@@ -98,7 +104,6 @@
 		const checking = AbortSignal.any([signal, request.signal])
 		access = undefined
 		refsFailed = undefined
-		confirmed = false
 		confirmation = ''
 		try {
 			const found = await references(session, item.file_id, checking)
@@ -108,7 +113,7 @@
 		}
 	}
 	async function startReview() {
-		if (!access || invalid || busy) return
+		if (!access || access.length || invalid || busy) return
 		mode = trash ? 'purge' : 'trash'
 		await check()
 	}
@@ -131,7 +136,7 @@
 			(mode === 'purge'
 				? !access.length && confirmation === item.file.name
 				: mode === 'trash'
-					? confirmed || !access.length
+					? !access.length
 					: false),
 	)
 	async function commit(action: NonNullable<DriveChangeWritable['action']>) {
@@ -149,9 +154,10 @@
 					action,
 					name: name.trim(),
 					pinned,
+					temporary,
 					category: category.trim(),
 					revision: item.revision,
-					confirm: action === 'purge' || (action === 'trash' && confirmed),
+					confirm: action === 'purge',
 					confirm_name: action === 'purge' ? confirmation : '',
 				},
 				signal,
@@ -165,6 +171,10 @@
 			if (signal.aborted) return
 			invalid = true
 			failed = failure(err)
+			if (failed === 'drive_in_use') {
+				mode = 'detail'
+				await check()
+			}
 			await invalidateDrive(session)
 		} finally {
 			busy = false
@@ -219,6 +229,16 @@
 			{/if}
 			<div class="hint">{size(item.file.size)} · {item.file.mime}</div>
 			<div class="hint">{zh ? '所有者' : 'Owner'} · {owner}</div>
+			<div class="hint origin">
+				{zh ? '首次上传' : 'Uploaded via'} · {originLabel(item, zh)}
+				{#if source && item.origin_title}
+					<a href={source} onclick={(e) => {
+						if (!source || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return
+						e.preventDefault()
+						if (!busy) nav.go(source)
+					}}><bdi>{item.origin_title}</bdi> <ArrowUpRight size={13} /></a>
+				{/if}
+			</div>
 			<div class="hint">
 				{trash ? (zh ? '回收于' : 'Trashed') : zh ? '上传于' : 'Added'} · {formatDate(
 					trash ? item.trashed_at : item.file.created,
@@ -227,6 +247,7 @@
 					true,
 				)}
 			</div>
+			<div class="transfer">
 			{#if !item.purging}<button class="action frame" disabled={busy || downloading} onclick={receive}>
 					<Download size={15} />{downloading
 						? zh
@@ -236,6 +257,10 @@
 							? '下载文件'
 							: 'Download'}
 				</button>{/if}
+			{#if !trash && mode === 'detail'}
+				<Handoff {session} {nav} {zh} items={[item]} disabled={busy || downloading || dirty || invalid} />
+			{/if}
+			</div>
 		</div>
 	</div>
 	{#if mode === 'detail' && !trash}
@@ -269,6 +294,10 @@
 						: 'Pin'}
 				</label>
 			</div>
+			<label class="check">
+				<input type="checkbox" bind:checked={temporary} disabled={busy || invalid} />
+				<Inbox size={15} />{zh ? '加入暂存区' : 'Keep in Temporary'}
+			</label>
 			{#if !validCategory}<p class="issue">
 					{zh ? '分类最多 120 个字符。' : 'A category can have up to 120 characters.'}
 				</p>{/if}
@@ -292,9 +321,27 @@
 		{:else if !access.length}
 			<p class="hint">{zh ? '未发现引用。' : 'No references found.'}</p>
 		{:else}
+			<div class="protected" role="status">
+				<ShieldCheck size={18} />
+				<div>
+					<strong>{zh ? '使用中，已保护原件' : 'In use · original protected'}</strong>
+					<p>{zh
+						? '先到下方各位置解除引用，全部解除后才能移入回收站。'
+						: 'Remove all references below before moving the original to trash.'}</p>
+					{#if access.some((use) => use.kind === 'attachment' || use.kind === 'task_cover')}
+						<p>{zh
+							? '打开任务，在「附件」中移除该文件。仅删除正文图片或取消封面仍会保留附件。'
+							: 'Open the task and remove the file under Files. Removing an inline image or cover leaves the attachment in place.'}</p>
+					{/if}
+					{#if access.some((use) => use.kind === 'project_history' || use.kind === 'compass_history')}
+						<p>{zh ? '历史版本也会保留文件，以便恢复。' : 'Earlier versions retain their files for restoration.'}</p>
+					{/if}
+				</div>
+			</div>
 			<ul>
 				{#each access as usage}
-					{const destination = $derived(locationFor(usage))}
+					{const place = $derived(locationFor(usage))}
+					{const destination = $derived(place?.startsWith('/tasks/') ? place + '#file-' + item.file_id : place)}
 					{const kind = $derived(
 						usage.kind && Object.hasOwn(usageLabels, usage.kind)
 							? usageLabels[usage.kind][zh ? 0 : 1]
@@ -309,7 +356,6 @@
 								onclick={(e) => {
 									if (!busy && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
 										e.preventDefault()
-										onclose()
 										nav.go(destination)
 									}
 								}}
@@ -334,8 +380,8 @@
 		</p>
 		<p>
 			{zh
-				? '解除每个位置的引用后才能永久删除原件。'
-				: 'Permanent deletion requires removing every reference to the original.'}
+				? '暂存和置顶只更改你的整理方式。解除全部引用后才能移入回收站，永久删除还需输入完整文件名。'
+				: 'Temporary and pinned flags are personal. Remove every reference to move a file to trash. Type its full name for permanent deletion.'}
 		</p>
 	</details>
 	<div class="notice">
@@ -346,13 +392,7 @@
 				? '回收站仍占空间，已有附件可继续使用。请先解除所有引用再永久删除。'
 				: 'Trashed files take up storage. Existing attachments remain available. Remove all references before deleting permanently.'}{/if}
 	</div>
-	{#if mode === 'trash' && access?.length}
-		<label class="check">
-			<input type="checkbox" bind:checked={confirmed} />{zh
-				? '已核对使用位置，仍要移入回收站'
-				: 'I checked these references and still want to move the file to trash.'}
-		</label>
-	{:else if mode === 'purge' && access && !access.length}
+	{#if mode === 'purge' && access && !access.length}
 		<label class="field confirm">
 			{zh
 				? '此操作无法撤销。请输入完整文件名确认。'
@@ -370,7 +410,7 @@
 		{:else if mode === 'detail'}
 			<button
 				class="action critical"
-				disabled={busy || downloading || !access || (trash && !!access.length)}
+				disabled={busy || downloading || !access || !!access.length}
 				onclick={startReview}
 			>
 				<Trash2 size={16} />{trash
@@ -417,6 +457,26 @@
 {/if}
 
 <style>
+	.transfer {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 5px;
+		margin-top: 8px;
+	}
+	.origin { overflow-wrap: anywhere; }
+	.origin a { color: var(--blue); text-decoration: underline; }
+	.protected {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr);
+		gap: 9px;
+		padding: 10px 12px;
+		border-inline-start: 3px solid var(--blue);
+		background: color-mix(in srgb, var(--blue) 7%, var(--surface));
+		line-height: 1.5;
+		font-size: .84rem;
+	}
+	.protected p { margin: 3px 0 0; }
 	.rules {
 		font-size: 0.84rem;
 		line-height: 1.5;
@@ -446,9 +506,6 @@
 		grid-template-columns: 30% minmax(0, 1fr);
 		gap: 16px;
 		align-items: center;
-	}
-	.summary .action {
-		margin-top: 8px;
 	}
 	.sample {
 		height: clamp(110px, 21vh, 170px);

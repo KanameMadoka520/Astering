@@ -20,8 +20,9 @@
 		PinOff,
 		RefreshCw,
 		Search,
-		Image,
-		HardDrive,
+		Inbox,
+		PackageOpen,
+		Link2,
 		ChartPie,
 		SquareCheck,
 		Square,
@@ -44,6 +45,7 @@
 		pathFor,
 		pageSize,
 		formatDate,
+		sourceCaption,
 		size,
 		failure,
 		explain,
@@ -58,6 +60,9 @@
 	import { holdToSelect } from './hold'
 	import { previews } from './previews'
 	import Pager from './Pager.svelte'
+	import DriveTabs from './DriveTabs.svelte'
+	import TypeSelect from './TypeSelect.svelte'
+	import Handoff from './Handoff.svelte'
 	import Categories from './Categories.svelte'
 	import Thumb from './Thumb.svelte'
 	import Inspector from './Inspector.svelte'
@@ -92,12 +97,9 @@
 	let trash = $derived(filter.mode === 'trash')
 	let canUpload = $derived(!picker || !trash)
 	let title = $derived(picker ? (zh ? '从网盘选择' : 'Choose from Drive') : zh ? '我的网盘' : 'My Drive')
-	let modes = $derived([
-		{ mode: 'all' as Scope, icon: HardDrive, name: zh ? '全部文件' : 'Files' },
-		{ mode: 'pinned' as Scope, icon: Pin, name: zh ? '置顶' : 'Pinned' },
-		...(!picker ? [{ mode: 'trash' as Scope, icon: Trash2, name: zh ? '回收站' : 'Trash' }] : []),
+	let options = $derived<Action[]>(trash ? ['restore'] : [
+		'pin', 'unpin', 'category', filter.mode === 'temporary' ? 'unstage' : 'stage', 'trash',
 	])
-	let options = $derived<Action[]>(trash ? ['restore'] : ['pin', 'unpin', 'category', 'trash'])
 	let q = $state('')
 	let timer: ReturnType<typeof setTimeout>
 	let composing = false
@@ -128,7 +130,7 @@
 	let pageFocus = $state<{ path: string; control: string }>()
 	let fileFocus = $state<{ scope: string; file?: number; action?: Action }>()
 	let prior = $state('')
-	let active = $derived(filter.search || filter.category || filter.file || (filter.images && !images))
+	let active = $derived(filter.search || filter.type || filter.category || filter.file || (filter.images && !images))
 	const request = createQuery(() => directoryQuery(session, filter))
 	let records = $derived(request.data?.files ?? [])
 	let emptyTrash = $derived(
@@ -253,6 +255,11 @@
 		fallback?.focus()
 	})
 	function clear(mode: Scope = 'all') {
+		if (mode === 'team') {
+			clearTimeout(timer)
+			nav?.go('/drive?view=team')
+			return
+		}
 		q = ''
 		change({ ...criteria(new URLSearchParams(), images), mode })
 	}
@@ -487,21 +494,11 @@
 					<X size={20} />
 				</button>{/if}
 		</div>
+		<DriveTabs
+			{zh} {picker} disabled={busy} mode={filter.mode}
+			change={clear} emptyTrash={emptyTrash && !active ? emptyResultsId : undefined}
+		/>
 		<div class="bar">
-			<div class="modes">
-				{#each modes as opt}
-					{const Icon = $derived(opt.icon)}
-					<button
-						class="action"
-						disabled={busy}
-						aria-pressed={filter.mode === opt.mode}
-						aria-describedby={emptyTrash && !active && opt.mode === 'trash' ? emptyResultsId : undefined}
-						onclick={() => clear(opt.mode)}
-					>
-						<Icon size={16} />{opt.name}
-					</button>
-				{/each}
-			</div>
 			<div class="tools">
 				<label class="search">
 					<Search size={16} /><input
@@ -557,16 +554,10 @@
 							</option>{/if}
 						{#each categories as c}<option value={c}>{c}</option>{/each}
 					</select>{/if}
-				{#if !images}<button
-						class="icon-key"
-						disabled={busy}
-						aria-pressed={filter.images}
-						aria-label={zh ? '只看图片' : 'Images only'}
-						title={zh ? '只看图片' : 'Images only'}
-						onclick={() => change({ images: !filter.images })}
-					>
-						<Image size={17} />
-					</button>{/if}
+				{#if !images}
+					<TypeSelect {zh} disabled={busy} value={filter.type ?? (filter.images ? 'image' : undefined)}
+						select={(type) => change({ type, images: false })} />
+				{/if}
 			</div>
 			<div class="views">
 				<button
@@ -621,7 +612,15 @@
 	</header>
 	{#if error}<p class="issue" role="alert">{explain(error, lang)}</p>{/if}
 	<div class={['results', { rows: layout === 'list' }]} bind:this={body} aria-busy={request.isFetching}>
-		{#if !picker && !trash}
+		{#if filter.mode === 'temporary'}
+			<p class="notice shelf">
+				{zh ? '暂存方便稍后使用。取消暂存会保留原件，文件不会到期自动删除。' : 'Keep files here for later. They never expire. Removing the temporary flag keeps the original.'}
+			</p>
+		{:else if filter.mode === 'orphan'}
+			<p class="notice shelf">
+				{zh ? '这些文件当前没有引用。删除前会再次核对任务、历史版本、会话和其他使用位置。' : 'No references found. Tasks, versions, conversations and other uses are checked again before removal.'}
+			</p>
+		{:else if !picker && !trash}
 			<details class="access">
 				<summary>
 					<LockKeyhole size={14} />
@@ -645,7 +644,9 @@
 		{:else if request.isPending}
 			<div class="stage">
 				<div class="tape"></div>
-				<p role="status">{zh ? '正在读取文件目录…' : 'Loading files…'}</p>
+				<p role="status">{filter.mode === 'orphan'
+					? (zh ? '正在核对任务、星图、历史版本和会话引用…' : 'Checking tasks, Compass, versions and chat references…')
+					: (zh ? '正在读取文件目录…' : 'Loading files…')}</p>
 			</div>
 		{:else if !records.length && !picker && !active && filter.mode === 'all'}
 			<FirstUpload {zh} {busy} choose={() => fileInput?.click()} />
@@ -710,7 +711,11 @@
 							<span class="sample"><Thumb {session} {item} compact={layout === 'list'} /></span>
 							<span class="ref digits">{reference}</span>
 							<span class="name" dir="auto">{item.file.name}</span>
-							<span class="category">{item.category || (layout === 'list' ? '—' : '')}</span>
+							<span class="category" title={[sourceCaption(item, zh), item.category].filter(Boolean).join(' · ')}>
+								{#if item.in_use}<Link2 size={13} aria-label={zh ? '使用中' : 'In use'} />{/if}
+								{#if item.temporary}<Inbox size={13} aria-label={zh ? '暂存' : 'Temporary'} />{/if}
+								{sourceCaption(item, zh)}{item.category ? ' · ' + item.category : ''}
+							</span>
 							<span class="meta">{size(item.file.size)}</span><time>
 								{formatDate(trash ? item.trashed_at : item.file.created, lang, zone)}
 							</time>
@@ -757,9 +762,12 @@
 				</button>
 			{:else}
 				<div class={['commands', { restore: trash }]}>
+					{#if !trash && nav}
+						<Handoff {zh} {nav} {session} items={selected} disabled={!ready} />
+					{/if}
 					{#each options as action}
 						{const Icon = $derived(
-							{ pin: Pin, unpin: PinOff, category: FolderInput, trash: Trash2, restore: RotateCcw }[action],
+							{ pin: Pin, unpin: PinOff, category: FolderInput, stage: Inbox, unstage: PackageOpen, trash: Trash2, restore: RotateCcw }[action],
 						)}
 						<button
 							class={['action', { critical: action === 'trash' }]}
@@ -837,9 +845,10 @@
 						{lang}
 						files={files!}
 						imagesOnly={images}
+						destination={filter.mode === 'temporary' ? 'temporary' : 'drive'}
 						onclose={(uploaded) => {
 							files = undefined
-							if (uploaded.length) clear()
+							if (uploaded.length) clear(filter.mode === 'temporary' ? 'temporary' : 'all')
 							else if (q !== filter.search) change({ search: q })
 						}}
 					/>{/snippet}
@@ -862,7 +871,8 @@
 	}
 	header {
 		display: grid;
-		padding: clamp(10px, 2.1cqw, 26px) clamp(10px, 2.4cqw, 32px) 0;
+		grid-template-columns: minmax(0, 1fr);
+		padding: clamp(10px, 1.65cqw, 22px) clamp(10px, 2.4cqw, 32px) 0;
 		background: var(--surface);
 		border-bottom: 1px solid var(--ink);
 	}
@@ -871,7 +881,6 @@
 	.meter,
 	.tools,
 	.search,
-	.modes,
 	.views,
 	footer,
 	.bulk,
@@ -882,7 +891,7 @@
 	}
 	.mast {
 		gap: 10px;
-		padding-bottom: 16px;
+		padding-bottom: 8px;
 	}
 	.kicker {
 		display: flex;
@@ -928,23 +937,23 @@
 		gap: 10px;
 		justify-content: space-between;
 	}
-	.modes {
-		align-self: stretch;
+	.shelf {
+		margin: 12px clamp(10px, 2.4cqw, 32px) 2px;
+		background: var(--surface);
 	}
-	.modes button {
-		min-height: 46px;
-		color: var(--muted);
-		border-bottom: 3px solid transparent;
-		align-self: stretch;
+	.category :global(svg) {
+		vertical-align: -2px;
+		margin-right: 3px;
 	}
-	.modes button[aria-pressed='true'] {
-		color: var(--ink);
-		border-color: var(--ink);
+	.bar {
+		border-top: 1px solid var(--dim);
+		min-width: 0;
 	}
 	.tools {
-		margin-inline-start: auto;
+		margin-inline-start: 0;
+		min-width: 0;
 		gap: 6px;
-		max-width: 32rem;
+		max-width: 44rem;
 		flex: 1;
 		padding-block: 4px;
 	}
@@ -1236,6 +1245,7 @@
 	.bulk .issue {
 		flex-basis: 100%;
 	}
+	.commands { flex-wrap: wrap; min-width: 0; }
 	.count,
 	.commands {
 		display: flex;
@@ -1356,17 +1366,6 @@
 			justify-content: center;
 		}
 
-		.bar {
-			display: grid;
-			grid-template-columns: 1fr auto;
-			gap: 0;
-		}
-		.tools {
-			grid-column: 1/-1;
-			grid-row: 1;
-			margin: 0;
-			max-width: none;
-		}
 		.rows .record {
 			grid-template-columns: 48px minmax(0, 2fr) minmax(0, 1fr) 5rem 6rem auto;
 			grid-template-areas: 'img name cat meta date right';
@@ -1377,8 +1376,7 @@
 	}
 	@container (max-width:630px) {
 		.meter,
-		.kicker,
-		.modes :global(svg) {
+		.kicker {
 			display: none;
 		}
 		h1 {
@@ -1390,14 +1388,10 @@
 			padding-bottom: 6px;
 		}
 		.mast .action,
-		.modes .action,
 		.bulk .action {
 			padding: 5px 8px;
 			gap: 5px;
 			font-size: 0.813rem;
-		}
-		.modes button {
-			min-height: 40px;
 		}
 		.views .icon-key {
 			min-width: 44px;
@@ -1453,11 +1447,15 @@
 		}
 		.commands {
 			display: grid;
-			grid-template-columns: repeat(4, minmax(0, 1fr));
+			grid-template-columns: repeat(5, minmax(0, 1fr));
 			width: 100%;
 			gap: 0;
 			padding-top: 4px;
 			border-top: 1px solid var(--line);
+		}
+		.commands :global(.handoff) {
+			grid-column: 1/-1;
+			min-height: 36px;
 		}
 		.commands.restore {
 			grid-template-columns: 1fr;
@@ -1509,9 +1507,6 @@
 			font-size: 1rem;
 			min-height: 44px;
 		}
-		.modes .action {
-			padding-inline: 6px;
-		}
 		.ref {
 			display: none;
 		}
@@ -1529,8 +1524,7 @@
 		h1 {
 			font-size: 1.16rem;
 		}
-		.mast .action,
-		.modes .action {
+		.mast .action {
 			font-size: 0.75rem;
 		}
 		.mast .action {
@@ -1556,10 +1550,6 @@
 		}
 	}
 	@container (max-width:335px) {
-		.modes .action {
-			padding-inline: 3px;
-		}
-		.modes .action,
 		.mast .action {
 			line-height: 1.1;
 			overflow-wrap: anywhere;
@@ -1592,22 +1582,27 @@
 			margin-right: 0;
 		}
 		.commands:not(.restore):lang(en) {
-			grid-template-columns: 0.8fr 1fr 1.35fr 1fr;
+			grid-template-columns: 0.75fr .96fr 1.33fr 1.15fr .9fr;
 		}
 	}
-	@container (max-width:460px) and (width < 17rem) {
-		.tools {
+	@container (max-width:590px) {
+		.bar {
 			display: grid;
-			grid-template-columns: minmax(0, 1fr) auto;
+			grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+			gap: 5px;
+			padding-block: 4px;
 		}
-		.tools .search {
-			grid-column: 1 / -1;
-		}
-		.tools select,
-		.tools .choose-category {
-			grid-column: 1;
-			width: 100%;
+		.bar .tools {display: contents;}
+		.bar .tools select, .bar .tools .choose-category, .bar .tools :global(select.type-filter) {
 			min-width: 0;
+			width: 100%;
+			max-width: 100%;
 		}
+		.views {grid-area: 1 / 2; justify-self: end;}
+		.views .icon-key {min-width: clamp(30px, 11cqw, 44px);}
+		.search { grid-area: 1 / 1; }
+	}
+	@media (max-height:490px) {
+		.commands :global(.handoff) {grid-column: auto;}
 	}
 </style>

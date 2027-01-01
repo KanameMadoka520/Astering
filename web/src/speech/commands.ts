@@ -11,7 +11,7 @@ import { calendarDateAt, resolveCalendarWallTime } from '../calendar/calendar'
 import { calendarStep, defaultView, position } from '../calendar/position'
 import { resources } from './resources'
 import { locateNote } from '../notes/directory'
-import { returnPath, type VoiceTrail } from './trail'
+import type { VoiceTrail } from './trail'
 import { parseCommand, type Command, type Destination, type Target } from './language/parse'
 import { answerSelection } from './language/clarification'
 import { surfaceCommand, type Surface } from './language/controls'
@@ -36,6 +36,12 @@ const simple: Record<string, string> = {
 	'projects.index': '/projects',
 	notes: '/notes',
 	drive: '/drive',
+	wellness: '/wellness',
+	'time.tracking': '/time-tracking',
+	notifications: '/notifications',
+	'user.settings.feeds': '/user/settings/feeds',
+	'user.settings.caldav': '/user/settings/caldav',
+	'user.settings.totp': '/user/settings/totp',
 	'tcy-ai': '/ai',
 	automations: '/automations',
 	'labels.index': '/labels',
@@ -56,6 +62,7 @@ const simple: Record<string, string> = {
 export type Outcome =
 	| { kind: 'opened'; page: Destination; label?: string }
 	| { kind: 'options'; result: Resolution }
+	| { kind: 'noHistory'; direction: 'back' | 'forward' }
 	| {
 			kind:
 				| 'blocked'
@@ -68,6 +75,7 @@ export type Outcome =
 				| 'stayed'
 				| 'already'
 				| 'returned'
+				| 'forwarded'
 				| 'invalidDate'
 				| 'moved'
 				| 'noMatch'
@@ -116,6 +124,9 @@ export function link({ name, params, query, hash }: RouteLocationRaw): URL | und
 			v &&
 			[
 				'show',
+				'type',
+				'file',
+				'scope',
 				'kind',
 				'view',
 				'tab',
@@ -153,16 +164,13 @@ export function mountedSurface(nav: Navigation) {
 		? document.querySelector<HTMLElement>('main .ba-board[data-view="table"] [data-voice-scroll="table"]')
 		: null
 	const board = ready && !table ? document.querySelector<HTMLElement>('main .ba-board[data-board]') : null
-	const surface: Surface =
-		nav.current.name === 'calendar'
-			? 'calendar'
-			: nav.current.name === 'notes'
-				? 'notes'
-				: table
-					? 'table'
-					: board
-						? 'board'
-						: undefined
+	const { name } = nav.current
+	let surface: Surface
+	if (name === 'calendar' || name === 'notes') surface = name
+	else if (table) surface = 'table'
+	else if (board) surface = 'board'
+	else if (name === 'wellness' || name === 'compass' || name === 'drive' || name === 'settings')
+		surface = name
 	return { table, surface }
 }
 
@@ -301,7 +309,22 @@ export class Navigator {
 		this.offered = undefined
 		const open = (url: URL, place: Destination, label?: string): Outcome => {
 			check()
-			if (url.origin !== location.origin || route(url).name === 'missing') return { kind: 'unsupported' }
+			const destination = route(url)
+			if (url.origin !== location.origin || destination.name === 'missing') return { kind: 'unsupported' }
+			if (
+				session.guest &&
+				[
+					'drive',
+					'wellness',
+					'notes',
+					'notifications',
+					'timeTracking',
+					'feeds',
+					'caldav',
+					'settings',
+				].includes(destination.name)
+			)
+				return { kind: 'unsupported' }
 			const inPlace = place === 'aronaPreferences' && current.pathname === '/ai'
 			if (inPlace) {
 				const preferences = preferencesInPlace(current)
@@ -399,6 +422,13 @@ export class Navigator {
 					return { kind: 'opened', page: 'board', label: c.label }
 				}
 			}
+			if (c.page === 'driveFile' && prior?.choices.includes(c)) {
+				const file = Number(url.searchParams.get('file'))
+				if (!Number.isSafeInteger(file) || file < 1 || !library.files) return { kind: 'noMatch' }
+				const available = await library.files('', file)
+				check()
+				if (!available.items.some((item) => item.id === file)) return { kind: 'noMatch' }
+			}
 			return open(url, c.page, c.label)
 		}
 		if (typeof input !== 'string') return prior?.choices.includes(input) ? select(input) : { kind: 'stayed' }
@@ -447,18 +477,20 @@ export class Navigator {
 					return select(prior?.choices.length === 1 ? prior.choices[0] : undefined)
 				case 'voiceSettings':
 					return { kind: 'settings' }
-				case 'back': {
+				case 'back':
+				case 'forward': {
 					check()
-					const last = options.trail?.previous(current, session.signal)
-					if (!last) return { kind: 'noMatch' }
-					const next = new URL(last, location.origin)
-					if (returnPath(next, location.origin) !== last || route(next).name === 'missing')
-						return { kind: 'unsupported' }
-					trace?.mark('opening', performance.now())
-					nav.go(last)
-					if (nav.url.href !== next.href) return { kind: 'stayed' }
+					const result = options.trail?.move(current, session.signal, command.kind, (path) => {
+						const next = new URL(path, location.origin)
+						if (route(next).name === 'missing') return false
+						trace?.mark('opening', performance.now())
+						nav.go(path)
+						return nav.url.href === next.href
+					})
+					if (result === 'stayed') return { kind: 'stayed' }
+					if (result !== 'moved') return { kind: 'noHistory', direction: command.kind }
 					options.onroute?.(nav.url.href)
-					return { kind: 'returned' }
+					return { kind: command.kind === 'back' ? 'returned' : 'forwarded' }
 				}
 				case 'scroll':
 				case 'tablePan': {

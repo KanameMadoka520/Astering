@@ -86,6 +86,8 @@ export function safeName(name: string) {
 }
 export function kindOf(entry: Entry) {
 	const type = entry.file.mime?.toLowerCase().split(';')[0] ?? ''
+	if (entry.file_type === 'archive') return 'ZIP'
+	if (entry.file_type === 'document' && /zip/i.test(type)) return 'DOC'
 	if (type === 'application/pdf') return 'PDF'
 	if (type.startsWith('image/') || cameraHint(type, entry.file.name)) return 'IMG'
 	if (type.startsWith('video/')) return 'VID'
@@ -94,7 +96,48 @@ export function kindOf(entry: Entry) {
 	if (/zip|archive|rar|tar/.test(type)) return 'ZIP'
 	return 'DOC'
 }
-export type Scope = 'all' | 'pinned' | 'trash'
+export const fileTypes = {
+	image: ['图片', 'Images'],
+	document: ['文档', 'Documents'],
+	archive: ['压缩包', 'Archives'],
+	video: ['视频', 'Videos'],
+	audio: ['音频', 'Audio'],
+	other: ['其他', 'Other'],
+} as const
+export type FileType = keyof typeof fileTypes
+export function fileType(raw: string | null): FileType | undefined {
+	return raw && Object.hasOwn(fileTypes, raw) ? (raw as FileType) : undefined
+}
+const origins = {
+	unknown: ['历史来源未记录', 'Earlier upload · origin unknown'],
+	drive: ['个人网盘', 'Personal Drive'],
+	temporary: ['暂存区', 'Temporary'],
+	task: ['任务附件', 'Task'],
+	project: ['项目封面', 'Project cover'],
+	chat: ['阿罗娜对话', 'Arona chat'],
+	compass: ['星图', 'Compass'],
+	avatar: ['头像', 'Avatar'],
+	import: ['导入', 'Import'],
+	copy: ['项目或任务副本', 'Project or task copy'],
+} as const
+export function originLabel(item: Entry, zh: boolean) {
+	const kind = item.origin_kind
+	return (kind && Object.hasOwn(origins, kind) ? origins[kind] : origins.unknown)[zh ? 0 : 1]
+}
+export function sourceCaption(item: Entry, zh: boolean) {
+	if (!item.origin_kind || item.origin_kind === 'unknown') {
+		const hints = item.current_areas?.map((area) => {
+			if (area === 'project') return zh ? '项目' : 'Project'
+			return Object.hasOwn(origins, area) ? origins[area][zh ? 0 : 1] : ''
+		}).filter(Boolean)
+		return hints?.length ? (zh ? '现用 · ' : 'Used in · ') + hints.join(zh ? '、' : ', ') : originLabel(item, zh)
+	}
+	return (zh ? '来自' : 'Via ') + originLabel(item, zh) + (item.origin_title ? ' · ' + item.origin_title : '')
+}
+export function originLink(item: Entry) {
+	return item.origin_url && /^\/(tasks|projects)\/[1-9]\d*$/.test(item.origin_url) ? item.origin_url : undefined
+}
+export type Scope = 'all' | 'pinned' | 'trash' | 'temporary' | 'orphan' | 'team'
 export type Filter = {
 	page: number
 	search: string
@@ -102,24 +145,31 @@ export type Filter = {
 	mode: Scope
 	images: boolean
 	file?: number
+	type?: FileType
+	project?: number
 }
 export function criteria(params: URLSearchParams, images = false): Filter {
 	const page = Number(params.get('page')),
 		file = Number(params.get('file'))
-	const mode = params.get('show')
+	const mode = params.get('view') ?? params.get('show')
+	const project = Number(params.get('project'))
 	return {
 		page: positive(page) ? page : 1,
 		search: boundedText(params.get('search') ?? '', 255),
 		category: boundedText(params.get('category') ?? '', 120),
-		mode: mode === 'trash' || mode === 'pinned' ? mode : 'all',
-		images: images || params.get('images') === 'true',
+		mode: mode === 'trash' || mode === 'pinned' || mode === 'orphan' || mode === 'temporary' || mode === 'team' ? mode : 'all',
+		project: mode === 'team' && positive(project) ? project : undefined,
+		images: images || (!params.has('type') && params.get('images') === 'true'),
+		type: images ? undefined : fileType(params.get('type')),
 		file: positive(file) ? file : undefined,
 	}
 }
 export function pathFor(f: Filter) {
 	const q = new URLSearchParams()
-	if (f.mode !== 'all') q.set('show', f.mode)
-	if (f.images) q.set('images', 'true')
+	if (f.mode !== 'all') q.set(f.mode === 'pinned' || f.mode === 'trash' ? 'show' : 'view', f.mode)
+	if (f.mode === 'team' && f.project) q.set('project', String(f.project))
+	if (f.type) q.set('type', f.type)
+	else if (f.images) q.set('images', 'true')
 	if (f.file) q.set('file', String(f.file))
 	if (f.search) q.set('search', f.search)
 	if (f.category) q.set('category', f.category)
@@ -136,6 +186,9 @@ export function toQuery(f: Filter): NonNullable<DriveListData['query']> {
 				images: f.images,
 				pinned: f.mode === 'pinned',
 				trash: f.mode === 'trash',
+				...(f.mode === 'temporary' && { temporary: true }),
+				...(f.mode === 'orphan' && { orphan: true }),
+				...(f.type && { file_type: f.type }),
 			}
 }
 export function locationFor(usage: DriveUsage) {
@@ -146,6 +199,7 @@ export function locationFor(usage: DriveUsage) {
 	return allowed.test(url) ? url : undefined
 }
 export const usageLabels = {
+	protected: ['受保护的引用', 'Protected reference'],
 	attachment: ['任务附件', 'Task attachment'],
 	task_cover: ['任务封面', 'Task cover'],
 	project_cover: ['项目封面', 'Project cover'],
@@ -203,6 +257,8 @@ export function failure(e: unknown, write = true): Reason {
 }
 export const explain = (key: Reason, lang: Lang) => reasons[key][lang === 'zh-CN' ? 0 : 1]
 export const actions = {
+	stage: ['加入暂存', 'Stage'],
+	unstage: ['取消暂存', 'Unstage'],
 	pin: ['置顶', 'Pin'],
 	unpin: ['取消置顶', 'Unpin'],
 	category: ['设置分类', 'Set category'],
@@ -216,6 +272,7 @@ export function batchBody(item: Entry, action: Action, category: string): DriveC
 		action: action === 'trash' || action === 'restore' ? action : 'edit',
 		revision: item.revision,
 		pinned: action === 'pin' ? true : action === 'unpin' ? false : item.pinned,
+		...((action === 'stage' || action === 'unstage') && { temporary: action === 'stage' }),
 		name: item.file.name,
 		category: action === 'category' ? category.trim() : item.category,
 		confirm: false,

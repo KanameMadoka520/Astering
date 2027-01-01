@@ -87,6 +87,8 @@
 	import ProjectMenu from './ProjectMenu.svelte'
 	import Place from '../backdrops/Place.svelte'
 	import Control from '../speech/Control.svelte'
+	import { VoiceTrail } from '../speech/trail'
+	import NavigationIsland from './NavigationIsland.svelte'
 	import Companion from '../conversations/Companion.svelte'
 	let {
 		opening = $bindable(),
@@ -295,6 +297,7 @@
 	})
 	let dockHost = $state<HTMLDivElement>()
 	let voiceControl = $state<ReturnType<typeof Control>>()
+	const trail = new VoiceTrail()
 	let menu = $state<HTMLDialogElement>(),
 		account = $state<HTMLDialogElement>()
 	let desktopMenuButton = $state<HTMLButtonElement>()
@@ -417,7 +420,7 @@
 		if (!taskProject || !projects.data || direct.isFetching || projects.isError || session.signal.aborted)
 			return
 		if (taskDestination) {
-			const target = /^#comment-[1-9]\d*$/.test(nav.url.hash) ? nav.url.hash : ''
+			const target = /^#(?:comment|file)-[1-9]\d*$/.test(nav.url.hash) ? nav.url.hash : ''
 			nav.go(projectURL(taskDestination, session.user.settings) + '?task=' + routeTask + target, true)
 		} else if (needsCatalog && !projects.isFetching) {
 			checkedCatalog = nav.url
@@ -486,7 +489,9 @@
 			if (
 				!active ||
 				active === document.body ||
-				active.matches('[data-open-navigation], [data-navigation-state] *, .side *')
+				active.matches(
+					'[data-open-navigation], [data-navigation-state] *, [data-navigation-island] *, .side *',
+				)
 			)
 				main.focus({ preventScroll: true })
 		})
@@ -1051,7 +1056,7 @@
 	{#if !session.guest && !masked && !(route.name === 'ai' && showLinks)}
 		{@render notificationBell()}
 	{/if}
-	<Control bind:this={voiceControl} {session} {lang} {nav} shortcut={!masked && !session.guest} />
+	<Control bind:this={voiceControl} {session} {lang} {nav} {trail} shortcut={!masked && !session.guest} />
 	{#if !masked && !session.guest && route.name !== 'ai'}
 		<div class="board-companion" bind:this={dockHost}></div>
 	{/if}
@@ -1098,6 +1103,15 @@
 		<RailSize {session} {zh} visible={expanded && !mobile.current && !masked} bind:width={railWidth} />
 	{/if}
 	<main id="main-content" tabindex="-1" class={{ illustrated: !!silhouette }} bind:this={main}>
+		<NavigationIsland
+			{nav}
+			{zh}
+			{trail}
+			account={session.signal}
+			enabled={!masked && !session.guest}
+			beforeMove={() => routeGate?.cancel()}
+			arrived={focusPage}
+		/>
 		{#if silhouette}
 			{#key silhouette}<PageSilhouette scene={silhouette} />{/key}
 		{/if}

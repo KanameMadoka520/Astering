@@ -9,6 +9,7 @@ import { syncActions } from './evidence'
 import { syncRunSnapshots } from '../versions/refresh'
 import * as sdk from '@sdk/sdk.gen'
 import { activities } from './live'
+import { isImage } from './format'
 import type {
 	RunInputWritable,
 	RunResult,
@@ -212,19 +213,36 @@ export async function editDraft(
 	session: Session,
 	id: string,
 	file: number | File | string,
-	transfer?: { signal: AbortSignal; progress: (loaded: number, total?: number) => void },
+	options?: { signal: AbortSignal; progress?: (loaded: number, total?: number) => void },
 ) {
-	const args = { ...account(session), path: { id } }
-	if (typeof file === 'number') await sdk.tcyAiAttachmentsFromDrive({ ...args, body: { file_id: file } })
-	else if (typeof file === 'string') await sdk.tcyAiAttachmentsRemove({ ...args, path: { id, file } })
-	else
-		await sdk.tcyAiAttachmentsUpload({
-			...args,
-			body: { file },
-			...(transfer ? { fetch: session.upload(transfer.progress), signal: transfer.signal } : {}),
-		})
+	const signal = options ? AbortSignal.any([options.signal, session.signal]) : session.signal
 	session.check()
+	signal.throwIfAborted()
+	const args = { client: session.client, signal, path: { id } }
+	if (typeof file === 'string') {
+		await sdk.tcyAiAttachmentsRemove({ ...args, path: { id, file } })
+	} else {
+		const { data } =
+			typeof file === 'number'
+				? await sdk.tcyAiAttachmentsFromDrive({ ...args, body: { file_id: file } })
+				: await sdk.tcyAiAttachmentsUpload({
+						...args,
+						body: { file },
+						...(options?.progress ? { fetch: session.upload(options.progress) } : {}),
+					})
+		if (
+			!data?.id ||
+			!/^[a-f0-9]{64}$/.test(data.id) ||
+			!data.name ||
+			!(data.size && data.size > 0) ||
+			data.missing
+		)
+			throw new Error('invalid_attachment_receipt')
+	}
+	session.check()
+	signal.throwIfAborted()
 }
+
 export const refreshDraft = (session: Session, id: string) => invalidate(session, id)
 
 export async function attachment(
@@ -239,7 +257,7 @@ export async function attachment(
 		path: { id, file: file.id },
 		signal,
 		parseAs: 'blob',
-		cache: 'default',
+		cache: isImage(file) ? 'no-cache' : 'no-store',
 	})
 	session.check()
 	signal.throwIfAborted()

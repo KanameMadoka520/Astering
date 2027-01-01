@@ -27,13 +27,15 @@ type Documents = {
 export type Library = {
 	currentProject?: number
 	currentSpace?: number
-	projects: () => Promise<NavigationProject[]>
+	projects: (fresh?: boolean) => Promise<NavigationProject[]>
 	views: (projectId: number) => Promise<ProjectResponse['views']>
 	canOpenSettings?: (projectId: number, page: 'projectSharing' | 'projectBackground') => Promise<boolean>
 	spaces: () => Promise<Resource[]>
 	documents: (page: 'task' | 'note', text: string, id?: number, projectId?: number) => Promise<Documents>
 	recentDocuments?: (page: 'task' | 'note', projectId?: number, signal?: AbortSignal) => Promise<Resource[]>
 	notes?: (lookup: NoteLookup) => Promise<Documents>
+	files?: (name: string, id?: number) => Promise<Documents>
+	canReadProjectFiles?: (projectId: number) => Promise<boolean>
 }
 
 export type Choice = {
@@ -302,6 +304,17 @@ async function projectRoute(
 	if (page === 'calendar' || page === 'timeline' || page === 'lifecycle') {
 		return direct(page, datedRoute(target, projectId))
 	}
+	if (page === 'driveProject') {
+		if (!(await library.canReadProjectFiles?.(projectId))) return { choices: [], prompt: 'noAccess' }
+		return direct(page, {
+			name: 'drive',
+			query: {
+				view: 'team',
+				project: String(projectId),
+				...(target.fileType ? { type: target.fileType } : {}),
+			},
+		})
+	}
 	if (page === 'versions') return direct(page, { name: 'project.versions', params: { projectId } })
 	if (page === 'projectSharing' || page === 'projectBackground') {
 		if (!(await library.canOpenSettings?.(projectId, page))) return { choices: [], prompt: 'noAccess' }
@@ -347,8 +360,8 @@ async function projectResolution(
 	unreviewedSpeech: boolean,
 	unreviewedTask: boolean,
 ): Promise<Resolution> {
-	const projects = await library.projects()
 	const { page } = target
+	const projects = await library.projects(page === 'driveProject')
 	const subject = page === 'task' ? target.inProject : target.subject
 	const selected = chosen ?? (subject ? undefined : library.currentProject)
 	if (selected) {
@@ -468,8 +481,35 @@ async function resolvePage(
 		if (result.prompt) result.narrowDocument = { page: 'note', lookup: target.lookup }
 		return result
 	}
-	const route = simpleRoute(page)
+	const route = simpleRoute(page, target.fileType)
 	if (route) return direct(page, route)
+	if (page === 'driveFile') {
+		if (!subject || !library.files) return results([])
+		const id = matchesId(subject)
+		// A malformed ID must not widen to filename search.
+		if (!id && /^(?:#|编号|id\s*\d)/iu.test(subject)) return results([])
+		const { items, more } = await library.files(subject, id)
+		const normalized = (name: string) => name.trim().normalize('NFKC').toLowerCase()
+		const exact = id
+			? items.filter((item) => item.id === id)
+			: items.filter((item) => normalized(item.title) === normalized(subject))
+		let found = { matches: exact, exact: exact.length > 0 }
+		if (!id && unreviewedSpeech && found.exact) found = await checkSpokenTitle(found, items, subject)
+		if (!id && !found.matches.length) {
+			const similar = await findResource(items, subject, unreviewedSpeech)
+			found = { matches: similar.matches, exact: false }
+		}
+		const choices: Choice[] = found.matches.map((item) => ({
+			...resourceChoice(page, item),
+			route: { name: 'drive', query: { file: String(item.id) } },
+		}))
+		return results(choices, more ? 'more' : found.exact ? undefined : 'choose')
+	}
+	if (page === 'driveProject') {
+		if (target.current && projectId === undefined && !library.currentProject) return results([])
+		if (!subject && !target.current) return results([], 'needName')
+		return projectResolution(target, library, projectId, unreviewedSpeech, unreviewedTask)
+	}
 	if (page === 'task' && (target.inProject || target.current))
 		return projectResolution(target, library, projectId, unreviewedSpeech, unreviewedTask)
 	if (page === 'task' || page === 'note')

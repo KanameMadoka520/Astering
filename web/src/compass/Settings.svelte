@@ -703,6 +703,7 @@
 				{session}
 				{files}
 				imagesOnly
+				destination="compass"
 				onclose={(items) => {
 					files = []
 					pick(items)

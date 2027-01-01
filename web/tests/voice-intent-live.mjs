@@ -273,6 +273,14 @@ try {
 	await panel.locator('[data-voice-diagnostics]').click()
 	await expect(rows).toHaveCount(0)
 	await close()
+	const temporary = await post('Where are the items I set aside for a while?')
+	assert.equal(temporary.intent.page, 'driveTemporary')
+	await expect(page).toHaveURL(
+		(url) => url.pathname === '/drive' && url.searchParams.get('view') === 'temporary',
+	)
+	await close()
+	await receipt('打开笔记里的第二篇', target)
+	await close()
 	console.log(
 		'PASS project remains local, cross-surface control declined, grounded calendar turn, redacted diagnostic reset',
 	)
@@ -331,7 +339,7 @@ try {
 	await receipt('Open drive', '/drive')
 	await verifyNoRecall()
 	assert.equal(documents, 3)
-	assert.equal(seen.length, 9)
+	assert.equal(seen.length, 10)
 	assert.deepEqual(issues, [])
 	console.log('PASS late response, stale binding refused, explicit basic mode', engine, width)
 } catch (e) {

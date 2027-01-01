@@ -4,7 +4,7 @@
 	import { Download, Minimize2, X, ZoomIn } from '@lucide/svelte'
 	import type { Session } from '../core/session'
 	import { rasterPreview } from '../core/animatedImage'
-	import { original, preview, download, downloadBlob, guard } from './service'
+	import { original, preview, download, saveDownload, guard } from './service'
 	import { size, type Entry } from './model'
 	import { imageBytes, focusOffset } from './original'
 
@@ -63,13 +63,13 @@
 		}
 	}
 	async function save() {
-		if (file) return downloadBlob(session, file, item.file.name)
-		if (!camera || downloading) return
+		if ((!camera && !file) || downloading) return
 		downloading = true
 		downloadFailed = false
 		const signal = AbortSignal.any([lifetime.signal, session.signal])
 		try {
-			await download(session, item, signal)
+			if (file) await saveDownload(session, file, item.file.name, signal)
+			else await download(session, item, signal)
 		} catch {
 			if (!signal.aborted) downloadFailed = true
 		} finally {

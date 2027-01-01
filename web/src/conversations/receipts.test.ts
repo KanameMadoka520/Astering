@@ -240,21 +240,32 @@ it('validates Compass space, entry and restored revision IDs before linking', ()
 	})
 })
 
-
 it('takes a deleted-task receipt only for the exact verified operation, task, and project', () => {
 	const args = JSON.stringify({ id: 7 })
 	const op: Operation = {
-		id: 'deleted-task', tool: 'delete_task', status: 'succeeded',
-		verified: true, arguments: args, project_ids: [3],
+		id: 'deleted-task',
+		tool: 'delete_task',
+		status: 'succeeded',
+		verified: true,
+		arguments: args,
+		project_ids: [3],
 	}
 	const result = { id: 7, project_id: 3, verified: true, deleted: true, operation_id: op.id }
 	const action: Action = {
-		result_ref: op.id, tool: op.tool, arguments: args, success: true, result: JSON.stringify(result),
+		result_ref: op.id,
+		tool: op.tool,
+		arguments: args,
+		success: true,
+		result: JSON.stringify(result),
 	}
 	expect(verifiedDeletedTasks({ operations: [op], actions: [action] })).toEqual([{ project: 3, task: 7 }])
 	expect(receipts({ operations: [op], actions: [action] })).toEqual([])
 	for (const patch of [
-		{ id: 8 }, { project_id: 4 }, { verified: false }, { deleted: false }, { operation_id: 'other' },
+		{ id: 8 },
+		{ project_id: 4 },
+		{ verified: false },
+		{ deleted: false },
+		{ operation_id: 'other' },
 	]) {
 		const invalid = { ...action, result: JSON.stringify({ ...result, ...patch }) }
 		expect(verifiedDeletedTasks({ operations: [op], actions: [invalid] })).toEqual([])
@@ -262,6 +273,46 @@ it('takes a deleted-task receipt only for the exact verified operation, task, an
 	for (const patch of [{ external: {} }, { verified: false }, { project_ids: [3, 4] }]) {
 		expect(verifiedDeletedTasks({ operations: [{ ...op, ...patch }], actions: [action] })).toEqual([])
 	}
-	expect(verifiedDeletedTasks({ operations: [op], actions: [{ ...action, result_ref: 'other' }] })).toEqual([])
+	expect(verifiedDeletedTasks({ operations: [op], actions: [{ ...action, result_ref: 'other' }] })).toEqual(
+		[],
+	)
 	expect(verifiedDeletedTasks({ operations: [op], actions: [action, action] })).toEqual([])
+})
+
+it('confirms a task file receipt only for the precise set of approved references and task', () => {
+	const tool = 'attach_chat_files_to_task'
+	const ids = [digest, 'c'.repeat(64)]
+	const args = { id: 33, attachment_ids: ids }
+	const rows = [
+		{ id: 52, attachment_id: ids[0], name: 'drawings.zip', inserted: true },
+		{ id: 68, attachment_id: ids[1], name: 'minutes.docx', inserted: false },
+	]
+	const result = {
+		project_id,
+		task_id: args.id,
+		operation_id: 'synthetic',
+		verified: true,
+		attachments: rows,
+	}
+	expect(receipts(run(tool, args, result))).toEqual([
+		{
+			kind: 'files',
+			task: 33,
+			project: 3,
+			rows: [
+				{ id: 52, name: 'drawings.zip', inserted: true },
+				{ id: 68, name: 'minutes.docx', inserted: false },
+			],
+		},
+	])
+	for (const patch of [
+		{ operation_id: undefined },
+		{ task_id: 35 },
+		{ project_id: 8 },
+		{ attachments: rows.slice(0, 1) },
+		{ attachments: rows.slice().reverse() },
+		{ attachments: [rows[0], { ...rows[1], id: rows[0].id }] },
+		{ attachments: [rows[0], { ...rows[1], inserted: undefined }] },
+	])
+		expect(receipts(run(tool, args, { ...result, ...patch }))).toEqual([])
 })

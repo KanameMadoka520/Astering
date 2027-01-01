@@ -20,6 +20,7 @@ import {
 	target,
 } from './model'
 import { normalize } from './preferences'
+import { noteScope } from './link'
 
 const one = (n: number) =>
 	segment(
@@ -65,6 +66,11 @@ describe('Private note document', () => {
 		expect(searchBody({ ...query, phrase: '%' }, '', false)).toBeUndefined()
 		expect(searchBody({ ...query, part: 'afternoon' }, '', false)).toBeUndefined()
 		expect(target(5, 2, 155)).toBe('/notes/5?page=2&segment=155&section=transcript')
+		expect(target(5, 2, 155, undefined, 'incoming')).toBe(
+			'/notes/5?scope=incoming&page=2&segment=155&section=transcript',
+		)
+		expect(target(0, 1, undefined, undefined, 'shared')).toBe('/notes?scope=shared')
+		expect(noteScope('other-account')).toBe('all')
 	})
 	it('keeps preferences conservative and account-scoped', () => {
 		expect(normalize(null, 'GMT')).toMatchObject({

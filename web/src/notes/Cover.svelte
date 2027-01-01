@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { noteScope } from './link'
 	import { localize } from '../i18n/messages.svelte'
 	import { AudioLines, ArrowUpRight, LockKeyhole, NotebookPen, BookOpen } from '@lucide/svelte'
 	import type { AsterNote } from '@sdk/types.gen'
@@ -86,18 +87,34 @@
 					</time>
 				</div>
 				<div class="pages">
-					<a class="heading" href={target(last.id, page)} onclick={go}>
+					<a
+						class="heading"
+						href={target(last.id, page, undefined, undefined, noteScope(nav.url.searchParams.get('scope')))}
+						onclick={go}
+					>
 						<strong dir="auto">{last.title}</strong><ArrowUpRight size={17} />
 					</a>
 					<div class="links">
 						{#if last.segment_count || last.matched_segment_id}
-							<a href={target(last.id, page, last.matched_segment_id, 'transcript')} onclick={go}>
+							<a
+								href={target(
+									last.id,
+									page,
+									last.matched_segment_id,
+									'transcript',
+									noteScope(nav.url.searchParams.get('scope')),
+								)}
+								onclick={go}
+							>
 								<AudioLines size={16} />{zh ? '查看转录' : 'Transcript'}{#if last.segment_count}<span>
 										{last.segment_count}
 									</span>{/if}
 							</a>
 						{/if}
-						<a href={target(last.id, page, undefined, 'preview')} onclick={go}>
+						<a
+							href={target(last.id, page, undefined, 'preview', noteScope(nav.url.searchParams.get('scope')))}
+							onclick={go}
+						>
 							<BookOpen size={16} />{zh ? '阅读' : 'Read'}
 						</a>
 					</div>

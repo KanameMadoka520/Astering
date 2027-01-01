@@ -52,6 +52,7 @@ export const resultFor: Record<Outcome['kind'], TraceResult> = {
 	opened: 'done',
 	already: 'done',
 	returned: 'done',
+	forwarded: 'done',
 	moved: 'done',
 	settings: 'done',
 	cancel: 'cancelled',
@@ -64,4 +65,5 @@ export const resultFor: Record<Outcome['kind'], TraceResult> = {
 	restate: 'ambiguous',
 	invalidDate: 'miss',
 	noMatch: 'miss',
+	noHistory: 'miss',
 }

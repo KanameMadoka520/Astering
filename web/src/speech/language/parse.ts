@@ -1,5 +1,5 @@
 // Ported from Astering .81 frontend/src/helpers/navigation/parse.ts.
-import type { NavigationIntent } from './wire'
+import type { NavigationIntent, VoiceBinding } from './wire'
 import { calendarSelection, spokenNumber } from './dates'
 import { noteLookup, type NoteLookup } from './noteLookup'
 import {
@@ -14,6 +14,7 @@ import { pageCommand, type CalendarStep, type ColumnCommand, type TablePan } fro
 import { recallPage } from './recall'
 import { assistantRequest, sensitiveSpeech } from './draft'
 import { declinesAction } from './negation'
+import { namedSurface, quotedDriveFile } from './siteDestinations'
 
 export type Destination = Exclude<NavigationIntent['page'], 'unknown' | undefined>
 export type DestinationFocus =
@@ -27,6 +28,7 @@ export type Target = {
 	date?: string
 	at?: string
 	view?: NavigationIntent['view']
+	fileType?: NavigationIntent['file_type']
 	year?: number
 	current?: boolean
 }
@@ -48,6 +50,7 @@ export type Command =
 				| 'invalidDate'
 				| 'restate'
 				| 'back'
+				| 'forward'
 				| 'cancel'
 				| 'confirm'
 				| 'decline'
@@ -363,6 +366,12 @@ function specialCommand(text: string, question: boolean): Command | undefined {
 		)
 	)
 		return { kind: 'back' }
+	if (
+		/^(?:(?:请|帮我|现在|我想)*(?:前进(?:到下一页)?|向前一页)|(?:please )?(?:go )?forward(?: one page)?)$/u.test(
+			text,
+		)
+	)
+		return { kind: 'forward' }
 	if (/回到顶部|翻到最?上面|滚到顶|到页首|\b(?:scroll to )?(?:the )?top$/u.test(text))
 		return { kind: 'scroll', direction: 'top' }
 	if (/翻到最?下面|滚到(?:底|末尾)|到(?:页尾|底部)|\b(?:scroll to )?(?:the )?bottom$/u.test(text))
@@ -377,6 +386,17 @@ function specialCommand(text: string, question: boolean): Command | undefined {
 // classifying anything. Security comes from the read-only destination table,
 // independently of how the user or a model describes the command.
 export function blockedCommand(text: string) {
+	// This complete destination describes incoming shares, not a request to share.
+	text = text.replace(/^(?:(?:请|帮我|看看|打开|查看|找|显示|进入)\s*)*(?:别人)?共享给我的笔记$/u, '协作笔记')
+	const filename = quotedDriveFile(stripOpening(text))
+	if (
+		filename &&
+		/^(?:[\p{L}\p{N} _()-]+)\.(?:pdf|txt|docx?|pptx?|xlsx?|csv|png|jpe?g|webp|heic|gif|mp[34]|wav|mov|zip|7z|rar)$/iu.test(
+			filename,
+		)
+	)
+		text = text.replace(filename, filename.replace('.', ' '))
+
 	return (
 		!text ||
 		[...text].length > 240 ||
@@ -534,11 +554,7 @@ export function correctedCommand(input: string) {
 	return next
 }
 
-export function parseCommand(
-	input: string,
-	today: string,
-	page?: 'board' | 'calendar' | 'notes' | 'table',
-): Command {
+export function parseCommand(input: string, today: string, page?: VoiceBinding['surface']): Command {
 	if (/[\r\n\t]/u.test(input) || input.length > 240) return { kind: 'blocked' }
 	input = correctedCommand(input)
 	const phrase = singleNoteRequest(
@@ -607,12 +623,15 @@ export function parseCommand(
 	if (recalled) return { kind: 'recall', page: recalled }
 	const nested = nestedDestination(raw, today)
 	if (nested) return { kind: 'open', target: nested }
-	const local = page && page !== 'notes' && pageCommand(text, page)
+	const local = (page === 'board' || page === 'calendar' || page === 'table') && pageCommand(text, page)
 	if (local) return local
 	const section = page === 'notes' && noteSection(text)
 	if (section) return { kind: 'noteSection', section }
 	const position = notePosition(raw, page === 'notes')
 	if (position) return position
+	const named = namedSurface(raw, projectReference)
+	if (named === 'clarify') return { kind: 'clarify' }
+	if (named) return { kind: 'open', target: named }
 	const lookup = noteLookup(raw, today)
 	if (lookup) return open('notes', { lookup })
 	if (/^笔记(?:本)?(?:里面?|当?中)(?:看一下|看看|看一看)$/u.test(raw)) return open('notes')

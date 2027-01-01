@@ -26,6 +26,7 @@ const tasks = new Set([
 	'routine',
 	'routine-history',
 	'attachments',
+	'drive',
 	'time-tasks',
 ])
 const TASK = 1,
@@ -47,6 +48,7 @@ export function mutation(path: string) {
 	if (/^\/api\/v2\/projects\/\d+\/(?:tasks|views\/\d+\/(?:buckets|tasks))(?:\/|$)/.test(path)) return TASK
 	if (/^\/api\/v2\/(?:projects|teams|filters|labels)(?:\/|$)/.test(path)) return PROJECT | TASK
 	if (/^\/api\/v2\/drive\/files\/\d+\/cover$/.test(path)) return PROJECT
+	if (path === '/api/v2/drive/project-files/attach') return TASK
 	return 0
 }
 

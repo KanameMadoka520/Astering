@@ -1,7 +1,9 @@
 <script lang="ts">
 	import type { Operation } from '@sdk/types.gen'
 	import { grantPlan, taskPlan } from './evidence'
-	import type { Level } from './receipts'
+	import { filesPlan, type Level } from './receipts'
+	import { size } from './format'
+	import { localize } from '../i18n/messages.svelte'
 	let {
 		operation,
 		zh,
@@ -18,7 +20,8 @@
 		locked: boolean
 	} = $props()
 	let grant = $derived(grantPlan(operation)),
-		tasks = $derived(taskPlan(operation))
+		tasks = $derived(taskPlan(operation)),
+		files = $derived(filesPlan(operation))
 	const fields: Record<string, string> = {
 		title: '标题',
 		description: '描述',
@@ -46,7 +49,7 @@
 	}
 </script>
 
-{#if (grant || tasks) && dirty && !accessDraft}
+{#if (grant || tasks || files) && dirty && !accessDraft}
 	<p role="status">
 		{zh ? '参数已修改，请更新预览后核对影响范围。' : 'Update the preview to check the impact of your edits.'}
 	</p>
@@ -94,6 +97,29 @@
 			</p>
 		{/if}
 		{#if grant.notify}<p>{zh ? '对方可能会收到共享通知。' : 'The recipient may be notified.'}</p>{/if}
+	</section>
+{:else if files}
+	<section data-task-file-review>
+		<strong>#{files.task} · <bdi>{files.title}</bdi></strong>
+		<small>{localize('project.title', zh ? '项目' : 'Project')} #{files.project}</small>
+		<p>
+			{localize(
+				'aronaFiles.taskReaders',
+				zh
+					? '能查看这项任务的人都可以下载附件。文件仍归原网盘账户所有。'
+					: 'Anyone who can view this task can download its attachments. The originals stay in the owner’s Drive.',
+			)}
+		</p>
+		<ul>
+			{#each files.rows as row (row.id)}
+				<li>
+					<bdi>{row.name}</bdi> · {size(row.size)} · <bdi>{row.mime.split(';')[0]}</bdi>
+					{#if row.existing}
+						· {localize('aronaFiles.alreadyAttached', zh ? '已在任务中' : 'Already on task')}
+					{/if}
+				</li>
+			{/each}
+		</ul>
 	</section>
 {:else if tasks}
 	<section>

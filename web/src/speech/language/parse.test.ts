@@ -648,3 +648,48 @@ describe('speech recognition repairs', () => {
 		expect(parseCommand(words, today)).toEqual({ kind: 'blocked' })
 	})
 })
+
+describe('current site destinations', () => {
+	it.each([
+		['打开休养生息', { page: 'wellness' }],
+		['打开休养生息睡眠', { page: 'wellnessSleep' }],
+		['Open wellness trends', { page: 'wellnessTrends' }],
+		['查看休养生息复盘', { page: 'wellnessReviews' }],
+		['Open wellness circle', { page: 'wellnessCircle' }],
+		['休养生息的设置', { page: 'wellnessSettings' }],
+		['打开共享给我的笔记', { page: 'notesIncoming' }],
+		['Open shared notes', { page: 'notesShared' }],
+		['查看团队网盘', { page: 'driveTeam' }],
+		['临时文件', { page: 'driveTemporary' }],
+		['Show unreferenced files', { page: 'driveOrphan' }],
+		['打开孤儿附件', { page: 'driveOrphan' }],
+		['查看云盘里没有被任何地方引用的文档', { page: 'driveOrphan', fileType: 'document' }],
+		['打开我的网盘未被引用的压缩包', { page: 'driveOrphan', fileType: 'archive' }],
+		['查看暂存区', { page: 'driveTemporary' }],
+		['Open orphaned attachments', { page: 'driveOrphan' }],
+		['网盘的图片', { page: 'drive', fileType: 'image' }],
+		['Drive temporary audio', { page: 'driveTemporary', fileType: 'audio' }],
+		['打开网盘回收站里的视频', { page: 'driveTrash', fileType: 'video' }],
+		['打开当前项目的文件', { page: 'driveProject', current: true }],
+		['Open project Physics files', { page: 'driveProject', subject: 'Physics' }],
+		['查看物理项目里的图片', { page: 'driveProject', subject: '物理', fileType: 'image' }],
+		['Show audio in project Physics', { page: 'driveProject', subject: 'Physics', fileType: 'audio' }],
+		['查看网盘文件#15', { page: 'driveFile', subject: '#15' }],
+		['Open drive file "Outline.pdf"', { page: 'driveFile', subject: 'Outline.pdf' }],
+		['查看站内通知', { page: 'notifications' }],
+		['Open CalDAV settings', { page: 'caldav' }],
+		['工时追踪', { page: 'timeTracking' }],
+	])('parses %s with its scope intact', (words, target) => {
+		expect(parseCommand(words, today)).toEqual({ kind: 'open', target })
+	})
+	it('keeps global forward separate from the next article or calendar page', () => {
+		expect(parseCommand('前进', today, 'notes')).toEqual({ kind: 'forward' })
+		expect(parseCommand('Go forward', today, 'calendar')).toEqual({ kind: 'forward' })
+		expect(parseCommand('Next page', today, 'calendar')).toMatchObject({ kind: 'calendarStep' })
+		expect(parseCommand('把这篇笔记共享给我的团队', today)).toEqual({ kind: 'blocked' })
+		expect(parseCommand('Open drive file "https://example.test/outline.pdf"', today)).toEqual({
+			kind: 'blocked',
+		})
+		expect(parseCommand('查看网盘回收站里的课前资料', today)).toEqual({ kind: 'clarify' })
+	})
+})

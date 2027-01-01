@@ -5,26 +5,27 @@
 	import { shortcut } from '../board/shortcut'
 	import { refreshTaskLists } from '../filters/access'
 	import { onDestroy, tick } from 'svelte'
-	import { HardDrive, Paperclip, Image, Download, Upload, Unlink, ImageOff } from '@lucide/svelte'
+	import { Boxes, HardDrive, Paperclip, Image, Download, Upload, Unlink, ImageOff } from '@lucide/svelte'
 	import * as api from '@sdk/sdk.gen'
 	import type { DriveFile, TaskAttachment } from '@sdk/types.gen'
 	import type { Session } from '../core/session'
 	import type { Card } from '../board/hierarchy'
 	import type { BoardModel } from '../board/model.svelte'
 	import { size, entry } from '../drive/model'
-	import { downloadBlob, guard, invalidateDrive } from '../drive/service'
+	import { saveDownload, guard, invalidateDrive } from '../drive/service'
 	import { isPhoto as image } from './media'
 	import Modal from '../drive/Modal.svelte'
 	let { session, task, board }: { session: Session; task: Card; board: BoardModel } = $props()
 	let lang = $derived(board.props.lang),
 		zh = $derived(lang === 'zh-CN')
 	let writable = $derived(board.editableDetail(task))
-	let picker = $state(false),
+	let picker = $state(false), projectPicker = $state(false),
 		files = $state.raw<File[]>(),
 		removing = $state.raw<TaskAttachment>()
 	$effect(() => {
 		if (!writable) {
 			picker = false
+			projectPicker = false
 			files = undefined
 			removing = undefined
 		}
@@ -42,6 +43,25 @@
 	let disabled = $derived(busy || board.pending.has(key))
 	let attachments = $derived(task.attachments ?? [])
 	let more = $state(12)
+	let section = $state<HTMLElement>()
+	let reached = $state('')
+	$effect(() => {
+		const root = section
+		const hash = location.hash
+		const target = Number(/^#file-([1-9]\d*)$/.exec(hash)?.[1])
+		const key = task.id + hash
+		if (!target || !root || reached === key || board.mask || board.props.detail?.id !== task.id) return
+		const index = attachments.findIndex((f) => f.file?.id === target)
+		if (index < 0) return
+		more = Math.max(more, index + 1)
+		reached = key
+		void tick().then(() => {
+			if (!root.isConnected || location.hash !== hash || reached !== key || board.mask) return
+			const el = root.querySelector<HTMLElement>(hash)
+			el?.focus({ preventScroll: true })
+			el?.scrollIntoView({ block: 'center' })
+		})
+	})
 	const life = new AbortController()
 	onDestroy(() => life.abort())
 	$effect(() => (busy ? board.props.guard?.(() => false) : undefined))
@@ -185,7 +205,7 @@
 			})
 			life.signal.throwIfAborted()
 			if (!(data instanceof Blob)) throw Error()
-			downloadBlob(session, data, f.file?.name ?? 'file')
+			await saveDownload(session, data, f.file?.name ?? 'file', life.signal)
 		} catch {
 			error = zh ? '无法下载，请重试。' : 'Could not download. Try again.'
 		} finally {
@@ -241,7 +261,7 @@
 </script>
 
 {#if writable || attachments.length}
-	<section class="files">
+	<section class="files" bind:this={section}>
 		<div class="bar">
 			<h4>
 				<Paperclip size={16} />{localize('task.attachment.title', zh ? '附件' : 'Files')} · {attachments.length}
@@ -272,6 +292,11 @@
 				{#if !session.guest}<button class="ba-control" {disabled} onclick={() => (picker = true)}>
 						<HardDrive size={15} />{zh ? '从网盘选择' : 'Use Drive'}
 					</button>{/if}
+				{#if !session.guest && task.project_id && task.project_id > 0}
+					<button class="ba-control" {disabled} onclick={() => (projectPicker = true)}>
+						<Boxes size={15} />{zh ? '复用项目文件' : 'Reuse project file'}
+					</button>
+				{/if}
 			{/if}
 		</div>
 		{#if note}<small role="status">{note}</small>{/if}
@@ -279,7 +304,7 @@
 		{#each attachments.slice(0, more) as file (file.id)}
 			{const current = $derived(task.cover_image_attachment_id === file.id)}
 			{const name = $derived(file.file?.name ?? '#' + file.id)}
-			<div class="file">
+			<div class="file" id={file.file?.id ? 'file-' + file.file.id : undefined} tabindex="-1">
 				<div class="name">
 					{#if image(file) || isPdf(file)}
 						<button class="title" title={name} onclick={(event) => openPreview(file, event.currentTarget)}>
@@ -381,6 +406,19 @@
 				<Download size={16} />{zh ? '下载原件' : 'Download original'}
 			</button>{/snippet}
 	</Modal>
+{:else if projectPicker && writable}
+	{#await openView('drive/ProjectFiles', () => import('../drive/ProjectFiles.svelte')) then source}
+		<source.default {lang} {session} target={task}
+			close={() => (projectPicker = false)}
+			added={() => {
+				projectPicker = false
+				error = ''
+				note = zh ? '已复用项目原件，无需另外上传。' : 'Attached the original without another upload.'
+			}}
+		/>
+	{:catch}<button class="action" onclick={() => (projectPicker = false)}>
+			{zh ? '项目文件暂时不可用，关闭' : 'Project files unavailable. Close'}
+		</button>{/await}
 {:else if picker}
 	{#await openView('drive/DrivePicker', () => import('../drive/DrivePicker.svelte')) then source}
 		<source.default {lang} {session} multiple onpick={fromDrive} onclose={() => (picker = false)} />
@@ -411,6 +449,11 @@
 {/if}
 
 <style>
+	.file:target, .file:focus {
+		outline: 2px solid var(--blue);
+		outline-offset: 2px;
+		background: color-mix(in srgb,var(--blue) 8%,var(--surface));
+	}
 	iframe {
 		display: block;
 		width: 100%;

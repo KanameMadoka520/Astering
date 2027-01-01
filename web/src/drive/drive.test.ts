@@ -12,6 +12,9 @@ import {
 	explain,
 	formatDate,
 	locationFor,
+	originLabel,
+	originLink,
+	sourceCaption,
 	pathFor,
 	receipt,
 	safeName,
@@ -29,6 +32,27 @@ const example = entry({
 	pinned: true,
 })
 describe('Drive references and snapshots', () => {
+	it('keeps staging reversible without rewriting upload provenance', () => {
+		const staged = entry({ ...example, origin_kind: 'task', temporary: true, origin_title: '现场', origin_url: '/tasks/73' })
+		expect(batchBody(staged, 'unstage', '')).toEqual({ ...batchBody(example, 'pin', ''), temporary: false })
+		expect(batchBody(staged, 'unpin', '')).not.toHaveProperty('temporary')
+		expect(sourceCaption(staged, true)).toBe('来自任务附件 · 现场')
+		expect(originLink(staged)).toBe('/tasks/73')
+		expect(originLink({ ...staged, origin_url: '//example.test/tasks/73' })).toBeUndefined()
+	})
+	it('does not present a current link as the first upload for historical files', () => {
+		const before = entry({ ...example, origin_kind: 'unknown', current_areas: ['task', 'chat'] })
+		expect(sourceCaption(before, true)).toBe('现用 · 任务附件、阿罗娜对话')
+		expect(originLabel(before, true)).toBe('历史来源未记录')
+		expect(sourceCaption({ ...before, current_areas: [] }, false)).toContain('unknown')
+	})
+	it('scopes unused and temporary queries and restores project drill-downs', () => {
+		const parse = (s: string) => criteria(new URLSearchParams(s))
+		expect(toQuery(parse('view=orphan&type=archive&page=2'))).toMatchObject({ orphan: true, file_type: 'archive', page: 2 })
+		expect(toQuery(parse('view=temporary&type=audio'))).toMatchObject({ temporary: true, file_type: 'audio' })
+		expect(pathFor(parse('view=team&project=3&file=10&page=5'))).toBe('/drive?view=team&project=3&file=10&page=5')
+		expect(pathFor(parse('view=temporary&project=3&type=__proto__'))).toBe('/drive?view=temporary')
+	})
 	it('separates remote storage outages from missing files and ambiguous writes', () => {
 		const key = failure({ status: 503, detail: 'drive_storage_unavailable' })
 		expect(key).toBe('drive_storage_unavailable')
