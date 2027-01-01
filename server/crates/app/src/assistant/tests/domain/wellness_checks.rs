@@ -8,11 +8,21 @@ pub(super) async fn run(app: Application) {
         token,
         ..
     } = lab(app).await;
+    // The domain fixture supplies the Drive schema, but not the meal tables.
+    // Keep the ownership trigger fully qualified inside this isolated schema.
+    let schema: String = sqlx::query_scalar("SELECT current_schema()")
+        .fetch_one(&app.0.pool)
+        .await
+        .unwrap();
+    assert!(schema.starts_with("live_") && schema[5..].parse::<uuid::Uuid>().is_ok());
+    let prefix = format!("{schema}.");
     for migration in [
         include_str!("../../../../../../migrations/0014_wellness.up.sql"),
         include_str!("../../../../../../migrations/0015_wellness_rest.up.sql"),
+        include_str!("../../../../../../migrations/0017_wellness_gallery.up.sql"),
+        include_str!("../../../../../../migrations/0019_wellness_drive.up.sql"),
     ] {
-        sqlx::raw_sql(sqlx::AssertSqlSafe(migration.replace("public.", "")))
+        sqlx::raw_sql(sqlx::AssertSqlSafe(migration.replace("public.", &prefix)))
             .execute(&app.0.pool)
             .await
             .unwrap();
