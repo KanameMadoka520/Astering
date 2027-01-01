@@ -495,6 +495,8 @@ async fn list(
     }
     // .81 clients pass LIKE patterns, including escaped '%' and '_' characters.
     // Always bind the pattern as data inside this owner's filtered result.
+    // Image pickers depend on the stored media type. Only the broader
+    // file_type browsing filter may infer a category from a filename.
     // Every page needs the owner's full byte total and category directory.
     // Compute visibility in that join. A second join with many optional filters
     // invites a generic plan that probes files once per library entry.
@@ -506,7 +508,7 @@ async fn list(
                          ELSE d.trashed_at IS NULL OR d.trashed_at<TIMESTAMP '1971-01-01' END
                 AND ($4='' OR lower(f.name) LIKE ('%' || $4 || '%'))
                 AND ($5='' OR d.category=$5) AND (NOT $6 OR d.pinned)
-                AND (NOT $7 OR astering_drive_kind(f.mime,f.name)='image')
+                AND (NOT $7 OR f.mime LIKE 'image/%')
                 AND ($9='' OR astering_drive_kind(f.mime,f.name)=$9)
                 AND ($13='' OR d.origin_kind=$13)
                 AND (NOT $10 OR d.temporary)

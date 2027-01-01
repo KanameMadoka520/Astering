@@ -149,6 +149,7 @@ def upgrade(previous, binary, web, root, env, sql):
         owner.request(ENTRIES, legacy | {"photo": b64encode(distinct_photo(9)).decode()}, status=409)
         assert physical(root) == inventory
         assert owner.json(FILES+"?origin=wellness&file_type=image")["total"] == 6
+        assert owner.json(FILES+"?origin=wellness&images=true")["total"] == 6
         assert peer.json(FILES+"?origin=wellness")["total"] == 5
         assert peer.json(FILES+"?origin=wellness&orphan=true")["total"] == 0
         assert owner.json(FILES+"?origin=wellness&temporary=true")["total"] == 0

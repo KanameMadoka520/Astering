@@ -10,6 +10,7 @@ SDK 路径都相对 `/api/v2`。以 `file_id` 标记网盘原件，以任务和�
 | --- | --- |
 | 浏览和筛选 | `GET /drive/files` 接受 `file_id`、`page`、`search`、`category`、`trash`、`pinned`、`images`、`temporary`、`orphan`、`origin` 和 `file_type`。文件类型可选 image、video、audio、document、archive、other，先筛选再分页。布尔参数用 true 或 false。每页 60 条，置顶在前，再按文件 ID 倒序。total 是筛选结果总数，categories 和 bytes 始终覆盖原件及回收站。 |
 | 餐食 | `GET /drive/files?origin=wellness` 查询保存的餐食图片。通过文件使用位置打开 `/wellness?day=YYYY-MM-DD&entry=编号`。打卡接口的 `photo_file_ids` 仅返回给本人，顺序对应 `photo_ids`，不得当作暂存上传标识提交。 |
+| 图片选择器 | `images=true` 按实际保存的图片 MIME 类型筛选，兼容旧版选择器。`file_type=image` 用于分类浏览，可依据扩展名找回缺少类型信息的旧文件。预览和使用前仍由相应接口校验内容。 |
 | 早期聊天 | 本人请求列表时可加 `include_legacy=true` 获取独立的 `legacy_chat_count`。点开后用 `GET /drive/legacy-chat` 查阅可见的消息和草稿引用。预览与下载通过原会话接口再次授权、解密并核验内容。旧附件不计入普通网盘分页。 |
 | 上传 | `POST /drive/files` 以 FormData 单字段 `file` 提交，返回包含 revision 的 DriveFile。浏览器自动生成 multipart boundary。可选请求头 `X-Astering-Drive-Destination` 支持 drive、temporary、compass。首次来源只作说明，不能凭其获得权限。上传进度宜用 XMLHttpRequest.upload，上传结束到确认之间显示正在保存。 |
 | 预览和下载 | `GET /drive/files/{file}/preview` 和 `/download` 使用当前账户的凭据。网盘预览可选 ?size=sm、md、lg 或 xl，默认 100 像素，网格可按 400 像素的 lg 请求。登录账户切换或预览卸载时应中断请求并释放对象 URL。422 及 4038 表示没有可用缩略图，503 及 4037 表示繁忙。预览失败可以显示文件类型和下载入口，不能直接把未知 MIME 的文件嵌进页面。 |
