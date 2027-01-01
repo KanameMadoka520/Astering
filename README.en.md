@@ -5,11 +5,11 @@
   </picture>
 </p>
 
-<h1 align="center">Astering 3.5</h1>
+<h1 align="center">Astering 3.6.1</h1>
 <p align="center"><b>Self-hosted projects, schedules and field notes with an optional AI assistant</b></p>
 <p align="center">
   <a href="README.md">简体中文</a> ·
-  <a href="https://github.com/KanameMadoka520/Astering/releases/tag/v3.6.0">Release</a> ·
+  <a href="https://github.com/KanameMadoka520/Astering/releases/tag/v3.6.1">Release</a> ·
   <a href="deploy/standalone/README.md">Install</a> ·
   <a href="docs/rewrite/OPERATOR-GUIDE.en.md">Operator guide</a> ·
   <a href="docs/architecture-3.md">Architecture</a> ·
@@ -26,7 +26,9 @@ Drop a document and a ZIP into Arona, then ask her to attach both to a task and 
 
 Use **Temporary** for files you plan to sort later. Check where each upload started, follow its current references, or filter **Unused** by file type. A file can only move to Trash after its last reference is removed.
 
-[Drive and project files](docs/drive-library.md#english) · [3.6.0 release and upgrade notes](docs/release-3.6.0.md#english)
+Select **Wellness → Meal photos in Drive** to browse the images you saved with your meals. Follow a file’s reference back to the entry. Sharing a journal leaves your Drive private. Removing a photo from the entry keeps the saved image in your Drive.
+
+[Drive and project files](docs/drive-library.md#english) · [3.6.1 release and upgrade notes](docs/release-3.6.1.md#english)
 
 ## Log a meal from several photos
 
@@ -62,16 +64,16 @@ Ask Arona to comment using your own model and preferences. Compare days, weeks, 
 | --- | --- |
 | [![Monthly review and hydration chart](docs/screenshots/3.2/review.png)](docs/screenshots/3.2/review.png) | [![Sleep trends by wake date](docs/screenshots/3.2/sleep.png)](docs/screenshots/3.2/sleep.png) |
 
-Screenshots use synthetic data. Use the packages below or [build the current source](docs/build-3.md). Verify the backup and [upgrade path](docs/release-3.6.0.md#english) before switching versions.
+Screenshots use synthetic data. Use the packages below or [build the current source](docs/build-3.md). Verify the backup and [upgrade path](docs/release-3.6.1.md#english) before switching versions.
 
-## Install 3.6.0
+## Install 3.6.1
 
 | Target | Downloads and instructions |
 | --- | --- |
-| New Docker installation on Linux amd64 | [Docker image](https://github.com/KanameMadoka520/Astering/releases/download/v3.6.0/astering-v3.6.0-linux-amd64.docker.tar.gz) · [Compose kit](https://github.com/KanameMadoka520/Astering/releases/download/v3.6.0/astering-v3.6.0-compose.tar.gz) · [Setup](deploy/standalone/README.md) |
-| Native Linux amd64 | [Binary and web client](https://github.com/KanameMadoka520/Astering/releases/download/v3.6.0/astering-v3.6.0-linux-amd64.tar.gz) · [Operator guide](docs/rewrite/OPERATOR-GUIDE.en.md) |
+| New Docker installation on Linux amd64 | [Docker image](https://github.com/KanameMadoka520/Astering/releases/download/v3.6.1/astering-v3.6.1-linux-amd64.docker.tar.gz) · [Compose kit](https://github.com/KanameMadoka520/Astering/releases/download/v3.6.1/astering-v3.6.1-compose.tar.gz) · [Setup](deploy/standalone/README.md) |
+| Native Linux amd64 | [Binary and web client](https://github.com/KanameMadoka520/Astering/releases/download/v3.6.1/astering-v3.6.1-linux-amd64.tar.gz) · [Operator guide](docs/rewrite/OPERATOR-GUIDE.en.md) |
 | Android 8.0+ on ARM64 | [Signed APK](https://github.com/KanameMadoka520/Astering/releases/download/v3.6.0/astering-v3.6.0-aster.85-android.apk) · [Android sources](android/) |
-| Source and checksums | [Source snapshot](https://github.com/KanameMadoka520/Astering/releases/download/v3.6.0/astering-v3.6.0-source.tar.gz) · [SHA256SUMS](https://github.com/KanameMadoka520/Astering/releases/download/v3.6.0/SHA256SUMS) · [Release notes](docs/release-3.6.0.md) |
+| Source and checksums | [Source snapshot](https://github.com/KanameMadoka520/Astering/releases/download/v3.6.1/astering-v3.6.1-source.tar.gz) · [SHA256SUMS](https://github.com/KanameMadoka520/Astering/releases/download/v3.6.1/SHA256SUMS) · [Release notes](docs/release-3.6.1.md) |
 
 **New installation.** Verify the two Docker archives and load the local image. Follow the [Compose instructions](deploy/standalone/README.md) to create a private configuration, provision PostgreSQL and create the first user. The app binds to `127.0.0.1:13458`. Registration and outbound jobs are disabled in this configuration. Set up [HTTPS](docs/rewrite/REVERSE-PROXY.en.md) before remote access.
 

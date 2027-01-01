@@ -8,11 +8,17 @@
 | --- | --- |
 | 找出最初从哪儿上传 | 在「全部文件」看来源，点开文件看详情。如果最初从任务或项目背景上传，当前仍有权限时可以回到对应位置。 |
 | 找出谁在使用它 | 详情列出现有使用位置。点任务链接会定位具体附件。已失去访问权的位置只提示仍受保护。 |
+| 找一餐的图片 | 在「上传来源」选「休养生息」，也可从打卡点击「在网盘查看」。文件使用位置能定位原打卡。 |
+| 找早期的聊天图片 | 有旧加密附件的账号可以在「全部文件」或筛选阿罗娜对话来源时打开「早期聊天图片」。可预览、下载和返回原会话。 |
 | 找出可以清理的文件 | 在「未引用」按图片、视频、音频、文档、压缩包或其他文件筛选。服务器在分页前检查引用。 |
 | 留待稍后处理 | 上传时勾选「加入暂存区」，也可以单选或批量整理。暂存是自己的标记，可与置顶、分类并用。文件不会过期，取消暂存仍保留原件。 |
 | 找出某项目中的全部文件 | 点击看板的文件夹图标，或在网盘的「项目文件」选择项目。点开使用位置可查看同一文件在哪些任务中出现。 |
 
 最初来源只记录一次。原任务的名称和链接按当前权限读取。旧版本没有记录首次来源时，界面会标为未知，有权限的现有用途会单独显示。分类依据文件类型和后缀，只供浏览筛选。
+
+餐食图片进入网盘后，好友的打卡权限只允许在打卡中看图。删除打卡或换图会解除对应的引用。普通附件、头像、项目和餐食文件都要解除全部使用关系后才能回收。未提交的餐食草稿在独立暂存区，过期后自动清理。
+
+早期加密图片保留原会话的存储方式。文件列表只在你打开窗口时加载。聊天草稿和可见消息可以提供预览或下载入口。只在内部上下文出现的图片不会公开。删除原会话或移除唯一草稿之前，请先下载需要长期保留的旧图。这些附件的空间在「存储空间」单独统计。
 
 ## 和同事共享
 
@@ -40,6 +46,8 @@
 试试「打开暂存区」「查看未引用的文件」「打开我的网盘未被引用的压缩包」「打开当前项目的文件」。从项目跳到文件再打开任务后，可以通过顶部的返回和前进按钮快速切换。语音导航不会自动发出聊天消息或修改文件。更多示例见[语音控制](voice-navigation.md)。
 
 ## English
+
+Choose **Upload source → Wellness** to find every saved meal photo. Images stay in your personal Drive when you remove them from an entry. Delete unused files through Trash. Journal access never grants access to the owner's Drive. **Earlier chat images** opens a separate private list of attachments still stored in encrypted messages or drafts. Download any you want to keep before removing their last conversation or draft.
 
 **Drive** records where a new original was uploaded and lists its current uses separately. Older uploads have an unknown origin. **Temporary** is a private label with no expiration. Use **Unused** with a file type to locate originals with no references. A protected reference blocks trash and purge even when its title is private.
 

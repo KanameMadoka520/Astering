@@ -5,11 +5,11 @@
   </picture>
 </p>
 
-<h1 align="center">Astering 3.5</h1>
+<h1 align="center">Astering 3.6.1</h1>
 <p align="center"><b>Aster的AI集成工业系统</b><br>记录行动，让一路走来的点滴渐成星群。</p>
 <p align="center">
   <a href="README.en.md">English</a> ·
-  <a href="https://github.com/KanameMadoka520/Astering/releases/tag/v3.6.0">下载 3.6.0</a> ·
+  <a href="https://github.com/KanameMadoka520/Astering/releases/tag/v3.6.1">下载 3.6.1</a> ·
   <a href="deploy/standalone/README.md">安装</a> ·
   <a href="docs/upgrade-3.md">升级</a> ·
   <a href="docs/architecture-3.md">技术架构</a> ·
@@ -27,7 +27,9 @@ Astering 是面向个人和小团队的自托管项目管理与记录系统，�
 
 需要稍后处理的文件可以先放进「暂存」。点开文件就能看到首次来源和现有用途。到「未引用」按类型筛选可整理的文件。仍在使用的原件受到保护，解除所有引用后才能回收。
 
-[网盘与项目文件指南](docs/drive-library.md) · [语音控制](docs/voice-navigation.md) · [3.6.0 发布与升级](docs/release-3.6.0.md)
+保存餐食打卡后，从「休养生息 → 网盘里的餐食照片」查看全部图片。点开文件的使用位置可以回到那一餐。取消分享会停止好友从打卡读取照片。移除照片后，自己的网盘仍保留已保存的版本。
+
+[网盘与项目文件指南](docs/drive-library.md) · [语音控制](docs/voice-navigation.md) · [3.6.1 发布与升级](docs/release-3.6.1.md)
 
 ## 用一组照片记一餐
 
@@ -63,17 +65,17 @@ Astering 是面向个人和小团队的自托管项目管理与记录系统，�
 | --- | --- |
 | [![逐日查看记录，选择参与复盘的指标](docs/screenshots/3.2/review.png)](docs/screenshots/3.2/review.png) | [![按醒来日期查看睡眠时间和趋势](docs/screenshots/3.2/sleep.png)](docs/screenshots/3.2/sleep.png) |
 
-截图使用模拟记录。可使用下方发行包或[从源码构建](docs/build-3.md)。已有站点请按[升级说明](docs/release-3.6.0.md)核验备份和数据库状态。
+截图使用模拟记录。可使用下方发行包或[从源码构建](docs/build-3.md)。已有站点请按[升级说明](docs/release-3.6.1.md)核验备份和数据库状态。
 
-## 获取 3.6.0
+## 获取 3.6.1
 
 | 我要做什么 | 入口 |
 | --- | --- |
-| 在新服务器部署 | [Linux amd64 Docker 镜像](https://github.com/KanameMadoka520/Astering/releases/download/v3.6.0/astering-v3.6.0-linux-amd64.docker.tar.gz) · [Compose 新装包](https://github.com/KanameMadoka520/Astering/releases/download/v3.6.0/astering-v3.6.0-compose.tar.gz) · [逐步安装](deploy/standalone/README.md) |
-| 在 Linux 直接运行 | [Rust 可执行文件与完整网页](https://github.com/KanameMadoka520/Astering/releases/download/v3.6.0/astering-v3.6.0-linux-amd64.tar.gz) · [安装与 systemd](docs/rewrite/PRIVATE-INSTALL.md) |
+| 在新服务器部署 | [Linux amd64 Docker 镜像](https://github.com/KanameMadoka520/Astering/releases/download/v3.6.1/astering-v3.6.1-linux-amd64.docker.tar.gz) · [Compose 新装包](https://github.com/KanameMadoka520/Astering/releases/download/v3.6.1/astering-v3.6.1-compose.tar.gz) · [逐步安装](deploy/standalone/README.md) |
+| 在 Linux 直接运行 | [Rust 可执行文件与完整网页](https://github.com/KanameMadoka520/Astering/releases/download/v3.6.1/astering-v3.6.1-linux-amd64.tar.gz) · [安装与 systemd](docs/rewrite/PRIVATE-INSTALL.md) |
 | 从 2.7.1-aster.81 迁移 | [升级、备份和回退](docs/upgrade-3.md) · [存储转换](docs/rewrite/SOURCE-TRANSFER.md) |
 | 在 Android 上使用 | [下载签名 APK](https://github.com/KanameMadoka520/Astering/releases/download/v3.6.0/astering-v3.6.0-aster.85-android.apk) · [连接站点、录音和通知](docs/android-client.md) |
-| 阅读和复现这一版 | [源码快照](https://github.com/KanameMadoka520/Astering/releases/download/v3.6.0/astering-v3.6.0-source.tar.gz) · [文件校验值](https://github.com/KanameMadoka520/Astering/releases/download/v3.6.0/SHA256SUMS) · [版本说明](docs/release-3.6.0.md) |
+| 阅读和复现这一版 | [源码快照](https://github.com/KanameMadoka520/Astering/releases/download/v3.6.1/astering-v3.6.1-source.tar.gz) · [文件校验值](https://github.com/KanameMadoka520/Astering/releases/download/v3.6.1/SHA256SUMS) · [版本说明](docs/release-3.6.1.md) |
 
 **首次安装**使用 PostgreSQL 和独立文件卷。按[安装指南](deploy/standalone/README.md)校验并载入镜像，初始化空库，创建第一个账户。默认只在本机 `127.0.0.1:13458` 提供服务，注册和外发任务关闭。正式访问请配置自己的 [HTTPS 域名](docs/rewrite/REVERSE-PROXY.zh-CN.md)。
 

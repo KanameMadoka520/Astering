@@ -16,7 +16,7 @@ cd Astering
 ~~~
 
 - **Linux** 使用原生 GNU/Linux x86-64 或 AArch64 主机。准备 Git、带 C 编译器和链接器的本机构建工具、GNU Binutils（含 `strip`）、Python 3.13、Rust/Cargo、Node.js 和 pnpm。Docker 单独用于安装镜像的组装或隔离演练。
-- **版本** 参考 3.0.0 构建时使用的 Rust/Cargo 1.101.0、Node.js 24.21.0、pnpm 12.15.0。某个已发运行包的精确工具版本见其 `RECORD.json` 的 `tools`。`server/Cargo.lock` 和 `web/pnpm-lock.yaml` 锁定依赖，当前后端应用和网页的包清单同为 3.6.0。编译 3.x 使用仓库中已提交的 [SDK](../sdk/generated/)，无需 Go、Vue 或旧版源码。只有重建 SDK 或重跑[旧版对照](../compat/v81/)时才需要相应的额外工具。
+- **版本** 参考 3.0.0 构建时使用的 Rust/Cargo 1.101.0、Node.js 24.21.0、pnpm 12.15.0。某个已发运行包的精确工具版本见其 `RECORD.json` 的 `tools`。`server/Cargo.lock` 和 `web/pnpm-lock.yaml` 锁定依赖，当前后端应用和网页的包清单同为 3.6.1。编译 3.x 使用仓库中已提交的 [SDK](../sdk/generated/)，无需 Go、Vue 或旧版源码。只有重建 SDK 或重跑[旧版对照](../compat/v81/)时才需要相应的额外工具。
 - **Android** 使用 JDK 21、Gradle Wrapper 9.4.1、Android SDK Platform 36 和 Build Tools 36.0.0。设置 `JAVA_HOME` 和 `ANDROID_HOME` 指向本机的 JDK 与 SDK。客户端的版本名为 `3.6.0-aster.85`，版本号为 `85`，目标包为 `arm64-v8a`。
 
 ## 预热 Linux 依赖缓存
@@ -72,11 +72,11 @@ archive="$output/$archive_name"
 python3 -B tools/rewrite/distribution/package.py "$archive" --commit "$revision" --sha256 "$digest"
 ~~~
 
-成功输出类似 `Astering-v3.6.0-linux-amd64-<提交前 12 位>.tar.gz`。AArch64 主机生成 `linux-arm64`。完整归档内含可执行程序、`site/`、`Dockerfile`、`LICENSE` 和 `RECORD.json`。Linux 发行版和工具链版本会影响本机编译的字节。核对正式下载时，请使用 Release 提供的对应附件 SHA-256。校验工具逐件读取归档，不解包或运行其中的程序。见[打包与验证说明](rewrite/DISTRIBUTION.md)。
+成功输出类似 `Astering-v3.6.1-linux-amd64-<提交前 12 位>.tar.gz`。AArch64 主机生成 `linux-arm64`。完整归档内含可执行程序、`site/`、`Dockerfile`、`LICENSE` 和 `RECORD.json`。Linux 发行版和工具链版本会影响本机编译的字节。核对正式下载时，请使用 Release 提供的对应附件 SHA-256。校验工具逐件读取归档，不解包或运行其中的程序。见[打包与验证说明](rewrite/DISTRIBUTION.md)。
 
 ## 从运行包建立 Docker 镜像
 
-在同一个 shell 中继续，用上一步已校验的 `archive`。Docker 上下文为新建目录中的归档内容，Dockerfile 期望同级存在可执行文件 `astering` 和目录 `site/`。镜像构建复制这两项运行产物。Compose 示例使用本地镜像标签 `astering:v3.6.0`。首次建立镜像可联网预拉 Dockerfile 指定摘要的基础镜像，后续在镜像已缓存的环境可跳过 `docker pull`。
+在同一个 shell 中继续，用上一步已校验的 `archive`。Docker 上下文为新建目录中的归档内容，Dockerfile 期望同级存在可执行文件 `astering` 和目录 `site/`。镜像构建复制这两项运行产物。Compose 示例使用本地镜像标签 `astering:v3.6.1`。首次建立镜像可联网预拉 Dockerfile 指定摘要的基础镜像，后续在镜像已缓存的环境可跳过 `docker pull`。
 
 ~~~bash
 image_context="$(mktemp -d)"
@@ -84,8 +84,8 @@ tar -xzf "$archive" -C "$image_context"
 while IFS= read -r base_image; do
   docker pull "$base_image"
 done < <(awk '$1 == "FROM" {print $2}' "$image_context/Dockerfile")
-docker build --network=none --pull=false -t astering:v3.6.0 "$image_context"
-docker run --network=none --read-only --rm --cap-drop=ALL astering:v3.6.0 version
+docker build --network=none --pull=false -t astering:v3.6.1 "$image_context"
+docker run --network=none --read-only --rm --cap-drop=ALL astering:v3.6.1 version
 ~~~
 
 上面的 `version` 只检查镜像中的二进制版本。使用自己构建的镜像时，直接进入源码中的 `deploy/standalone/`，从[独立部署指南](../deploy/standalone/README.md)的首次启动配置步骤继续。发布页下载和 `docker load` 步骤适用于使用预构建镜像的安装。
