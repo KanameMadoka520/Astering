@@ -110,7 +110,7 @@ pub(super) async fn run(app: Application) {
     let restricted = chat
         .dispatch(
             tool,
-            query.clone(),
+            json!({"id":task,"query":"@synthetic-74"}),
             json!({"write_project_ids":[project]}),
             "completed",
         )

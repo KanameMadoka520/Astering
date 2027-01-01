@@ -57,7 +57,7 @@ impl State {
         options.mode = Mode::Read;
         options.allow_delete = false;
         options.approval = Approval::Smart;
-        options.write_project_ids.clear();
+        // Scoped candidate reads must retain the parent's project allowlist.
         options.enable_subagents = false;
         // The child's selection can only narrow an authenticated parent
         // selection. Never inherit remote tickets or provider credentials.
