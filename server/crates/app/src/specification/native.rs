@@ -74,8 +74,18 @@ pub(super) fn catalog(source: &str) -> Result<Value, StatusCode> {
         }});
         time::describe(&mut doc)?;
         super::compass::describe(&mut doc)?;
+        super::drive::describe(&mut doc);
         super::wellness::describe(&mut doc);
         super::notes::describe(&mut doc);
+        crate::live::navigation_schema(&mut doc);
+        let chat = &mut doc["components"]["schemas"]["RunInput"]["properties"];
+        if !chat["attachment_ids"].is_object() {
+            return Err(ERROR);
+        }
+        chat["read_text_attachment_ids"] = json!({
+            "type":"array","maxItems":16,"items":{"type":"string","pattern":"^[a-f0-9]{64}$"},
+            "description":"Only for a conversation message. Explicitly allow the current model to read the first 64,000 bytes of each selected UTF-8 text or JSON attachment. IDs must also be in attachment_ids. Unselected files in the message provide metadata only."
+        });
         let run = &mut doc["components"]["schemas"]["Automation-runRequest"]["properties"];
         if !run["request_id"].is_object() {
             return Err(ERROR);

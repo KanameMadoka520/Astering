@@ -3,6 +3,7 @@
 mod audio;
 mod local;
 mod navigation;
+pub(crate) use navigation::navigation_schema;
 mod organization;
 mod process;
 mod socket;

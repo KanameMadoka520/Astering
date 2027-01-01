@@ -193,6 +193,8 @@ struct Request {
     history: Vec<Value>,
     #[serde(default, deserialize_with = "astering_agent_runtime::list")]
     attachment_ids: Vec<String>,
+    #[serde(default, deserialize_with = "astering_agent_runtime::list")]
+    read_text_attachment_ids: Vec<String>,
     #[serde(default)]
     subagent_access: astering_agent_runtime::ChildAccess,
     #[serde(flatten)]
@@ -214,6 +216,11 @@ impl Request {
             || input.message.chars().count() > 12000
             || input.page_context.chars().count() > 2000
             || input.attachment_ids.len() > crate::MAX_CHAT_ATTACHMENTS
+            || input.read_text_attachment_ids.len() > crate::MAX_CHAT_ATTACHMENTS
+            || input
+                .read_text_attachment_ids
+                .iter()
+                .any(|id| !input.attachment_ids.contains(id))
             || (!input.subagent_access.empty()
                 && !input
                     .subagent_access

@@ -129,6 +129,7 @@ pub(crate) struct Account {
     pub settings: Mutex<()>,
     #[cfg(feature = "http")]
     pub inventory: crate::storage::inventory::Inventory,
+    pub drive_links: Mutex<crate::detail::drive::LinkIndex>,
 }
 
 impl Account {

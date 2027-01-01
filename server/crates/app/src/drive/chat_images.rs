@@ -1,6 +1,5 @@
-//! An image may be referenced by an authorized task only after the chat
-//! service has checked its content and the Drive owner can still share it.
-//! The existing blob is reused. There is no copy or ownership transfer.
+//! Chat originals can be shared with authorized task readers through an
+//! attachment link. File ownership stays with the original Drive account.
 use super::*;
 use astering_conversations::ChatImage;
 
@@ -137,7 +136,7 @@ pub(crate) async fn save(
     link: bool,
 ) -> Result<(i64, String)> {
     let item = if let Some(staged) = imported {
-        staged.0.save(db, actor.id()).await?;
+        staged.0.save(db, actor.id(), upload::Origin::Chat).await?;
         owned(db, actor.id(), staged.0.file.id, true).await?
     } else if link {
         bump(db, actor.id(), source.file_id(), revision).await?
@@ -178,4 +177,86 @@ pub(crate) async fn set(
         return Err(Problem::conflict());
     }
     Ok(())
+}
+
+pub(crate) async fn verify_file(
+    app: &Application,
+    file: &astering_conversations::ChatFile,
+) -> Result<()> {
+    let (id, size) = (file.file_id(), file.size());
+    if !app.0.drive.attachments {
+        return Err(Problem::denied());
+    }
+    if let Some(remote) = &app.0.drive.remote {
+        return if remote.stat(id).await? == Some(size) {
+            Ok(())
+        } else {
+            Err(MISSING)
+        };
+    }
+    let root = app.0.drive.root.clone();
+    tokio::task::spawn_blocking(move || blob::original(&root, id, size).map(|_| ()))
+        .await
+        .map_err(|_| BUSY)?
+}
+
+pub(crate) async fn file_snapshot(
+    app: &Application,
+    db: &mut PgConnection,
+    actor: &Actor,
+    task: TaskId,
+    source: &astering_conversations::ChatFile,
+) -> Result<(i64, Option<i64>, String)> {
+    if !app.0.drive.attachments {
+        return Err(Problem::denied());
+    }
+    let item = owned(db, actor.id(), source.file_id(), true).await?;
+    item.available()?;
+    item.file.check(app)?;
+    if item.file.size != source.size() {
+        return Err(Problem::conflict());
+    }
+    let pinned: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM drive_chat_refs
+                       WHERE owner_id=$1 AND file_id=$2 AND conversation_id=$3)",
+    )
+    .bind(actor.id())
+    .bind(source.file_id())
+    .bind(source.conversation().to_string())
+    .fetch_one(&mut *db)
+    .await?;
+    if !pinned {
+        return Err(Problem::conflict());
+    }
+    let attached =
+        sqlx::query_scalar("SELECT MIN(id) FROM task_attachments WHERE task_id=$1 AND file_id=$2")
+            .bind(task)
+            .bind(source.file_id())
+            .fetch_one(db)
+            .await?;
+    let name = if blob::valid_name(&item.file.name) {
+        item.file.name
+    } else {
+        source.name().to_owned()
+    };
+    Ok((item.revision, attached, name))
+}
+
+// The approval check has already locked every source and the destination.
+pub(crate) async fn link_file(
+    db: &mut PgConnection,
+    actor: &Actor,
+    task: TaskId,
+    source: &astering_conversations::ChatFile,
+    revision: i64,
+) -> Result<(i64, bool)> {
+    let (link, inserted) = attachments::link(db, actor.id(), task, source.file_id()).await?;
+    if inserted {
+        bump(db, actor.id(), source.file_id(), revision).await?;
+    }
+    let id = link["id"]
+        .as_i64()
+        .filter(|id| *id > 0)
+        .ok_or_else(Problem::conflict)?;
+    Ok((id, inserted))
 }

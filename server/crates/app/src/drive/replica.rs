@@ -147,7 +147,7 @@ impl Replicas {
             let mut file = source.file.clone();
             file.id = id;
             file.created = Some(Utc::now().naive_utc());
-            upload::store_metadata(db, actor.id(), &file).await?;
+            upload::store_metadata(db, actor.id(), &file, upload::Origin::Copy).await?;
             let added = attachments::insert(db, actor.id(), target, id).await?;
             map.insert(source.attachment, added["id"].as_i64().ok_or(STORAGE)?);
         }

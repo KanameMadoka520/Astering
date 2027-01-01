@@ -131,7 +131,7 @@ impl Batch {
         target: ProjectId,
     ) -> Result<()> {
         if let Some(item) = self.backgrounds.get(&source) {
-            upload::store_metadata(db, uid, &item.file).await?;
+            upload::store_metadata(db, uid, &item.file, upload::Origin::Import).await?;
             background::set(db, target, item.file.id, &item.hash).await?;
         }
         Ok(())
@@ -146,7 +146,7 @@ impl Batch {
         let mut links = Links::default();
         if let Some(items) = self.media.get(&key) {
             for item in items {
-                upload::store_metadata(db, uid, &item.file).await?;
+                upload::store_metadata(db, uid, &item.file, upload::Origin::Import).await?;
                 let row = attachments::insert(db, uid, target, item.file.id).await?;
                 let id = row["id"].as_i64().ok_or(STORAGE)?;
                 if let Some(old) = item.source

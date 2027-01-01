@@ -4,6 +4,7 @@
 mod background;
 mod batch;
 mod catalog;
+mod files;
 mod history;
 mod images;
 mod lanes;
@@ -24,7 +25,7 @@ use crate::{
     wellness,
 };
 use astering_conversations::{
-    Call, Definition, Effect, Module, Options, Plan, ToolError, Tools, async_trait,
+    Call, ChatFile, Definition, Effect, Module, Options, Plan, ToolError, Tools, async_trait,
 };
 use astering_identity::Principal;
 use axum::{
@@ -79,11 +80,15 @@ impl Tools for Application {
             .iter()
             .filter(|tool| enabled(&tool.name) && options.allows(tool))
             .filter(|tool| tool.module != Module::Wellness || !actor.is_automation())
+            .filter(|tool| {
+                tool.name != "attach_chat_files_to_task"
+                    || (self.0.drive.attachments && !actor.is_automation())
+            })
             .cloned()
             .collect())
     }
     async fn prepare(&self, actor: &Principal, call: &Call) -> ToolResult<Plan> {
-        if !enabled(&call.function.name) {
+        if !enabled(&call.function.name) || call.function.name == "attach_chat_files_to_task" {
             return Err(ToolError::Denied);
         }
         let args = catalog::arguments(call)?;
@@ -188,6 +193,24 @@ impl Tools for Application {
         }
         images::execute(self, actor, call, source, plan, op).await
     }
+    async fn prepare_chat_files(
+        &self,
+        principal: &Principal,
+        call: &Call,
+        sources: &[ChatFile],
+    ) -> ToolResult<Plan> {
+        files::prepare(self, principal, call, sources).await
+    }
+    async fn execute_chat_files(
+        &self,
+        principal: &Principal,
+        call: &Call,
+        sources: &[ChatFile],
+        plan: &Plan,
+        op: Uuid,
+    ) -> ToolResult<Value> {
+        files::execute(self, principal, call, sources, plan, op).await
+    }
     async fn prepare_wellness(
         &self,
         actor: &Principal,
@@ -237,7 +260,7 @@ impl Tools for Application {
         plan: &Plan,
         op: Uuid,
     ) -> ToolResult<Value> {
-        if !enabled(&call.function.name) {
+        if !enabled(&call.function.name) || call.function.name == "attach_chat_files_to_task" {
             return Err(ToolError::Denied);
         }
         let args = catalog::arguments(call)?;

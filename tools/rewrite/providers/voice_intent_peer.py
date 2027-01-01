@@ -29,6 +29,7 @@ def answer(source):
         return "week", {"page": "calendar", "control": "nextWeek"}
     if source == {
         "now": "我记得有个 private-rare-phrase",
+        "surface": "drive",
         "recent": [{"text": "Open drive", "page": "drive"}],
     }:
         return "not-grounded", {"page": "project", "subject": "Invented classification"}
@@ -40,10 +41,12 @@ def answer(source):
         return "bounded", {"page": "calendar"}
     if source == {"now": "Where did I put that thing?", "surface": "calendar"}:
         return "new-panel", {"page": "calendar"}
-    if source == {"now": "Where did I see that earlier?", "recent": REFERENCE}:
+    if source == {"now": "Where did I see that earlier?", "surface": "drive", "recent": REFERENCE}:
         return "local-id", {"page": "note", "reference": 1}
     if source == {"now": "Where would you take me?", "surface": "notes"}:
         return "bad-response", {"page": "calendar", "url": "https://invalid.example/"}
+    if source == {"now": "Where are the items I set aside for a while?", "surface": "notes"}:
+        return "temporary-files", {"page": "driveTemporary"}
     if source == {"now": "Where should I go first?", "surface": "notes"}:
         return "held", {"page": "calendar"}
     if source == {"now": "What might I need here?", "surface": "notes"}:

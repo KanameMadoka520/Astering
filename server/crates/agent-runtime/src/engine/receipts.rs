@@ -182,6 +182,7 @@ pub(super) fn local_mutation(name: &str) -> bool {
                 | "set_project_background"
                 | "save_chat_image_to_drive"
                 | "clear_project_background"
+                | "attach_chat_files_to_task"
                 | "insert_chat_image"
                 | "update_task_description_image"
                 | "remove_task_description_image"

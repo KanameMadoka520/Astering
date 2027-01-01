@@ -59,7 +59,11 @@ pub(super) async fn visible(
             continue;
         }
         allowed[i] = match tool.module {
-            Module::ProjectTasks => projects_visible(acl, options, row, &payload),
+            Module::ProjectTasks => {
+                projects_visible(acl, options, row, &payload)
+                    && (row.tool != "attach_chat_files_to_task"
+                        || attached_scope(tx, &payload).await)
+            }
             Module::Compass => {
                 let Some(id) = payload["id"].as_i64().filter(|id| *id > 0) else {
                     continue;
@@ -139,6 +143,36 @@ fn projects_visible(
         .all(|id| *id > 0 && acl.permission(ProjectId(*id)).is_ok_and(|n| n >= level))
         && scoped_projects(payload, ids)
 }
+async fn attached_scope(tx: &mut sqlx::PgConnection, payload: &Value) -> bool {
+    let (Ok(task), Ok(project), Some(rows)) = (
+        number(payload, "task_id"),
+        number(payload, "project_id"),
+        payload["attachments"].as_array(),
+    ) else {
+        return false;
+    };
+    let ids = rows
+        .iter()
+        .map(|row| number(row, "id"))
+        .collect::<ToolResult<Vec<_>>>();
+    let Ok(ids) = ids else {
+        return false;
+    };
+    if ids.is_empty() || ids.len() > astering_conversations::MAX_CHAT_ATTACHMENTS {
+        return false;
+    }
+    sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM task_attachments a JOIN tasks t ON t.id=a.task_id
+         WHERE t.id=$1 AND t.project_id=$2 AND t.deleted_at IS NULL AND a.id=ANY($3)",
+    )
+    .bind(task)
+    .bind(project)
+    .bind(&ids)
+    .fetch_one(tx)
+    .await
+    .is_ok_and(|count| count == ids.len() as i64)
+}
+
 fn scoped_projects(value: &Value, ids: &[i64]) -> bool {
     match value {
         Value::Array(items) => items.iter().all(|v| scoped_projects(v, ids)),

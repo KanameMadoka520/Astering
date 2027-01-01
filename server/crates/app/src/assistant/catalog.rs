@@ -34,6 +34,11 @@ fn schema(key: &str) -> Value {
             json!({"type":"string","minLength":1,"maxLength":160,"pattern":"^[a-zA-Z0-9_:.=-]+$"})
         }
         "name" => json!({"type":"string","minLength":1,"maxLength":160}),
+        "attachment_ids" => json!({
+            "type":"array","minItems":1,"maxItems":astering_conversations::MAX_CHAT_ATTACHMENTS,
+            "uniqueItems":true,"items":{"type":"string","pattern":"^[a-f0-9]{64}$"},
+            "description":"Exact sent attachment IDs from the current conversation. Omit all other files."
+        }),
         "block_index" | "image_index" => json!({"type":"integer","minimum":0}),
         "position" => json!({"type":"string","enum":["start","end","before","after"]}),
         "alt" => json!({"type":"string","maxLength":500}),
@@ -334,6 +339,13 @@ pub(super) static TOOLS: LazyLock<Vec<Definition>> = LazyLock::new(|| {
         "unit",
     ];
     let mut tools = vec![
+        entry(
+            "attach_chat_files_to_task",
+            "将会话文件附加到任务 任务附件 分配文档 压缩包 · Share selected sent conversation files with readers of the specified task. Use exact attachment IDs from the message or list_chat_attachments and an existing task ID. Create or assign the task separately when requested. Reuses the originals. Set request_review=true when the user asks to confirm the proposed sharing.",
+            &["id", "attachment_ids", "request_review"],
+            &["id", "attachment_ids"],
+            true,
+        ),
         entry(
             "get_project_background",
             "读取项目背景 · Read the current project background. Only owners see file metadata.",

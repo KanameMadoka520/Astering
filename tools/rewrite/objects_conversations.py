@@ -8,6 +8,7 @@ from zipfile import ZipFile
 from objects_http import BUCKET, ephemeral
 from archive_http import cli
 from restore import database, drive, dump, new, old, restore, session, verify_lab
+from repair_http import sql
 
 
 CHATS = "/ai/conversations"
@@ -115,13 +116,21 @@ def exercise(db, files, options, mc):
         assert owner(f"{DRIVE}/{new_file}/download").content == note
         assert [usage["kind"] for usage in owner(f"{DRIVE}/{new_file}/usages").json()] == ["attachment"]
         revision = item(owner, new_file)["revision"]
-        trashed = owner(f"{DRIVE}/{new_file}", body={"action": "trash", "confirm": True, "revision": revision}, method="PATCH").json()
+        original = f"{DRIVE}/{new_file}"
+        blocked = owner(original, body={"action": "trash", "confirm": True, "revision": revision},
+                        method="PATCH", code=409).json()
+        assert blocked["detail"] == "drive_in_use"
+        assert item(owner, new_file)["revision"] == revision
         assert reader(task_download).content == note
-        owner(f"{DRIVE}/{new_file}", body={"action": "purge", "confirm": True,
-              "confirm_name": fresh["name"], "revision": trashed["revision"]}, method="PATCH", code=409)
-        owner(f"{DRIVE}/{new_file}", body={"action": "restore", "revision": trashed["revision"]}, method="PATCH")
+        # A pre-upgrade tombstone still serves its authorized task replica.
+        sql(db, f"UPDATE drive_files SET trashed_at=now(), revision=revision+1 WHERE file_id={new_file}")
+        assert reader(task_download).content == note
+        purge = owner(original, body={"action": "purge", "confirm": True,
+                      "confirm_name": fresh["name"], "revision": revision + 1}, method="PATCH", code=409)
+        assert purge.json()["detail"] == "drive_in_use"
+        owner(original, body={"action": "restore", "revision": revision + 1}, method="PATCH")
     isolated(files, mc, {old_file: image, new_file: note})
-    print("PASS Rust reads .81, selects the existing object, exports exact bytes and retains a shared task through chat deletion and recycle")
+    print("PASS Rust reads .81, selects the existing object, exports exact bytes and retains a shared task through chat deletion and legacy trash")
 
     with old(db, files, objects=options) as base:
         owner = session(base, "mapper")

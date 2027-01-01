@@ -53,7 +53,9 @@ pub(super) async fn upload(
         .execute(&mut *tx)
         .await?;
     actor.0.revalidate(&mut tx).await?;
-    stage.save(&mut tx, actor.id()).await?;
+    stage
+        .save(&mut tx, actor.id(), upload::Origin::Avatar)
+        .await?;
     sqlx::query(
         "UPDATE users SET avatar_provider='upload',avatar_file_id=$2,updated=$3 WHERE id=$1",
     )

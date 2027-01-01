@@ -23,20 +23,56 @@ pub(super) struct Staged {
     pub(super) pending: blob::Pending,
 }
 
-impl Staged {
-    pub(super) async fn save(&self, db: &mut PgConnection, uid: i64) -> Result<()> {
-        store_metadata(db, uid, &self.file).await
+// Set at original creation, in the same transaction. Mounting the same bytes
+// in another task, a conversation, or a space must never rewrite this value.
+pub(super) enum Origin {
+    Drive,
+    Temporary,
+    Task(TaskId),
+    Project(ProjectId),
+    Avatar,
+    Compass,
+    Chat,
+    Import,
+    Copy,
+}
+
+impl Origin {
+    fn fields(self) -> (&'static str, Option<i64>) {
+        match self {
+            Self::Drive => ("drive", None),
+            Self::Temporary => ("temporary", None),
+            Self::Task(task) => ("task", Some(task.0)),
+            Self::Project(project) => ("project", Some(project.0)),
+            Self::Avatar => ("avatar", None),
+            Self::Compass => ("compass", None),
+            Self::Chat => ("chat", None),
+            Self::Import => ("import", None),
+            Self::Copy => ("copy", None),
+        }
     }
 }
-pub(super) async fn store_metadata(db: &mut PgConnection, uid: i64, file: &File) -> Result<()> {
+
+impl Staged {
+    pub(super) async fn save(&self, db: &mut PgConnection, uid: i64, origin: Origin) -> Result<()> {
+        store_metadata(db, uid, &self.file, origin).await
+    }
+}
+pub(super) async fn store_metadata(
+    db: &mut PgConnection,
+    uid: i64,
+    file: &File,
+    origin: Origin,
+) -> Result<()> {
+    let (kind, target) = origin.fields();
     // .81 gives a guest upload a negative creator ID and a task reference,
     // never a personal Drive row belonging to a similarly numbered person.
     sqlx::query("WITH original AS (
             INSERT INTO files(id,name,mime,size,created,created_by_id) VALUES($1,$2,$3,$4,$5,$6) RETURNING id)
-            INSERT INTO drive_files(file_id,owner_id,category,pinned,revision,purging)
-            SELECT id,$6,'',false,1,false FROM original WHERE $6>0")
+            INSERT INTO drive_files(file_id,owner_id,category,pinned,revision,purging,origin_kind,origin_target,temporary)
+            SELECT id,$6,'',false,1,false,$7,$8,$7='temporary' FROM original WHERE $6>0")
             .bind(file.id).bind(&file.name).bind(&file.mime).bind(file.size)
-            .bind(file.created).bind(uid).execute(db).await?;
+            .bind(file.created).bind(uid).bind(kind).bind(target).execute(db).await?;
     Ok(())
 }
 
@@ -99,13 +135,25 @@ async fn single(app: &Application, mut form: Multipart, name: &str) -> Result<St
 pub(super) async fn personal(
     State(app): State<Application>,
     actor: AccountActor,
+    headers: HeaderMap,
     form: Multipart,
 ) -> Result<Json<Value>> {
+    // Both destinations are private. This optional client hint can neither
+    // name a task nor confer visibility in a particular space.
+    let origin = match headers
+        .get("x-astering-drive-destination")
+        .map(HeaderValue::as_bytes)
+    {
+        Some(b"temporary") => Origin::Temporary,
+        Some(b"compass") => Origin::Compass,
+        Some(b"drive") | None => Origin::Drive,
+        _ => return Err(Problem::invalid()),
+    };
     let _slot = app.0.drive.upload_slots.try_acquire().map_err(|_| BUSY)?;
     let mut item = single(&app, form, "file").await?;
     item.pending.publish(&app.0.drive).await?;
     let mut tx = actor.begin(&app).await?;
-    item.save(&mut tx, actor.id()).await?;
+    item.save(&mut tx, actor.id(), origin).await?;
     let result = owned(&mut tx, actor.id(), item.file.id, false).await?;
     actor.revalidate(&mut tx).await?;
     blob::commit_files(tx, || item.pending.commit()).await?;
@@ -163,7 +211,7 @@ pub(super) async fn task(
     let (mut tx, _) = begin_task(&app, &actor, id, Some(destination)).await?;
     let mut results = Vec::new();
     for item in &staged {
-        item.save(&mut tx, actor.id()).await?;
+        item.save(&mut tx, actor.id(), Origin::Task(id)).await?;
         results.push(attachments::insert(&mut tx, actor.id(), id, item.file.id).await?);
     }
     if staged.is_empty() {

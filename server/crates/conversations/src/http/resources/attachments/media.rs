@@ -3,7 +3,7 @@ use crate::{Error, Result, camera, detail::wire::ChatAttachment, storage::media:
 use image::{ImageDecoder, ImageFormat, ImageReader, Limits};
 use std::io::Cursor;
 
-pub(super) fn clean(name: &str) -> Option<String> {
+pub(in crate::http) fn clean(name: &str) -> Option<String> {
     let leaf = name.rsplit(['/', '\\']).next()?;
     let cleaned: String = leaf.chars().filter(|c| !c.is_control()).collect();
     if matches!(cleaned.trim(), "" | "." | "..") || cleaned.chars().count() > 255 {
@@ -12,11 +12,28 @@ pub(super) fn clean(name: &str) -> Option<String> {
     Some(cleaned)
 }
 
-pub(super) fn is_image(mime: &str) -> bool {
+pub(in crate::http) fn safe_mime(mime: &str) -> &str {
+    if mime.len() <= 128
+        && mime.contains('/')
+        && mime
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"/+.-;= ".contains(&c))
+    {
+        mime
+    } else {
+        "application/octet-stream"
+    }
+}
+
+pub(in crate::http) fn is_image(mime: &str) -> bool {
     matches!(
         mime,
         "image/png" | "image/jpeg" | "image/webp" | "image/gif"
     )
+}
+
+pub(super) fn is_text(mime: &str) -> bool {
+    mime.starts_with("text/") || mime == "application/json"
 }
 
 pub(super) fn content_type(data: &[u8]) -> &'static str {
@@ -60,9 +77,18 @@ pub(super) fn decode(data: &[u8]) -> Result<image::DynamicImage> {
     image::DynamicImage::from_decoder(decoder).map_err(invalid)
 }
 
+// Two selected Drive originals can have the same contents but independent
+// owners, names and lifetimes. Keep legacy digests and image identities valid.
+pub(super) fn reference_id(drive: i64, mime: &str, digest: &str) -> String {
+    if drive == 0 || is_image(mime) {
+        return digest.to_owned();
+    }
+    hash(format!("drive-chat-file:{drive}:{digest}").as_bytes())
+}
+
 fn attachment(name: String, data: &[u8], mime: &str, drive: i64) -> ChatAttachment {
     ChatAttachment {
-        id: hash(data),
+        id: reference_id(drive, mime, &hash(data)),
         name,
         mime: mime.into(),
         size: data.len() as i64,

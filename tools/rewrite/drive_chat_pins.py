@@ -21,14 +21,16 @@ def identifier(chat):
     return str(UUID(chat.rsplit("/", 1)[1]))
 
 
-def recycle(owner, file_id, name, purge_status):
-    route = f"{DRIVE}/{file_id}"
-    trashed = owner(route, method="PATCH", body={"action": "trash", "confirm": True,
-                    "revision": item(owner, file_id)["revision"]}).json()
-    revision = trashed["revision"]
-    owner(route, method="PATCH", body={"action": "purge", "confirm": True,
-          "confirm_name": name, "revision": revision}, code=purge_status)
-    return revision
+def trash(owner, file_id, code=200):
+    return owner(f"{DRIVE}/{file_id}", method="PATCH", code=code, body={
+        "action": "trash", "confirm": True, "revision": item(owner, file_id)["revision"],
+    }).json()
+
+
+def purge(owner, file_id, name, revision, code=200):
+    return owner(f"{DRIVE}/{file_id}", method="PATCH", code=code, body={
+        "action": "purge", "confirm": True, "confirm_name": name, "revision": revision,
+    }).json()
 
 
 def exercise(db, files):
@@ -89,27 +91,30 @@ def exercise(db, files):
         assert pins(stale_id) == 0
         print("PASS unreadable directory and an unpublished write retain the pin, and concurrent reads can release it")
 
-        recycle(owner, live_id, "restored.txt", 409)
+        assert trash(owner, live_id, code=409)["detail"] == "drive_in_use"
         assert pins(live_id) == 1
         expected = [{"kind": "chat_draft", "title": RECOVERED,
                      "url": f"/ai?chat={identifier(recovered)}", "restricted": False}]
         assert owner(live_route + "/usages").json() == expected
         session(base, "reader")(live_route + "/usages", code=404)
 
+        # No new tombstone is allowed while the owner's archive is uncertain.
+        # Mark the proven-unused file before introducing the damaged record.
+        trashed_revision = trash(owner, stale_id)["revision"]
         saved = ciphertext.read_bytes()
         ciphertext.write_bytes(b"Unreadable synthetic conversation")
         try:
             assert owner(live_route + "/usages").json() == expected
             assert owner(uncertain_route + "/usages").json() == UNKNOWN
             assert pins(uncertain_id) == 1
-            trashed_revision = recycle(owner, stale_id, "removed.txt", 409)
+            assert trash(owner, uncertain_id, code=409)["detail"] == "drive_chat_unreadable"
+            assert purge(owner, stale_id, "removed.txt", trashed_revision, code=409)["detail"] == "drive_chat_unreadable"
             assert (files / str(stale_id)).is_file()
         finally:
             ciphertext.write_bytes(saved)
-        print("PASS a recovery purge repins a live chat, permissions hold, and unrelated unreadable data affects only the exhaustive purge")
+        print("PASS trash repairs a live pin, scoped usage survives unrelated damaged data, and trash and purge fail closed")
 
-        owner(stale_route, method="PATCH", body={"action": "purge", "confirm": True,
-              "confirm_name": "removed.txt", "revision": trashed_revision})
+        purge(owner, stale_id, "removed.txt", trashed_revision)
         assert not (files / str(stale_id)).exists()
         assert (files / str(live_id)).read_bytes() == PAYLOAD
         assert (files / str(uncertain_id)).is_file()

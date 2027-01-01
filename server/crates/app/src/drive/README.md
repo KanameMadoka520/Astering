@@ -1,6 +1,6 @@
 # 网盘和任务附件
 
-仅在隔离环境使用。以 PostgreSQL .81 表结构、本机文件系统或显式配置的 S3 兼容桶测试。网页用登录 SID，API 密钥须具备对应操作授权。未验证生产迁移。
+服务需要 PostgreSQL 迁移 0018。测试须在隔离数据库和独立文件目录或对象存储桶执行，旧 .81 基线需先按用例完成结构升级。网页通过当前登录会话访问，项目文件限定本站登录用户。详见[网盘与项目文件](../../../../../docs/drive-library.md)。
 
 ## 客户端对接
 
@@ -8,18 +8,25 @@ SDK 路径都相对 `/api/v2`。以 `file_id` 标记网盘原件，以任务和�
 
 | 操作 | 请求与响应 |
 | --- | --- |
-| 浏览和筛选 | `GET /drive/files` 接受 `file_id`、`page`、`search`、`category`、`trash`、`pinned` 和 `images`。布尔参数用 true 或 false。每页 60 条，置顶在前，再按文件 ID 倒序。total 是筛选结果总数，categories 和 bytes 始终覆盖原件及回收站。 |
-| 上传 | `POST /drive/files` 以 FormData 单字段 `file` 提交，返回包含 revision 的 DriveFile。浏览器自动生成 multipart boundary。上传进度宜用 XMLHttpRequest.upload，上传结束到确认之间显示正在保存。 |
+| 浏览和筛选 | `GET /drive/files` 接受 `file_id`、`page`、`search`、`category`、`trash`、`pinned`、`images`、`temporary`、`orphan` 和 `file_type`。文件类型可选 image、video、audio、document、archive、other，先筛选再分页。布尔参数用 true 或 false。每页 60 条，置顶在前，再按文件 ID 倒序。total 是筛选结果总数，categories 和 bytes 始终覆盖原件及回收站。 |
+| 上传 | `POST /drive/files` 以 FormData 单字段 `file` 提交，返回包含 revision 的 DriveFile。浏览器自动生成 multipart boundary。可选请求头 `X-Astering-Drive-Destination` 支持 drive、temporary、compass。首次来源只作说明，不能凭其获得权限。上传进度宜用 XMLHttpRequest.upload，上传结束到确认之间显示正在保存。 |
 | 预览和下载 | `GET /drive/files/{file}/preview` 和 `/download` 使用当前账户的凭据。网盘预览可选 ?size=sm、md、lg 或 xl，默认 100 像素，网格可按 400 像素的 lg 请求。登录账户切换或预览卸载时应中断请求并释放对象 URL。422 及 4038 表示没有可用缩略图，503 及 4037 表示繁忙。预览失败可以显示文件类型和下载入口，不能直接把未知 MIME 的文件嵌进页面。 |
-| 修改分类和置顶 | `PATCH /drive/files/{file}` 传 `action: "edit"` 和完整的 name、category、pinned、revision。服务端按原件检查 revision，成功后使用返回的新值。 |
+| 修改分类和置顶 | `PATCH /drive/files/{file}` 传 `action: "edit"` 和完整的 name、category、pinned、revision。temporary 可选，省略保留旧值。服务端按原件检查 revision，成功后使用返回的新值。 |
 | 引用 | `GET /drive/files/{file}/usages` 返回数组。restricted 为 true 时，展示“仍有你无权查看的引用”，无跳转。移除聊天、正文插图或附件并不会删除网盘原件。 |
-| 回收站 | PATCH 传 action 为 trash 或 restore，以及当前 revision。移入回收站前要给用户展示引用。有引用时须二次确认，发 confirm=true。已有任务附件保持可读，此时不能新增附加或选作背景。 |
+| 回收站 | PATCH 传 action 为 trash 或 restore，以及当前 revision。移入回收站前要给用户展示引用。有引用时返回 409 drive_in_use，confirm=true 也不能跳过。历史回收站中已有任务附件保持可读，恢复后才能新增引用。 |
 | 永久删除 | 回收站内 PATCH 传 action 为 purge、revision、confirm=true 和完全匹配的 confirm_name。purging=true 仅允许再次确认删除。批量操作须按文件使用独立 revision 和名称，限制并发、分别列出失败项。 |
 | 复用 | `POST /drive/files/{file}/attach` 传 task_id 和 revision；`POST /drive/files/{file}/cover` 传 project_id 和 revision。两者分别返回任务附件和项目。成功时原件 revision 也会变化，再次使用前按 file_id 刷新。重复附加到同一任务只保留一个关系。 |
 | 任务附件 | `GET /tasks/{task}/attachments` 分页返回 items。POST 使用重复字段 `files`，一次至多 256 个字段，总请求限制为单个上限的 16 倍另加 1 MiB。即使收到 201 也要读取 success 和 errors，单件超限为 4012。 |
 | 使用任务附件 | `GET /tasks/{task}/attachments/{attachment}` 直接取文件，附加 `/preview?size=sm` 取预览，可选 sm、md、lg 或 xl。DELETE 原路径返回 204，同步清除该任务的封面及正文、评论本地图片。 |
 
 并发冲突返回 409，查看 problem+json 的 detail。drive_changed 应重新拉取关联文件。drive_confirm 需要明确确认。drive_in_use 应查看使用位置。drive_trashed 禁止复用。drive_chat_unreadable 表示暂时无法可靠核对聊天引用，应稍后重试或请求管理员检查存储。500 drive_purge_retry 表示清理未完成，需要重新读取回收站和最新 revision，然后单独确认重试。避免后台自动重放改写请求。
+
+## 项目附件与个人原件
+
+- `GET /drive/project-files` 只接受有项目读取权限的会话。支持 page、search、file_type、project_id。每页 60 条，按项目和原件聚合。传 project_id 和 file_id 可分页列出该项目内的每个任务位置。下载仍使用对应任务附件地址。
+- `POST /drive/project-files/attach` 要求 project_id、file_id、attachment_id、source_task_id 和 task_id。服务端在同一项目写事务中确认来源和目标，沿用同一原件并返回任务附件。不能仅凭 ID 跨项目共享。
+- 个人目录返回 origin_kind、可选的 origin_title 和 origin_url、temporary、file_type、in_use。旧上传的 current_areas 按现有权限提供用途提示。受限历史、聊天、星图等引用也会阻止回收。列表徽标只作提示，详细引用和删除使用实时核验。
+- 在已迁移的隔离数据库上用 `interop.py` 验证成员下载、撤权、归档、复用和保护。`tools/rewrite/drive_flow.py` 的 library 组覆盖浏览器，`tools/rewrite/drive_scale.py` 覆盖密集附件分页。`tools/rewrite/arona_live.py` 的 task-files 组覆盖聊天交接。
 
 ## SDK-085 目录与分页
 

@@ -352,6 +352,7 @@ async fn apply_file(app: &Application, actor: &Actor, value: &Confirmation) -> A
         name: String::new(),
         category: String::new(),
         pinned: false,
+        temporary: None,
         confirm: purge,
         confirm_name: value.name.clone(),
     };

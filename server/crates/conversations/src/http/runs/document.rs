@@ -195,7 +195,9 @@ impl Source<'_> {
                 .get_mut(*index)
                 .filter(|m| m.role == "user")
                 .ok_or(Error::InvalidRecord)?;
-            evidence.load(msg, id, Some(item))?;
+            let allowed =
+                *turn + 1 == chat.turns.len() && state.read_text_attachment_ids.contains(id);
+            evidence.load(msg, id, Some(item), allowed)?;
         }
         Ok(())
     }
@@ -287,6 +289,7 @@ impl Source<'_> {
         let mut msg = Message::new("user", &input.message);
         let mut attachments = Vec::new();
         let mut used = BTreeSet::new();
+        let text_ids: BTreeSet<_> = input.read_text_attachment_ids.into_iter().collect();
         if !input.attachment_ids.is_empty() || !earlier.is_empty() {
             let mut evidence = Evidence::open(
                 self.inner,
@@ -300,10 +303,12 @@ impl Source<'_> {
             // from recent to old turns, retaining each turn's original order.
             for id in &input.attachment_ids {
                 if used.insert(id.clone()) {
-                    let file = evidence.load(&mut msg, id, None).map_err(|e| match e {
-                        Error::Missing => Error::InvalidAttachment,
-                        other => other,
-                    })?;
+                    let file = evidence
+                        .load(&mut msg, id, None, text_ids.contains(id))
+                        .map_err(|e| match e {
+                            Error::Missing => Error::InvalidAttachment,
+                            other => other,
+                        })?;
                     image_refs.push((2 + history.len(), view.turns.len(), file.id.clone()));
                     attachments.push(file);
                 }
@@ -312,6 +317,9 @@ impl Source<'_> {
             for (index, turn) in earlier.into_iter().rev() {
                 let m = &mut history[index];
                 for file in &view.turns[turn].attachments {
+                    if !resources::attachments::is_image(&file.mime) {
+                        continue;
+                    }
                     if !loaded.insert(file.id.clone()) {
                         m.content.push_str(&format!(
                             "\n[Repeated attachment, supplied in a later message: {}]",
@@ -319,7 +327,7 @@ impl Source<'_> {
                         ));
                         continue;
                     }
-                    match evidence.load(m, &file.id, Some(file)) {
+                    match evidence.load(m, &file.id, Some(file), false) {
                         Ok(_) => image_refs.push((1 + index, turn, file.id.clone())),
                         Err(Error::Missing | Error::Limit | Error::InvalidAttachment) => {
                             loaded.remove(&file.id);
@@ -361,6 +369,7 @@ impl Source<'_> {
         }
         engine.interactive = true;
         engine.image_refs = image_refs;
+        engine.read_text_attachment_ids = text_ids;
         let turn = json!({"id":Uuid::new_v4(),"request_id":input.request_id,"started":go_time(&started.fixed_offset()),"status":"running","prompt":input.message,
             "result":engine.result,"attachments":attachments});
         let mut requests: BTreeMap<String, String> = doc.get("requests")?;

@@ -5,6 +5,7 @@ mod board_checks;
 mod browser;
 mod collaboration_checks;
 mod compass_checks;
+mod file_checks;
 mod image_checks;
 mod note_checks;
 mod routine_checks;
@@ -26,6 +27,7 @@ use std::{
 struct Fixture {
     calls: Mutex<VecDeque<Call>>,
     downloads: AtomicUsize,
+    attachment_context: Mutex<String>,
 }
 #[async_trait]
 impl Gateway for Fixture {
@@ -37,10 +39,15 @@ impl Gateway for Fixture {
     async fn request(
         &self,
         _: &Provider,
-        _: &[Message],
+        messages: &[Message],
         tools: &[Definition],
         _: &mut (dyn FnMut(&str) + Send),
     ) -> std::result::Result<Answer, Failure> {
+        *self.attachment_context.lock().unwrap() = messages
+            .iter()
+            .map(|message| message.attachment_context.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
         let mut message = Message::new("assistant", "");
         if let Some(call) = self.calls.lock().unwrap().pop_front() {
             assert!(
@@ -104,19 +111,18 @@ impl Chat {
         }
     }
     async fn upload(&self) -> Value {
-        let path = format!("/api/v2{}/attachments", self.path);
-        let req = Request::post(path)
-            .header(header::AUTHORIZATION, &self.auth)
-            .header(header::CONTENT_TYPE, "multipart/form-data; boundary=TEST");
-        let body=[b"--TEST\r\nContent-Disposition: form-data; name=\"file\"; filename=\"sky.png\"\r\nContent-Type: image/png\r\n\r\n".as_slice(),&png(8),b"\r\n--TEST--\r\n"].concat();
-        let response = self
-            .service
-            .clone()
-            .oneshot(req.body(Body::from(body)).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(response.status().as_u16(), 201);
-        serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap()).unwrap()
+        self.upload_file("sky.png", &png(8)).await
+    }
+    async fn upload_file(&self, name: &str, data: &[u8]) -> Value {
+        upload_form(
+            &self.service,
+            &self.auth,
+            &format!("{}/attachments", self.path),
+            name,
+            data,
+            StatusCode::CREATED,
+        )
+        .await
     }
     async fn wait(&self, expected: &str) -> Value {
         for _ in 0..180 {
@@ -163,6 +169,30 @@ impl Chat {
         self.wait("completed").await
     }
 }
+async fn upload_form(
+    router: &Router,
+    token: &str,
+    path: &str,
+    name: &str,
+    data: &[u8],
+    expected: StatusCode,
+) -> Value {
+    let req = Request::post(format!("/api/v2{path}"))
+        .header(header::AUTHORIZATION, token)
+        .header(header::CONTENT_TYPE, "multipart/form-data; boundary=TEST");
+    let head = format!(
+        "--TEST\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\n\r\n"
+    );
+    let body = [head.as_bytes(), data, b"\r\n--TEST--\r\n"].concat();
+    let response = router
+        .clone()
+        .oneshot(req.body(Body::from(body)).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), expected);
+    serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap()).unwrap()
+}
+
 fn action(turn: &Value) -> &Value {
     turn["result"]["actions"]
         .as_array()
@@ -194,6 +224,8 @@ struct Lab {
     reader: Principal,
     visitor: Principal,
     token: String,
+    reader_token: String,
+    visitor_token: String,
     _headers: HeaderMap,
 }
 async fn account(app: &Application, id: i64) -> (String, HeaderMap, Principal) {
@@ -206,8 +238,8 @@ async fn account(app: &Application, id: i64) -> (String, HeaderMap, Principal) {
 async fn lab(app: Application) -> Lab {
     crate::live::tests::install_domains(&app).await;
     let (token, headers, owner) = account(&app, 72).await;
-    let (_, _, reader) = account(&app, 73).await;
-    let (_, _, visitor) = account(&app, 74).await;
+    let (reader_token, _, reader) = account(&app, 73).await;
+    let (visitor_token, _, visitor) = account(&app, 74).await;
     let project = post(
         &app,
         "/projects",
@@ -236,8 +268,16 @@ async fn lab(app: Application) -> Lab {
         reader,
         visitor,
         token,
+        reader_token,
+        visitor_token,
         _headers: headers,
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "ASTERING_TEST_PG must point at isolated conversations"]
+async fn real_chat_file_actions() {
+    isolated(file_checks::run).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

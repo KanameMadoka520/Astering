@@ -134,25 +134,29 @@ def previous_revision(source, root, revision):
     # 7 predates receipt tables, 10 and 11 have identical data inventories
     # but different triggers. Keep all shared entries byte-for-byte identical.
     current = json.loads(source.read('MANIFEST.json'))
-    assert current['revision'] == 17
-    assert revision in (7, 10, 11, 12, 13, 14, 15, 16)
-    # #16 added columns to three base tables. Native PostgreSQL text COPY
+    assert current['revision'] == 18
+    assert revision in (7, 10, 11, 12, 13, 14, 15, 16, 17)
+    # Revisions 16 and 18 added columns to base tables. Native PostgreSQL text COPY
     # escapes embedded newlines and tabs so older fixtures can project the
     # original sorted fields without decoding any archived user values.
     changed = {}
-    del current['entries']['records/astering_wellness_uploads.copy']
-    path = 'records/astering_wellness_photos.copy'
-    photos = [row.split(b'\t') for row in source.read(path).splitlines()]
-    assert sorted(row[3] for row in photos) == [b'0', b'1']
-    original = next(row for row in photos if row[3] == b'0')
-    # 3.4 and earlier only stored content and entry_id.
-    changed[path] = b'\t'.join(original[:2]) + b'\n'
-    current['entries'][path] = {'sha256': sha256(changed[path]).hexdigest(), 'bytes': len(changed[path])}
+    if revision < 17:
+        del current['entries']['records/astering_wellness_uploads.copy']
+        path = 'records/astering_wellness_photos.copy'
+        photos = [row.split(b'\t') for row in source.read(path).splitlines()]
+        assert sorted(row[3] for row in photos) == [b'0', b'1']
+        original = next(row for row in photos if row[3] == b'0')
+        # 3.4 and earlier only stored content and entry_id.
+        changed[path] = b'\t'.join(original[:2]) + b'\n'
+        current['entries'][path] = {'sha256': sha256(changed[path]).hexdigest(), 'bytes': len(changed[path])}
     base = Path(__file__).resolve().parents[2] / "server/migrations/base/columns.txt"
     extended = {"aster_notes": ["collab_version", "last_editor_id"],
                          "aster_note_segments": ["author_id"],
                          "compass_revisions": ["actions", "restored_from_revision", "source"]}
-    for table, extra in (extended.items() if revision < 16 else ()):
+    if revision >= 16:
+        extended = {}
+    extended['drive_files'] = ['origin_kind', 'origin_target', 'temporary']
+    for table, extra in extended.items():
         fields = [line.split('|')[1] for line in base.read_text().splitlines() if line.startswith(table+'|')]
         indexes = [i for i, field in enumerate(sorted(fields + extra)) if field not in extra]
         path = f'records/{table}.copy'
@@ -199,7 +203,8 @@ def previous_revision(source, root, revision):
         cli(older_db, files, 'dump', '-p', str(root), '-f', 'partial', fail=True)
         assert not (root/'partial.zip').exists()
         cli(older_db, files, 'migrate', 'up')
-        assert out(*psql, older_db, '-c', count) == '17'
+        assert out(*psql, older_db, '-c', count) == '18'
+        assert out(*psql, older_db, '-c', "SELECT bool_and(origin_kind='unknown' AND NOT temporary) FROM drive_files") == 't'
         assert out(*psql, older_db, '-c', 'SELECT count(*) FROM astering_note_members') == ('1' if revision >= 16 else '0')
         if revision >= 14:
             assert out(*psql, older_db, '-c', "SELECT encode(content,'hex') FROM astering_wellness_photos WHERE position=0 AND photo_id IS NOT NULL") == 'ffd8ff005c0a090d80fffeffd9'
@@ -238,6 +243,7 @@ def exercise():
         private=fb/'.records'/'archive'
         private.mkdir(parents=True)
         (private/'sample').write_bytes(b'\x00\x01\x02\xf0')
+        out(*psql, b, '-c', f'UPDATE drive_files SET temporary=true WHERE file_id={two[5]}')
         receipts(b)
         compass_audience(b)
         wellness(b)
@@ -283,6 +289,7 @@ def exercise():
             previous_revision(source, root, 14)
             previous_revision(source, root, 15)
             previous_revision(source, root, 16)
+            previous_revision(source, root, 17)
             for attack in ['../out','files/../../out','records/tasks.copy','files/.records/archive/sample']:
                 bad=root/'bad.zip'
                 with zipfile.ZipFile(bad,'w',compression=zipfile.ZIP_DEFLATED) as z:
@@ -303,6 +310,9 @@ def exercise():
         print('Native table and sequence data match except install timestamps. Files identical.',flush=True)
         with new(c,fc) as base:
             check(base,[one,two])
+        cli(c,fc,'migrate','rollback-additions',fail=True)
+        assert out(*psql, c, '-c', f"SELECT temporary AND origin_kind='task' AND origin_target={two[2]} FROM drive_files WHERE file_id={two[5]}") == 't'
+        out(*psql, c, '-c', "UPDATE drive_files SET temporary=false,origin_kind='unknown',origin_target=NULL")
         cli(c,fc,'migrate','rollback-additions',fail=True)
         assert out(*psql, c, '-c', 'SELECT count(*) FROM astering_wellness_uploads') == '1'
         out(*psql, c, '-c', 'DELETE FROM astering_wellness_uploads')

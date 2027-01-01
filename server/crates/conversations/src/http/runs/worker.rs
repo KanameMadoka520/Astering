@@ -303,7 +303,8 @@ impl Worker {
         };
         if !self.engine.interactive {
             defs.retain(|d| {
-                !conversation::image_write(&d.name)
+                d.name != conversation::ATTACH_CHAT_FILES
+                    && !conversation::image_write(&d.name)
                     && !conversation::wellness_image_write(&d.name)
                     && !sources::tied_to_chat(&d.name)
             });
@@ -540,7 +541,14 @@ impl Worker {
             return Err(ToolError::Denied);
         }
         let mut picture = None;
-        let plan = if conversation::wellness_image_write(&call.function.name) {
+        let plan = if call.function.name == conversation::ATTACH_CHAT_FILES {
+            let sources = self.chat_file_sources(call).await?;
+            self.lease
+                .api
+                .tools
+                .prepare_chat_files(&self.lease.actor, call, &sources)
+                .await?
+        } else if conversation::wellness_image_write(&call.function.name) {
             let (sources, _) = self.wellness_sources(call, false).await?;
             self.lease
                 .api
@@ -615,6 +623,17 @@ impl Worker {
         }
         let result = if op.call.function.name == "call_mcp_tool" {
             self.execute_mcp(&op, sessions, deadline).await
+        } else if op.call.function.name == conversation::ATTACH_CHAT_FILES {
+            match self.chat_file_sources(&op.call).await {
+                Ok(sources) => {
+                    self.lease
+                        .api
+                        .tools
+                        .execute_chat_files(&self.lease.actor, &op.call, &sources, &op.plan, op.id)
+                        .await
+                }
+                Err(error) => Err(error),
+            }
         } else if conversation::image_write(&op.call.function.name)
             || conversation::wellness_image_write(&op.call.function.name)
         {

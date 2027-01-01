@@ -253,8 +253,11 @@ def media(base,root,accounts):
     report=owner(base_path+"/usages").json()
     assert [r["kind"] for r in report]==["project_history"],report
     revision=int(sql(f"SELECT revision FROM drive_files WHERE file_id={file}"))
-    trash=owner(base_path,method="PATCH",body={"revision":revision,"action":"trash","confirm":True}).json()
-    purge={"revision":trash["revision"],"action":"purge","confirm":True,"confirm_name":"poster.png"}
+    trash=owner(base_path,method="PATCH",body={"revision":revision,"action":"trash","confirm":True},code=409).json()
+    assert trash["detail"]=="drive_in_use"
+    # A historical tombstone cannot bypass a still-live saved-version pin.
+    sql(f"UPDATE drive_files SET trashed_at=now(), revision=revision+1 WHERE file_id={file}")
+    purge={"revision":revision+1,"action":"purge","confirm":True,"confirm_name":"poster.png"}
     assert owner(base_path,method="PATCH",body=purge,code=409).json()["detail"]=="drive_in_use"
     assert owner(resource).content==image
     print("ok • file provenance, URL rewriting, projection-only private media, revalidation after revoke and purge protection")

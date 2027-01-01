@@ -38,6 +38,36 @@ pub fn wellness_attachment_ids(args: &Value) -> Result<Vec<&str>, ToolError> {
     Ok(ids)
 }
 
+/// A sent Drive reference resolved by the authenticated conversation worker.
+pub struct ChatFile {
+    pub(crate) actor: i64,
+    pub(crate) conversation: Uuid,
+    pub(crate) item: crate::detail::wire::ChatAttachment,
+}
+impl ChatFile {
+    pub fn matches(&self, actor: &Principal, id: &str) -> bool {
+        self.actor == actor.user_id.get() && self.item.id == id
+    }
+    pub fn attachment_id(&self) -> &str {
+        &self.item.id
+    }
+    pub fn conversation(&self) -> Uuid {
+        self.conversation
+    }
+    pub fn file_id(&self) -> i64 {
+        self.item.drive_file_id
+    }
+    pub fn name(&self) -> &str {
+        &self.item.name
+    }
+    pub fn mime(&self) -> &str {
+        &self.item.mime
+    }
+    pub fn size(&self) -> i64 {
+        self.item.size
+    }
+}
+
 pub(crate) struct ImageOrigin {
     pub kind: &'static str,
     pub host: String,
@@ -174,6 +204,24 @@ pub trait Tools: Send + Sync {
         _actor: &Principal,
         _call: &Call,
         _source: Option<&ChatImage>,
+        _plan: &Plan,
+        _operation_id: Uuid,
+    ) -> Result<Value, ToolError> {
+        Err(ToolError::Denied)
+    }
+    async fn prepare_chat_files(
+        &self,
+        _actor: &Principal,
+        _call: &Call,
+        _sources: &[ChatFile],
+    ) -> Result<Plan, ToolError> {
+        Err(ToolError::Denied)
+    }
+    async fn execute_chat_files(
+        &self,
+        _actor: &Principal,
+        _call: &Call,
+        _sources: &[ChatFile],
         _plan: &Plan,
         _operation_id: Uuid,
     ) -> Result<Value, ToolError> {

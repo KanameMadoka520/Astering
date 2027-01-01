@@ -22,6 +22,8 @@ METHODS = {"get", "post", "put", "patch", "delete"}
 
 
 NATIVE_OPERATIONS = {
+    ("get", "/drive/project-files"): "drive-project-files",
+    ("post", "/drive/project-files/attach"): "drive-reuse-project-file",
     ("post", "/system/mail-settings/test"): "system-test-mail",
     ("get", "/compass/spaces/{space}/audience-options"): "compass-spaces-audience-options",
     ("get", "/notes/{id}/collaboration"): "note-collaboration",

@@ -102,17 +102,40 @@ def index_contract(base):
     print('PASS current request rechecks actual category names after rename and undo', flush=True)
 
 
-def sample(base):
+def sample(base, paths):
     owner = session(base, 'mapper')
-    for query in ('page=1','page=101','category=地形&page=20'):
+    for query in paths:
         samples = []
         for _ in range(21):
             start = time.monotonic_ns()
-            response = owner('/drive/files?' + query)
+            response = owner('/drive/' + query)
             samples.append((time.monotonic_ns()-start)/1e6)
         values = sorted(samples[1:])
         print(query, 'HTTP median %.1f p95 %.1f ms %d B decoded' % (
             statistics.median(values), values[18], len(response.content)), flush=True)
+
+
+def project_library(base, db):
+    owner = session(base, 'mapper')
+    project = owner('/projects', body={'title': 'Synthetic library'}, code=201).json()['id']
+    first, second = [owner(f'/projects/{project}/tasks', body={'title': title}, code=201).json()['id']
+                     for title in ('Initial handover', 'Shared work')]
+    out(*psql, db, '-c', f"""
+        INSERT INTO task_attachments(task_id,file_id,created_by_id,created)
+          SELECT {first},id,created_by_id,created FROM files WHERE id<=6000 AND id%3=0
+          UNION ALL SELECT {second},id,created_by_id,created FROM files WHERE id<=6000 AND id%6=0;
+        ANALYZE task_attachments;
+    """)
+    overview = f'project-files?project_id={project}'
+    files = owner('/drive/' + overview).json()
+    assert files['total'] == 2000 and len(files['files']) == 60
+    assert all(r['occurrences'] == (2 if r['file']['id'] % 6 == 0 else 1) for r in files['files'])
+    assert owner('/drive/' + overview + '&file_id=6').json()['total'] == 2
+    unused = owner('/drive/files?orphan=true').json()
+    assert unused['total'] == 4001 and all(r['file_id'] % 3 for r in unused['files'])
+    assert owner('/drive/files?orphan=true&file_type=image').json()['total'] == 400
+    print('PASS 3,000 task attachments, 2,000 distinct files, 4,001 unused originals', flush=True)
+    sample(base, ['files?orphan=true', 'files?orphan=true&file_type=image', overview, overview + '&page=34'])
 
 
 def main():
@@ -132,11 +155,16 @@ def main():
         fixtures(lambda query:out(*psql,db,"-c",query),files)
         with old(db,files) as base:
             previous = responses(base)
+        if not os.environ.get('DRIVE_BASELINE'):
+            from archive_http import cli
+            cli(db, files, 'migrate', 'up')
         with new(db,files,web_root=web) as base:
             if not os.environ.get('DRIVE_BASELINE'):
                 assert responses(base) == previous
                 index_contract(base)
-            sample(base)
+            sample(base, ['files?page=1', 'files?page=101', 'files?category=地形&page=20'])
+            if not os.environ.get('DRIVE_BASELINE'):
+                project_library(base, db)
             if os.environ.get('ENGINE'):
                 env = dict(os.environ, LAB_ORIGIN=base.removesuffix('/api'), WALK_OUTPUT=str(results))
                 print('browser evidence', results.name, flush=True)

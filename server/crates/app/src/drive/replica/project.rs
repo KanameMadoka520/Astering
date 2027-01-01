@@ -106,8 +106,8 @@ impl ProjectCopies {
                 .await?;
             }
             sqlx::query(
-                "INSERT INTO drive_files(file_id,owner_id,category,pinned,revision,purging)
-               SELECT id,$2,'',false,1,false FROM unnest($1::bigint[]) AS cp(id)
+                "INSERT INTO drive_files(file_id,owner_id,category,pinned,revision,purging,origin_kind)
+               SELECT id,$2,'',false,1,false,'copy' FROM unnest($1::bigint[]) AS cp(id)
                WHERE NOT EXISTS(SELECT FROM unsplash_photos u WHERE u.file_id=cp.id)",
             )
             .bind(&batch.files)

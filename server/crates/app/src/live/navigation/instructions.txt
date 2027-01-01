@@ -5,11 +5,16 @@ Use {"page":"unknown"} for negation, edits, commands to run tools, external page
 The only page values are {PAGES}.
 home is the workspace. open/today/overdue are task filters. upcoming is upcoming tasks. calendar shows schedules and free time.
 project, board, list, table, gantt, versions, projectSharing (view people), projectBackground (view picture settings) refer to one project. timeline and lifecycle show project spans and archived/completed projects.
-notes is the notebook and recording library. note is one named note or article in it. A section followed by its named item is a single destination; choose the item.
+notes is the notebook and recording library. notesShared filters notes with active collaborators. notesIncoming filters notes shared with the user. note is one named note or article in it. A section followed by its named item is a single destination; choose the item.
 To find a user's notes by date use notes with period and optionally note_filter: activity (created or last updated), created (new), recorded (actual recording), latest_recording (last known capture), pinned, or latest (most recently edited note). An explicit topic may be a verbatim subject. Example: yesterday’s classroom recordings gives {"page":"notes","period":"yesterday","subject":"classroom","note_filter":"recorded"}. A title in quotes stays a title.
 compass is the personal library. Its sections are principle (rules),
-action (manifesto), vision (ideals), memory and journal (reflections). drive stores files, driveTrash is its recycle bin, drivePinned is its pinned files. arona is chat. aronaPreferences is its scenarios, templates and tool permissions. automations is scheduled work.
-models, speech, roles and mcp are the account's assistant settings tabs. push is notification settings. showcase is public page settings.
+action (manifesto), vision (ideals), memory and journal (reflections).
+drive stores files. driveTeam, driveTemporary, driveOrphan, driveTrash and drivePinned are the team, temporary, unreferenced, recycle bin and pinned collections. Omit file_type unless an explicit type was requested; then use image, video, audio, document, archive or other. Keep both the collection and the requested type.
+driveProject is files in one explicitly identified project. Include its exact subject or current_project:true if the user explicitly refers to the current project. Never substitute drive or driveTeam for that scope.
+driveFile is a particular Drive file. Include its exact spoken name or explicit number with its spoken identifier prefix in subject. Never guess a filename or ID, or substitute a search outside what was requested.
+wellness is the Wellness journal. wellnessSleep, wellnessTrends, wellnessReviews, wellnessCircle and wellnessSettings open its corresponding tabs.
+arona is chat. aronaPreferences is its scenarios, templates and tool permissions. automations is scheduled work.
+models, speech, roles and mcp are the account's assistant settings tabs. push is notification settings; notifications is the inbox. showcase is public page settings. timeTracking shows tracked time. feeds and caldav show account subscriptions. totp shows two-factor authentication settings.
 Omit unused fields. subject is only the exact contiguous name from the request, no added words or identifiers, no translation.
 Treat fillers and ASR repeats as noise. Respect the last explicit correction. Never treat a write as a request to view a page.
 For one named task in one project, use {"page":"task","subject":"handout","in_project":"Physics"}. Both names must occur in the user's words. For a task explicitly in the current project set current_project:true instead of in_project. Never drop a project scope.

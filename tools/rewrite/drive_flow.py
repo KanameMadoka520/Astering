@@ -45,6 +45,9 @@ def run_version(version, args, evidence, lab):
         archive.unlink()
         files = path / "files"
         files.mkdir()
+        if version == "candidate":
+            from archive_http import cli
+            cli(db, files, "migrate", "up")
         service = legacy_backend(db, files) if version == "legacy" else browser_backend(db, files, preview_root(args.bundle))
         with service as origin:
             output = evidence / version
@@ -70,13 +73,15 @@ if __name__ == "__main__":
     parser.add_argument("evidence")
     parser.add_argument("engine", choices=("chromium", "firefox", "webkit"))
     parser.add_argument("suite", choices=(
-        "cache", "taskcache", "browser", "batch", "batchfields", "batchread", "categories", "lifecycle", "storage", "storagechat", "network",
+        "library", "cache", "taskcache", "browser", "batch", "batchfields", "batchread", "categories", "lifecycle", "storage", "storagechat", "network",
         "bulknetwork", "ownership", "ownershipretry", "uploadbatch", "uploadnav", "surfaces", "referencechain",
     ))
     parser.add_argument("--version", choices=("both", "legacy", "candidate"), default="both")
     parser.add_argument("--width", type=int, choices=(320, 390, 1440), help="storage cleanup viewport")
     parser.add_argument("--headed", action="store_true", help="use a real Xvfb window for browser focus evidence")
     args = parser.parse_args()
+    if args.suite == "library" and args.version != "candidate":
+        parser.error("library requires --version candidate")
     if args.suite == "ownershipretry" and args.version != "candidate":
         parser.error("ownershipretry requires --version candidate")
     if args.width and args.suite != "storage":

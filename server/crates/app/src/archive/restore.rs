@@ -193,12 +193,21 @@ async fn install(
     sqlx::query("DELETE FROM migration")
         .execute(&mut *db)
         .await?;
-    // These base relations gained columns at revision 16. Load them only
-    // after their new columns exist, before their referencing extension rows.
-    let extended = ["aster_notes", "aster_note_segments", "compass_revisions"];
+    // Load native COPY streams with added columns only after that revision
+    // exists. Earlier backups must load their old layout before migrating.
+    let revision = manifest.map_or(0, |m| m.revision);
+    let extended: Vec<_> = [
+        ("aster_notes", 16),
+        ("aster_note_segments", 16),
+        ("compass_revisions", 16),
+        ("drive_files", 18),
+    ]
+    .into_iter()
+    .filter_map(|(name, since)| (revision >= since).then_some(name))
+    .collect();
     for (name, fields) in catalog() {
         if let Some(m) = manifest {
-            if m.revision >= 16 && extended.contains(&name) {
+            if extended.contains(&name) {
                 continue;
             }
             read_table(db, zip, m, name).await?;
@@ -220,10 +229,8 @@ async fn install(
                 .map_err(Failure)?;
             // Replace only the bootstrap cursors in this newly created DB.
             sqlx::raw_sql("DELETE FROM astering_reminder_state; DELETE FROM astering_overdue_state; DELETE FROM aster_totp_replay;").execute(&mut *db).await?;
-            if m.revision >= 16 {
-                for table in extended {
-                    read_table(db, zip, m, table).await?;
-                }
+            for table in extended {
+                read_table(db, zip, m, table).await?;
             }
             for table in schema::data_tables(m.revision) {
                 read_table(db, zip, m, table).await?;

@@ -100,6 +100,10 @@ CHECKPOINTS = {
         "ready", "read sent background image", "proposed the actual image source", "verified project background",
         "read sent background image", "proposed the actual image source", "background approval declined",
     ],
+    "task-files": [
+        "ready", "the text-only model received file metadata without contents",
+        "approved task links reused the conversation originals", "reattaching the same originals reused the task links",
+    ],
     "task-images": [
         "ready", *["approved insert returned a verified task attachment", "review declined before removing the image",
                    "approved removal kept the original attachment"] * 2,
@@ -380,7 +384,7 @@ def main(suite):
         files.mkdir()
         cli(db, files, "migrate", "init")
         cli(db, files, "migrate", "up")
-        account_count = 3 if suite == "project-grant" else 2
+        account_count = 3 if suite in ("project-grant", "task-files") else 2
         languages = ("en", "zh-CN") if suite == "dictation-gestures" else [language] * account_count
         users = [dict(signup(), language=locale) for locale in languages]
         with candidate(db, files, **settings) as base:
@@ -403,7 +407,7 @@ def main(suite):
             "compass-edit", "note-create", "note-delete", "parallel", "web-background",
             "parallel-compact", "board-background", "task-dialog", "automation-clock", "steer-recover", "runtime-timeline", "configuration",
             "project-grant", "segment-profile", "pause-stop", "unread-race", "list-order", "column-delete", "chat-navigation",
-            "output-speed", "voice-file", "write-retry", "compact-write", "long-unread", "visible-timeline", "task-images",
+            "output-speed", "voice-file", "write-retry", "compact-write", "long-unread", "visible-timeline", "task-images", "task-files",
         ):
             documents["common"] = program.encode()
             program = Path(__file__).with_name(f"arona_{model_suite.replace('-', '_')}_peer.py").read_text()

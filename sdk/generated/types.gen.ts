@@ -3039,11 +3039,18 @@ export type DriveChange = {
     readonly $schema?: string;
     action?: 'edit' | 'trash' | 'restore' | 'purge';
     category?: string;
+    /**
+     * Permanent deletion requires confirmation and an exact name. No confirmation can bypass an active reference.
+     */
     confirm?: boolean;
     confirm_name?: string;
     name?: string;
     pinned?: boolean;
     revision?: number;
+    /**
+     * On edit, set or clear the private staging flag. Omit to keep the current value.
+     */
+    temporary?: boolean;
 };
 
 export type DriveFile = {
@@ -3052,11 +3059,24 @@ export type DriveFile = {
      */
     readonly $schema?: string;
     category?: string;
+    /**
+     * Visible present-day uses of a legacy original with unknown origin. Never infer the original upload destination from this field.
+     */
+    current_areas?: Array<'task' | 'project' | 'chat' | 'compass' | 'avatar'>;
     file?: File;
     file_id?: number;
+    file_type?: 'image' | 'video' | 'audio' | 'document' | 'archive' | 'other';
+    /**
+     * An indexed holder is present. False is not authorization to delete.
+     */
+    in_use?: boolean;
+    origin_kind?: 'unknown' | 'drive' | 'temporary' | 'task' | 'project' | 'avatar' | 'chat' | 'compass' | 'import' | 'copy';
+    origin_title?: string;
+    origin_url?: string;
     pinned?: boolean;
     purging?: boolean;
     revision?: number;
+    temporary?: boolean;
     trashed_at?: string;
 };
 
@@ -3075,7 +3095,7 @@ export type DriveUsage = {
     /**
      * attachment, task_cover, project_cover, avatar, chat (sent AI conversation messages) chat_draft (only unsent AI conversation attachments), or a Compass entry, trash, revision or space background reference.
      */
-    kind?: 'attachment' | 'task_cover' | 'project_cover' | 'avatar' | 'chat' | 'chat_draft' | 'compass_entry' | 'compass_trash' | 'compass_history' | 'compass_background' | 'project_history';
+    kind?: 'attachment' | 'task_cover' | 'project_cover' | 'avatar' | 'chat' | 'chat_draft' | 'compass_entry' | 'compass_trash' | 'compass_history' | 'compass_background' | 'project_history' | 'protected';
     /**
      * Something the viewer cannot access uses this file.
      */
@@ -4184,7 +4204,7 @@ export type NavigationIntent = {
      */
     control?: 'next' | 'previous' | 'nextDay' | 'previousDay' | 'nextWeek' | 'previousWeek' | 'nextMonth' | 'previousMonth' | 'nextPage' | 'previousPage' | 'preview' | 'article' | 'transcript' | 'firstColumn' | 'lastColumn' | 'column' | 'left' | 'right' | 'top' | 'bottom' | 'scrollUp' | 'scrollDown';
     /**
-     * Find this task only within the current project. Cannot be combined with in_project.
+     * For a task scoped to the current project, or that project's files. Cannot be combined with in_project.
      */
     current_project?: boolean;
     /**
@@ -4198,7 +4218,7 @@ export type NavigationIntent = {
     /**
      * A named destination, or unknown when the command is not understood.
      */
-    page?: 'home' | 'open' | 'today' | 'overdue' | 'upcoming' | 'calendar' | 'projects' | 'project' | 'board' | 'list' | 'table' | 'gantt' | 'versions' | 'projectSharing' | 'projectBackground' | 'timeline' | 'lifecycle' | 'task' | 'notes' | 'note' | 'compass' | 'principle' | 'action' | 'vision' | 'memory' | 'journal' | 'drive' | 'driveTrash' | 'drivePinned' | 'arona' | 'aronaPreferences' | 'automations' | 'labels' | 'teams' | 'settings' | 'models' | 'speech' | 'roles' | 'mcp' | 'storage' | 'sessions' | 'push' | 'showcase' | 'profile' | 'email' | 'unknown';
+    page?: 'home' | 'open' | 'today' | 'overdue' | 'upcoming' | 'calendar' | 'projects' | 'project' | 'board' | 'list' | 'table' | 'gantt' | 'versions' | 'projectSharing' | 'projectBackground' | 'timeline' | 'lifecycle' | 'task' | 'notes' | 'note' | 'compass' | 'principle' | 'action' | 'vision' | 'memory' | 'journal' | 'drive' | 'driveTrash' | 'drivePinned' | 'arona' | 'aronaPreferences' | 'automations' | 'labels' | 'teams' | 'settings' | 'models' | 'speech' | 'roles' | 'mcp' | 'storage' | 'sessions' | 'push' | 'showcase' | 'profile' | 'email' | 'notesShared' | 'notesIncoming' | 'wellness' | 'wellnessSleep' | 'wellnessTrends' | 'wellnessReviews' | 'wellnessCircle' | 'wellnessSettings' | 'driveTeam' | 'driveTemporary' | 'driveOrphan' | 'driveProject' | 'driveFile' | 'timeTracking' | 'notifications' | 'feeds' | 'caldav' | 'totp' | 'unknown';
     /**
      * Relative period, interpreted in the account time zone.
      */
@@ -4219,6 +4239,10 @@ export type NavigationIntent = {
      * Optional calendar view.
      */
     view?: 'day' | 'week' | 'month' | 'agenda';
+    /**
+     * Optional allowlisted type for a Drive collection or project.
+     */
+    file_type?: 'image' | 'video' | 'audio' | 'document' | 'archive' | 'other';
 };
 
 export type NavigationResult = {
@@ -6337,6 +6361,10 @@ export type RunInput = {
      * Optional explicit project scope for writes. Empty uses normal account access. Current project is context only.
      */
     write_project_ids?: Array<number> | null;
+    /**
+     * Only for a conversation message. Explicitly allow the current model to read the first 64,000 bytes of each selected UTF-8 text or JSON attachment. IDs must also be in attachment_ids. Unselected files in the message provide metadata only.
+     */
+    read_text_attachment_ids?: Array<string>;
 };
 
 export type RunResult = {
@@ -9520,7 +9548,7 @@ export type VoiceCommand = {
     /**
      * Optional active control surface. A public page kind only, never a title, route or resource number.
      */
-    surface?: 'calendar' | 'notes' | 'board' | 'table';
+    surface?: 'calendar' | 'notes' | 'board' | 'table' | 'wellness' | 'compass' | 'drive' | 'settings';
     /**
      * One command. No document contents.
      */
@@ -9648,6 +9676,33 @@ export type Webhook = {
      * The id of the user if this is a user-level webhook (mutually exclusive with project_id). Set from the route, not the body.
      */
     readonly user_id?: number;
+};
+
+export type ProjectFile = {
+    attached: string;
+    attachment_id: number;
+    can_reuse: boolean;
+    file: File;
+    file_type: 'image' | 'video' | 'audio' | 'document' | 'archive' | 'other';
+    occurrences: number;
+    project_id: number;
+    project_title: string;
+    task_id: number;
+    task_title: string;
+};
+
+export type ProjectFilePage = {
+    readonly $schema?: string;
+    files: Array<ProjectFile>;
+    total: number;
+};
+
+export type ProjectFileReuse = {
+    attachment_id: number;
+    file_id: number;
+    project_id: number;
+    source_task_id: number;
+    task_id: number;
 };
 
 export type NoteActivity = {
@@ -11446,19 +11501,39 @@ export type DriveCoverRequestWritable = {
 export type DriveChangeWritable = {
     action?: 'edit' | 'trash' | 'restore' | 'purge';
     category?: string;
+    /**
+     * Permanent deletion requires confirmation and an exact name. No confirmation can bypass an active reference.
+     */
     confirm?: boolean;
     confirm_name?: string;
     name?: string;
     pinned?: boolean;
     revision?: number;
+    /**
+     * On edit, set or clear the private staging flag. Omit to keep the current value.
+     */
+    temporary?: boolean;
 };
 
 export type DriveFileWritable = {
     category?: string;
+    /**
+     * Visible present-day uses of a legacy original with unknown origin. Never infer the original upload destination from this field.
+     */
+    current_areas?: Array<'task' | 'project' | 'chat' | 'compass' | 'avatar'>;
     file_id?: number;
+    file_type?: 'image' | 'video' | 'audio' | 'document' | 'archive' | 'other';
+    /**
+     * An indexed holder is present. False is not authorization to delete.
+     */
+    in_use?: boolean;
+    origin_kind?: 'unknown' | 'drive' | 'temporary' | 'task' | 'project' | 'avatar' | 'chat' | 'compass' | 'import' | 'copy';
+    origin_title?: string;
+    origin_url?: string;
     pinned?: boolean;
     purging?: boolean;
     revision?: number;
+    temporary?: boolean;
     trashed_at?: string;
 };
 
@@ -12943,6 +13018,10 @@ export type RunInputWritable = {
      * Optional explicit project scope for writes. Empty uses normal account access. Current project is context only.
      */
     write_project_ids?: Array<number> | null;
+    /**
+     * Only for a conversation message. Explicitly allow the current model to read the first 64,000 bytes of each selected UTF-8 text or JSON attachment. IDs must also be in attachment_ids. Unselected files in the message provide metadata only.
+     */
+    read_text_attachment_ids?: Array<string>;
 };
 
 export type RunResultWritable = {
@@ -14302,7 +14381,7 @@ export type VoiceCommandWritable = {
     /**
      * Optional active control surface. A public page kind only, never a title, route or resource number.
      */
-    surface?: 'calendar' | 'notes' | 'board' | 'table';
+    surface?: 'calendar' | 'notes' | 'board' | 'table' | 'wellness' | 'compass' | 'drive' | 'settings';
     /**
      * One command. No document contents.
      */
@@ -14345,6 +14424,23 @@ export type WebhookWritable = {
      * The target URL where the POST request with the webhook payload will be made.
      */
     target_url?: string;
+};
+
+export type ProjectFileWritable = {
+    attached: string;
+    attachment_id: number;
+    can_reuse: boolean;
+    file_type: 'image' | 'video' | 'audio' | 'document' | 'archive' | 'other';
+    occurrences: number;
+    project_id: number;
+    project_title: string;
+    task_id: number;
+    task_title: string;
+};
+
+export type ProjectFilePageWritable = {
+    files: Array<ProjectFileWritable>;
+    total: number;
 };
 
 export type PaginatedCompassAudienceOptionWritable = {
@@ -16954,6 +17050,12 @@ export type DriveListData = {
         trash?: boolean;
         pinned?: boolean;
         images?: boolean;
+        file_type?: 'image' | 'video' | 'audio' | 'document' | 'archive' | 'other';
+        temporary?: boolean;
+        /**
+         * Include only unreferenced originals. Requires a personal session to verify encrypted history.
+         */
+        orphan?: boolean;
     };
     url: '/drive/files';
 };
@@ -16979,6 +17081,12 @@ export type DriveListResponse = DriveListResponses[keyof DriveListResponses];
 export type DriveUploadData = {
     body: {
         file: Blob | File;
+    };
+    headers?: {
+        /**
+         * Private upload entry point. Does not grant access to a space.
+         */
+        'X-Astering-Drive-Destination'?: 'drive' | 'temporary' | 'compass';
     };
     path?: never;
     query?: never;
@@ -25708,6 +25816,65 @@ export type CompassSpacesAudienceOptionsResponses = {
 };
 
 export type CompassSpacesAudienceOptionsResponse = CompassSpacesAudienceOptionsResponses[keyof CompassSpacesAudienceOptionsResponses];
+
+export type DriveProjectFilesData = {
+    body?: never;
+    path?: never;
+    query?: {
+        project_id?: number;
+        /**
+         * With project_id, page the tasks using this original.
+         */
+        file_id?: number;
+        file_type?: 'image' | 'video' | 'audio' | 'document' | 'archive' | 'other';
+        search?: string;
+        page?: number;
+    };
+    url: '/drive/project-files';
+};
+
+export type DriveProjectFilesErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type DriveProjectFilesError = DriveProjectFilesErrors[keyof DriveProjectFilesErrors];
+
+export type DriveProjectFilesResponses = {
+    /**
+     * Visible attachments only
+     */
+    200: ProjectFilePage;
+};
+
+export type DriveProjectFilesResponse = DriveProjectFilesResponses[keyof DriveProjectFilesResponses];
+
+export type DriveReuseProjectFileData = {
+    body: ProjectFileReuse;
+    path?: never;
+    query?: never;
+    url: '/drive/project-files/attach';
+};
+
+export type DriveReuseProjectFileErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type DriveReuseProjectFileError = DriveReuseProjectFileErrors[keyof DriveReuseProjectFileErrors];
+
+export type DriveReuseProjectFileResponses = {
+    /**
+     * Existing or new attachment
+     */
+    200: TaskAttachment;
+};
+
+export type DriveReuseProjectFileResponse = DriveReuseProjectFileResponses[keyof DriveReuseProjectFileResponses];
 
 export type ConvertCameraPhotoData = {
     body: {

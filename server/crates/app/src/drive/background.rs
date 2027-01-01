@@ -53,7 +53,9 @@ pub(super) async fn upload(
     let (mut stage, hash) = upload::picture(&app, form, &headers, images::Use::Background).await?;
     let mut tx = app.write(&actor, id).await?;
     app.0.drive.check_background(&mut tx, id, &headers).await?;
-    stage.save(&mut tx, actor.id()).await?;
+    stage
+        .save(&mut tx, actor.id(), upload::Origin::Project(id))
+        .await?;
     let released = set(&mut tx, id, stage.file.id, &hash).await?;
     actor.revalidate(&mut tx).await?;
     blob::commit_files(tx, || stage.pending.commit()).await?;

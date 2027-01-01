@@ -13,15 +13,25 @@ def corresponding(old, new, path):
     left = identity["normalized"](old(path))
     right = identity["normalized"](new(path))
 
-    def legacy_shape(value):
-        if isinstance(value, dict):
-            return {key: legacy_shape(item) for key, item in value.items()
-                    if key not in {"restricted", "can_manage_audience", "audience"}}
-        if isinstance(value, list):
-            return [legacy_shape(item) for item in value]
-        return value
+    # Preserve every .81 value (including shared field names). The native
+    # audit trail and permission controls are extensions, not legacy fields.
+    extra = {"restricted", "can_manage_audience", "audience", "actions", "source",
+             "created_by", "updated_by", "created_source", "restored_from_revision"}
 
-    assert left == legacy_shape(right), f"{path} differs from .81"
+    def compare(before, current, key_path):
+        if isinstance(before, dict) and isinstance(current, dict):
+            assert not (before.keys() - current.keys()), (key_path, "missing", before.keys() - current.keys())
+            assert not (current.keys() - before.keys() - extra), (key_path, "extra", current.keys() - before.keys())
+            for key, item in before.items():
+                compare(item, current[key], f"{key_path}.{key}")
+        elif isinstance(before, list) and isinstance(current, list):
+            assert len(before) == len(current), (key_path, "length")
+            for index, (a, b) in enumerate(zip(before, current)):
+                compare(a, b, f"{key_path}[{index}]")
+        else:
+            assert before == current, f"{key_path} differs from .81"
+
+    compare(left, right, path)
     return right
 
 
@@ -66,12 +76,15 @@ def checks(go, base, accounts):
     corresponding(old,owner,ep)
     item = owner(ep).json()
     assert item["tags"] == ["路线","__"] and item["pinned"]
+    assert item["created_by"]["id"] == item["updated_by"]["id"] == uid
+    assert item["actions"] == ["created"]
     assert owner(ep,method="PUT",body=item).json()["revision"] == 1
     patched = owner(ep,method="PATCH",body=[
         {"op":"test","path":"/revision","value":1},
         {"op":"add","path":"/tags/-","value":"新增"},{"op":"replace","path":"/title","value":"坚持"}],
         **{"Content-Type":"application/json-patch+json"}).json()
     assert patched["revision"] == 2 and patched["tags"][-1] == "新增"
+    assert patched["actions"] == ["edited"] and patched["source"] == "account"
     assert corresponding(old,owner,ep+"/revisions")["total"] == 2
     assert corresponding(old,owner,ep+"/revisions/2")["title"] == "坚持"
     owner(ep,method="PATCH",body={"revision":1,"quote":"outdated"},code=409)
@@ -145,10 +158,14 @@ def checks(go, base, accounts):
     owner(ep,method="PATCH",body={"content":"<p>已移除</p>","revision":1})
     usages = writer(personal_file+"/usages").json()
     assert {u["kind"] for u in usages} == {"compass_history","compass_background"}
-    writer(personal_file,method="PATCH",body={"action":"trash","revision":2},code=409)
-    writer(personal_file,method="PATCH",body={"action":"trash","revision":2,"confirm":True})
+    trash = {"action":"trash","revision":2}
+    for confirmation in (False, True):
+        blocked = writer(personal_file,method="PATCH",body={**trash,"confirm":confirmation},code=409)
+        assert blocked.json()["detail"] == "drive_in_use"
+    # Model a legacy tombstone so the permanent-deletion guard is exercised too.
+    sql(f"UPDATE drive_files SET trashed_at=now(), revision=revision+1 WHERE file_id={fid}")
     purge = {"action":"purge","revision":3,"confirm_name":"poster.png","confirm":True}
-    writer(personal_file,method="PATCH",body=purge,code=409)
+    assert writer(personal_file,method="PATCH",body=purge,code=409).json()["detail"] == "drive_in_use"
     owner(path,method="PATCH",body={"background_file_id":0,"revision":2})
     assert writer(personal_file+"/usages").json()[0]["kind"] == "compass_history"
     assert owner(ep+"/revisions/1/restore",body={"expected_revision":2}).json()["image_count"] == 1

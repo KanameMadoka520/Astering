@@ -61,7 +61,7 @@ def stage(base):
                 space=space, fid=fid, task=task, aid=aid, version=version['id'])
 
 
-def check(base, db, files, state, *, revoke=False, revoked=False, changed=False):
+def check(base, db, files, state, *, legacy, revoke=False, revoked=False, changed=False):
     req, owner, reader, editor, stranger = clients(base)
     fid, task, aid = state['fid'], state['task'], state['aid']
     parent = '/projects/' + str(state['project'])
@@ -95,6 +95,18 @@ def check(base, db, files, state, *, revoke=False, revoked=False, changed=False)
         return update(editor, base, path, {'revision': rev, 'action': action, 'confirm': confirm,
                                            'confirm_name': NAME}, status)
 
+    def protect_recycle():
+        if legacy:
+            assert patch('trash', False, 409)['detail'] == 'drive_confirm'
+            patch('trash')
+        else:
+            assert patch('trash', False, 409)['detail'] == 'drive_in_use'
+            assert patch('trash', status=409)['detail'] == 'drive_in_use'
+            assert req(f'/drive/files?orphan=true&file_id={fid}', who=editor)['total'] == 0
+            # Rehearse a tombstone accepted before the new trash guard.
+            sql(db, f'UPDATE drive_files SET trashed_at=now(), revision=revision+1 WHERE file_id={fid}')
+        assert patch('purge', status=409)['detail'] == 'drive_in_use'
+
     def legal():
         assert req(record, who=reader)['cover_image_attachment_id'] == aid
         assert img in req(record, who=reader)['description']
@@ -118,9 +130,7 @@ def check(base, db, files, state, *, revoke=False, revoked=False, changed=False)
         assert not any(u.get('restricted') for u in uses)
     if revoke:
         tags = {url: file(editor, url) for url in link+[chart]}
-        assert patch('trash', False, 409)['detail'] == 'drive_confirm'
-        patch('trash')
-        assert patch('purge', status=409)['detail'] == 'drive_in_use'
+        protect_recycle()
         for url in tags:
             file(editor, url)
         patch('restore')
@@ -130,15 +140,14 @@ def check(base, db, files, state, *, revoke=False, revoked=False, changed=False)
         for url, tag in tags.items():
             file(editor, url, False, **({'If-None-Match': tag} if tag else {}))
         legal()
-        print('PASS trash, restore, assignment and team revocation with warm validators', flush=True)
+        print('PASS trash and purge guards, legacy restore and team revocation with warm validators', flush=True)
     if revoke or revoked:
         uses = req(path+'/usages', who=editor)
         assert len(uses) == 5 and all(u.get('restricted') and not u.get('title') and not u.get('url')
                                       for u in uses), uses
         for url in link+[chart]:
             file(editor, url, False)
-        patch('trash')
-        assert patch('purge', status=409)['detail'] == 'drive_in_use'
+        protect_recycle()
         patch('restore')
         stats()
     print('PASS one original, five usage kinds, four accounts, media isolation', flush=True)
@@ -157,9 +166,9 @@ def main():
             print(before.__name__, 'to', after.__name__, flush=True)
             with before(db, files) as base:
                 state = stage(base)
-                check(base, db, files, state)
+                check(base, db, files, state, legacy=before is old)
             with after(db, files) as base:
-                check(base, db, files, state, revoke=True)
+                check(base, db, files, state, legacy=after is old, revoke=True)
             # Seed a second ownership state only while both applications are
             # offline. This tests authorization after a handover, not the
             # separate licence-gated administrative transfer endpoint.
@@ -169,7 +178,7 @@ def main():
                                  RETURNING owner_id''').splitlines()[0]) == state['next_owner']
             for app in before, after:
                 with app(db, files) as base:
-                    check(base, db, files, state, revoked=True, changed=True)
+                    check(base, db, files, state, legacy=app is old, revoked=True, changed=True)
             print('PASS handover fixture, old owner lost project access but retained the team space', flush=True)
 
 

@@ -137,11 +137,13 @@ async fn insert_blob(
     .execute(&mut **tx)
     .await
     .map_err(|_| Error::Storage)?;
-    sqlx::query("INSERT INTO drive_files(file_id,owner_id,revision) VALUES($1,$2,1)")
-        .bind(file.drive_file_id)
-        .bind(uid)
-        .execute(&mut **tx)
-        .await
-        .map_err(|_| Error::Storage)?;
+    sqlx::query(
+        "INSERT INTO drive_files(file_id,owner_id,revision,origin_kind) VALUES($1,$2,1,'chat')",
+    )
+    .bind(file.drive_file_id)
+    .bind(uid)
+    .execute(&mut **tx)
+    .await
+    .map_err(|_| Error::Storage)?;
     Ok(())
 }

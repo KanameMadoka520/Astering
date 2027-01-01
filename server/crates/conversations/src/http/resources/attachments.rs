@@ -2,6 +2,7 @@ mod drive;
 mod evidence;
 mod export;
 pub(in crate::http) use evidence::{Budget as EvidenceBudget, Evidence};
+pub(in crate::http) use media::{clean as clean_name, is_image, safe_mime};
 mod media;
 
 use super::{Access, Actor, Api, Body, ChatPath, NamedJson, id_of};
@@ -93,6 +94,10 @@ fn response(
             header::CACHE_CONTROL,
             HeaderValue::from_static("private, no-cache"),
         );
+    } else {
+        result
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     }
     let h = result.headers_mut();
     let name = media::clean(name).unwrap_or_else(|| "attachment".to_owned());
@@ -160,7 +165,10 @@ impl Blobs<'_> {
         } else {
             self.files.legacy(&item.id)?
         };
-        if bytes.len() as i64 != item.size || media::hash(&bytes) != item.id {
+        let digest = media::hash(&bytes);
+        if bytes.len() as i64 != item.size
+            || (digest != item.id && media::reference_id(file, &item.mime, &digest) != item.id)
+        {
             return Err(Error::Missing);
         }
         Ok(bytes)
@@ -230,10 +238,7 @@ async fn download(
                 return Err(Error::Changed);
             }
             cancel.check()?;
-            let validator = item
-                .mime
-                .starts_with("image/")
-                .then_some((item.id.as_str(), &headers));
+            let validator = media::is_image(&item.mime).then_some((item.id.as_str(), &headers));
             response(&item.name, &item.mime, bytes, validator)
         })
         .await
@@ -430,9 +435,30 @@ impl Change {
                 Draft::Remove(_) => (),
                 _ => {
                     let item = new.as_ref().ok_or(Error::InvalidAttachment)?;
-                    if item.id != current.id
-                        && (item.drive_file_id == 0 || item.drive_file_id != current.drive_file_id)
-                    {
+                    let same = match draft {
+                        Draft::Existing(_) => {
+                            // For ordinary files, the selected Drive original
+                            // takes precedence over a duplicate byte sequence.
+                            item.drive_file_id == current.drive_file_id
+                                || (media::is_image(&item.mime) && item.id == current.id)
+                        }
+                        Draft::Bytes(_, data) => {
+                            let hash = if pending.is_some() {
+                                media::hash(data)
+                            } else {
+                                item.id.clone()
+                            };
+                            (media::is_image(&item.mime) || item.name == current.name)
+                                && (hash == current.id
+                                    || media::reference_id(
+                                        current.drive_file_id,
+                                        &item.mime,
+                                        &hash,
+                                    ) == current.id)
+                        }
+                        Draft::Remove(_) => false,
+                    };
+                    if !same {
                         continue;
                     }
                     match (Blobs {
@@ -474,6 +500,7 @@ impl Change {
             {
                 cancel.check()?;
                 item.drive_file_id = access.allocate_file()?;
+                item.id = media::reference_id(item.drive_file_id, &item.mime, &item.id);
                 *pending = Some(inner.stage_drive(item.drive_file_id, data)?);
             }
             saved_item = to_raw_value(item)?;

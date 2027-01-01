@@ -6,7 +6,12 @@ use crate::{Directory, Error, Files, Inner, Owner, Result, Uuid, record::Record,
 use astering_identity::{Identity, Principal};
 use rustix::fs::{self, Dir, Mode, OFlags};
 use serde::Deserialize;
-use std::{collections::BTreeMap, fs::File, os::unix::fs::MetadataExt};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::File,
+    os::unix::fs::MetadataExt,
+    sync::Arc,
+};
 use tokio::runtime::Handle;
 
 pub struct DriveUsage {
@@ -65,6 +70,9 @@ fn usage(
 }
 
 type Pin = (i64, Uuid);
+// A per-account hint for browsing. Never use this index for irreversible
+// deletion. Only numeric pins are cached, never chat names, text or keys.
+pub(crate) type LinkIndex = BTreeMap<Uuid, (Stamp, Arc<[i64]>)>;
 
 fn author(error: astering_identity::AuthError) -> Error {
     if error.status.is_server_error() {
@@ -110,6 +118,69 @@ impl Folder {
 }
 
 impl Directory {
+    /// Include legacy files recovered without their SQL pins in the owner's
+    /// unused-file filter. Scan once per directory, not once per candidate.
+    /// The caller checks live SQL pins in a later snapshot. All current writers
+    /// pin in the DB before publishing any change to a conversation.
+    pub async fn drive_linked_ids(&self, owner: Owner) -> Result<Vec<i64>> {
+        self.job(&self.0.readers, move |inner, cancel| {
+            let files = match inner.files(owner) {
+                Ok(f) => f,
+                Err(Error::Missing) => return Ok(Vec::new()),
+                Err(e) => return Err(e),
+            };
+            let account = inner.account(owner);
+            let mut next = LinkIndex::new();
+            let mut remaining = 32_768usize;
+            let mut ids = BTreeSet::new();
+            files.visit(|id, stamp| {
+                cancel.check()?;
+                let cached = account.drive_links.lock().get(&id).cloned();
+                let links = if let Some((_, links)) = cached.filter(|(was, _)| *was == stamp) {
+                    links
+                } else {
+                    let (opened, bytes) = files.load_record(id)?;
+                    if opened != stamp || files.stamp(id)? != stamp {
+                        return Err(Error::Changed);
+                    }
+                    let recovered = References::from_bytes(&bytes)?;
+                    let record: Stored = serde_json::from_slice(&bytes)?;
+                    if record.id != id {
+                        return Err(Error::InvalidRecord);
+                    }
+                    let mut keys = recovered.drive;
+                    keys.extend(
+                        record
+                            .draft_attachments
+                            .iter()
+                            .chain(
+                                record
+                                    .turns
+                                    .iter()
+                                    .chain(record.contexts.iter().flatten().flatten())
+                                    .flat_map(|part| part.attachments.iter()),
+                            )
+                            .map(|a| a.drive_file_id)
+                            .filter(|id| *id > 0),
+                    );
+                    keys.into_iter().collect::<Vec<_>>().into()
+                };
+                ids.extend(links.iter().copied());
+                if ids.len() > 500_000 {
+                    return Err(Error::Limit);
+                }
+                if next.len() < 8192 && links.len() <= remaining {
+                    remaining -= links.len();
+                    next.insert(id, (stamp, links));
+                }
+                Ok(())
+            })?;
+            *account.drive_links.lock() = next;
+            Ok(ids.into_iter().collect())
+        })
+        .await
+    }
+
     /// Resolve only the saved records named by this owner's SQL pins. The
     /// explicit purge sweep can also pass the IDs of recovered live references.
     pub async fn reconcile_drive_pins(

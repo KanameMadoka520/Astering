@@ -1,4 +1,4 @@
-//! Same destination vocabulary as .81. The model only provides a *candidate*.
+//! The allowlisted destination vocabulary. The model only provides a candidate.
 use super::*;
 use serde::Serialize;
 use unicode_normalization::UnicodeNormalization;
@@ -48,6 +48,24 @@ pub(super) const PAGE: &[&str] = &[
     "showcase",
     "profile",
     "email",
+    "notesShared",
+    "notesIncoming",
+    "wellness",
+    "wellnessSleep",
+    "wellnessTrends",
+    "wellnessReviews",
+    "wellnessCircle",
+    "wellnessSettings",
+    "driveTeam",
+    "driveTemporary",
+    "driveOrphan",
+    "driveProject",
+    "driveFile",
+    "timeTracking",
+    "notifications",
+    "feeds",
+    "caldav",
+    "totp",
     "unknown",
 ];
 pub(super) const NOTE_FILTER: &[&str] = &[
@@ -72,6 +90,40 @@ pub(super) const PERIOD: &[&str] = &[
     "lastMonth",
 ];
 pub(super) const VIEW: &[&str] = &["day", "week", "month", "agenda"];
+const FILE_TYPE: &[&str] = &["image", "video", "audio", "document", "archive", "other"];
+
+fn drive_collection(page: &str) -> bool {
+    matches!(
+        page,
+        "drive"
+            | "driveTrash"
+            | "drivePinned"
+            | "driveTeam"
+            | "driveTemporary"
+            | "driveOrphan"
+            | "driveProject"
+    )
+}
+
+const SURFACES: &[&str] = &[
+    "calendar", "notes", "board", "table", "wellness", "compass", "drive", "settings",
+];
+
+pub(crate) fn navigation_schema(doc: &mut Value) {
+    let schemas = &mut doc["components"]["schemas"];
+    let intent = &mut schemas["NavigationIntent"]["properties"];
+    intent["page"]["enum"] = json!(PAGE);
+    intent["file_type"] = json!({
+        "description":"Optional allowlisted type for a Drive collection or project.",
+        "enum":FILE_TYPE,
+        "type":"string"
+    });
+    intent["current_project"]["description"] = json!(
+        "For a task scoped to the current project, or that project's files. Cannot be combined with in_project."
+    );
+    schemas["VoiceCommand"]["properties"]["surface"]["enum"] = json!(SURFACES);
+}
+
 fn controls(surface: &str) -> Vec<&'static str> {
     let mut list = match surface {
         "calendar" => vec![
@@ -95,6 +147,7 @@ fn controls(surface: &str) -> Vec<&'static str> {
         ],
         "board" => vec!["next", "previous", "firstColumn", "lastColumn", "column"],
         "table" => vec!["left", "right"],
+        "wellness" | "compass" | "drive" | "settings" => vec![],
         _ => return vec![],
     };
     list.extend(["top", "bottom", "scrollUp", "scrollDown"]);
@@ -234,7 +287,7 @@ impl Command {
             "assistant" => {
                 self.profile_id.len() <= 80
                     && self.connection_id.len() <= 80
-                    && (self.surface.is_empty() || !controls(&self.surface).is_empty())
+                    && (self.surface.is_empty() || SURFACES.contains(&self.surface.as_str()))
                     && self.recent.len() <= 4
                     && self.recent.iter().all(|t| {
                         words(&t.text) && t.page != "unknown" && PAGE.contains(&t.page.as_str())
@@ -339,7 +392,7 @@ fn local_match(raw: &str) -> Value {
         return unknown("uncertain");
     };
     if !PAGE.contains(&page)
-        || page == "unknown"
+        || matches!(page, "unknown" | "driveProject" | "driveFile")
         || !(0.64..=1.001).contains(&score)
         || !(0.0..=2.).contains(&margin)
     {
@@ -373,6 +426,8 @@ struct Intent {
     #[serde(skip_serializing_if = "empty")]
     in_project: String,
     #[serde(skip_serializing_if = "empty")]
+    file_type: String,
+    #[serde(skip_serializing_if = "empty")]
     current_project: bool,
     #[serde(skip_serializing_if = "empty")]
     control: String,
@@ -400,6 +455,8 @@ impl Intent {
             || !self.period.is_empty()
                 && (!matches!(page, "calendar" | "notes")
                     || !PERIOD.contains(&self.period.as_str()))
+            || !self.file_type.is_empty()
+                && (!drive_collection(page) || !FILE_TYPE.contains(&self.file_type.as_str()))
             || !self.note_filter.is_empty()
                 && (page != "notes" || !NOTE_FILTER.contains(&self.note_filter.as_str()))
         {
@@ -439,14 +496,23 @@ impl Intent {
                     | "vision"
                     | "memory"
                     | "journal"
+                    | "driveFile"
+                    | "driveProject"
             );
         if !self.subject.is_empty() && !named
-            || !q.contains(&self.subject, false)
+            || !q.contains(&self.subject, matches!(page, "driveFile" | "driveProject"))
             || !q.contains(&self.in_project, false)
         {
             return Err("ungrounded");
         }
-        if (!self.in_project.is_empty() || self.current_project)
+        if page == "driveProject" {
+            if self.subject.is_empty() != self.current_project
+                || !self.in_project.is_empty()
+                || self.reference.is_some()
+            {
+                return Err("scope");
+            }
+        } else if (!self.in_project.is_empty() || self.current_project)
             && (page != "task"
                 || self.subject.is_empty()
                 || self.reference.is_some()
@@ -461,6 +527,7 @@ impl Intent {
                 || !self.note_filter.is_empty()
                 || !self.period.is_empty()
                 || !self.view.is_empty()
+                || !self.file_type.is_empty()
                 || (self.control == "column") == self.subject.is_empty())
         {
             return Err("context");
@@ -475,7 +542,7 @@ impl Intent {
             {
                 return Err("context");
             }
-        } else if matches!(page, "task" | "note") && self.subject.is_empty() {
+        } else if matches!(page, "task" | "note" | "driveFile") && self.subject.is_empty() {
             return Err("ungrounded");
         }
         Ok(())
@@ -485,6 +552,44 @@ impl Intent {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn current_destinations_preserve_drive_scope() {
+        let q: Command = serde_json::from_value(json!({
+            "text":"Show Physics project audio and the file numbered 5",
+            "method":"assistant",
+            "surface":"drive",
+            "recent":[{"page":"project","text":"Earlier project Biology"}]
+        }))
+        .unwrap();
+        let parse = |v: Value| q.parse(&v.to_string());
+        assert!(
+            parse(json!({"page":"driveProject","subject":"Physics","file_type":"audio"})).is_ok()
+        );
+        assert!(parse(json!({"page":"driveTemporary","file_type":"audio"})).is_ok());
+        assert!(parse(json!({"page":"drive","control":"scrollDown"})).is_ok());
+        assert_eq!(
+            parse(json!({"page":"drive","control":"next"})),
+            Err("context")
+        );
+        assert_eq!(parse(json!({"page":"driveProject"})), Err("scope"));
+        assert_eq!(
+            parse(json!({"page":"driveProject","subject":"Biology"})),
+            Err("ungrounded")
+        );
+        assert_eq!(
+            parse(json!({"page":"driveFile","subject":"Unspoken title"})),
+            Err("ungrounded")
+        );
+        assert_eq!(
+            parse(json!({"page":"driveFile","subject":"5","file_type":"audio"})),
+            Err("invalid")
+        );
+        assert_eq!(
+            parse(json!({"page":"wellnessSleep","file_type":"audio"})),
+            Err("invalid")
+        );
+    }
+
     #[test]
     fn small_schema_and_grounded_destinations() {
         let q:Command=serde_json::from_value(json!({"text":"打开 Physics 看板的验收列","surface":"board","method":"assistant","recent":[{"text":"Lab 123 Hand Out","page":"note"}]})).unwrap();

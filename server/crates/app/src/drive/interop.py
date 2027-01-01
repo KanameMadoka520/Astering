@@ -181,15 +181,13 @@ def checks(go, base, root, accounts):
     assert owner(f"{DRIVE}/{other_id}/download").content == image
     owner(attachments+"/"+str(batch["success"][0]["id"]), method="DELETE", code=204)
     assert owner(f"{DRIVE}/{other_id}/download").content == image
-    assert change(4, "trash", 409)["detail"] == "drive_confirm"
-    assert change(4, "trash", confirm=True)["revision"] == 5
+    assert change(4, "trash", 409)["detail"] == "drive_in_use"
+    assert change(4, "trash", 409, confirm=True)["detail"] == "drive_in_use"
     assert owner(link).content == image
-    owner(path+"/attach", body={"revision": 5, "task_id": second}, code=409)
     def purge(rev=5, code=409):
         return change(rev, "purge", code, confirm=True, confirm_name=title)
 
-    assert purge()["detail"] == "drive_in_use"
-    assert change(5, "purge", 409, confirm=True, confirm_name="wrong")["detail"] == "drive_confirm"
+    assert change(4, "purge", 409, confirm=True, confirm_name=title)["detail"] == "drive_confirm"
     clean = f'<p>保留</p><img src="https://else.example/api/v2{link}">'
     dirty = clean + f'<img src="/api/v1{link}"><img data-src="/api/v2{link}/preview?size=sm">'
     sql(f"""UPDATE tasks SET cover_image_attachment_id={aid}, description='{dirty}' WHERE id={tid};
@@ -200,6 +198,9 @@ def checks(go, base, root, accounts):
     assert sql(f"SELECT description FROM tasks WHERE id={tid} AND cover_image_attachment_id=0") == clean
     assert sql(f"SELECT comment FROM task_comments WHERE task_id={tid}") == clean
     owner(link, code=404, **etag)
+    assert change(4, "trash")["revision"] == 5
+    owner(path+"/attach", body={"revision": 5, "task_id": second}, code=409)
+    assert change(5, "purge", 409, confirm=True, confirm_name="wrong")["detail"] == "drive_confirm"
     print("ok • batch partial success, trash protection, unlink repairs cover, body and comments")
 
     pin = str(uuid.uuid4())
@@ -340,9 +341,203 @@ def presentation(go, base, root, accounts):
     print("ok • avatar auth, escaping, bounded sizes, source changes, private originals and .81 provider interop")
 
 
+def library(base, root, accounts):
+    (_, _, owner_token, _), (member_uid, member_login, member_token, _), (_, _, op_token, _) = accounts
+    owner, member, operator = (client(base, token) for token in (owner_token, member_token, op_token))
+    marker = "library-" + uuid.uuid4().hex[:8]
+    project_files = "/drive/project-files"
+    member_name = member_login["username"]
+
+    def upload(call, name, data=b"synthetic note", **headers):
+        return call(DRIVE, files={"file": (marker + name, data)}, **headers).json()
+
+    def personal(call, file_id, filters=""):
+        page = call(f"{DRIVE}?file_id={file_id}{filters}").json()
+        assert page["total"] == len(page["files"])
+        return page["files"]
+
+    staged = upload(member, ".txt", **{"X-Astering-Drive-Destination": "temporary"})
+    staged_id = staged["file_id"]
+    assert staged["origin_kind"] == "temporary" and staged["temporary"]
+    assert not personal(owner, staged_id)
+    row, = personal(member, staged_id, "&temporary=true&orphan=true&file_type=document")
+    assert row["file_type"] == "document" and not row["in_use"]
+    upload(member, ".bin", b"\0\x01")
+    member(DRIVE, files={"file": ("unknown.txt", b"unknown")}, code=422,
+           **{"X-Astering-Drive-Destination": "project"})
+    kept = member(f"{DRIVE}/{staged_id}", method="PATCH", body={
+        "action": "edit", "revision": staged["revision"], "name": marker + ".txt",
+        "temporary": False,
+    }).json()
+    assert not kept["temporary"] and kept["origin_kind"] == "temporary"
+    assert not personal(member, staged_id, "&temporary=true")
+    assert personal(member, staged_id, "&orphan=true")
+
+    classes = {
+        "document": (".docx", b"PK\x03\x04"),
+        "archive": (".zip", b"PK\x03\x04"),
+        "audio": (".mp3", b"\0\x01"),
+        "video": (".mp4", b"\0\x01"),
+        "image": (".png", png()),
+    }
+    for kind, (suffix, contents) in classes.items():
+        original = upload(member, suffix, contents)
+        row, = personal(member, original["file_id"], f"&file_type={kind}")
+        assert row["origin_kind"] == "drive" and row["file_type"] == kind
+        assert not row["temporary"] and not row["in_use"]
+    assert member(f"{DRIVE}?file_type=other&search={marker}").json()["total"] == 1
+    member(f"{DRIVE}?file_type=invalid", code=422)
+    member(f"{DRIVE}?temporary=invalid", code=422)
+    member(f"{DRIVE}?orphan=invalid", code=422)
+
+    staged_rows = []
+    for index in range(61):
+        row = upload(member, f"-page-{index:02}.txt",
+                     **{"X-Astering-Drive-Destination": "temporary"})
+        staged_rows.append(row["file_id"])
+    filtered = f"{DRIVE}?temporary=true&orphan=true&file_type=document&search={marker}-page"
+    first, second, third = (member(f"{filtered}&page={page}").json() for page in (1, 2, 3))
+    assert [first["total"], second["total"], third["total"]] == [61, 61, 61]
+    assert [row["file_id"] for row in first["files"]] == list(reversed(staged_rows[1:]))
+    assert [row["file_id"] for row in second["files"]] == staged_rows[:1]
+    assert third["files"] == []
+    print("ok • provenance, temporary lifecycle, six file types, filtered pagination and account isolation")
+
+    chat_id = member("/ai/conversations", body={"title": "Synthetic library draft"}, code=201).json()["id"]
+    chat = f"/ai/conversations/{chat_id}"
+    member(chat + "/attachments/from-drive", body={"file_id": staged_id}, code=201)
+    sql(f"DELETE FROM drive_chat_refs WHERE owner_id={member_uid} AND file_id={staged_id}")
+    assert not personal(member, staged_id, "&orphan=true")
+    current, = personal(member, staged_id)
+    blocked = member(f"{DRIVE}/{staged_id}", method="PATCH", code=409, body={
+        "action": "trash", "revision": current["revision"], "confirm": True,
+    }).json()
+    assert blocked["detail"] == "drive_in_use"
+    assert sql(f"SELECT count(*) FROM drive_chat_refs WHERE file_id={staged_id}") == "1"
+    member(chat, method="DELETE", code=204)
+    assert personal(member, staged_id, "&orphan=true")
+    print("ok • encrypted conversation references protect files even when their SQL pin is missing")
+
+    project_id, other_project_id = [
+        owner("/projects", body={"title": marker + label}, code=201).json()["id"]
+        for label in ("-primary", "-alternate")
+    ]
+    project = f"/projects/{project_id}"
+    other_project = f"/projects/{other_project_id}"
+    source, target, spare = [
+        owner(project + "/tasks", body={"title": marker + label}, code=201).json()["id"]
+        for label in ("-source", "-target", "-spare")
+    ]
+    foreign = owner(other_project + "/tasks", body={"title": marker + "-foreign"}, code=201).json()["id"]
+    team_id = owner("/teams", body={"name": marker}, code=201).json()["id"]
+    team = f"/teams/{team_id}"
+    owner(team + "/members", body={"username": member_name}, code=201)
+    for project_path in (project, other_project):
+        owner(project_path + "/teams", body={"team_id": team_id, "permission": 1}, code=201)
+
+    contents = b"synthetic project library document"
+    uploaded = member(f"/tasks/{source}/attachments", code=201,
+                      files={"files": (marker + "-shared.txt", contents)}).json()["success"][0]
+    file_id, attachment = uploaded["file"]["id"], uploaded["id"]
+    file_path = f"{DRIVE}/{file_id}"
+    download = f"/tasks/{source}/attachments/{attachment}"
+    original, = personal(member, file_id)
+    assert original["origin_kind"] == "task" and original["origin_url"] == f"/tasks/{source}"
+    assert original["origin_title"] == marker + "-source" and original["in_use"]
+    # Model an earlier upload in this synthetic account. Live uses are
+    # helpful context but must never become asserted upload provenance.
+    sql(f"UPDATE drive_files SET origin_kind='unknown',origin_target=NULL WHERE file_id={file_id}")
+    legacy, = personal(member, file_id)
+    assert legacy["current_areas"] == ["task"] and legacy["origin_kind"] == "unknown"
+    assert "origin_url" not in legacy and "origin_title" not in legacy
+    sql(f"UPDATE drive_files SET origin_kind='task',origin_target={source} WHERE file_id={file_id}")
+    assert not personal(member, file_id, "&orphan=true")
+    assert not personal(owner, file_id)
+    owner(file_path + "/download", code=404)
+    operator(project_files + f"?project_id={project_id}", code=403)
+    operator(download, code=403)
+    member(project_files + f"?file_id={file_id}", code=422)
+    member(project_files + "?file_type=invalid", code=422)
+    listed = project_files + f"?project_id={project_id}&file_type=document&search={marker}"
+    row, = member(listed).json()["files"]
+    assert row["can_reuse"] and row["occurrences"] == 1 and row["file"]["id"] == file_id
+    assert row["attachment_id"] == attachment and row["project_title"] == marker + "-primary"
+    private_fields = {"category", "pinned", "temporary", "owner_id", "origin_url", "origin_title"}
+    assert private_fields.isdisjoint(row) and private_fields.isdisjoint(row["file"])
+    assert member(listed + "&page=2").json()["files"] == []
+    sent = member(download)
+    assert sent.content == contents and "no-store" in sent.headers["Cache-Control"]
+
+    def reuse(code=200, call=member, **changes):
+        request = {
+            "project_id": project_id, "file_id": file_id, "attachment_id": attachment,
+            "source_task_id": source, "task_id": target,
+        }
+        request.update(changes)
+        return call(project_files + "/attach", body=request, code=code).json()
+
+    reuse(403, task_id=foreign)
+    reuse(404, project_id=other_project_id, task_id=foreign)
+    reuse(404, attachment_id=attachment + 10_000_000)
+    copies_before = sql(f"SELECT count(*) FROM files WHERE created_by_id={member_uid}")
+    bytes_before = {path.name for path in root.iterdir() if path.name.isdecimal()}
+    copied = reuse()
+    assert copied["file"]["id"] == file_id and copied["task_id"] == target
+    assert reuse()["id"] == copied["id"]
+    assert copies_before == sql(f"SELECT count(*) FROM files WHERE created_by_id={member_uid}")
+    assert bytes_before == {path.name for path in root.iterdir() if path.name.isdecimal()}
+    page = member(listed).json()
+    assert page["total"] == 1 and page["files"][0]["occurrences"] == 2
+    locations = member(f"{project_files}?project_id={project_id}&file_id={file_id}").json()
+    assert locations["total"] == 2
+    assert {row["task_id"] for row in locations["files"]} == {source, target}
+
+    owner(project + f"/teams/{team_id}", method="PUT", body={"permission": 0})
+    assert not member(listed).json()["files"][0]["can_reuse"]
+    assert member(download).content == contents
+    reuse(403, task_id=spare)
+    owner(project + f"/teams/{team_id}", method="PUT", body={"permission": 1})
+    owner(project, method="PATCH", body={"is_archived": True})
+    assert not member(listed).json()["files"][0]["can_reuse"]
+    assert member(download).content == contents
+    assert reuse(code=412, task_id=spare)
+    owner(project, method="PATCH", body={"is_archived": False})
+
+    owner(team + f"/members/{member_name}", method="DELETE", code=204)
+    member(listed, code=403)
+    assert member(project_files + f"?search={marker}").json()["total"] == 0
+    member(download, code=403)
+    reuse(403, task_id=spare)
+    hidden, = personal(member, file_id)
+    assert hidden["origin_kind"] == "task" and hidden["in_use"]
+    assert "origin_url" not in hidden and "origin_title" not in hidden
+    assert not personal(member, file_id, "&orphan=true")
+    refs = member(file_path + "/usages").json()
+    assert refs and all(row["restricted"] and not row["title"] and not row["url"] for row in refs)
+    sql(f"UPDATE drive_files SET origin_kind='unknown',origin_target=NULL WHERE file_id={file_id}")
+    assert "current_areas" not in personal(member, file_id)[0]
+    sql(f"UPDATE drive_files SET origin_kind='task',origin_target={source} WHERE file_id={file_id}")
+    trash = {"action": "trash", "revision": hidden["revision"], "confirm": True}
+    assert member(file_path, method="PATCH", body=trash, code=409).json()["detail"] == "drive_in_use"
+    owner(download, method="DELETE", code=204)
+    owner(download, code=404)
+    reuse(404, call=owner, task_id=spare)
+    remaining = owner(listed).json()["files"]
+    assert len(remaining) == 1 and remaining[0]["occurrences"] == 1
+    assert member(file_path, method="PATCH", body=trash, code=409).json()["detail"] == "drive_in_use"
+    owner(f"/tasks/{target}/attachments/{copied['id']}", method="DELETE", code=204)
+    assert owner(listed).json()["total"] == 0
+    assert personal(member, file_id, "&orphan=true")
+    tomb = member(file_path, method="PATCH", body=trash).json()
+    assert tomb["trashed_at"] and not personal(member, file_id)
+    assert personal(member, file_id, "&trash=true&orphan=true")
+    print("ok • team downloads, private origins, same-project reuse, archival, revocation and reference protection")
+
+
 if __name__ == "__main__":
     with identity["servers"](compass_schema=True) as (go, server):
         accounts = [acl["register"](server) for _ in range(3)]
         with local_server(accounts[2][0]) as (rust, root):
             checks(go, rust, root, accounts)
             presentation(go, rust, root, accounts)
+            library(rust, root, accounts)

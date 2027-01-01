@@ -10,6 +10,7 @@ use std::{
 };
 use tokio::time::timeout;
 mod intent;
+pub(crate) use intent::navigation_schema;
 
 const INVALID: Problem = Problem::Request(StatusCode::BAD_REQUEST, 0, "navigation_invalid_input");
 const BAD_ALIAS: Problem = Problem::Request(StatusCode::BAD_REQUEST, 0, "invalid_voice_alias");

@@ -75,6 +75,7 @@ const CHANGES: &[Change] = &[
         "astering_note_activity"
     ),
     change!("0017_wellness_gallery", "astering_wellness_uploads"),
+    change!("0018_drive_library", "astering_drive_kind(text,text)"),
 ];
 
 pub(super) const LATEST: usize = CHANGES.len();
@@ -85,7 +86,9 @@ pub(super) const PROJECT_ACCESS: &str = include_str!("schema/access.sql");
 pub(super) fn data_tables(revision: usize) -> impl Iterator<Item = &'static str> {
     CHANGES.iter().take(revision).flat_map(|change| {
         std::iter::once(change.table)
-            .filter(|table| !table.ends_with("()"))
+            // A migration can be represented by a SQL function with
+            // arguments. Neither kind of function is a COPY relation.
+            .filter(|table| !table.contains('('))
             .chain(change.companions.iter().copied())
     })
 }
@@ -171,6 +174,9 @@ pub(super) async fn serving(db: &sqlx::PgPool) -> bool {
            AND has_table_privilege('public.projects', 'SELECT')
            AND has_table_privilege('public.tasks', 'SELECT')
            AND has_table_privilege('public.files', 'SELECT')
+           AND has_column_privilege('public.drive_files', 'origin_kind', 'SELECT')
+           AND has_column_privilege('public.drive_files', 'temporary', 'UPDATE')
+           AND has_function_privilege('public.astering_drive_kind(text,text)', 'EXECUTE')
            AND has_table_privilege('public.aster_notes', 'SELECT')
            AND has_table_privilege('public.astering_note_creations', 'SELECT')
            AND has_table_privilege('public.astering_note_creations', 'INSERT')
@@ -236,7 +242,21 @@ async fn revision(db: &mut PgConnection) -> Check<usize> {
         return Err(DRIFT);
     }
     for (i, c) in CHANGES.iter().enumerate() {
-        let present = if c.key == "0013_compass_audience" {
+        let present = if c.key == "0018_drive_library" {
+            let (function, columns, indexes): (bool, i64, i64) = sqlx::query_as(
+                "SELECT to_regprocedure('public.astering_drive_kind(text,text)') IS NOT NULL,
+                    (SELECT count(*) FROM pg_attribute WHERE NOT attisdropped AND
+                       attrelid='public.drive_files'::regclass AND attname IN ('origin_kind','origin_target','temporary')),
+                    (SELECT count(*) FROM pg_class WHERE relnamespace='public'::regnamespace
+                       AND relkind='i' AND relname IN ('aster_drive_attachment_files','aster_drive_task_files',
+                            'aster_drive_project_covers','aster_drive_avatars','aster_drive_exports',
+                            'aster_drive_space_covers','aster_drive_imports'))")
+                .fetch_one(&mut *db).await.map_err(|_| READ)?;
+            if (columns, indexes) != if function { (3, 7) } else { (0, 0) } {
+                return Err(DRIFT);
+            }
+            function
+        } else if c.key == "0013_compass_audience" {
             let (function, relation): (bool, bool) = sqlx::query_as(
                 "SELECT to_regprocedure('public.astering_compass_entry_visible(bigint,bigint,bigint)') IS NOT NULL,
                     to_regclass('public.astering_compass_audiences') IS NOT NULL",
@@ -397,6 +417,7 @@ async fn revert(db: &mut PgConnection, from: usize) -> Check<()> {
                     | "0015_wellness_rest"
                     | "0016_shared_writing"
                     | "0017_wellness_gallery"
+                    | "0018_drive_library"
             )
         {
             execute(db, down).await?;

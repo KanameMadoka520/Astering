@@ -15,12 +15,14 @@ mod gravatar;
 pub(crate) mod history;
 mod images;
 pub(crate) mod import;
+mod library;
 pub(crate) mod mounts;
 mod object;
 pub(crate) use object::maintenance;
 mod orphan;
 pub(crate) use orphan::{reap_attachments, reap_bot};
 mod personal_storage;
+mod project_files;
 mod purge;
 use purge::Purge;
 mod references;
@@ -274,6 +276,8 @@ impl Store {
         }
         if self.attachments {
             routes = routes
+                .route("/drive/project-files", get(project_files::list))
+                .route("/drive/project-files/attach", post(project_files::reuse))
                 .route("/drive/files/{file}/attach", post(attachments::attach))
                 .route(
                     "/tasks/{task}/attachments",
@@ -318,6 +322,8 @@ struct Personal {
     file: File,
     category: String,
     pinned: bool,
+    origin_kind: String,
+    temporary: bool,
     trashed_at: Option<NaiveDateTime>,
     purging: bool,
     revision: i64,
@@ -326,6 +332,7 @@ struct Personal {
 impl Personal {
     fn json(&self) -> Value {
         json!({"file_id":self.file.id,"category":self.category,"pinned":self.pinned,"trashed_at":stamp(self.trashed_at),
+            "temporary":self.temporary,"origin_kind":self.origin_kind,
             "purging":self.purging,"revision":self.revision,"file":self.file.json()})
     }
     fn available(&self) -> Result<()> {
@@ -337,7 +344,7 @@ impl Personal {
 }
 
 const FILES: &str = "SELECT f.id,f.name,COALESCE(f.mime,'') mime,f.size,f.created,
-    COALESCE(d.category,'') category,d.pinned,d.revision,d.purging,
+    COALESCE(d.category,'') category,d.pinned,d.revision,d.purging,d.origin_kind,d.origin_target,d.temporary,
     CASE WHEN d.trashed_at>TIMESTAMP '1971-01-01' THEN d.trashed_at END AS trashed_at
     FROM drive_files d JOIN files f ON f.id=d.file_id WHERE d.owner_id=$1";
 
@@ -384,6 +391,9 @@ struct Filters {
     trash: bool,
     pinned: bool,
     images: bool,
+    file_type: String,
+    temporary: bool,
+    orphan: bool,
 }
 
 impl Filters {
@@ -414,6 +424,9 @@ impl Filters {
                 "pinned" => f.pinned = toggle(&v)?,
                 "trash" => f.trash = toggle(&v)?,
                 "images" => f.images = toggle(&v)?,
+                "file_type" => f.file_type = library::file_type(&v)?,
+                "temporary" => f.temporary = toggle(&v)?,
+                "orphan" => f.orphan = toggle(&v)?,
                 "search" => f.search = v.into_owned(),
                 "category" => f.category = v.into_owned(),
                 _ => {}
@@ -455,6 +468,18 @@ async fn list(
     let offset = (filter.page.unwrap_or(1) - 1)
         .checked_mul(60)
         .ok_or_else(Problem::invalid)?;
+    // Slow legacy scans never hold database locks. Ordinary list, picker and
+    // preview requests do not open the encrypted conversation directory.
+    let recovered = if filter.orphan {
+        let AccountActor::Human(human) = &actor else {
+            return Err(Problem::denied());
+        };
+        let links = references::linked_chats(&app, human).await?;
+        actor.begin(&app).await?.commit().await?;
+        links
+    } else {
+        Vec::new()
+    };
     let mut tx = app.0.pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         .execute(&mut *tx)
@@ -468,14 +493,20 @@ async fn list(
     // Compute visibility in that join. A second join with many optional filters
     // invites a generic plan that probes files once per library entry.
     let (keys, total, categories, bytes) = sqlx::query_as::<_, (Vec<i64>, i64, Vec<String>, i64)>(
-        "WITH inventory AS (
+        const_str::concat!("WITH inventory AS (
             SELECT d.file_id,d.pinned,d.category,f.size,
                 ($2::bigint IS NULL OR d.file_id=$2)
                 AND CASE WHEN $3 THEN d.trashed_at>TIMESTAMP '1971-01-01'
                          ELSE d.trashed_at IS NULL OR d.trashed_at<TIMESTAMP '1971-01-01' END
                 AND ($4='' OR lower(f.name) LIKE ('%' || $4 || '%'))
                 AND ($5='' OR d.category=$5) AND (NOT $6 OR d.pinned)
-                AND (NOT $7 OR f.mime LIKE 'image/%') AS visible
+                AND (NOT $7 OR f.mime LIKE 'image/%')
+                AND ($9='' OR astering_drive_kind(f.mime,f.name)=$9)
+                AND (NOT $10 OR d.temporary)
+                AND (NOT $11 OR (NOT d.purging AND NOT EXISTS(SELECT FROM (",
+                    references::HOLDERS, ") h WHERE h.file_id=d.file_id)
+                    AND d.file_id NOT IN (SELECT id FROM unnest($12::bigint[]) AS recovered(id)
+                                            WHERE id IS NOT NULL))) AS visible
             FROM drive_files d JOIN files f ON f.id=d.file_id WHERE d.owner_id=$1),
          grouped AS (
             SELECT category,count(*) FILTER (WHERE visible) AS hits,SUM(size) AS bytes
@@ -492,7 +523,7 @@ async fn list(
                          ) AS tail ORDER BY pinned DESC,file_id DESC LIMIT 60)
                      ELSE ARRAY(SELECT file_id FROM inventory WHERE visible
                                 ORDER BY pinned DESC,file_id DESC LIMIT 60 OFFSET $8)
-                END, hits, names, bytes FROM totals",
+                END, hits, names, bytes FROM totals"),
     )
     .bind(actor.id())
     .bind(filter.file_id)
@@ -502,20 +533,13 @@ async fn list(
     .bind(filter.pinned)
     .bind(filter.images)
     .bind(offset)
+    .bind(filter.file_type)
+    .bind(filter.temporary)
+    .bind(filter.orphan)
+    .bind(recovered)
     .fetch_one(&mut *tx)
     .await?;
-    let items = if keys.is_empty() {
-        Vec::new()
-    } else {
-        sqlx::query_as::<_, Personal>(const_str::concat!(
-            FILES,
-            " AND f.id=ANY($2) ORDER BY d.pinned DESC,d.file_id DESC"
-        ))
-        .bind(actor.id())
-        .bind(keys)
-        .fetch_all(&mut *tx)
-        .await?
-    };
+    let items = library::page(&mut tx, &actor, keys).await?;
     tx.commit().await?;
     let mut names = categories.as_slice();
     let mut index = None;
@@ -533,7 +557,7 @@ async fn list(
     let mut result = app
         .envelope(
             "DriveListBodyBody",
-            json!({"files":items.iter().map(Personal::json).collect::<Vec<_>>(),
+            json!({"files":items,
         "total":total,"bytes":bytes,"categories":names}),
         )
         .into_response();
@@ -571,6 +595,7 @@ struct Change {
     category: String,
     #[serde(default, deserialize_with = "empty_if_null")]
     pinned: bool,
+    temporary: Option<bool>,
     #[serde(default, deserialize_with = "empty_if_null")]
     confirm: bool,
     #[serde(default, deserialize_with = "empty_if_null")]
@@ -590,8 +615,8 @@ async fn change(
     Ok(app.envelope("DriveFile", item.json()))
 }
 
-// The space cleaner can only trash an unreferenced original after reviewing
-// that exact revision. An ordinary Drive action can explicitly keep references.
+// Both UI entry points require an unused file. An old client's explicit
+// confirmation cannot override a live reference.
 async fn apply_change(
     app: &Application,
     actor: &Actor,
@@ -599,6 +624,22 @@ async fn apply_change(
     form: Change,
     cleanup: bool,
 ) -> Result<(Personal, Option<blob::Removal>)> {
+    if matches!(form.action, Action::Trash) {
+        let item = lookup(app, &AccountActor::from(actor), id).await?;
+        if item.revision != form.revision || item.trashed_at.is_some() {
+            return Err(CHANGED);
+        }
+        if references::linked_chats(app, actor)
+            .await?
+            .binary_search(&id)
+            .is_ok()
+        {
+            // Repair any missing pin so that details can show where to go.
+            if references::check_chats(app, actor, id).await? {
+                return Err(IN_USE);
+            }
+        }
+    }
     let purge = if matches!(form.action, Action::Purge) {
         let item = lookup(app, &AccountActor::from(actor), id).await?;
         if item.revision != form.revision {
@@ -629,6 +670,7 @@ async fn apply_change(
             }
             item.category = form.category.trim().into();
             item.pinned = form.pinned;
+            item.temporary = form.temporary.unwrap_or(item.temporary);
             item.file.name = name.into();
             sqlx::query("UPDATE files SET name=$2 WHERE id=$1")
                 .bind(id)
@@ -644,8 +686,8 @@ async fn apply_change(
             {
                 return Err(CHANGED);
             }
-            if !form.confirm && references::used(&mut tx, id).await? {
-                return Err(CONFIRM);
+            if references::used(&mut tx, id).await? {
+                return Err(IN_USE);
             }
             item.trashed_at = Some(Utc::now().naive_utc())
         }
@@ -661,13 +703,14 @@ async fn apply_change(
         }
     }
     sqlx::query(
-        "UPDATE drive_files SET category=$2,pinned=$3,trashed_at=$4,purging=$5 WHERE file_id=$1",
+        "UPDATE drive_files SET category=$2,pinned=$3,trashed_at=$4,purging=$5,temporary=$6 WHERE file_id=$1",
     )
     .bind(id)
     .bind(&item.category)
     .bind(item.pinned)
     .bind(item.trashed_at)
     .bind(item.purging)
+    .bind(item.temporary)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;

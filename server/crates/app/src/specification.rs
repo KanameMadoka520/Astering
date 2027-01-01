@@ -16,6 +16,7 @@ use tokio::sync::OnceCell;
 
 mod admin;
 mod compass;
+mod drive;
 mod native;
 mod notes;
 #[cfg(test)]
@@ -99,6 +100,7 @@ impl Features {
             return self.hooks;
         }
         if path.starts_with("/tasks/") && path.contains("/attachments")
+            || path.starts_with("/drive/project-files")
             || path == "/drive/files/{file}/attach"
         {
             return self.attachments;

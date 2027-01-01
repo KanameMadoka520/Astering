@@ -31,7 +31,7 @@ pub use http::settings::service::{
 };
 #[cfg(feature = "http")]
 pub use http::tools::{
-    ChatImage, HistoricalResult, MAX_CHAT_ATTACHMENTS, Tools, wellness_attachment_ids,
+    ChatFile, ChatImage, HistoricalResult, MAX_CHAT_ATTACHMENTS, Tools, wellness_attachment_ids,
 };
 #[cfg(feature = "http")]
 pub use storage::media::{DriveStorage, PendingDriveUpload};

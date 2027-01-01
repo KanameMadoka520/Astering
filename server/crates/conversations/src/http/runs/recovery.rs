@@ -146,6 +146,7 @@ fn options(raw: &Value) -> Check<Options> {
         "page_context",
         "request_id",
         "attachment_ids",
+        "read_text_attachment_ids",
     ] {
         obj.remove(item);
     }

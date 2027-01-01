@@ -152,16 +152,7 @@ async fn collect(app: &Application, id: i64, owner: Option<i64>) -> Result<()> {
 // Keep unlinked workspace media and incomplete upload records for inspection,
 // even if they have no ordinary task or Drive reference yet.
 async fn retained(db: &mut PgConnection, id: i64) -> Result<bool> {
-    if references::used(db, id).await? {
-        return Ok(true);
-    }
-    Ok(sqlx::query_scalar(
-        "SELECT EXISTS(SELECT FROM compass_media WHERE file_id=$1)
-          OR EXISTS(SELECT FROM migration_status WHERE upload_file_id=$1)",
-    )
-    .bind(id)
-    .fetch_one(db)
-    .await?)
+    references::used(db, id).await
 }
 
 impl Application {

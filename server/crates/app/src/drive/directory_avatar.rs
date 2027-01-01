@@ -125,7 +125,7 @@ impl Application {
         if reuse {
             tx.commit().await?;
         } else {
-            upload::store_metadata(&mut tx, uid, &file).await?;
+            upload::store_metadata(&mut tx, uid, &file, upload::Origin::Avatar).await?;
             blob::commit_files(tx, || pending.commit()).await?;
         }
         Ok(())

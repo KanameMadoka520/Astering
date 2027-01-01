@@ -485,7 +485,8 @@ impl Gateway for Fixture {
             assert_eq!(move_task.pictures.len(), 1);
             assert_eq!(move_task.pictures[0].mime, "image/png");
             assert!(move_task.attachment_context.contains("Image 1."));
-            assert!(move_task.attachment_context.contains("inline preview"));
+            assert!(move_task.attachment_context.contains("File metadata only"));
+            assert!(!move_task.attachment_context.contains("inline preview"));
             assert!(!move_task.attachment_context.contains("drive_file_id"));
             assert!(
                 !serde_json::to_string(move_task)

@@ -68,9 +68,9 @@ impl Worker {
                     let item = current
                         .attachments
                         .iter()
-                        .find(|a| a.id == id && a.mime.starts_with("image/"))
+                        .find(|a| a.id == id && resources::attachments::is_image(&a.mime))
                         .ok_or(Error::Missing)?;
-                    evidence.load(&mut message, &id, Some(item))?;
+                    evidence.load(&mut message, &id, Some(item), false)?;
                 }
                 Ok(Some(message))
             })

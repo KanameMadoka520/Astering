@@ -9,6 +9,7 @@ pub(super) async fn run(app: Application) {
         visitor,
         token,
         _headers,
+        ..
     } = lab(app).await;
     let chat = Chat::new(&app, &token).await;
     let target = post(&app, "/projects", &_headers, json!({"title":"目标项目"})).await["id"]

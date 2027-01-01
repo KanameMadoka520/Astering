@@ -51,7 +51,7 @@ pub(super) fn catalog() -> [Definition; 4] {
         tool(
             "view_attachment",
             false,
-            "Load a sent image or text attachment by exact ID. 图片 附件 文件",
+            "Load an image sent to this chat by exact ID. 图片 附件",
             json!({"attachment_id":{"type":"string","minLength":64,"maxLength":64}}),
             &["attachment_id"],
         ),

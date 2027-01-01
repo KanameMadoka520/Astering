@@ -32,6 +32,7 @@ EXPECTED = [
     "wrong-control",
     "week",
     "not-grounded",
+    "temporary-files",
     "held",
     "released",
     "pending",

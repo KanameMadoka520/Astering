@@ -17,6 +17,11 @@ if (process.env.ASTERING_SDK_KEEP_V81 === '1') {
 	}
 	const schemas = specification.components.schemas
 	const nativeSchemas = native.components.schemas
+	specification.paths['/drive/files'].get.parameters = native.paths['/drive/files'].get.parameters
+	specification.paths['/drive/files'].post.parameters = native.paths['/drive/files'].post.parameters
+	for (const shape of ['DriveFile', 'DriveChange', 'DriveUsage', 'ProjectFile', 'ProjectFilePage', 'ProjectFileReuse']) {
+		schemas[shape] = nativeSchemas[shape]
+	}
 	const preview = native.paths['/ai/prompt'].get.parameters.find((p) => p.name === 'wellness')
 	if (preview) specification.paths['/ai/prompt'].get.parameters.push(preview)
 	for (const [name, definition] of Object.entries(nativeSchemas)) {
@@ -24,7 +29,10 @@ if (process.env.ASTERING_SDK_KEEP_V81 === '1') {
 	}
 	for (const [schema, properties] of [
 		['Connection', ['fallback_keys']],
+		['RunInput', ['read_text_attachment_ids']],
 		['ToolModules', ['wellness']],
+		['NavigationIntent', ['page', 'current_project', 'file_type']],
+		['VoiceCommand', ['surface']],
 		['CompassEntryBody', ['audience', 'can_manage_audience', 'restricted', 'created_by', 'updated_by', 'actions', 'source', 'restored_from_revision', 'created_source']],
 		['CompassRevision', ['updated_by', 'actions', 'source', 'restored_from_revision']],
 		['AsterNote', ['owner', 'last_editor', 'role', 'shared', 'member_count', 'collab_version']],

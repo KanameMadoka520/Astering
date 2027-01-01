@@ -234,6 +234,7 @@ impl Options {
                 | "set_project_background"
                 | "clear_project_background"
                 | "save_chat_image_to_drive"
+                | "attach_chat_files_to_task"
         ) && plan.after["request_review"] == true
         {
             return Ok(true);
@@ -253,6 +254,7 @@ impl Options {
                             | "set_project_background"
                             | "save_chat_image_to_drive"
                             | "clear_project_background"
+                            | "attach_chat_files_to_task"
                             | "insert_chat_image"
                             | "update_task_description_image"
                             | "remove_task_description_image"
@@ -298,6 +300,7 @@ mod tests {
         assert_eq!(o.review(&def, &plan), Ok(false));
         for name in [
             "restore_project_version",
+            "attach_chat_files_to_task",
             "insert_chat_image",
             "update_task_description_image",
             "remove_task_description_image",
@@ -310,6 +313,10 @@ mod tests {
             o.approval = Approval::Unattended;
             assert_eq!(o.review(&def, &plan), Ok(false));
         }
+        def.name = "attach_chat_files_to_task".into();
+        plan.after = serde_json::json!({"request_review":true});
+        assert_eq!(o.review(&def, &plan), Ok(true));
+        plan.after = Value::Null;
         for name in ["bulk_update_tasks", "reorder_view_tasks"] {
             def.name = name.into();
             for units in [1, 2] {

@@ -483,15 +483,19 @@ def owner_after_revocation(db, files, writer, peer, member):
         assert site.send(drive + "/download", actor=member).content == SAMPLE
         usage, = site(drive + "/usages", actor=member)
         assert usage["restricted"] and not usage["title"] and not usage["url"]
-        site(drive, dict(action="trash", revision=1), 409, method="PATCH", actor=member)
+        reply = site.send(drive, dict(action="trash", revision=1), 409, method="PATCH", actor=member)
+        assert reply.json()["detail"] == ("drive_confirm" if site.legacy else "drive_in_use")
     assert not peer(f"/tasks/{destination}/attachments")["items"]
-    assert writer(drive, dict(action="trash", confirm=True, revision=1), method="PATCH",
+    legacy, native = (writer, peer) if writer.legacy else (peer, writer)
+    blocked = native.send(drive, dict(action="trash", confirm=True, revision=1), 409, method="PATCH", actor=member)
+    assert blocked.json()["detail"] == "drive_in_use"
+    assert legacy(drive, dict(action="trash", confirm=True, revision=1), method="PATCH",
                   actor=member)["revision"] == 2
     purge = dict(action="purge", revision=2, confirm=True, confirm_name="private.png")
     for site in (writer, peer):
         assert site.send(link).content == SAMPLE
         assert site.send(link + PREVIEW).content.startswith(b"\xff\xd8")
-        site(drive, purge, 409, method="PATCH", actor=member)
+        assert site.send(drive, purge, 409, method="PATCH", actor=member).json()["detail"] == "drive_in_use"
     peer(link, code=204, method="DELETE")
     assert blob.read_bytes() == SAMPLE
     assert not writer(drive + "/usages", actor=member)
