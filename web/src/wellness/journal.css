@@ -609,6 +609,7 @@
 .wj .wj-feed-head h2 {
 	font-size: 1.15rem;
 	letter-spacing: -0.02em;
+	margin-inline-end: 0.4rem;
 }
 .wj .wj-filters {
 	gap: 4px;
@@ -639,6 +640,12 @@
 }
 .wj-entry.wj-water {
 	--entry-color: var(--well-blue);
+}
+.wj-entry-linked {
+	scroll-margin-block-start: 16px;
+}
+.wj-entry-linked .wj-record {
+	border-color: var(--entry-color);
 }
 .wj-entry:not(:last-child)::before {
 	position: absolute;

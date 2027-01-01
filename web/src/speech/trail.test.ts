@@ -12,6 +12,9 @@ describe('voice return destination', () => {
 		'https://lumen@example.test/notes',
 		'/notes?access_token=secret',
 		'/drive?search=image&access_token=secret',
+		'/drive?origin=__proto__',
+		'/wellness?day=2026-02-29&entry=21',
+		'/wellness?day=2026-12-29&entry=21&tab=settings',
 		'/ai?source=external',
 		'/ai#share-auth-token=secret',
 		'/calendar?date=%0a',
@@ -36,6 +39,8 @@ describe('voice return destination', () => {
 		'/notes/9?segment=3',
 		'/user/settings/push',
 		'/wellness?tab=sleep&day=2026-12-29',
+		'/wellness?day=2026-12-29&entry=21',
+		'/drive?origin=wellness',
 		'/notes?scope=incoming',
 		'/drive?view=team&project=3&type=video&file=45&search=%E5%AE%8B%E4%BD%93',
 		'/tasks/42#file-45',
@@ -72,6 +77,8 @@ describe('voice return destination', () => {
 	it('preserves filtered Drive and Notes URLs with an explicitly chosen parent', () => {
 		const filtered = '/drive?view=team&type=image&project=7&search=outline'
 		expect(parentLocation(link(filtered + '&file=3'), origin)).toBe(filtered)
+		expect(parentLocation(link('/drive?origin=wellness'), origin)).toBe('/drive')
+		expect(parentLocation(link('/wellness?day=2026-12-29&entry=21'), origin)).toBe('/wellness?day=2026-12-29')
 		expect(parentLocation(link('/tasks/42#file-45'), origin)).toBe('/tasks/42')
 		expect(returnPath(link('/drive#file-45'), origin)).toBeUndefined()
 		expect(parentLocation(link('/projects/3/8?task=42#file-45'), origin)).toBe('/projects/3/8')

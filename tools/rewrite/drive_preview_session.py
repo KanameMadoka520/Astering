@@ -35,16 +35,22 @@ def rejecting_proxy():
             thread.join(5)
 
 
-def run(binary, web, output, cases, widths, grouped, video):
-    with database("18") as (ip, _), TemporaryDirectory(dir=output.parent) as temp:
+def run(binary, web, output, cases, widths, grouped, video, wellness, browser):
+    with database("18") as (ip, sql), TemporaryDirectory(dir=output.parent) as temp:
         files = Path(temp) / "files"
         files.mkdir()
         env = config(ip, files)
         cli(binary, env, "migrate", "init")
-        users = [f"atlas{width}" for width in widths] if video else ["mapper", "visitor"]
+        users = [f"atlas{width}" for width in widths] if video or wellness else ["mapper"]
+        if not video:
+            users.append("visitor")
         for user in users:
             cli(binary, env, "user", "create", "-u", user, "-e", user + "@example.test",
                 "--password-stdin", data=os.environ["LAB_LOGIN"] + "\n")
+        if wellness:
+            from wellness_drive_http import early_images
+            for width in widths:
+                early_images(files, int(sql(f"SELECT id FROM users WHERE username='atlas{int(width)}'")))
         if video:
             art = Path(temp) / "art"
             art.mkdir()
@@ -55,11 +61,18 @@ def run(binary, web, output, cases, widths, grouped, video):
                         "output": str(output), "widths": widths, "cases": cases, "grouped": grouped,
                         "fixture_files": str(files) if grouped else None}
             test = "drive-preview-session.mjs"
-            if video:
+            if wellness:
+                settings["browser"] = browser
+                test = "wellness-drive.mjs"
+            elif video:
                 settings["art"] = str(art)
                 test = "drive-reference-video.mjs"
+            browser_settings = browser_env()
+            wk_browser = Path(os.environ["ASTERING_LAB_DIR"]) / "wk-browser"
+            if browser == "webkit" and wk_browser.is_file():
+                browser_settings.update(BROWSER_PATH=str(wk_browser), GSETTINGS_BACKEND="memory")
             subprocess.run(["node", ROOT / "web/tests" / test], cwd=ROOT / "web",
-                           env=browser_env(), input=json.dumps(settings), text=True, timeout=210, check=True)
+                           env=browser_settings, input=json.dumps(settings), text=True, timeout=210, check=True)
 
 
 def main():
@@ -68,12 +81,18 @@ def main():
     parser.add_argument("--web", type=Path, required=True)
     parser.add_argument("--width", type=int, action="append", choices=(320, 390, 1366))
     parser.add_argument("--video", action="store_true", help="Record a real file selection and return via its usage.")
+    parser.add_argument("--wellness", action="store_true", help="Verify meal photos in the personal Drive.")
+    parser.add_argument("--browser", choices=("chromium", "webkit"), default="chromium")
     parser.add_argument("--grouped", action="store_true", help="functional verification of a batch-capable build")
     parser.add_argument("--case", action="append",
                         choices=("switch", "trash", "cleanup", "revoke", "return", "retry", "scroll"))
     args = parser.parse_args()
+    if not args.wellness and args.browser != "chromium":
+        parser.error("--browser webkit is supported for the wellness journey")
     if args.video and (args.case or args.grouped):
         parser.error("--video is an independent journey")
+    if args.wellness and (args.video or args.case or args.grouped):
+        parser.error("--wellness is an independent journey")
     if args.width and len(set(args.width)) != len(args.width):
         parser.error("each width runs in a distinct account")
     if not args.grouped and any(case in ("return", "retry", "scroll") for case in args.case or []):
@@ -91,8 +110,12 @@ def main():
     binary = candidate_binary().resolve(strict=True)
     assert binary.is_relative_to(ROOT / "server/target") and binary.is_file()
     output.mkdir()
-    artifacts = {"profile": binary.parent.name, "web": web.name,
-                 "mode": "reference-video" if args.video else ("batch-functional" if args.grouped else "single-functional")}
+    mode = "batch-functional" if args.grouped else "single-functional"
+    if args.video:
+        mode = "reference-video"
+    if args.wellness:
+        mode = "wellness-drive"
+    artifacts = {"profile": binary.parent.name, "web": web.name, "mode": mode, "browser": args.browser}
     for key, path in (("backend_sha256", binary), ("manifest_sha256", manifest)):
         with path.open("rb") as source:
             artifacts[key] = file_digest(source, "sha256").hexdigest()
@@ -102,7 +125,7 @@ def main():
         defaults = ["cleanup", "revoke", "switch", "return", "retry", "scroll"] if args.grouped else [
             "switch", "trash", "cleanup", "revoke"]
         widths = args.width or ([390, 1366, 320] if args.video else [390, 1366])
-        run(binary, web, output, args.case or defaults, widths, args.grouped, args.video)
+        run(binary, web, output, args.case or defaults, widths, args.grouped, args.video, args.wellness, args.browser)
         status = 0
     finally:
         (output / "checks.exit").write_text(f"{status}\n")

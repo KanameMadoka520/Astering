@@ -1,13 +1,12 @@
 <script lang="ts">
 	import type { DriveUsage } from '@sdk/types.gen'
 	import { ArrowUpRight, LockKeyhole } from '@lucide/svelte'
-	import { locationFor, usageLabels } from '../drive/model'
+	import { locationFor, usageLabel } from '../drive/model'
 	import type { Context } from './model'
 	let { nav, lang, rows }: Pick<Context, 'nav' | 'lang'> & { rows: DriveUsage[] } = $props()
 	let zh = $derived(lang === 'zh-CN')
 	function name(row: DriveUsage) {
-		const k = row.kind as keyof typeof usageLabels
-		return Object.hasOwn(usageLabels, k) ? usageLabels[k][zh ? 0 : 1] : zh ? '其他引用' : 'Reference'
+		return usageLabel(row.kind, zh, zh ? '其他引用' : 'Reference')
 	}
 </script>
 

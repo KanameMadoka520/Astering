@@ -15,12 +15,13 @@
 		RefreshCw,
 	} from '@lucide/svelte'
 	import { creationKey } from '../core/creation'
+	import { localize } from '../i18n/messages.svelte'
 	import { Failure } from '../core/session'
 	import Modal from '../drive/Modal.svelte'
 	import { mealKinds } from './trends'
 	import { photoFailure } from '../core/photoPreview'
 	import { preparePicture, savedPhotoIds } from './photos'
-	import { discardPhoto, uploadPhoto } from './api'
+	import { discardPhoto, mealFilesChanged, uploadPhoto } from './api'
 	import { cameraAccept, cameraHelp, photoLimitText } from '../core/cameraPhoto'
 	import { explain, label, timeIn } from './model'
 	import type { Journal } from './types'
@@ -283,6 +284,7 @@
 			}
 			signal.throwIfAborted()
 			session.check()
+			if (!water && (photos.length || originalPhotos.length)) mealFilesChanged(session)
 			dirty = false
 			busy = false
 			saved(date)
@@ -409,7 +411,17 @@
 									? '可多选或分次添加。静态照片自动缩小，动图保留原件。'
 									: 'Select several photos or add them in batches. Still photos are resized. Animations stay original.'}
 								{photoLimitText(zh)}
+								{localize(
+									'wellness.photosInDrive',
+									zh ? '保存后可在我的网盘找到照片。' : 'Find these photos in your Drive after saving.',
+								)}
 								{cameraHelp(zh)}
+								{#if originalPhotos.length}
+									{localize(
+										'wellness.removedPhotosStayInDrive',
+										zh ? '从打卡移除的照片仍保存在我的网盘。' : 'Photos removed from the entry stay in your Drive.',
+									)}
+								{/if}
 							</small>
 						</div>
 						{#if photos.length}

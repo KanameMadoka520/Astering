@@ -10,6 +10,7 @@ import { Failure } from '../core/session'
 import { creationKey } from '../core/creation'
 import type { SleepEdit, SleepNew } from './types'
 import { rasterPreview } from '../core/animatedImage'
+import { invalidateDrive } from '../drive/service'
 
 const root = ['wellness'] as const
 const live = {
@@ -161,6 +162,11 @@ export async function analyzeMeal(
 export function changed(session: Session) {
 	session.check()
 	void session.cache.invalidateQueries({ queryKey: root })
+}
+
+export function mealFilesChanged(session: Session) {
+	void invalidateDrive(session)
+	session.workspaceChanged('wellness')
 }
 
 export function sleepPage(session: Session, range: { start: string; end: string }) {

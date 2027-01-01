@@ -1,22 +1,38 @@
 <script lang="ts">
-	import { ChevronLeft, ChevronRight } from '@lucide/svelte'
+	import { ArrowUpRight, ChevronLeft, ChevronRight } from '@lucide/svelte'
 	import type { WellnessEntry } from '@sdk/types.gen'
-	import type { Session } from '../core/session'
+	import { localize } from '../i18n/messages.svelte'
 	import Modal from '../drive/Modal.svelte'
+	import type { Journal } from './types'
 	import Photo from './Photo.svelte'
 
 	let {
-		session,
+		journal,
 		entry,
-		zh,
 		photoIds,
 	}: {
-		session: Session
+		journal: Journal
 		entry: WellnessEntry
-		zh: boolean
 		photoIds: readonly (string | null)[]
 	} = $props()
+	const session = $derived(journal.session)
+	const zh = $derived(journal.lang === 'zh-CN')
 	const many = $derived(photoIds.length > 1)
+	const driveIds = $derived(
+		entry.owner_id === session.user.id && entry.photo_file_ids?.length === photoIds.length
+			? entry.photo_file_ids
+			: undefined,
+	)
+	const driveLabel = $derived(localize('wellness.viewPhotoInDrive', zh ? '在网盘查看照片' : 'View photo in Drive'))
+	function driveHref(index: number) {
+		const id = driveIds?.[index]
+		if (id && Number.isSafeInteger(id) && id > 0) return '/drive?origin=wellness&file=' + id
+	}
+	function openDrive(event: MouseEvent, href: string) {
+		if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+		event.preventDefault()
+		journal.nav.go(href)
+	}
 	let items = $state<Record<string, ReturnType<typeof Photo> | undefined>>({})
 	let selected = $state<string | null | undefined>()
 	const position = $derived(selected === undefined ? -1 : photoIds.indexOf(selected))
@@ -63,15 +79,31 @@
 		tabindex={many ? 0 : undefined}
 	>
 		{#each photoIds as photoId, i (photoId)}
-			<Photo
-				bind:this={items[photoId ?? '']}
-				{session}
-				{entry}
-				{zh}
-				{photoId}
-				index={many ? i + 1 : undefined}
-				open={many ? () => (selected = photoId) : undefined}
-			/>
+			{const href = $derived(driveHref(i))}
+			<div class="wj-gallery-item">
+				<Photo
+					bind:this={items[photoId ?? '']}
+					{session}
+					{entry}
+					{zh}
+					{photoId}
+					index={many ? i + 1 : undefined}
+					open={many ? () => (selected = photoId) : undefined}
+				/>
+				{#if href}
+					<a
+						class="wj-link"
+						{href}
+						aria-label={many
+							? localize('wellness.viewNumberedPhotoInDrive', zh ? '在网盘查看照片 {number}' : 'View photo {number} in Drive')
+									.replace('{number}', String(i + 1))
+							: driveLabel}
+						onclick={(e) => openDrive(e, href)}
+					>
+						{localize('wellness.viewInDrive', zh ? '在网盘查看' : 'View in Drive')}<ArrowUpRight size={14} />
+					</a>
+				{/if}
+			</div>
 		{/each}
 	</div>
 </div>
@@ -115,3 +147,19 @@
 		{/snippet}
 	</Modal>
 {/if}
+
+<style>
+	.wj-gallery-item {
+		flex: none;
+	}
+	.wj-gallery-item a {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		min-height: 34px;
+		width: fit-content;
+	}
+	@media (pointer: coarse) {
+		.wj-gallery-item a { min-height: 44px; }
+	}
+</style>

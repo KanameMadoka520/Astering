@@ -1,6 +1,8 @@
 import { cameraHint } from '../core/cameraPhoto'
 import type { DriveFile, DriveListData, DriveUsage, DriveChangeWritable } from '@sdk/types.gen'
 import type { Lang } from '../board/types'
+import { mealLocation } from '../wellness/links'
+import { localize } from '../i18n/messages.svelte'
 
 export type Entry = DriveFile & {
 	file_id: number
@@ -119,22 +121,33 @@ const origins = {
 	avatar: ['头像', 'Avatar'],
 	import: ['导入', 'Import'],
 	copy: ['项目或任务副本', 'Project or task copy'],
+	wellness: ['休养生息', 'Wellness'],
 } as const
+export type Origin = keyof typeof origins
+export const originKinds = Object.keys(origins) as Origin[]
+export function originKind(value: string | null): Origin | undefined {
+	return value && Object.hasOwn(origins, value) ? (value as Origin) : undefined
+}
+export function originName(kind: Origin, zh: boolean) {
+	const label = origins[kind][zh ? 0 : 1]
+	return kind === 'wellness' ? localize('voiceNav.pages.wellness', label) : label
+}
 export function originLabel(item: Entry, zh: boolean) {
-	const kind = item.origin_kind
-	return (kind && Object.hasOwn(origins, kind) ? origins[kind] : origins.unknown)[zh ? 0 : 1]
+	return originName(originKind(item.origin_kind ?? null) ?? 'unknown', zh)
 }
 export function sourceCaption(item: Entry, zh: boolean) {
 	if (!item.origin_kind || item.origin_kind === 'unknown') {
 		const hints = item.current_areas?.map((area) => {
 			if (area === 'project') return zh ? '项目' : 'Project'
-			return Object.hasOwn(origins, area) ? origins[area][zh ? 0 : 1] : ''
+			const kind = originKind(area)
+			return kind ? originName(kind, zh) : ''
 		}).filter(Boolean)
 		return hints?.length ? (zh ? '现用 · ' : 'Used in · ') + hints.join(zh ? '、' : ', ') : originLabel(item, zh)
 	}
 	return (zh ? '来自' : 'Via ') + originLabel(item, zh) + (item.origin_title ? ' · ' + item.origin_title : '')
 }
 export function originLink(item: Entry) {
+	if (item.origin_kind === 'wellness' && item.origin_url) return mealLocation(item.origin_url)
 	return item.origin_url && /^\/(tasks|projects)\/[1-9]\d*$/.test(item.origin_url) ? item.origin_url : undefined
 }
 export type Scope = 'all' | 'pinned' | 'trash' | 'temporary' | 'orphan' | 'team'
@@ -146,7 +159,11 @@ export type Filter = {
 	images: boolean
 	file?: number
 	type?: FileType
+	origin?: Origin
 	project?: number
+}
+export function legacyChatScope(filter: Filter) {
+	return filter.mode === 'all' && !filter.file && (!filter.origin || filter.origin === 'chat')
 }
 export function criteria(params: URLSearchParams, images = false): Filter {
 	const page = Number(params.get('page')),
@@ -161,6 +178,7 @@ export function criteria(params: URLSearchParams, images = false): Filter {
 		project: mode === 'team' && positive(project) ? project : undefined,
 		images: images || (!params.has('type') && params.get('images') === 'true'),
 		type: images ? undefined : fileType(params.get('type')),
+		origin: originKind(params.get('origin')),
 		file: positive(file) ? file : undefined,
 	}
 }
@@ -170,6 +188,7 @@ export function pathFor(f: Filter) {
 	if (f.mode === 'team' && f.project) q.set('project', String(f.project))
 	if (f.type) q.set('type', f.type)
 	else if (f.images) q.set('images', 'true')
+	if (f.origin) q.set('origin', f.origin)
 	if (f.file) q.set('file', String(f.file))
 	if (f.search) q.set('search', f.search)
 	if (f.category) q.set('category', f.category)
@@ -189,11 +208,13 @@ export function toQuery(f: Filter): NonNullable<DriveListData['query']> {
 				...(f.mode === 'temporary' && { temporary: true }),
 				...(f.mode === 'orphan' && { orphan: true }),
 				...(f.type && { file_type: f.type }),
+				...(f.origin && { origin: f.origin }),
 			}
 }
 export function locationFor(usage: DriveUsage) {
 	const url = usage.url
 	if (!url || usage.restricted) return
+	if (usage.kind === 'wellness') return mealLocation(url)
 	const allowed =
 		/^\/(?:tasks\/\d+|projects\/\d+(?:\/versions\?version=\d+)?|user\/settings\/avatar|ai\?chat=[a-zA-Z0-9-]+|compass\/(?:entries\/\d+(?:\/history)?|spaces\/\d+\/settings))$/
 	return allowed.test(url) ? url : undefined
@@ -212,6 +233,10 @@ export const usageLabels = {
 	compass_history: ['星图版本', 'Compass revision'],
 	compass_trash: ['星图回收站', 'Compass trash'],
 } as const
+export function usageLabel(kind: DriveUsage['kind'], zh: boolean, fallback: string) {
+	if (kind === 'wellness') return localize('drive.mealEntry', zh ? '餐食打卡' : 'Meal entry')
+	return kind && Object.hasOwn(usageLabels, kind) ? usageLabels[kind][zh ? 0 : 1] : fallback
+}
 const reasons = {
 	drive_changed: ['文件已变更，请刷新后重新选择。', 'File changed. Refresh and reselect it.'],
 	drive_in_use: ['仍在使用，先解除引用。', 'File is still in use. Remove its references first.'],

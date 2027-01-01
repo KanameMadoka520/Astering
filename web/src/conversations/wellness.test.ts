@@ -21,7 +21,8 @@ const owner = (controller = new AbortController()) =>
 		conversationScope: async () => 'synthetic',
 		cache: new QueryClient(),
 		signal: controller.signal,
-	}) as Session
+		workspaceChanged: vi.fn(),
+	}) as unknown as Session
 const id = '12345678-0000-0000-0000-123456789abc'
 const day = '2026-03-08'
 describe('explicit journal permission', () => {
@@ -261,11 +262,18 @@ describe('Wellness evidence', () => {
 		const feed = ['wellness', 'feed', { scope: 'mine', day }]
 		const overview = ['wellness', 'days']
 		const board = ['board', 42]
-		for (const k of [feed, overview, board]) session.cache.setQueryData(k, 1)
+		const list = ['drive', 'list', { orphan: true }]
+		const references = ['drive', 'references', 42]
+		const storage = ['storage', 'files']
+		for (const k of [feed, overview, board, list, references, storage]) session.cache.setQueryData(k, 1)
 		await syncActions(session, deleted)
 		expect(session.cache.getQueryData(key)).toEqual({ revision: 1, deleted: true })
 		expect(session.cache.getQueryState(feed)?.isInvalidated).toBe(true)
 		expect(session.cache.getQueryState(overview)?.isInvalidated).toBe(true)
+		expect(session.cache.getQueryState(list)?.isInvalidated).toBe(true)
+		expect(session.cache.getQueryState(references)?.isInvalidated).toBe(true)
+		expect(session.cache.getQueryState(storage)?.isInvalidated).toBe(true)
+		expect(session.workspaceChanged).toHaveBeenCalledExactlyOnceWith('wellness')
 		expect(session.cache.getQueryState(board)?.isInvalidated).toBe(false)
 		expect(session.cache.getQueryData(wellnessChangeKey(true, meal.id))).toBeUndefined()
 		close()

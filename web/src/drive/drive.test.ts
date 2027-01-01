@@ -46,12 +46,39 @@ describe('Drive references and snapshots', () => {
 		expect(originLabel(before, true)).toBe('历史来源未记录')
 		expect(sourceCaption({ ...before, current_areas: [] }, false)).toContain('unknown')
 	})
+	it('shows meal photo provenance and links only to a valid journal destination', () => {
+		const origin_url = '/wellness?day=2024-02-29&entry=21'
+		const photo = entry({ ...example, origin_kind: 'wellness', origin_url })
+		expect(sourceCaption(photo, true)).toBe('来自休养生息')
+		expect(sourceCaption({ ...photo, origin_kind: 'unknown', current_areas: ['wellness'] }, false))
+			.toBe('Used in · Wellness')
+		expect(originLink(photo)).toBe(origin_url)
+		expect(locationFor({ kind: 'wellness', url: origin_url })).toBe(origin_url)
+		expect(locationFor({ kind: 'wellness', url: origin_url, restricted: true })).toBeUndefined()
+		for (const url of [
+			'//other.test' + origin_url,
+			origin_url + '#redirect',
+			origin_url + '&entry=22',
+			origin_url + '\n',
+			'/wellness?day=2023-02-29&entry=21',
+			'/wellness?day=2024-02-29&entry=9007199254740992',
+			'/tasks/42',
+		]) {
+			expect(locationFor({ kind: 'wellness', url })).toBeUndefined()
+		}
+	})
 	it('scopes unused and temporary queries and restores project drill-downs', () => {
 		const parse = (s: string) => criteria(new URLSearchParams(s))
 		expect(toQuery(parse('view=orphan&type=archive&page=2'))).toMatchObject({ orphan: true, file_type: 'archive', page: 2 })
 		expect(toQuery(parse('view=temporary&type=audio'))).toMatchObject({ temporary: true, file_type: 'audio' })
 		expect(pathFor(parse('view=team&project=3&file=10&page=5'))).toBe('/drive?view=team&project=3&file=10&page=5')
 		expect(pathFor(parse('view=temporary&project=3&type=__proto__'))).toBe('/drive?view=temporary')
+		expect(toQuery(parse('view=orphan&type=image&origin=wellness&page=2'))).toMatchObject({
+			orphan: true, file_type: 'image', origin: 'wellness', page: 2,
+		})
+		expect(pathFor(parse('type=image&origin=wellness'))).toBe('/drive?type=image&origin=wellness')
+		expect(pathFor(parse('origin=__proto__'))).toBe('/drive')
+		expect(toQuery(parse('origin=wellness&file=3'))).toEqual({ file_id: 3, trash: false })
 	})
 	it('separates remote storage outages from missing files and ambiguous writes', () => {
 		const key = failure({ status: 503, detail: 'drive_storage_unavailable' })

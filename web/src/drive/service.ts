@@ -8,7 +8,7 @@ import type {
 } from '@sdk/types.gen'
 import type { Session } from '../core/session'
 import { categoryIndex } from './categoryIndex'
-import { criteria, entry, safeName, toQuery, trashed, type Entry, type Filter } from './model'
+import { criteria, entry, legacyChatScope, safeName, toQuery, trashed, type Entry, type Filter } from './model'
 
 // Only a successfully read private directory can advertise this extension.
 // Sessions on .81 and those that never opened Drive retain single previews.
@@ -24,8 +24,12 @@ export function guard(session: Session, signal: AbortSignal) {
 
 // Direct navigation and the mounted page must observe the same private
 // query. Capture its normalized scope now, even if a filter changes later.
-export function directoryQuery(session: Session, filter: Filter | URLSearchParams) {
-	const scope = toQuery(filter instanceof URLSearchParams ? criteria(filter) : filter)
+export function directoryQuery(session: Session, filter: Filter | URLSearchParams, includeLegacy = true) {
+	const selected = filter instanceof URLSearchParams ? criteria(filter) : filter
+	const scope = {
+		...toQuery(selected),
+		...(includeLegacy && !session.guest && legacyChatScope(selected) && { include_legacy: true }),
+	}
 	return {
 		queryKey: ['drive', 'list', scope],
 		gcTime: 8000,
@@ -57,6 +61,14 @@ export async function references(session: Session, file: number, signal: AbortSi
 	if (data !== null && !Array.isArray(data)) throw new Error('Invalid usage data')
 	return data ?? []
 }
+export function referencesQuery(session: Session, file: number) {
+	return {
+		queryKey: ['drive', 'references', file],
+		gcTime: 0,
+		staleTime: 0,
+		queryFn: ({ signal }: { signal: AbortSignal }) => references(session, file, signal),
+	}
+}
 export async function save(session: Session, item: Entry, body: DriveChangeWritable, signal: AbortSignal) {
 	guard(session, signal)
 	const { data } = await driveChange({ client: session.client, path: { file: item.file_id }, body, signal })
@@ -78,7 +90,11 @@ export async function save(session: Session, item: Entry, body: DriveChangeWrita
 }
 export async function invalidateDrive(session: Session) {
 	if (session.signal.aborted) return
-	await Promise.all(['drive', 'storage'].map((key) => session.cache.invalidateQueries({ queryKey: [key] })))
+	const filters = {
+		predicate: ({ queryKey }: { queryKey: readonly unknown[] }) => queryKey[0] === 'drive' || queryKey[0] === 'storage',
+	}
+	await session.cache.cancelQueries(filters)
+	if (!session.signal.aborted) await session.cache.invalidateQueries(filters)
 }
 export async function original(session: Session, item: Entry, signal: AbortSignal) {
 	guard(session, signal)

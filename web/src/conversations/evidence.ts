@@ -116,6 +116,7 @@ export function affectedResources(run: RunResult) {
 	const wellness = entries.filter((entry) => entry.kind === 'wellness')
 	const sleep = wellness.some((entry) => entry.sleep)
 	const meals = wellness.filter((entry) => !entry.sleep)
+	const mealFiles = meals.some((entry) => entry.logs.some((log) => 'photos' in log && log.kind !== 'water'))
 	const mealIds = new Set(meals.flatMap((entry) => entry.logs.map((log) => log.id)))
 	const noteIds = new Set(entries.filter((entry) => entry.kind === 'note').map((entry) => entry.id))
 	// Individual Compass reads need the committed entry and space from the same receipt.
@@ -128,6 +129,7 @@ export function affectedResources(run: RunResult) {
 		.filter((entry) => entry.kind === 'files')
 		.filter((entry) => entry.rows.some((row) => row.inserted))
 	const taskChanges = [...images, ...taskFiles]
+	const taskFilesRemoved = verifiedDeletedTasks(run).length > 0
 	const projects = new Set(taskChanges.map((item) => item.project)),
 		tasks = new Set(taskChanges.map((item) => item.task)),
 		covers = new Set<number>(),
@@ -136,6 +138,7 @@ export function affectedResources(run: RunResult) {
 	let shared = false,
 		labels = false,
 		compass = false,
+		compassFiles = false,
 		notes = false,
 		linked = false,
 		metadata = false
@@ -158,7 +161,18 @@ export function affectedResources(run: RunResult) {
 			for (const project of op.project_ids) projects.add(project)
 		}
 		if (op.tool === 'create_label' || op.tool.endsWith('_task_label')) labels = true
-		if (compassWrites.has(op.tool)) compass = true
+		if (compassWrites.has(op.tool)) {
+			compass = true
+			const args = snapshot(op.arguments)
+			if (
+				op.tool === 'restore_compass_revision' ||
+				(op.tool === 'update_compass_space' && typeof args?.title === 'string') ||
+				(op.tool === 'create_compass_entry' && typeof args?.content === 'string' && /<img\b/i.test(args.content)) ||
+				(op.tool === 'update_compass_entry' &&
+					(typeof args?.content === 'string' || typeof args?.state === 'string' || typeof args?.title === 'string'))
+			)
+				compassFiles = true
+		}
 		if (columns.has(op.tool) && op.project_ids?.length === 0) {
 			const before = snapshot(op.before),
 				after = snapshot(op.after)
@@ -236,8 +250,8 @@ export function affectedResources(run: RunResult) {
 						(id === 'comments' && positive(entity) && mealIds.has(entity)))))) ||
 		((covers.size > 0 || metadata) && key === 'projects') ||
 		((key === 'backdrop' || key === 'background-editor') && covers.has(Number(id))) ||
-		((linked || taskChanges.length > 0) && key === 'drive') ||
-		(key === 'storage' && (linked || taskChanges.length > 0 || notes || compass || projects.size > 0)) ||
+		((linked || mealFiles || compassFiles || taskFilesRemoved || taskChanges.length > 0) && key === 'drive') ||
+		(key === 'storage' && (linked || mealFiles || taskChanges.length > 0 || notes || compass || projects.size > 0)) ||
 		((metadata || projects.size > 0 || orderedViews.size > 0) && key === 'history') ||
 		(key === 'announcement' && notices.has(Number(id))) ||
 		(shared && key === 'assignable' && projects.has(Number(id))) ||
@@ -270,8 +284,11 @@ export async function syncActions(session: Session, run: RunResult) {
 		session.cache.setQueryData(taskDeletionKey(deletion.project, deletion.task), deletion)
 	}
 	let noteChanged = false
+	let mealChanged = false
 	if (!session.guest) {
 		for (const entry of receipts(run)) {
+			if (entry.kind === 'wellness' && !entry.sleep && entry.logs.some((log) => log.kind !== 'water'))
+				mealChanged = true
 			if (entry.kind === 'wellness' && entry.change !== 'created') {
 				const [log] = entry.logs
 				// Only notify mounted editors. Their unsaved text stays local and keeps its original revision.
@@ -295,6 +312,7 @@ export async function syncActions(session: Session, run: RunResult) {
 	await session.cache.cancelQueries({ predicate })
 	if (session.signal.aborted) return
 	if (noteChanged) notifyNotebook(session)
+	if (mealChanged) session.workspaceChanged('wellness')
 	await session.cache.invalidateQueries({ predicate })
 }
 

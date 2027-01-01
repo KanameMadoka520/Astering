@@ -29,12 +29,19 @@ const tasks = new Set([
 	'drive',
 	'time-tasks',
 ])
+const wellness = new Set(['wellness', 'drive', 'storage'])
 const TASK = 1,
-	PROJECT = 2
+	PROJECT = 2,
+	WELLNESS = 4,
+	ALL = TASK | PROJECT | WELLNESS
 
 export function affected(change: number, kind: unknown) {
 	if (typeof kind !== 'string') return false
-	return !!((change & TASK && tasks.has(kind)) || (change & PROJECT && projects.has(kind)))
+	return !!(
+		(change & TASK && tasks.has(kind)) ||
+		(change & PROJECT && projects.has(kind)) ||
+		(change & WELLNESS && wellness.has(kind))
+	)
 }
 
 // Membership can grant or revoke a whole subtree and change which project
@@ -114,7 +121,7 @@ export function shareWorkspace(
 			if (signal.aborted) return
 			channel = new BroadcastChannel(name)
 			channel.onmessage = ({ data }) => {
-				if (data !== TASK && data !== PROJECT && data !== (PROJECT | TASK)) return
+				if (typeof data !== 'number' || !Number.isInteger(data) || data < 1 || data > ALL) return
 				incoming |= data
 				schedule()
 			}
@@ -129,8 +136,8 @@ export function shareWorkspace(
 		.catch(() => {
 			/* Browser policy may disallow local communication. Existing focus revalidation remains. */
 		})
-	return (req?: Request) => {
-		outgoing |= req ? mutation(new URL(req.url).pathname) : PROJECT | TASK
+	return (change?: Request | 'wellness') => {
+		outgoing |= change === 'wellness' ? WELLNESS : change ? mutation(new URL(change.url).pathname) : PROJECT | TASK
 		send()
 	}
 }

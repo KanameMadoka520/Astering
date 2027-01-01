@@ -21,6 +21,7 @@
 	import type { WellnessEntry } from '@sdk/types.gen'
 	import { preferences, overview, changed } from './api'
 	import { destination, explain, rangeFor, selectedDay, todayIn } from './model'
+	import { linkedEntry, mealLocation } from './links'
 	import type { Context, Journal, MealKind, Tab } from './types'
 	import Daily from './Daily.svelte'
 	import Feed from './Feed.svelte'
@@ -47,7 +48,10 @@
 	const options = createQuery(() => preferences(session))
 	let now = $state(new Date())
 	let today = $derived(options.data ? todayIn(options.data.timezone, now) || options.data.today : '')
-	let day = $derived(selectedDay(params.get('day'), today))
+	let target = $derived(
+		mealLocation(nav.url.pathname + nav.url.search) ? linkedEntry(params.get('entry')) : undefined,
+	)
+	let day = $derived((target ? params.get('day') : undefined) ?? selectedDay(params.get('day'), today))
 	let trend = $state<TrendView>('week')
 	let page: HTMLDivElement
 	let activity = $state<ReturnType<typeof Feed>>()
@@ -110,7 +114,10 @@
 		if (!edit) activity?.reveal(editor?.kind === 'water')
 		editor = undefined
 		refresh()
-		if (tab === 'day' && date !== day) switchDay(date)
+		if (tab === 'day' && (date !== day || (target && !edit))) {
+			if (target && edit) nav.go(destination('day', date, target), true)
+			else switchDay(date)
+		}
 		notice(edit ? (zh ? '打卡已更新' : 'Entry updated') : zh ? '已记下这次打卡' : 'Entry saved')
 	}
 	$effect(() => {
@@ -264,8 +271,17 @@
 				{/if}
 			{/if}
 			{#if tab === 'day' || tab === 'circle'}
-				{#key tab}
-					<Feed bind:this={activity} {journal} {day} {today} circle={tab === 'circle'} {open} />
+				{#key target ?? tab}
+					<Feed
+						bind:this={activity}
+						{journal}
+						{day}
+						{today}
+						circle={tab === 'circle'}
+						{open}
+						{target}
+						back={() => switchDay(day > today ? today : day, 'day', true)}
+					/>
 				{/key}
 			{:else if tab === 'reviews'}
 				<Reviews {journal} {day} {today} />

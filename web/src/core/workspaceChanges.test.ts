@@ -95,8 +95,11 @@ describe('same-login changes', () => {
 		shareWorkspace('1/synthetic', second.signal, cache)
 		const active = ['board', 3],
 			hidden = ['views', 12],
-			untouched = ['settings']
-		for (const key of [active, hidden, untouched]) cache.setQueryData(key, 1)
+			untouched = ['settings'],
+			wellness = ['wellness', 'feed'],
+			drive = ['drive', 'list', { origin: 'wellness' }],
+			storage = ['storage', 'files']
+		for (const key of [active, hidden, untouched, wellness, drive, storage]) cache.setQueryData(key, 1)
 		const reload = vi.fn(async () => 2)
 		const release = new QueryObserver(cache, {
 			queryKey: active,
@@ -122,6 +125,19 @@ describe('same-login changes', () => {
 			expect(cache.getQueryState(hidden)?.isInvalidated).toBe(true)
 			expect(cache.getQueryState(untouched)?.isInvalidated).toBe(false)
 			expect(new Set(sent)).toEqual(new Set([1, 3]))
+			for (const key of [wellness, drive, storage]) cache.setQueryData(key, 1)
+			other('wellness')
+			await vi.advanceTimersByTimeAsync(1300)
+			expect(cache.getQueryState(wellness)?.isInvalidated).toBe(false)
+			expect(cache.getQueryState(drive)?.isInvalidated).toBe(false)
+			expect(cache.getQueryState(storage)?.isInvalidated).toBe(false)
+			emit('wellness')
+			await vi.advanceTimersByTimeAsync(1300)
+			expect(cache.getQueryState(wellness)?.isInvalidated).toBe(true)
+			expect(cache.getQueryState(drive)?.isInvalidated).toBe(true)
+			expect(cache.getQueryState(storage)?.isInvalidated).toBe(true)
+			expect(sent.at(-1)).toBe(4)
+			expect(reload).toHaveBeenCalledTimes(1)
 			emit()
 			second.abort()
 			await vi.advanceTimersByTimeAsync(2000)

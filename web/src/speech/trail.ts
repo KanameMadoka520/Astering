@@ -1,3 +1,6 @@
+import { originKind } from '../drive/model'
+import { mealLocation } from '../wellness/links'
+
 // Keep a bounded, in-memory trail of safe destinations for this sign-in.
 // This list is deliberately narrower than the router. No login, invitation,
 // token links, editor commands, external locations or arbitrary URL fields.
@@ -70,6 +73,8 @@ export function returnPath(url: URL, origin: string) {
 			continue
 		}
 		if (url.pathname === '/drive' && key === 'images' && value === 'true') continue
+		if (url.pathname === '/drive' && key === 'origin' && originKind(value)) continue
+		if (url.pathname === '/wellness' && key === 'entry' && mealLocation(url.pathname + url.search)) continue
 		if (url.pathname === '/ai' && key === 'source' && value === 'drive') continue
 		if (!navigationFields.has(key) || !/^[a-zA-Z0-9_:.+-]{0,80}$/u.test(value)) return
 	}
@@ -90,6 +95,8 @@ export function parentLocation(url: URL, origin: string) {
 		parent.searchParams.delete('project')
 	} else if (parent.pathname === '/drive' && parent.searchParams.has('type')) {
 		parent.searchParams.delete('type')
+	} else if (parent.pathname === '/drive' && parent.searchParams.has('origin')) {
+		parent.searchParams.delete('origin')
 	} else if (/^\/notes\/\d+$/u.test(parent.pathname)) {
 		parent.pathname = '/notes'
 		parent.searchParams.delete('segment')
@@ -108,6 +115,8 @@ export function parentLocation(url: URL, origin: string) {
 		return '/projects'
 	} else if (parent.pathname === '/wellness' && parent.searchParams.has('tab')) {
 		parent.searchParams.delete('tab')
+	} else if (parent.pathname === '/wellness' && parent.searchParams.has('entry')) {
+		parent.searchParams.delete('entry')
 	} else if (parent.pathname.startsWith('/user/settings/')) {
 		return '/user/settings'
 	} else return

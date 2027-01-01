@@ -20,7 +20,9 @@
 		PinOff,
 		RefreshCw,
 		Search,
+		SlidersHorizontal,
 		Inbox,
+		Images,
 		PackageOpen,
 		Link2,
 		ChartPie,
@@ -46,6 +48,11 @@
 		pageSize,
 		formatDate,
 		sourceCaption,
+		originKinds,
+		originKind,
+		originName,
+		legacyChatScope,
+		positive,
 		size,
 		failure,
 		explain,
@@ -108,6 +115,7 @@
 	let clearEmptyFilters = $state<HTMLButtonElement>()
 	let body = $state<HTMLElement>()
 	let fileInput = $state<HTMLInputElement>()
+	let originSelect = $state<HTMLSelectElement>()
 	let drag = $state(false)
 	let depth = 0
 	const layoutPreference = untrack(() =>
@@ -123,6 +131,8 @@
 	let batch = $state<Action>()
 	let files = $state.raw<File[]>()
 	let detail = $state.raw<Entry>()
+	let legacyChat = $state(false)
+	let legacyButton = $state<HTMLButtonElement>()
 	let selected = $state.raw<Entry[]>([])
 	let selecting = $derived(picker ? multiple : manage)
 	let busy = $state(false)
@@ -130,9 +140,17 @@
 	let pageFocus = $state<{ path: string; control: string }>()
 	let fileFocus = $state<{ scope: string; file?: number; action?: Action }>()
 	let prior = $state('')
-	let active = $derived(filter.search || filter.type || filter.category || filter.file || (filter.images && !images))
-	const request = createQuery(() => directoryQuery(session, filter))
+	let active = $derived(
+		filter.search || filter.type || filter.category || filter.origin || filter.file || (filter.images && !images),
+	)
+	const request = createQuery(() => directoryQuery(session, filter, !!nav && !picker))
 	let records = $derived(request.data?.files ?? [])
+	let legacyCount = $derived(request.isError ? undefined : request.data?.legacy_chat_count)
+	let legacyTitle = $derived(localize('drive.legacyChat.title', zh ? '早期聊天图片' : 'Earlier chat images'))
+	let inspected = $derived.by(() => {
+		const open = detail
+		return open && (records.find((item) => item.file_id === open.file_id && item.revision === open.revision) ?? open)
+	})
 	let emptyTrash = $derived(
 		trash && request.isSuccess && !request.isPlaceholderData && request.data?.total === 0,
 	)
@@ -192,6 +210,7 @@
 			manage = false
 			batch = undefined
 			detail = undefined
+			legacyChat = false
 			files = undefined
 			q = filter.search
 			if (body) body.scrollTop = 0
@@ -269,6 +288,10 @@
 	function clearEmpty() {
 		if (emptyTrash && document.activeElement === clearEmptyFilters) selectedTrashButton()?.focus()
 		clear(filter.mode)
+	}
+	function clearOrigin(event: MouseEvent) {
+		if (document.activeElement === event.currentTarget) originSelect?.focus({ preventScroll: true })
+		change({ origin: undefined, file: filter.file })
 	}
 	async function closeCategories(category?: string) {
 		choosing = false
@@ -361,6 +384,14 @@
 		detail = undefined
 		if (trash) fileFocus = { scope, file }
 		else void restoreFileFocus(file)
+	}
+	async function closeLegacyChat() {
+		const owner = session
+		const opener = legacyButton
+		legacyChat = false
+		await tick()
+		if (!legacyChat && !owner.signal.aborted && owner === session && document.activeElement === document.body)
+			opener?.focus({ preventScroll: true })
 	}
 	function closeBatch(reset: boolean, inspect?: Entry) {
 		const action = batch
@@ -558,6 +589,26 @@
 					<TypeSelect {zh} disabled={busy} value={filter.type ?? (filter.images ? 'image' : undefined)}
 						select={(type) => change({ type, images: false })} />
 				{/if}
+				{#if !picker}
+					<label
+						class={['icon-key', 'origin-filter', { active: filter.origin }]}
+						title={localize('drive.origin', zh ? '上传来源' : 'Upload source')}
+					>
+						<SlidersHorizontal size={16} aria-hidden="true" />
+						<select
+							bind:this={originSelect}
+							aria-label={localize('drive.origin', zh ? '上传来源' : 'Upload source')}
+							value={filter.origin ?? ''}
+							disabled={busy}
+							onchange={(e) => change({ origin: originKind(e.currentTarget.value) })}
+						>
+							<option value="">{localize('drive.allOrigins', zh ? '全部来源' : 'All sources')}</option>
+							{#each originKinds as option (option)}
+								<option value={option}>{originName(option, zh)}</option>
+							{/each}
+						</select>
+					</label>
+				{/if}
 			</div>
 			<div class="views">
 				<button
@@ -589,10 +640,18 @@
 				</button>
 			</div>
 		</div>
-		{#if !selecting && (trash || filter.file)}
+		{#if !selecting && (trash || filter.file || filter.origin)}
 			<div class="strip">
-				{#if filter.file}<button class="action" onclick={() => clear()}>
+				{#if filter.file}<button class="action" onclick={() => change({})}>
 						#{filter.file}
+						<X size={15} />
+					</button>{/if}
+				{#if filter.origin}<button
+						class="action"
+						aria-label={localize('drive.clearOrigin', zh ? '清除上传来源筛选' : 'Clear upload source filter') + ' · ' + originName(filter.origin, zh)}
+						onclick={clearOrigin}
+					>
+						{originName(filter.origin, zh)}
 						<X size={15} />
 					</button>{/if}
 				{#if trash}
@@ -612,6 +671,16 @@
 	</header>
 	{#if error}<p class="issue" role="alert">{explain(error, lang)}</p>{/if}
 	<div class={['results', { rows: layout === 'list' }]} bind:this={body} aria-busy={request.isFetching}>
+		{#if nav && !picker && !selecting && legacyChatScope(filter) && positive(legacyCount)}
+			<button
+				class="action frame legacy-chat"
+				aria-haspopup="dialog"
+				bind:this={legacyButton}
+				onclick={() => (legacyChat = true)}
+			>
+				<Images size={17} />{legacyTitle}<span class="digits">{legacyCount.toLocaleString(lang)}</span>
+			</button>
+		{/if}
 		{#if filter.mode === 'temporary'}
 			<p class="notice shelf">
 				{zh ? '暂存方便稍后使用。取消暂存会保留原件，文件不会到期自动删除。' : 'Keep files here for later. They never expire. Removing the temporary flag keeps the original.'}
@@ -816,11 +885,21 @@
 			<ArrowUpFromLine size={34} />{zh ? '松开以上传到网盘' : 'Drop to upload'}
 		</div>{/if}
 	{#key scope}
-		{#if detail && nav}<Inspector
+		{#if legacyChat && nav}<Deferred
+				{lang}
+				title={legacyTitle}
+				load={(manual) => openView('drive/LegacyChat', () => import('./LegacyChat.svelte'), manual)}
+				close={closeLegacyChat}
+			>
+				{#snippet children(dialog)}
+					<dialog.default {nav} {session} {lang} title={legacyTitle} close={closeLegacyChat} />
+				{/snippet}
+			</Deferred>{/if}
+		{#if inspected && nav}<Inspector
 				{session}
 				{lang}
 				{nav}
-				item={detail}
+				item={inspected}
 				{categories}
 				onclose={closeDetail}
 			/>{/if}
@@ -941,6 +1020,12 @@
 		margin: 12px clamp(10px, 2.4cqw, 32px) 2px;
 		background: var(--surface);
 	}
+	.legacy-chat {
+		align-self: flex-start;
+		flex: none;
+		margin: 12px clamp(10px, 2.4cqw, 32px) 2px;
+		background: var(--surface);
+	}
 	.category :global(svg) {
 		vertical-align: -2px;
 		margin-right: 3px;
@@ -956,6 +1041,27 @@
 		max-width: 44rem;
 		flex: 1;
 		padding-block: 4px;
+	}
+	.origin-filter {
+		position: relative;
+		flex: none;
+	}
+	.origin-filter.active {
+		background: var(--ink);
+		color: var(--surface);
+	}
+	.origin-filter:focus-within {
+		outline: 2px solid var(--blue);
+		outline-offset: 2px;
+	}
+	.tools .origin-filter select {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		min-width: 0;
+		height: 100%;
+		opacity: 0;
+		cursor: pointer;
 	}
 	.tools .choose-category,
 	.tools select {
@@ -995,6 +1101,7 @@
 	}
 	.strip {
 		gap: 8px;
+		flex-wrap: wrap;
 		font-size: 0.8rem;
 		color: var(--muted);
 		min-height: 42px;
@@ -1599,6 +1706,8 @@
 			max-width: 100%;
 		}
 		.views {grid-area: 1 / 2; justify-self: end;}
+		.browser:not(.picker) .bar {grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;}
+		.browser:not(.picker) .views {grid-column: 2 / -1;}
 		.views .icon-key {min-width: clamp(30px, 11cqw, 44px);}
 		.search { grid-area: 1 / 1; }
 	}

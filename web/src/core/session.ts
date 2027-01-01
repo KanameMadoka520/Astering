@@ -383,8 +383,8 @@ export class Session {
 		return key
 	}
 	// Indirect changes (for example an agent run) do not have a task URL.
-	workspaceChanged() {
-		if (!this.signal.aborted) this.announce?.()
+	workspaceChanged(scope?: 'wellness') {
+		if (!this.signal.aborted) this.announce?.(scope)
 	}
 	get realtime() {
 		return this.linked.current

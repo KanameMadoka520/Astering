@@ -228,6 +228,7 @@ it('refreshes only the Compass entry, its parent space and the directory for a v
 		['compass', 'space', 4, 'topics'],
 		['compass', 'entry', 7, 'article'],
 		['compass', 'entry', 7, 'history', 2],
+		['drive', 'references', 42],
 		['storage'],
 	])
 		expect(affects({ queryKey })).toBe(true)
@@ -242,6 +243,29 @@ it('refreshes only the Compass entry, its parent space and the directory for a v
 	const unbound = affectedResources({ operations: [operation], actions: [mismatched] })!
 	expect(unbound({ queryKey: ['compass', 'index'] })).toBe(true)
 	expect(unbound({ queryKey: ['compass', 'entry', 7, 'article'] })).toBe(false)
+})
+
+it('refreshes Drive after a task deletion with a matching verified receipt', () => {
+	const op = {
+		id: 'deleted-task',
+		tool: 'delete_task',
+		status: 'succeeded' as const,
+		verified: true,
+		arguments: '{"id":7}',
+		project_ids: [3],
+	}
+	const result = { id: 7, project_id: 3, verified: true, deleted: true, operation_id: op.id }
+	const action = {
+		result_ref: op.id,
+		tool: op.tool,
+		arguments: op.arguments,
+		success: true,
+		result: JSON.stringify(result),
+	}
+	const query = { queryKey: ['drive', 'references', 42] }
+	expect(affectedResources({ operations: [op], actions: [action] })?.(query)).toBe(true)
+	const inconsistent = { ...action, result: JSON.stringify({ ...result, id: 8 }) }
+	expect(affectedResources({ operations: [op], actions: [inconsistent] })?.(query)).toBe(false)
 })
 
 it('distinguishes a changed Compass space from an entry with the same numeric ID', () => {

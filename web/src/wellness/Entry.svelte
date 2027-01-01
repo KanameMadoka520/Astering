@@ -20,6 +20,7 @@
 		ArrowUpRight,
 	} from '@lucide/svelte'
 	import { creationKey } from '../core/creation'
+	import { localize } from '../i18n/messages.svelte'
 	import { Failure } from '../core/session'
 	import Modal from '../drive/Modal.svelte'
 	import MemberAvatar from '../tasks/MemberAvatar.svelte'
@@ -28,13 +29,14 @@
 	import { calories, explain, label, stamp, timeIn } from './model'
 	import Album from './Album.svelte'
 	import { savedPhotoIds } from './photos'
-	import { analyzeMeal } from './api'
+	import { analyzeMeal, mealFilesChanged } from './api'
 	let {
 		journal,
 		entry,
 		circle,
 		edit,
-	}: { journal: Journal; entry: WellnessEntry; circle: boolean; edit: () => void } = $props()
+		linked = false,
+	}: { journal: Journal; entry: WellnessEntry; circle: boolean; edit: () => void; linked?: boolean } = $props()
 	const icons = { breakfast: Coffee, lunch: Sun, dinner: Moon, snack: Apple, water: Droplet }
 	let Icon = $derived(icons[entry.kind])
 	let zh = $derived(journal.lang === 'zh-CN')
@@ -43,18 +45,31 @@
 	let own = $derived(entry.owner_id === session.user.id)
 	let water = $derived(entry.kind === 'water')
 	const photoIds = $derived(savedPhotoIds(entry))
+	let article = $state<HTMLElement>()
+	$effect(() => {
+		const node = article
+		const owner = session
+		if (!linked || !node || owner.signal.aborted) return
+		const frame = requestAnimationFrame(() => {
+			if (owner.signal.aborted || !node.isConnected) return
+			node.focus({ preventScroll: true })
+			node.scrollIntoView({ block: 'start' })
+		})
+		return () => cancelAnimationFrame(frame)
+	})
 	const modelHint = $props.id()
 	let analyzing = $state(false),
 		sending = $state(false),
 		removing = $state(false)
 	let confirm = $state<number>()
+	let deletionRevision = 0
 	let error = $state(''),
 		body = $state(''),
 		replying = $state(false),
 		expanded = $state(false)
 	let retryText: { key: string; revision: number; text: string } | undefined
-	const analysisLife = new AbortController()
-	onDestroy(() => analysisLife.abort())
+	const lifetime = new AbortController()
+	onDestroy(() => lifetime.abort())
 	let progress = $state<WellnessAnalysisStatus>()
 	const phases = {
 		reading: ['正在准备照片…', 'Preparing photos…'],
@@ -100,7 +115,7 @@
 	async function analyze() {
 		if (analyzing || !entry.can_analyze || !settings.model || needPhotoModel) return
 		const owner = session
-		const signal = AbortSignal.any([analysisLife.signal, owner.signal])
+		const signal = AbortSignal.any([lifetime.signal, owner.signal])
 		if (signal.aborted) return
 		error = ''
 		progress = undefined
@@ -157,30 +172,42 @@
 	}
 	async function remove() {
 		if (confirm === undefined || removing) return
+		const owner = session
+		const retained = photoIds.length > 0
 		privateError = ''
 		removing = true
 		try {
 			if (confirm === 0) {
 				await wellnessDelete({
-					client: session.client,
+					client: owner.client,
 					path: { id: entry.id },
-					query: { revision: entry.revision },
+					query: { revision: deletionRevision },
 				})
+				if (retained) mealFilesChanged(owner)
 			} else {
 				await wellnessRemoveComment({ client: session.client, path: { id: confirm } })
 			}
-			confirm = undefined
+			owner.check()
 			journal.refresh()
+			if (lifetime.signal.aborted) return
+			confirm = undefined
 			journal.notice(zh ? '已删除' : 'Deleted')
 		} catch (e) {
-			privateError = issue(e)
+			if (!owner.signal.aborted && !lifetime.signal.aborted) privateError = issue(e)
 		} finally {
 			removing = false
 		}
 	}
 </script>
 
-<article class={['wj-entry', { 'wj-water': water }]} data-kind={entry.kind}>
+<!-- svelte-ignore a11y_no_noninteractive_tabindex (The linked entry receives programmatic focus only.) -->
+<article
+	class={['wj-entry', { 'wj-water': water, 'wj-entry-linked': linked }]}
+	data-kind={entry.kind}
+	id={'wellness-entry-' + entry.id}
+	tabindex={linked ? -1 : undefined}
+	bind:this={article}
+>
 	<div class="wj-marker">
 		{#if circle}<MemberAvatar {session} username={entry.username} />{:else}<Icon size={17} />{/if}
 	</div>
@@ -218,6 +245,7 @@
 						aria-label={zh ? '删除打卡' : 'Delete entry'}
 						onclick={() => {
 							confirm = 0
+							deletionRevision = entry.revision
 							privateError = ''
 						}}
 						disabled={analyzing}
@@ -230,7 +258,7 @@
 		{#if entry.description || photoIds.length}
 			<div class="wj-content">
 				{#if photoIds.length}
-					<Album {session} {entry} {zh} {photoIds} />
+					<Album {journal} {entry} {photoIds} />
 				{/if}
 				{#if entry.description}<p>{entry.description}</p>{/if}
 			</div>
@@ -437,9 +465,17 @@
 	>
 		<p>
 			{confirm === 0
-				? zh
-					? '这条记录的照片和所有评论会一并删除，无法撤销。'
-					: 'All photos and comments on this entry will be removed permanently.'
+				? photoIds.length
+					? localize(
+							'wellness.deleteEntryWithPhotos',
+							zh
+								? '这条记录及其评论将被永久删除。照片仍保存在我的网盘，可以在那里清理。'
+								: 'This entry and its comments will be permanently deleted. The photos stay in your Drive, where you can remove them.',
+						)
+					: localize(
+							'wellness.deleteEntry',
+							zh ? '这条记录及其评论将被永久删除。' : 'This entry and its comments will be permanently deleted.',
+						)
 				: zh
 					? '删除后无法恢复。若这是你的热量分析，当日统计将重新计算。'
 					: 'This cannot be undone. Totals will be recalculated if needed.'}

@@ -1,8 +1,8 @@
-import { QueryClient } from '@tanstack/svelte-query'
+import { QueryClient, QueryObserver } from '@tanstack/svelte-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '../core/session'
 import { criteria } from './model'
-import { directoryQuery } from './service'
+import { directoryQuery, invalidateDrive } from './service'
 
 const { read } = vi.hoisted(() => ({ read: vi.fn() }))
 vi.mock('@sdk/sdk.gen', () => ({ driveList: read }))
@@ -30,6 +30,7 @@ describe('Drive entry and mounted directory', () => {
 		'page=3&show=pinned&category=会议&images=true',
 		'page=-1&show=trash&search=notes',
 		'show=trash&file=93&search=ignored',
+		'view=orphan&type=image&origin=wellness&page=2',
 	])('shares the original normalized scope for %s', async (scope) => {
 		const { session } = owner()
 		const direct = new URLSearchParams(scope)
@@ -68,5 +69,39 @@ describe('Drive entry and mounted directory', () => {
 		expect(second.session.cache.getQueryData(query.queryKey)).toBe(result)
 		first.session.cache.clear()
 		second.session.cache.clear()
+	})
+	it('requests the early chat count only for the personal Drive and its chat source', () => {
+		const { session } = owner()
+		const filter = (value: string, personal = true) => directoryQuery(
+			session, new URLSearchParams(value), personal,
+		).queryKey[2]
+		expect(filter('')).toMatchObject({ include_legacy: true })
+		expect(filter('origin=chat')).toMatchObject({ include_legacy: true, origin: 'chat' })
+		expect(filter('', false)).not.toHaveProperty('include_legacy')
+		for (const params of ['show=trash', 'view=orphan', 'show=pinned', 'origin=wellness', 'origin=chat&file=3'])
+			expect(filter(params)).not.toHaveProperty('include_legacy')
+		session.cache.clear()
+	})
+	it('replaces a pending first directory read after a committed upload', async () => {
+		const { session } = owner()
+		const query = directoryQuery(session, new URLSearchParams('origin=wellness'))
+		let resolve!: (value: ReturnType<typeof response>) => void
+		const old = new Promise((done) => {
+			resolve = done
+		})
+		read.mockReturnValueOnce(old).mockResolvedValueOnce(response('Fresh'))
+		const pending = session.cache.prefetchQuery(query)
+		const close = new QueryObserver(session.cache, query).subscribe(() => {})
+		try {
+			const invalidated = invalidateDrive(session)
+			resolve(response('Stale'))
+			await invalidated
+			await pending
+			expect(read).toHaveBeenCalledTimes(2)
+			expect(session.cache.getQueryData(query.queryKey)).toMatchObject({ categories: ['Fresh'] })
+		} finally {
+			close()
+			session.cache.clear()
+		}
 	})
 })

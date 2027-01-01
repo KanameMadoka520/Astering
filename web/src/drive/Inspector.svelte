@@ -1,12 +1,14 @@
 <script lang="ts">
 	import { onMount } from 'svelte'
+	import { createQuery } from '@tanstack/svelte-query'
 	import { ArrowUpRight, Download, LockKeyhole, RotateCcw, Trash2, Pin, Expand, Inbox, ShieldCheck } from '@lucide/svelte'
-	import type { DriveUsage, DriveChangeWritable } from '@sdk/types.gen'
+	import type { DriveChangeWritable } from '@sdk/types.gen'
 	import type { Lang } from '../board/types'
 	import type { Navigation } from '../core/navigation.svelte'
 	import type { Session } from '../core/session'
+	import { localize } from '../i18n/messages.svelte'
 	import { zoneFor } from '../history/dates'
-	import { save, download, invalidateDrive, references, guard } from './service'
+	import { save, download, invalidateDrive, referencesQuery, guard } from './service'
 	import { previews } from './previews'
 	import {
 		size,
@@ -14,7 +16,7 @@
 		trashed,
 		titleValid,
 		suggestions,
-		usageLabels,
+		usageLabel,
 		locationFor,
 		originLink,
 		originLabel,
@@ -50,7 +52,6 @@
 	let owner = $derived(session.user.name || session.user.username || '#' + session.user.id)
 	let zone = $derived(zoneFor(session.user.settings?.timezone))
 	let trash = $derived(trashed(item))
-	let source = $derived(originLink(item))
 	let expandName = $state(false)
 	let shortened = $derived.by(() => {
 		const chars = Array.from(item.file.name)
@@ -68,9 +69,13 @@
 			pinned !== item.pinned || temporary !== !!item.temporary,
 	)
 	const lifetime = new AbortController()
-	let referenceRequest: AbortController | undefined
-	let access = $state.raw<DriveUsage[]>()
-	let refsFailed = $state<Reason>()
+	const uses = createQuery(() => referencesQuery(session, item.file_id))
+	let access = $derived(uses.isError ? undefined : uses.data)
+	let refsFailed = $derived(uses.isError ? failure(uses.error, false) : undefined)
+	let source = $derived.by(() => {
+		const path = originLink(item)
+		if (item.origin_kind !== 'wellness' || access?.some((use) => locationFor(use) === path)) return path
+	})
 	let failed = $state<Reason>()
 	let mode = $state<'detail' | 'trash' | 'purge'>('detail')
 	let busy = $state(false),
@@ -80,40 +85,26 @@
 	let signal = $derived(AbortSignal.any([lifetime.signal, session.signal]))
 	onMount(() => {
 		const leave = nav.guard(() => !busy)
-		const revalidate = () => {
-			if (!document.hidden && !busy) void check()
-		}
 		name = item.file.name
 		category = item.category
 		pinned = item.pinned
 		temporary = !!item.temporary
-		void check()
-		document.addEventListener('visibilitychange', revalidate)
-		window.addEventListener('online', revalidate)
 		return () => {
-			document.removeEventListener('visibilitychange', revalidate)
-			window.removeEventListener('online', revalidate)
 			leave()
 			lifetime.abort()
 		}
 	})
 	async function check() {
-		referenceRequest?.abort()
-		const request = new AbortController()
-		referenceRequest = request
-		const checking = AbortSignal.any([signal, request.signal])
-		access = undefined
-		refsFailed = undefined
 		confirmation = ''
-		try {
-			const found = await references(session, item.file_id, checking)
-			if (!checking.aborted) access = found
-		} catch (err) {
-			if (!checking.aborted) refsFailed = failure(err, false)
-		}
+		await uses.refetch()
+	}
+	function followLink(event: MouseEvent, path: string) {
+		if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+		event.preventDefault()
+		if (!busy) nav.go(path)
 	}
 	async function startReview() {
-		if (!access || access.length || invalid || busy) return
+		if (!access || access.length || invalid || busy || uses.isFetching) return
 		mode = trash ? 'purge' : 'trash'
 		await check()
 	}
@@ -132,6 +123,7 @@
 	let ready = $derived(
 		!invalid &&
 			!busy &&
+			!uses.isFetching &&
 			!!access &&
 			(mode === 'purge'
 				? !access.length && confirmation === item.file.name
@@ -173,7 +165,7 @@
 			failed = failure(err)
 			if (failed === 'drive_in_use') {
 				mode = 'detail'
-				await check()
+				confirmation = ''
 			}
 			await invalidateDrive(session)
 		} finally {
@@ -232,11 +224,9 @@
 			<div class="hint origin">
 				{zh ? '首次上传' : 'Uploaded via'} · {originLabel(item, zh)}
 				{#if source && item.origin_title}
-					<a href={source} onclick={(e) => {
-						if (!source || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return
-						e.preventDefault()
-						if (!busy) nav.go(source)
-					}}><bdi>{item.origin_title}</bdi> <ArrowUpRight size={13} /></a>
+					<a href={source} onclick={(e) => source && followLink(e, source)}>
+						<bdi>{item.origin_title}</bdi> <ArrowUpRight size={13} />
+					</a>
 				{/if}
 			</div>
 			<div class="hint">
@@ -336,6 +326,14 @@
 					{#if access.some((use) => use.kind === 'project_history' || use.kind === 'compass_history')}
 						<p>{zh ? '历史版本也会保留文件，以便恢复。' : 'Earlier versions retain their files for restoration.'}</p>
 					{/if}
+					{#if access.some((use) => use.kind === 'wellness')}
+						<p>{localize(
+								'drive.mealPhotoProtection',
+								zh
+									? '在餐食打卡中移除照片并保存，可解除这处引用。网盘原件仍会保留。'
+									: 'To remove this reference, edit the meal entry, remove the photo, and save. The photo stays in your Drive.',
+							)}</p>
+					{/if}
 				</div>
 			</div>
 			<ul>
@@ -343,23 +341,11 @@
 					{const place = $derived(locationFor(usage))}
 					{const destination = $derived(place?.startsWith('/tasks/') ? place + '#file-' + item.file_id : place)}
 					{const kind = $derived(
-						usage.kind && Object.hasOwn(usageLabels, usage.kind)
-							? usageLabels[usage.kind][zh ? 0 : 1]
-							: zh
-								? '其他位置'
-								: 'Other',
+						usageLabel(usage.kind, zh, zh ? '其他位置' : 'Other'),
 					)}
 					<li>
 						{#if destination}
-							<a
-								href={destination}
-								onclick={(e) => {
-									if (!busy && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
-										e.preventDefault()
-										nav.go(destination)
-									}
-								}}
-							>
+							<a href={destination} onclick={(e) => followLink(e, destination)}>
 								<span>{kind} · {usage.title}</span><ArrowUpRight size={16} />
 							</a>
 						{:else if usage.restricted}<LockKeyhole size={15} />{zh
@@ -410,7 +396,7 @@
 		{:else if mode === 'detail'}
 			<button
 				class="action critical"
-				disabled={busy || downloading || !access || !!access.length}
+				disabled={busy || downloading || uses.isFetching || !access || !!access.length}
 				onclick={startReview}
 			>
 				<Trash2 size={16} />{trash

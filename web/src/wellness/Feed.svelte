@@ -10,6 +10,7 @@
 		BookOpen,
 	} from '@lucide/svelte'
 	import type { WellnessEntry, WellnessEntriesData } from '@sdk/types.gen'
+	import { localize } from '../i18n/messages.svelte'
 	import { feed } from './api'
 	import { defaultMeal, destination, explain, timeIn } from './model'
 	import type { Journal } from './types'
@@ -20,12 +21,16 @@
 		day,
 		today,
 		open,
+		target,
+		back,
 	}: {
 		journal: Journal
 		circle: boolean
 		day: string
 		today: string
 		open: (kind: WellnessEntry['kind'], entry?: WellnessEntry) => void
+		target?: number
+		back: () => void
 	} = $props()
 	let zh = $derived(journal.lang === 'zh-CN')
 	let people = $derived(journal.settings.people.filter((p) => p.incoming !== null))
@@ -38,13 +43,18 @@
 	}
 	let filters = $derived.by((): WellnessEntriesData['query'] => {
 		const category = tab === 'all' ? undefined : tab
+		if (target) return { scope: 'mine', day, entry_id: target }
 		if (!circle) return { scope: 'mine', day, category }
 		return viewer
 			? { scope: 'shared', day: specific || undefined, owner_id: viewer, category }
 			: { scope: 'circle', day: specific || undefined, category }
 	})
 	const posts = createInfiniteQuery(() => feed(journal.session, filters))
-	let visible = $derived(posts.data?.pages.flatMap((page) => page.items) ?? [])
+	let visible = $derived(
+		posts.data?.pages.flatMap((page) =>
+			target ? page.items.filter((entry) => entry.id === target && entry.local_day === day) : page.items,
+		) ?? [],
+	)
 	function configure() {
 		journal.nav.go(destination('settings', day === today ? undefined : day))
 	}
@@ -104,6 +114,20 @@
 	<div class="wj-feed-head">
 		<div class="wj-row">
 			<h2>{circle ? (zh ? '打卡动态' : 'Activity') : zh ? '当天记录' : 'Daily log'}</h2>
+			{#if !circle}
+				<a
+					class="wj-link"
+					href="/drive?origin=wellness"
+					onclick={(e) => {
+						if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+						e.preventDefault()
+						journal.nav.go('/drive?origin=wellness')
+					}}
+				>
+					{localize('wellness.mealPhotosInDrive', zh ? '网盘里的餐食照片' : 'Meal photos in Drive')}
+					<ArrowUpRight size={14} />
+				</a>
+			{/if}
 			<button
 				class="wj-icon"
 				aria-label={zh ? '刷新记录' : 'Refresh entries'}
@@ -113,7 +137,11 @@
 				<RefreshCw size={15} class={posts.isFetching ? 'wj-spin' : ''} />
 			</button>
 		</div>
-		<div class="wj-row wj-filters">
+		{#if target}
+			<button class="wj-btn" onclick={back}>
+				{localize('wellness.allDailyEntries', zh ? '查看当天全部记录' : 'View all entries for this day')}
+			</button>
+		{:else}<div class="wj-row wj-filters">
 			<button class="wj-chip" aria-pressed={tab === 'all'} onclick={() => (tab = 'all')}>
 				{zh ? '全部' : 'All'}
 			</button>
@@ -123,7 +151,7 @@
 			<button class="wj-chip" aria-pressed={tab === 'water'} onclick={() => (tab = 'water')}>
 				{zh ? '饮水' : 'Water'}
 			</button>
-		</div>
+		</div>{/if}
 	</div>
 
 	{#if posts.isError || revoked}
@@ -145,8 +173,12 @@
 		{#if visible.length}
 			<div class="wj-timeline">
 				{#each visible as entry (entry.id)}
-					<Entry {journal} {circle} {entry} edit={() => open(entry.kind, entry)} />
+					<Entry {journal} {circle} {entry} linked={entry.id === target} edit={() => open(entry.kind, entry)} />
 				{/each}
+			</div>
+		{:else if target}
+			<div class="wj-placeholder" role="status">
+				{localize('wellness.entryUnavailable', zh ? '这条餐食记录已不可用。' : 'This meal entry is unavailable.')}
 			</div>
 		{:else}
 			<div class="wj-empty">
@@ -191,7 +223,7 @@
 				{/if}
 			</div>
 		{/if}
-		{#if posts.hasNextPage}
+		{#if !target && posts.hasNextPage}
 			<button class="wj-btn wj-load" disabled={posts.isFetching} onclick={() => posts.fetchNextPage()}>
 				<ChevronDown size={16} />{posts.isFetching
 					? zh

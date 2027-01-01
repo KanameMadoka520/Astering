@@ -75,10 +75,11 @@ export function rangeFor(day: string, extended: boolean) {
 		end: addCalendarDays(addCalendarMonths(day.slice(0, 7) + '-01', 1), -1),
 	}
 }
-export function destination(tab: Tab, day?: string) {
+export function destination(tab: Tab, day?: string, entry?: number) {
 	const query = new URLSearchParams()
 	if (tab !== 'day') query.set('tab', tab)
 	if (day) query.set('day', day)
+	if (entry) query.set('entry', String(entry))
 	return '/wellness' + (query.size ? '?' + query.toString() : '')
 }
 
