@@ -20,7 +20,7 @@ Astering is a self-hosted project and knowledge manager based on Vikunja. Develo
 - Astering 3.0 开发明确允许重排全站，包括所有看板布局。保留操作能力、数据语义、权限、分组、偏好、深链接、移动端、自定义背景、暗色、星辰主题、打印和减少动态效果。旧栈的 `has-daylight` 仅用于对照。设计与现网的边界见[重构进度](docs/rewrite/STATUS.md)。
 - 3.0 的独立后端位于 `server/`，执行 `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`。数据库用参数绑定，身份、权限与对象归属在服务端复核。Svelte 5 位于 `web/`，复用生成 SDK，经查询模块接入，执行 `pnpm typecheck`、`pnpm test`、`pnpm build` 和浏览器验收。Go 服务与 Vue 的 Mage 测试命令仅适用于旧版归档。禁止用旧服务代理替代 Rust 业务实现。
 
-- 产品名称为 **Astering**，3.x 服务与网页使用语义化版本（当前源码 `v3.5.0`），Android 保持 `aster` 递增兼容版本（当前 `3.5.0-aster.84`），源码仓库为 `KanameMadoka520/Astering`。开篇保留“基于 Vikunja 改造而来”及真实上游版权；历史产物与配置兼容规则见[品牌迁移](docs/brand-migration.md)，不因更名重置数据或凭据。
+- 产品名称为 **Astering**，3.x 服务与网页使用语义化版本（当前源码 `v3.6.0`），Android 保持 `aster` 递增兼容版本（当前 `3.6.0-aster.85`），源码仓库为 `KanameMadoka520/Astering`。开篇保留“基于 Vikunja 改造而来”及真实上游版权；历史产物与配置兼容规则见[品牌迁移](docs/brand-migration.md)，不因更名重置数据或凭据。
 - 品牌名称下的副标题为 **Aster的AI集成工业系统**；英文为 **Aster’s AI-integrated industrial system**。维护共用 [Brand.svelte](web/src/shell/Brand.svelte) 与品牌副标题，保留登录、页头和手机导航的适配。
 - 品牌图形以 `web/src/art/astering.svg` 为准，使用炭黑斜切底板和信号黄四角星。Android 桌面与启动图标沿用母版，系统主题图标使用单色四角星。明暗版本、小图标、制作来源和离线生成规则见[品牌素材](docs/brand-identity.md)。
 - 提交使用中文 Conventional Commits，例如 `fix(cache): 修复私人图片重验证`；作者为 `KanameMadoka520 <90090108+KanameMadoka520@users.noreply.github.com>`，不添加 `Co-Authored-By`。详见 [Git 约定](.agents/docs/git-workflow.md)。
@@ -34,7 +34,7 @@ Astering is a self-hosted project and knowledge manager based on Vikunja. Develo
 - 笔记默认私有。只有所有者能按准确账号共享或删除整篇。编辑者和查看者的权限须贯穿列表、搜索、实时同步、转录与阿罗娜。已提交的转录随文档共享，语音连接和整理草稿依发起者隔离。改动时复查[共享书写](docs/shared-writing.md)中的权限、断线和手机操作。
 - 星图条目的指定人员或团队权限必须与当前空间成员资格相交，同步适用于列表计数、搜索、历史、私有图片、网盘引用和阿罗娜。修订恢复不得改回旧可见范围。有受限条目的数据库禁止由不识别此权限的旧版本提供服务。见[星图与写作工作区](docs/rewrite/COMPASS.md)。
 - 超级管理员使用部署者显式配置的 `ASTERING_SUPERADMIN_IDS` 管理账户状态与登录凭据，保护自己及全部配置超管；不改变上游许可门控、不扩大业务内容权限，也不向阿罗娜或 MCP 暴露。停用与删除不同，不得清理私人文件，详见[多账户边界](docs/multi-user-isolation.md)。
-- 对话图片附加到任务后依任务权限共享，原件所有权不转移；会话删除不删除网盘原件，移除正文节点不等于删除任务附件。成功回执及删除确认须准确区分动作，见[附件归属与保留](docs/attachment-retention.md)。
+- 对话文件附加到任务后依任务权限共享，原件所有权不转移；会话删除不删除网盘原件，移除正文节点不等于删除任务附件。首次来源和现用位置各自记录，任何引用都阻止移入回收站和永久删除。普通文件默认仅提供元信息，正文须按次选择。成功回执及删除确认须准确区分动作，见[网盘与项目文件](docs/drive-library.md)及[附件归属与保留](docs/attachment-retention.md)。
 - 项目内容历史记录命名保存点、恢复保护点和管理员显式开启的每日保存点；每日保存点与最新内容去重，独立滚动保留最近 30 个；恢复项目内容时保留评论、实际打卡及当前权限，恢复前后均建立保存点。历史媒体与任务引用必须参与正式清理保护，项目写入统一锁序，阿罗娜恢复遵循显式审核策略（无人值守仅跳过人工点击，仍校验预览与版本），见[项目内容历史](docs/project-versions.md)。
 - 阿罗娜手机页面以正文和输入为主，完整配置与会话用量按需展开；键盘与浮窗变化不重建会话，保留运行阶段、审核和错误的可见性。后续修改遵守[手机对话布局](docs/arona-mobile-chat.md)。
 - 加载提示使用固定资源类别与安全标识；等待服务器与真实文件接收分开。未知总量不编造百分比或速度；身份切换清理旧任务，不重复提示已有缓存的后台轮询。详见[加载活动](docs/network-activity.md)。

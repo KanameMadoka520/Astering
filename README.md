@@ -9,7 +9,7 @@
 <p align="center"><b>Aster的AI集成工业系统</b><br>记录行动，让一路走来的点滴渐成星群。</p>
 <p align="center">
   <a href="README.en.md">English</a> ·
-  <a href="https://github.com/KanameMadoka520/Astering/releases/tag/v3.5.0">下载 3.5.0</a> ·
+  <a href="https://github.com/KanameMadoka520/Astering/releases/tag/v3.6.0">下载 3.6.0</a> ·
   <a href="deploy/standalone/README.md">安装</a> ·
   <a href="docs/upgrade-3.md">升级</a> ·
   <a href="docs/architecture-3.md">技术架构</a> ·
@@ -21,13 +21,21 @@ Astering 是面向个人和小团队的自托管项目管理与记录系统，�
 
 ![工作台将今日待办和项目索引放在可交互的海岸地形旁](docs/screenshots/3.0/workbench.png)
 
+## 一份文件，用在多个任务里
+
+把会议文档和设计压缩包拖进阿罗娜，告诉她「把这两个附件放到交付验收任务，指派给小林」。普通附件默认只传递名称、类型、大小和本次会话可用的编号。收到回执后，团队可以从任务或「网盘 → 项目文件」下载同一份原件。
+
+需要稍后处理的文件可以先放进「暂存」。点开文件就能看到首次来源和现有用途。到「未引用」按类型筛选可整理的文件。仍在使用的原件受到保护，解除所有引用后才能回收。
+
+[网盘与项目文件指南](docs/drive-library.md) · [语音控制](docs/voice-navigation.md) · [3.6.0 发布与升级](docs/release-3.6.0.md)
+
 ## 用一组照片记一餐
 
 在「休养生息」选中几张餐食照片，或继续拍照追加。保存后点击「阿罗娜分析」。当餐食可以辨认却没有称重时，阿罗娜会尝试用常见份量估算。照片过多时分批看，最后只发布一条整餐点评。也可以直接在聊天里让她把几张照片记到同一餐。
 
 共享的模型换了型号，好友的默认助手和场景模板会跟着更新。共享方保留撤销权，接收人无需重新填写密钥。
 
-[多图打卡指南](docs/wellness.md) · [共享模型](docs/ai-connection-sharing.md) · [3.5.0 更新与数据库升级](docs/release-3.5.0.md)
+[多图打卡指南](docs/wellness.md) · [共享模型](docs/ai-connection-sharing.md)
 
 ## 一起写笔记，随时看清谁改了什么
 
@@ -37,7 +45,7 @@ Astering 是面向个人和小团队的自托管项目管理与记录系统，�
 - **各自听写**　在「转录 · 听写」里选择自己的连接。已保存的分段标有录入人。阿罗娜整理的草稿仅自己可见，加入正文后大家才能看到。
 - **回看贡献**　点击「协作记录」查看谁在何时改了什么。在团队星图，打开条目即可看到作者、最后编辑人、可见范围和版本历史。
 
-[共享与共同编辑指南](docs/shared-writing.md) · [3.5.0 发布说明](docs/release-3.5.0.md)
+[共享与共同编辑指南](docs/shared-writing.md)
 
 ## 换设备，沿用同一套偏好
 
@@ -55,23 +63,23 @@ Astering 是面向个人和小团队的自托管项目管理与记录系统，�
 | --- | --- |
 | [![逐日查看记录，选择参与复盘的指标](docs/screenshots/3.2/review.png)](docs/screenshots/3.2/review.png) | [![按醒来日期查看睡眠时间和趋势](docs/screenshots/3.2/sleep.png)](docs/screenshots/3.2/sleep.png) |
 
-截图使用模拟记录。可使用下方发行包或[从源码构建](docs/build-3.md)。已有站点请按[升级说明](docs/release-3.5.0.md)核验备份和数据库状态。
+截图使用模拟记录。可使用下方发行包或[从源码构建](docs/build-3.md)。已有站点请按[升级说明](docs/release-3.6.0.md)核验备份和数据库状态。
 
-## 获取 3.5.0
+## 获取 3.6.0
 
 | 我要做什么 | 入口 |
 | --- | --- |
-| 在新服务器部署 | [Linux amd64 Docker 镜像](https://github.com/KanameMadoka520/Astering/releases/download/v3.5.0/astering-v3.5.0-linux-amd64.docker.tar.gz) · [Compose 新装包](https://github.com/KanameMadoka520/Astering/releases/download/v3.5.0/astering-v3.5.0-compose.tar.gz) · [逐步安装](deploy/standalone/README.md) |
-| 在 Linux 直接运行 | [Rust 可执行文件与完整网页](https://github.com/KanameMadoka520/Astering/releases/download/v3.5.0/astering-v3.5.0-linux-amd64.tar.gz) · [安装与 systemd](docs/rewrite/PRIVATE-INSTALL.md) |
+| 在新服务器部署 | [Linux amd64 Docker 镜像](https://github.com/KanameMadoka520/Astering/releases/download/v3.6.0/astering-v3.6.0-linux-amd64.docker.tar.gz) · [Compose 新装包](https://github.com/KanameMadoka520/Astering/releases/download/v3.6.0/astering-v3.6.0-compose.tar.gz) · [逐步安装](deploy/standalone/README.md) |
+| 在 Linux 直接运行 | [Rust 可执行文件与完整网页](https://github.com/KanameMadoka520/Astering/releases/download/v3.6.0/astering-v3.6.0-linux-amd64.tar.gz) · [安装与 systemd](docs/rewrite/PRIVATE-INSTALL.md) |
 | 从 2.7.1-aster.81 迁移 | [升级、备份和回退](docs/upgrade-3.md) · [存储转换](docs/rewrite/SOURCE-TRANSFER.md) |
-| 在 Android 上使用 | [下载签名 APK](https://github.com/KanameMadoka520/Astering/releases/download/v3.5.0/astering-v3.5.0-aster.84-android.apk) · [连接站点、录音和通知](docs/android-client.md) |
-| 阅读和复现这一版 | [源码快照](https://github.com/KanameMadoka520/Astering/releases/download/v3.5.0/astering-v3.5.0-source.tar.gz) · [文件校验值](https://github.com/KanameMadoka520/Astering/releases/download/v3.5.0/SHA256SUMS) · [版本说明](docs/release-3.5.0.md) |
+| 在 Android 上使用 | [下载签名 APK](https://github.com/KanameMadoka520/Astering/releases/download/v3.6.0/astering-v3.6.0-aster.85-android.apk) · [连接站点、录音和通知](docs/android-client.md) |
+| 阅读和复现这一版 | [源码快照](https://github.com/KanameMadoka520/Astering/releases/download/v3.6.0/astering-v3.6.0-source.tar.gz) · [文件校验值](https://github.com/KanameMadoka520/Astering/releases/download/v3.6.0/SHA256SUMS) · [版本说明](docs/release-3.6.0.md) |
 
 **首次安装**使用 PostgreSQL 和独立文件卷。按[安装指南](deploy/standalone/README.md)校验并载入镜像，初始化空库，创建第一个账户。默认只在本机 `127.0.0.1:13458` 提供服务，注册和外发任务关闭。正式访问请配置自己的 [HTTPS 域名](docs/rewrite/REVERSE-PROXY.zh-CN.md)。
 
 **已有数据**请先在隔离副本演练。保留数据库、文件树、加密配置、原服务密钥和权限映射。旧站升级走 `migrate up`，`migrate init` 只适用于确认为空的新库。恢复写入后回退必须包含新写入。
 
-**Android 8.0+ · ARM64**　客户端版本为 `3.5.0-aster.84`。支持一次选择多张餐食照片，超过 100 张也能完整接收系统返回的列表。第一次打开时手动填写服务器 HTTPS 地址。旧版可用头像菜单中的客户端设置检查更新，也可以安装上面的同签名 APK。正在录音时先保存再升级。可选本地识别模型在应用内另行下载。
+**Android 8.0+ · ARM64**　客户端版本为 `3.6.0-aster.85`。从网盘、任务或聊天下载文件时，使用系统文件选择器指定保存位置。第一次打开时手动填写服务器 HTTPS 地址。旧版可用头像菜单中的客户端设置检查更新，也可以安装上面的同签名 APK。正在录音时先保存再升级。可选本地识别模型在应用内另行下载。
 
 ## 从一段现场记录到一份完成的项目
 

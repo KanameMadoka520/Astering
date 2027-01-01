@@ -86,6 +86,10 @@ flowchart LR
 
 [相机照片](../server/crates/conversations/src/camera.rs)按文件头识别 HEIC，限制像素、尺寸、并行解码和输出大小。网页原生解码可用时优先本地生成预览。兼容转换按请求的最长边返回 JPEG，缺省 4096 像素，转换接口不留存原件。模型、预览及原件下载各有自己的权限检查和体积预算。参见[使用与验收](wellness.md)。
 
+## 个人原件与项目文件
+
+[网盘](../server/crates/app/src/drive/README.md)按账户保存原件、首次来源、置顶、暂存及分类。[项目文件](../server/crates/app/src/drive/project_files.rs)在同一权限快照中按项目和原件聚合任务附件。项目成员使用任务下载接口，复用时在同一事务核对源附件、项目权限和目标任务。原件仍由上传者管理。[引用检查](../server/crates/app/src/drive/references.rs)也覆盖受限条目、聊天和历史保留，回收和清除都要经过服务端核验。参见[网盘说明](drive-library.md)。
+
 ## 阿罗娜、语音与存储
 
 **阿罗娜。** 网页提交对话命令后，对话模块按账户和会话管理运行，使用 SSE 向同一会话发送增量事件。页面离开后，服务端运行可继续，用户可在会话中停止。模型协议由运行库适配。发生内置工具调用时，服务端通过应用实现的工具接口进入项目、任务、笔记或星图等业务逻辑。工具目录、运行策略、资源授权和写入审核各自独立校验。受控写入会准备提案并记录执行回执，审核续跑仍核对当前权限和数据版本。外部 MCP 连接及所选工具另行授权。共享模型或语音连接授予调用权，源账户仍持有原密钥，接收者仍使用本人的业务权限。[对话运行](../server/crates/conversations/src/http/runs.rs) · [内置工具实现](../server/crates/app/src/assistant.rs) · [共享连接](../server/crates/conversations/src/http/settings/share.rs) · [运行恢复](rewrite/ARONA-DELIVERY.md)
@@ -104,7 +108,7 @@ Android 在 WebView 内打开用户手动确认的 HTTPS 站点。网页在同�
 
 - 在线笔记听写由原生前台录音服务连接 `/api/v2/notes/live`。本机识别把待同步文字按站点和账号加密暂存，向 `/api/v2/notes/{id}/segments/import` 补传并等待服务端确认。[录音服务](../android/app/src/main/java/space/tcymc/astering/RecordingService.java) · [文字待同步队列](../android/app/src/main/java/space/tcymc/astering/TranscriptOutbox.java)
 - 系统通知通过独立的只读设备授权、后台任务和通知快照工作。到点提醒由系统按已同步的数据处理。[通知同步](../android/app/src/main/java/space/tcymc/astering/NotificationSyncWorker.java) · [服务端设备通知](../server/crates/app/src/client_notifications.rs) · [桥接端点与验证](rewrite/ANDROID.md)
-- 服务端和网页当前版本为 3.5.0。配套 [Android 客户端](../android/README.md) 为 `3.5.0-aster.84`，独立版本码为 84。APK 独立发布于 GitHub Release，客户端更新走正式 Release 的校验和系统安装流程。[Android 版本配置](../android/app/build.gradle) · [客户端更新](../android/app/src/main/java/space/tcymc/astering/AndroidUpdater.java) · [设备测试边界](rewrite/ANDROID-DEVICE.md)
+- 服务端和网页当前版本为 3.6.0。配套 [Android 客户端](../android/README.md) 为 `3.6.0-aster.85`，独立版本码为 85。APK 独立发布于 GitHub Release，客户端更新走正式 Release 的校验和系统安装流程。[Android 版本配置](../android/app/build.gradle) · [客户端更新](../android/app/src/main/java/space/tcymc/astering/AndroidUpdater.java) · [设备测试边界](rewrite/ANDROID-DEVICE.md)
 
 ## 自托管与升级边界
 

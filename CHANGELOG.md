@@ -7,6 +7,15 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 [Astering releases](https://github.com/KanameMadoka520/Astering/releases) include local builds and checksums.
 
+## [3.6.0](docs/release-3.6.0.md) - 2027-01-01
+
+- Track upload origins and current references, filter Drive by file type and unused status, and mark personal files as temporary without expiring them.
+- List project attachments under the current member's permissions, download from the task and reuse an original in other tasks within the same project.
+- Protect files in use from both trash and permanent deletion. Follow a task reference to the exact attachment.
+- Send a selection from Drive to Arona or drop files into chat. Share ordinary file metadata by default and let Arona attach the originals to a task.
+- Navigate back and forward across views. Speak file filters, project files, shared notes and Wellness destinations. Save attachments using the Android system picker.
+- Apply PostgreSQL migration 0018. Older uploads retain their current uses and have an unknown first origin.
+
 ## [3.5.0](docs/release-3.5.0.md) - 2026-12-31
 
 - Attach, reorder and remove multiple meal photos in Wellness. Log several sent photos from a chat and keep them after the chat is deleted.
